@@ -1,7 +1,11 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh (spec-sbxctr.md section 6); no container engine needed
-# shellcheck disable=SC2030,SC2031
+# Tests of sbxctr.sh v4 (spec v2 sections 1, 2, 4, 5, and 7): command line,
+# dk, project context, pm, repo files, and templates; no container engine
+# needed. cf: sbxctr-cf.bats; init and config: sbxctr-init.bats; completion
+# and the sourcing guard: sbxctr-completion.bats
+# shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
+bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
 setup() {
@@ -10,18 +14,38 @@ setup() {
 
 # --- help and version ---
 
-@test "cli: -h exits 0 and lists init, pm, dk, and cf" {
+@test "cli: -h exits 0 and lists the groups and commands" {
   run "$SCRIPT" -h
   [ "$status" -eq 0 ]
   assert_usage
+  local w
+  for w in check show local mounts sh zsh sh-file zsh-file proxy-restart; do
+    output_has_word "$w" || { echo "help lacks '$w'" >&2; return 1; }
+  done
   [[ "$output" == *docker-compose* ]]
-  [[ "$output" == *"not implemented"* ]]
 }
 
-@test "cli: -v prints version 3" {
+@test "cli: --help exits 0 with the same text as -h" {
+  run "$SCRIPT" -h
+  local short=$output
+  run "$SCRIPT" --help
+  [ "$status" -eq 0 ]
+  [ "$output" = "$short" ]
+}
+
+@test "cli: -v and --version print version 4" {
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 3" ]
+  [ "$output" = "sbxctr.sh version 4" ]
+  run "$SCRIPT" --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "sbxctr.sh version 4" ]
+}
+
+@test "cli: -v with an extra argument exits 2" {
+  run "$SCRIPT" -v extra
+  [ "$status" -eq 2 ]
+  assert_usage
 }
 
 @test "cli: no args prints usage and exits 2" {
@@ -36,8 +60,28 @@ setup() {
   assert_usage
 }
 
+@test "cli: group help exits 0 for pm, cf, and init" {
+  local g h
+  for g in pm cf init; do
+    for h in -h --help; do
+      run "$SCRIPT" "$g" "$h"
+      [ "$status" -eq 0 ]
+      output_has_word "$g"
+    done
+  done
+  no_compose_call
+  [ ! -e "$HOME/code" ]
+}
+
 @test "cli: pm bogus prints usage and exits 2" {
   run "$SCRIPT" pm bogus
+  [ "$status" -eq 2 ]
+  assert_usage
+  no_compose_call
+}
+
+@test "cli: pm without a command prints usage and exits 2" {
+  run "$SCRIPT" pm
   [ "$status" -eq 2 ]
   assert_usage
   no_compose_call
@@ -50,19 +94,45 @@ setup() {
   no_compose_call
 }
 
-@test "cli: pm up --build is accepted" {
-  run "$SCRIPT" pm up --build
-  [ "$status" -eq 0 ]
-  [[ "$output" != *Usage* ]]
-  compose_call | grep -q '^docker-compose up '
+@test "cli: pm up with an unknown option exits 2" {
+  run "$SCRIPT" pm up --bogus
+  [ "$status" -eq 2 ]
+  assert_usage
+  no_compose_call
+}
+
+@test "cli: cf bogus prints usage and exits 2" {
+  run "$SCRIPT" cf bogus
+  [ "$status" -eq 2 ]
+  assert_usage
+}
+
+@test "cli: cf check and cf show reject extra arguments with exit 2" {
+  local c
+  for c in check show; do
+    run "$SCRIPT" cf "$c" extra
+    [ "$status" -eq 2 ]
+    assert_usage
+  done
+}
+
+@test "cli: cf gen is gone and exits 2" {
+  run "$SCRIPT" cf gen
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$LOCAL/compose.automounts.yaml" ]
 }
 
 # --- dk ---
 
-@test "dk: up exits 1 with not-implemented message" {
-  run "$SCRIPT" dk up
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"dk (Docker) is not implemented yet"* ]]
+@test "dk: any form exits 1 with the not-implemented message" {
+  local args
+  for args in "" up "ps -a"; do
+    # shellcheck disable=SC2086
+    run "$SCRIPT" dk $args
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"dk (Docker) is not implemented yet"* ]]
+  done
   no_compose_call
 }
 
@@ -72,16 +142,15 @@ setup() {
   mv "$DEMO" "$TMP/demo"
   run "$TMP/demo/sandbox/sbxctr.sh" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"parent folder 'demo' must be named _<name>"* ]]
+  [[ "$output" == *"'demo'"* && "$output" == *"_<name>"* ]]
   no_compose_call
 }
 
 @test "context: parent folder _Bad_Name exits 1" {
   mv "$DEMO" "$TMP/_Bad_Name"
-  run "$TMP/_Bad_Name/sandbox/sbxctr.sh" pm ps
+  run "$TMP/_Bad_Name/sandbox/sbxctr.sh" cf check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"parent folder '_Bad_Name' must be named _<name>"* ]]
-  no_compose_call
+  [[ "$output" == *"'_Bad_Name'"* && "$output" == *"_<name>"* ]]
 }
 
 @test "context: a reserved name exits 1 and skips compose" {
@@ -96,28 +165,69 @@ setup() {
   no_compose_call
 }
 
-@test "context: missing local/ exits 1 with mkdir and init hint" {
-  rmdir "$SBX/local"
+@test "context: missing local/ exits 1 with the git checkout hint" {
+  rm -rf "$LOCAL"
   run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mkdir $SBX/local"* ]]
-  [[ "$output" == *"sbxctr.sh init"* ]]
+  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
   no_compose_call
+  [ ! -e "$LOCAL" ]
+}
+
+@test "context: local as a file exits 1 with the git checkout hint" {
+  rm -rf "$LOCAL"
+  echo x >"$LOCAL"
+  run "$SCRIPT" cf check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
+  [ "$(cat "$LOCAL")" = x ]
 }
 
 @test "context: a copy outside sandbox/ exits 1 and writes nothing" {
-  local copy=$DEMO/demo cmd
+  local copy=$DEMO/demo cmd before
   rsync -a "$SBX/" "$copy/"
-  for cmd in "cf show" "pm up"; do
+  rm -f "$copy/local/squid.conf" "$copy/local/compose.mounts.yaml"
+  before=$(tree_sum "$copy")
+  for cmd in "cf show" "cf local" "pm up"; do
     # shellcheck disable=SC2086
     run "$copy/sbxctr.sh" $cmd
     [ "$status" -eq 1 ]
-    [[ "$output" == *"_<name>/sandbox"* ]]
-    [[ "$output" != *"mkdir"* ]]
+    [[ "$output" == *"sbxctr.sh: run the copy in _<name>/sandbox/, not $copy"* ]]
   done
   no_compose_call
-  [ ! -e "$copy/local/compose.automounts.yaml" ]
-  [ ! -e "$AUTO_FILE" ]
+  [ "$(tree_sum "$copy")" = "$before" ]
+}
+
+@test "context: the sandbox/ check comes before the parent and local/ checks" {
+  local copy=$TMP/Bad_Parent/copy
+  mkdir -p "$copy"
+  cp "$SCRIPT" "$copy/"
+  run "$copy/sbxctr.sh" cf check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"run the copy in _<name>/sandbox/, not $copy"* ]]
+  [[ "$output" != *"Bad_Parent'"* ]]
+  [[ "$output" != *"checkout -- local"* ]]
+}
+
+@test "context: a symlink to the script works from another folder" {
+  mkdir "$TMP/bin"
+  ln -s "$SCRIPT" "$TMP/bin/sbxctr.sh"
+  cd /
+  run "$TMP/bin/sbxctr.sh" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
+}
+
+@test "context: pm and cf do not read the config file" {
+  write_conf 'this is not a key value line' 'SBXCTR_BOGUS=1'
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *warning* ]]
+  [ "$(compose_args)" = "ps -a" ]
+  run "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"sbxctr.conf"* ]]
 }
 
 # --- pm: compose call and exports ---
@@ -128,21 +238,47 @@ setup() {
   [ "$(compose_args)" = "ps -a" ]
 }
 
-@test "pm: ps exports SBX_NAME, AGENT_UID, and DOCKER_HOST" {
-  export AGENT_UID=4242
+@test "pm: build, down, and up run the matching compose commands" {
+  run "$SCRIPT" pm build
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = build ]
+  run "$SCRIPT" pm down
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "down -v" ]
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "up -d" ]
+}
+
+@test "pm: exports SBXCTR_NAME, not SBX_NAME or SBX_SQUID_CONF" {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBX_NAME)" = demo ]
+  compose_call | grep -q ' SBXCTR_NAME=demo '
+  compose_call | grep -q ' SBX_NAME= '
+  compose_call | grep -q ' SBX_SQUID_CONF= '
+}
+
+@test "pm: exports AGENT_UID, AGENT_GID, and DOCKER_HOST" {
+  export AGENT_UID=4242 AGENT_GID=4343
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
   [ "$(compose_var AGENT_UID)" = 1000 ]
+  [ "$(compose_var AGENT_GID)" = 1000 ]
   [ "$(compose_var DOCKER_HOST)" = "unix://$XDG_RUNTIME_DIR/podman/podman.sock" ]
 }
 
-@test "pm: ps exports COMPOSE_FILE starting with the base and podman files" {
+@test "pm: unsets COMPOSE_PROJECT_NAME" {
+  export COMPOSE_PROJECT_NAME=other
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  local cf
-  cf=$(compose_var COMPOSE_FILE)
-  [[ "$cf" == "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml"* ]]
+  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_var COMPOSE_PROJECT_NAME)" = "" ]
+}
+
+@test "pm: COMPOSE_FILE is base, podman, and local/compose.mounts.yaml" {
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" ]
 }
 
 @test "pm: ps starts the podman user socket" {
@@ -151,19 +287,43 @@ setup() {
   grep -Fxq 'systemctl --user start podman.socket' "$STUB_LOG"
 }
 
-@test "pm: up writes automounts with the .claude entry" {
-  mkdir "$DEMO/mounts/.claude"
-  run "$SCRIPT" pm up
-  [ "$status" -eq 0 ]
-  file_has_line "$AUTO_FILE" "$(entry .claude)"
+@test "pm: without XDG_RUNTIME_DIR exits 1 and skips compose" {
+  unset XDG_RUNTIME_DIR
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *XDG_RUNTIME_DIR* ]]
+  no_compose_call
 }
 
-@test "pm: up runs up -d with automounts last in COMPOSE_FILE" {
-  mkdir "$DEMO/mounts/.claude"
+@test "pm: without docker-compose on PATH exits 1" {
+  rm "$TMP/stubs/docker-compose"
+  hide_command docker-compose
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *docker-compose* ]]
+  log_lacks systemctl
+}
+
+@test "pm: a missing local file exits 1 with the cf local hint" {
+  local f
+  for f in squid.conf compose.mounts.yaml; do
+    seed_local
+    rm "$LOCAL/$f"
+    run "$SCRIPT" pm ps
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"local/$f"* ]]
+    [[ "$output" == *"cf local"* ]]
+    [ ! -e "$LOCAL/$f" ]
+  done
+  no_compose_call
+}
+
+@test "pm: up with an outdated local file warns and still runs compose" {
+  sed -i 1d "$SQUID_FILE"
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
+  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see 'sbxctr.sh cf local --diff'"* ]]
   [ "$(compose_args)" = "up -d" ]
-  [[ "$(compose_var COMPOSE_FILE)" == *":$AUTO_FILE" ]]
 }
 
 @test "pm: up --build runs up -d --build" {
@@ -172,21 +332,11 @@ setup() {
   [ "$(compose_args)" = "up -d --build" ]
 }
 
-@test "pm: up with compose.mounts.yaml removes automounts and uses it" {
-  mkdir "$DEMO/mounts/.claude"
-  write_mounts_file .claude
-  echo stale >"$AUTO_FILE"
-  run "$SCRIPT" pm up
-  [ "$status" -eq 0 ]
-  [ ! -e "$AUTO_FILE" ]
-  [[ "$(compose_var COMPOSE_FILE)" == *":$MOUNTS_FILE" ]]
-}
-
 @test "pm: up without repo folder exits 1 and skips compose" {
   rmdir "$DEMO/demo"
   run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"git clone"* || "$output" == *mkdir* ]]
+  [[ "$output" == *"$DEMO/demo"* ]]
   no_compose_call
 }
 
@@ -194,498 +344,297 @@ setup() {
   rmdir "$DEMO/worktrees"
   run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *mkdir* ]]
+  [[ "$output" == *"$DEMO/worktrees"* ]]
   no_compose_call
 }
 
-@test "pm: up with missing mount source exits 1 and skips compose" {
+@test "pm: up with a missing mount source exits 1 and skips compose" {
   write_mounts_file .nope
   run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"* ]]
+  [[ "$output" == *"sbxctr.sh: error:"*"source missing"* ]]
   no_compose_call
 }
 
-# --- squid.conf selection ---
-
-@test "squid: shared squid.conf without a local copy" {
-  run "$SCRIPT" pm ps
+@test "pm: up with an enabled mount runs compose" {
+  mkdir "$DEMO/mounts/.claude"
+  write_mounts_file .claude
+  run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBX_SQUID_CONF)" = ./squid.conf ]
+  [[ "$output" != *error* ]]
+  [ "$(compose_args)" = "up -d" ]
 }
 
-@test "squid: local/squid.conf when present" {
-  cp "$SBX/squid.conf" "$SBX/local/squid.conf"
-  run "$SCRIPT" pm ps
+# --- pm up: Git in the agent image ---
+
+@test "pm: up checks Git in the agent after compose up" {
+  run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBX_SQUID_CONF)" = ./local/squid.conf ]
+  grep '^docker-compose ' "$STUB_LOG" | tail -n 1 |
+    grep -q '^docker-compose exec -T agent git --version '
+  grep -q '^docker-compose up -d ' "$STUB_LOG"
+  [[ "${output,,}" != *warning* ]]
+}
+
+@test "pm: up warns about Git 2.47.3 in the agent and exits 0" {
+  export STUB_EXEC_OUT="git version 2.47.3"
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  local lower=${output,,}
+  [[ "$lower" == *warning* ]]
+  [[ "$lower" == *relative* ]]
+  [[ "$lower" == *worktree* ]]
+  [[ "$lower" != *"could not check"* ]]
+}
+
+@test "pm: up does not warn about Git 2.53.0 in the agent" {
+  export STUB_EXEC_OUT="git version 2.53.0"
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  [[ "${output,,}" != *warning* ]]
+  grep -q '^docker-compose exec -T agent git --version ' "$STUB_LOG"
+}
+
+@test "pm: up with a failing Git check warns and exits 0" {
+  export STUB_EXEC_RC=1 STUB_EXEC_OUT="Error: no container"
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: could not check Git in the agent"* ]]
+}
+
+@test "pm: up with unparsable Git output warns and exits 0" {
+  export STUB_EXEC_OUT="something else"
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: could not check Git in the agent"* ]]
 }
 
 # --- pm proxy-restart ---
 
-@test "pm: proxy-restart checks squid.conf then restarts egress-proxy" {
+@test "pm: proxy-restart checks local/squid.conf then restarts egress-proxy" {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ]
   local p
   p=$(grep '^podman ' "$STUB_LOG")
   [[ "$p" == *"squid -k parse -f /c.conf"* ]]
-  [[ "$p" == *"-v $SBX/squid.conf:/c.conf:ro"* || "$p" == *"-v $SBX/./squid.conf:/c.conf:ro"* ]]
+  [[ "$p" == *"-v $SBX/local/squid.conf:/c.conf:ro"* || "$p" == *"-v $SBX/./local/squid.conf:/c.conf:ro"* ]]
   [ "$(compose_args)" = "restart egress-proxy" ]
 }
 
-@test "pm: proxy-restart with failing check exits 1 without restart" {
+@test "pm: proxy-restart with a failing check exits 1 without restart" {
   export PODMAN_RC=1
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *"check failed; proxy not restarted"* ]]
+  [[ "$output" == *"not restarted"* ]]
   grep -q '^podman ' "$STUB_LOG"
   no_compose_call
 }
 
-# --- validation via cf gen ---
-
-@test "validation: entry with a .. component exits 1" {
-  mkdir "$DEMO/mounts/a" "$DEMO/mounts/b"
-  write_mounts_file a/../b
-  run "$SCRIPT" cf gen
+@test "pm: proxy-restart without podman exits 1 without restart" {
+  rm "$TMP/stubs/podman"
+  hide_command podman
+  run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"* ]]
+  [[ "$output" == *podman* ]]
+  no_compose_call
 }
 
-@test "validation: missing source exits 1" {
-  write_mounts_file .nope
-  run "$SCRIPT" cf gen
+@test "pm: proxy-restart without local/squid.conf exits 1 without podman" {
+  rm "$SQUID_FILE"
+  run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"source missing"* ]]
+  [[ "$output" == *"cf local"* ]]
+  log_lacks podman
+  no_compose_call
 }
 
-@test "validation: symlink source exits 1" {
-  mkdir "$TMP/elsewhere"
-  ln -s "$TMP/elsewhere" "$DEMO/mounts/link"
-  write_mounts_file link
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"* ]]
-}
+# --- pm test ---
 
-@test "validation: nested sources exit 1" {
-  mkdir -p "$DEMO/mounts/.cache/uv"
-  write_mounts_file .cache .cache/uv
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*nested* ]]
-}
-
-@test "validation: duplicate source exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  write_mounts_file .claude .claude
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"* ]]
-}
-
-@test "validation: unchecked line warns and exits 0" {
-  mkdir "$DEMO/mounts/.claude"
-  {
-    printf 'services:\n  agent:\n    environment:\n    volumes:\n'
-    entry .claude
-  } >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: warning: "*"compose.mounts.yaml:3: line not checked: "*"environment:"* ]]
-}
-
-@test "validation: mode :ro,z and a trailing comment are checked entries" {
-  mkdir "$DEMO/mounts/.cache" "$DEMO/mounts/.claude"
-  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
-    '      - "../mounts/.cache:/home/vscode/.cache"  # build caches' \
-    '      - "../mounts/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"not checked"* ]]
-}
-
-@test "validation: mode :xx exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  printf 'services:\n  agent:\n    volumes:\n%s\n' \
-    '      - "../mounts/.claude:/home/vscode/.claude:xx"' >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: invalid mode ':xx'"* ]]
-}
-
-@test "validation: unquoted entry with a comment keeps its plain target" {
-  mkdir "$DEMO/mounts/a" "$DEMO/mounts/b"
-  {
-    printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - ../mounts/a:/home/vscode/x  # note\n'
-    entry b x
-  } >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: duplicate target 'x'"* ]]
-}
-
-@test "validation: loose line with a duplicate target exits 1" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/other"
-  {
-    printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - type: bind\n        source: ../mounts/other\n'
-    printf '        target: /home/vscode/.claude\n'
-    entry .claude
-  } >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"line not checked: "*"target: /home/vscode/.claude"* ]]
-  [[ "$output" == *"sbxctr.sh: error: duplicate target '.claude'"* ]]
-}
-
-@test "validation: loose line with a nested target exits 1" {
-  mkdir -p "$DEMO/mounts/.cache/uv"
-  {
-    printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - "../mounts/.cache/uv:/home/vscode/.cache/uv:bad mode"\n'
-    entry .cache
-  } >"$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: nested targets"* ]]
-}
-
-# --- cf gen ---
-
-@test "cf gen: writes automounts and reports the mount count" {
+@test "pm: test runs acceptance.sh with COMPOSE and SBXCTR_MOUNT_TARGETS" {
   mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
-  run "$SCRIPT" cf gen
+  write_mounts_file .claude .copilot
+  cat >"$SBX/tests/acceptance.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "COMPOSE=$COMPOSE SBXCTR_NAME=$SBXCTR_NAME"
+printf 'target=%s\n' $SBXCTR_MOUNT_TARGETS
+EOF
+  run "$SCRIPT" pm test
   [ "$status" -eq 0 ]
-  [[ "$output" == *"wrote local/compose.automounts.yaml (2 mounts)"* ]]
-  diff -u <(generated "$AUTO_HEADER" .claude .copilot) "$AUTO_FILE"
+  output_has_line "COMPOSE=docker-compose SBXCTR_NAME=demo"
+  output_has_line "target=/home/vscode/.claude"
+  output_has_line "target=/home/vscode/.copilot"
 }
 
-# --- cf mounts ---
-
-@test "cf mounts: creates the file with sorted candidates" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.cache"
-  echo '{}' >"$DEMO/mounts/.claude.json"
-  run "$SCRIPT" cf mounts
-  [ "$status" -eq 0 ]
-  diff -u <(generated "$MOUNTS_HEADER" .cache .claude .claude.json) "$MOUNTS_FILE"
-}
-
-@test "cf mounts: existing file without a flag exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  write_mounts_file .claude
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"exists; use --force to overwrite or --update to merge"* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
-}
-
-@test "cf mounts: --force rewrites the file" {
-  mkdir "$DEMO/mounts/.claude"
-  printf '# old\nservices:\n  agent:\n    volumes: []\n' >"$MOUNTS_FILE"
-  run "$SCRIPT" cf mounts --force
-  [ "$status" -eq 0 ]
-  diff -u <(generated "$MOUNTS_HEADER" .claude) "$MOUNTS_FILE"
-}
-
-@test "cf mounts: --force with --update exits 2" {
-  mkdir "$DEMO/mounts/.claude"
-  write_mounts_file .claude
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --force --update
+@test "acceptance: refuses to run without SBXCTR_NAME" {
+  COMPOSE_FILE=x SBX_NAME=demo run "$SBX/tests/acceptance.sh"
   [ "$status" -eq 2 ]
-  [[ "$output" == *sbxctr.sh* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
+  [[ "$output" == *"run through 'sbxctr.sh pm test'"* ]]
+  no_compose_call
 }
 
-@test "cf mounts: unknown option prints usage and exits 2" {
-  run "$SCRIPT" cf mounts --bogus
-  [ "$status" -eq 2 ]
-  assert_usage
-  [ ! -e "$MOUNTS_FILE" ]
-}
+# --- repo files ---
 
-@test "cf mounts: skips a top-level symlink with a warning" {
-  mkdir "$DEMO/mounts/.claude" "$TMP/elsewhere"
-  ln -s "$TMP/elsewhere" "$DEMO/mounts/link"
-  run "$SCRIPT" cf mounts
-  [ "$status" -eq 0 ]
-  [[ "$output" == *warning*link* ]]
-  diff -u <(generated "$MOUNTS_HEADER" .claude) "$MOUNTS_FILE"
-}
-
-# --- cf mounts --update ---
-
-# User file: comments, a manual nested entry, and an entry whose source is gone
-update_fixture() {
-  mkdir -p "$DEMO/mounts/.claude" "$DEMO/mounts/.cache/uv" "$DEMO/mounts/.copilot"
-  {
-    printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
-    entry .claude
-    entry .gone
-    entry .cache/uv
-    printf '# end\n'
-  } >"$MOUNTS_FILE"
-}
-
-@test "cf mounts --update: keeps comments and manual entries" {
-  update_fixture
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  file_has_line "$MOUNTS_FILE" '# my comment'
-  file_has_line "$MOUNTS_FILE" '      # keep me'
-  file_has_line "$MOUNTS_FILE" "$(entry .claude)"
-  file_has_line "$MOUNTS_FILE" "$(entry .cache/uv)"
-}
-
-@test "cf mounts --update: does not add a parent of a listed entry" {
-  update_fixture
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  file_lacks "$MOUNTS_FILE" "$(entry .cache)"
-  [[ "$output" != *"added: .cache"* ]]
-}
-
-@test "cf mounts --update: adds a new candidate after the last entry" {
-  update_fixture
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"added: .copilot"* ]]
-  diff -u <(
-    printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
-    entry .claude
-    entry .cache/uv
-    entry .copilot
-    printf '# end\n'
-  ) "$MOUNTS_FILE"
-}
-
-@test "cf mounts --update: removes an entry whose source is gone" {
-  update_fixture
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"removed: .gone"* ]]
-  file_lacks "$MOUNTS_FILE" '.gone'
-}
-
-@test "cf mounts --update: keeps entries with a comment or a mode" {
-  mkdir "$DEMO/mounts/.cache" "$DEMO/mounts/.claude"
-  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
-    '      - "../mounts/.cache:/home/vscode/.cache"  # build caches' \
-    '      - "../mounts/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  [[ "$output" != *added:* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
-}
-
-@test "cf mounts --update: a loose line covers its source and its parent" {
-  mkdir -p "$DEMO/mounts/.claude" "$DEMO/mounts/.cache/uv"
-  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
-    '      - "../mounts/.cache/uv:/home/vscode/.cache/uv:bad mode"' \
-    '      - {type: bind, source: ../mounts/.claude, target: /home/vscode/.claude}' \
-    >"$MOUNTS_FILE"
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --update --diff
-  [ "$status" -eq 0 ]
-  [[ "$output" != *added:* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
-}
-
-@test "cf mounts --update: fills an empty volumes: [] list" {
-  mkdir "$DEMO/mounts/.claude"
-  printf 'services:\n  agent:\n    volumes: []\n' >"$MOUNTS_FILE"
-  run "$SCRIPT" cf mounts --update
-  [ "$status" -eq 0 ]
-  diff -u <(printf 'services:\n  agent:\n    volumes:\n'; entry .claude) "$MOUNTS_FILE"
-  run "$SCRIPT" cf gen
-  [ "$status" -eq 0 ]
-}
-
-@test "cf mounts --update: without the file exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  run "$SCRIPT" cf mounts --update
+@test "repo: code files use SBXCTR_ names, not SBX_NAME or SBX_SQUID_CONF" {
+  run grep -nwE 'SBX_(NAME|SQUID_CONF|MOUNT_TARGETS)' \
+    "$SBX/sbxctr.sh" "$SBX/cfg-01-compose.yaml" \
+    "$SBX/cfg-01-compose-podman.yaml" "$SBX/tests/acceptance.sh"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh"* ]]
-  [ ! -e "$MOUNTS_FILE" ]
+  [ -z "$output" ]
+  grep -q 'SBXCTR_NAME' "$SBX/cfg-01-compose.yaml"
 }
 
-@test "cf mounts --update: file without volumes: list exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  printf 'services:\n  agent:\n' >"$MOUNTS_FILE"
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --update
+@test "repo: squid.conf lives in templates/, not at the root" {
+  local root=$BATS_TEST_DIRNAME/..
+  [ ! -e "$root/squid.conf" ]
+  [ -f "$root/templates/squid.conf" ]
+  [ -f "$root/templates/compose.mounts.yaml" ]
+  [ -f "$root/local/.gitkeep" ]
+  [ ! -s "$root/local/.gitkeep" ]
+}
+
+@test "repo: .gitignore ignores local/ except .gitkeep" {
+  local r=$TMP/gitrepo
+  git init -q "$r"
+  rsync -a --include=/local/.gitkeep --exclude='/local/*' \
+    "$BATS_TEST_DIRNAME/../" "$r/"
+  [ "$(cat "$r/.gitignore")" = $'/local/*\n!/local/.gitkeep' ]
+  touch "$r/local/squid.conf" "$r/local/compose.mounts.yaml" "$r/local/x.bak-20260101T000000Z"
+  run git -C "$r" check-ignore -v local/squid.conf
+  [ "$status" -eq 0 ]
+  [[ "$output" == ".gitignore:1:/local/*"*"local/squid.conf" ]]
+  run git -C "$r" check-ignore local/compose.mounts.yaml local/x.bak-20260101T000000Z
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -eq 2 ]
+  run git -C "$r" check-ignore local/.gitkeep templates/squid.conf
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cannot update: no volumes: list; use --force"* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
+  [ -z "$output" ]
+  git -C "$r" add -A
+  run git -C "$r" ls-files local
+  [ "$output" = local/.gitkeep ]
 }
 
-# --- cf mounts --diff ---
+# --- templates ---
 
-@test "cf mounts --diff --update: shows the merge and writes nothing" {
-  update_fixture
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --update --diff
+@test "templates: both start with the version and copy lines" {
+  local f
+  for f in squid.conf compose.mounts.yaml; do
+    [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: 1" ]
+    [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh cf local'; edit the copy in local/, not this file" ]
+  done
+}
+
+@test "templates: squid.conf keeps project and lan as commented examples" {
+  local t=$TEMPLATES/squid.conf
+  file_has_line "$t" 'acl allowlist any-of vscode claude copilot harness'
+  file_has_line "$t" '# acl allowlist any-of vscode claude copilot harness project lan'
+  file_has_line "$t" '# acl project   dstdomain -n .example.org'
+  file_has_line "$t" '# acl lan       dst -n 192.168.1.10'
+  file_has_line "$t" '# http_access allow lan'
+  run grep -nE '^[[:space:]]*[^#[:space:]].*\b(project|lan)\b' "$t"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  file_lacks "$t" codeberg
+  file_lacks "$t" 192.168.1.67
+  grep -q 'proxy-restart' "$t"
+}
+
+@test "templates: squid.conf passes squid -k parse as is" {
+  [ -n "$REAL_SQUID" ] || skip "squid not installed"
+  run "$REAL_SQUID" -k parse -f "$TEMPLATES/squid.conf"
   [ "$status" -eq 0 ]
-  output_has_line "+$(entry .copilot)"
-  [[ "$output" == *"--- a/local/compose.mounts.yaml"* ]]
-  [[ "$output" == *"+++ b/local/compose.mounts.yaml"* ]]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
+  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness"* ]]
+  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
-@test "cf mounts --diff: shows the --force result and writes nothing" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
-  write_mounts_file .claude
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" cf mounts --diff
+@test "templates: squid.conf passes squid -k parse with the examples enabled" {
+  [ -n "$REAL_SQUID" ] || skip "squid not installed"
+  local conf=$TMP/squid-examples.conf
+  sed -E -e 's/^# (acl (project|lan|allowlist) .*)$/\1/' \
+    -e 's/^# (http_access allow lan)$/\1/' \
+    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
+    "$TEMPLATES/squid.conf" >"$conf"
+  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project lan'
+  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
+  file_has_line "$conf" 'http_access allow lan'
+  run "$REAL_SQUID" -k parse -f "$conf"
   [ "$status" -eq 0 ]
-  output_has_line "+$(entry .copilot)"
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
+  [[ "$output" == *"Processing: acl project   dstdomain -n .example.org"* ]]
+  [[ "$output" == *"Processing: acl lan       dst -n 192.168.1.10"* ]]
+  [[ "$output" == *"Processing: http_access allow lan"* ]]
+  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
-@test "cf mounts --diff: does not create a missing file" {
-  mkdir "$DEMO/mounts/.claude"
-  run "$SCRIPT" cf mounts --diff
+@test "templates: squid.conf passes squid -k parse with project only, as in README" {
+  [ -n "$REAL_SQUID" ] || skip "squid not installed"
+  local conf=$TMP/squid-project.conf
+  sed -E -e 's/^# (acl project .*)$/\1/' \
+    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
+    -e 's/^# (acl allowlist any-of .* project) lan$/\1/' \
+    "$TEMPLATES/squid.conf" >"$conf"
+  file_has_line "$conf" 'acl project   dstdomain -n .example.org'
+  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
+  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project'
+  file_has_line "$conf" '# acl lan       dst -n 192.168.1.10'
+  file_has_line "$conf" '# http_access allow lan'
+  run "$REAL_SQUID" -k parse -f "$conf"
   [ "$status" -eq 0 ]
-  output_has_line "+$(entry .claude)"
-  [ ! -e "$MOUNTS_FILE" ]
+  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness project"* ]]
+  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
-# --- cf show ---
+@test "templates: compose.mounts.yaml has only commented entries" {
+  run grep -cE '^ +# - "\.\./mounts/' "$TEMPLATES/compose.mounts.yaml"
+  [ "$output" -eq 5 ]
+  run grep -E '^ +- ' "$TEMPLATES/compose.mounts.yaml"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
 
-@test "cf show: prints the name and the mount list" {
-  mkdir "$DEMO/mounts/.claude"
-  run "$SCRIPT" cf show
+# --- compose files with a real docker-compose ---
+
+# Runs `docker-compose config --format json` with the env pm sets up
+compose_config() {
+  cd "$SBX" || return 1
+  run --separate-stderr env -u DOCKER_HOST SBXCTR_NAME=demo \
+    COMPOSE_FILE="$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" \
+    "$REAL_COMPOSE" config --format json
+}
+
+@test "compose: config with the mounts template resolves squid.conf, repo, and worktrees" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  compose_config
   [ "$status" -eq 0 ]
-  output_has_line "name:        demo"
-  output_has_line "  ../mounts/.claude -> /home/vscode/.claude"
+  [ "$(jq -r '.name' <<<"$output")" = demo ]
+  [ "$(jq -c '.services["egress-proxy"].volumes[]
+      | select(.target == "/config/squid.conf") | [.source, .read_only]' \
+      <<<"$output")" = "[\"$SBX/local/squid.conf\",true]" ]
+  [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces/demo")
+      | .source' <<<"$output")" = "$DEMO/demo" ]
+  [ "$(jq -r '.services.agent.volumes[]
+      | select(.target == "/workspaces/worktrees") | .source' \
+      <<<"$output")" = "$DEMO/worktrees" ]
+  [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = /workspaces/demo ]
+  [ "$(jq -r '.services.agent.environment.HOME' <<<"$output")" = /home/vscode ]
+  [ "$(jq '[.services.agent.volumes[] | select(.target | startswith("/home/"))]
+      | length' <<<"$output")" -eq 0 ]
 }
 
-@test "cf show: writes nothing" {
-  mkdir "$DEMO/mounts/.claude"
-  run "$SCRIPT" cf show
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"name:"* ]]
-  [ -z "$(ls -A "$SBX/local")" ]
-}
-
-@test "cf show: marks a missing repo folder" {
-  rmdir "$DEMO/demo"
-  run "$SCRIPT" cf show
-  [ "$status" -eq 0 ]
-  grep -Eq '^repo: .*\[missing\]' <<<"$output"
-  if grep -Eq '^worktrees: .*\[missing\]' <<<"$output"; then return 1; fi
-}
-
-# --- compose files ---
-
-@test "compose: config resolves repo, worktrees, mounts, HOME, and working_dir" {
+@test "compose: config adds an enabled home mount" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   mkdir "$DEMO/mounts/.claude"
-  generated "$AUTO_HEADER" .claude >"$AUTO_FILE"
+  uncommented "$TEMPLATES/compose.mounts.yaml" .claude >"$MOUNTS_FILE"
+  compose_config
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.services.agent.volumes[]
+      | select(.target == "/home/vscode/.claude") | .source' \
+      <<<"$output")" = "$DEMO/mounts/.claude" ]
+}
+
+@test "compose: config without SBXCTR_NAME fails with the hint" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   cd "$SBX"
-  run env SBX_NAME=demo SBX_SQUID_CONF=./squid.conf "$REAL_COMPOSE" \
-    -f cfg-01-compose.yaml -f cfg-01-compose-podman.yaml \
-    -f local/compose.automounts.yaml config
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"source: $DEMO/demo"$'\n'* ]]
-  [[ "$output" == *"source: $DEMO/worktrees"$'\n'* ]]
-  [[ "$output" == *"source: $DEMO/mounts/.claude"$'\n'* ]]
-  [[ "$output" == *"HOME: /home/vscode"* ]]
-  [[ "$output" == *"working_dir: /workspaces/demo"* ]]
-}
-
-# --- init ---
-
-@test "init: creates the folders and clones both repos" {
-  init_fixture
-  run_init demo "$REPO" y
-  [ "$status" -eq 0 ]
-  [ -d "$PROJ/mounts" ]
-  [ -d "$PROJ/worktrees" ]
-  [ -d "$PROJ/demo/.git" ]
-  [ -d "$PROJ/sandbox/.git" ]
-  [ -d "$PROJ/sandbox/local" ]
-}
-
-@test "init: writes .hidden and the sandbox-local symlink" {
-  init_fixture
-  run_init demo "$REPO" y
-  [ "$status" -eq 0 ]
-  [ "$(cat "$PROJ/.hidden")" = mounts ]
-  [ -L "$PROJ/sandbox-local" ]
-  [ "$(readlink "$PROJ/sandbox-local")" = sandbox/local/ ]
-  [ -d "$PROJ/sandbox-local/" ]
-}
-
-@test "init: recommends worktree.useRelativePaths" {
-  init_fixture
-  run_init demo "$REPO" y
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"git -C $PROJ/demo config worktree.useRelativePaths true"* ]]
-}
-
-@test "init: prints the next steps" {
-  init_fixture
-  run_init demo "$REPO" y
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"cd $PROJ/sandbox"* ]]
-  [[ "$output" == *"./sbxctr.sh cf mounts"* ]]
-  [[ "$output" == *"./sbxctr.sh pm up --build"* ]]
-}
-
-@test "init: answer n aborts without creating the folder" {
-  init_fixture
-  run_init demo "$REPO" n
-  [ "$status" -eq 1 ]
-  [[ "$output" == *aborted* ]]
-  [ ! -e "$PROJ" ]
-}
-
-@test "init: invalid name exits 1" {
-  init_fixture
-  run_init Bad "$REPO" y
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Sandbox name"* ]]
-  [ ! -e "$SBX_CODE_DIR/_Bad" ]
-}
-
-@test "init: a reserved name exits 1 and creates nothing" {
-  init_fixture
-  local n
-  for n in sandbox worktrees mounts sandbox-local; do
-    run_init "$n" "$REPO" y
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"sbxctr.sh: '$n' is reserved"* ]]
-    [[ "$output" != *"Repository to sandbox"* ]]
-  done
-  [ ! -e "$SBX_CODE_DIR" ]
-}
-
-@test "init: existing project folder exits 1 before asking for the repo" {
-  init_fixture
-  mkdir -p "$PROJ"
-  run_init demo
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
-  [[ "$output" != *"Repository to sandbox"* ]]
-}
-
-@test "init: failed repo clone prints the manual command and continues" {
-  init_fixture
-  local bad=$TMP/repos/nope.git
-  run_init demo "$bad" y
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"error: cloning $bad failed; clone it manually: git clone $bad $PROJ/demo"* ]]
-  [ -d "$PROJ/sandbox/.git" ]
+  run env -u SBXCTR_NAME SBX_NAME=demo "$REAL_COMPOSE" \
+    -f cfg-01-compose.yaml config
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"run through sbxctr.sh or set SBXCTR_NAME"* ]]
 }

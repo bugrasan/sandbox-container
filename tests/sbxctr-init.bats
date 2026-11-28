@@ -1,0 +1,486 @@
+#!/usr/bin/env bats
+# Tests of sbxctr.sh v4 init and the config file (spec v2 sections 3 and
+# 7.1); clones local bare repos, no network
+# shellcheck disable=SC2030,SC2031,SC2016,SC2154
+
+bats_require_minimum_version 1.5.0
+load sbxctr-helpers
+
+setup() {
+  setup_fixture
+  init_fixture
+}
+
+# --- init: success ---
+
+@test "init: --name creates the folders and clones both repos" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/mounts" ]
+  [ -d "$PROJ/worktrees" ]
+  [ "$(cat "$PROJ/.hidden")" = mounts ]
+  [ "$(git -C "$PROJ/demo" log --format=%s)" = init ]
+  [ -f "$PROJ/sandbox/sbxctr.sh" ]
+  [ -f "$PROJ/sandbox/local/.gitkeep" ]
+}
+
+@test "init: creates a missing code dir" {
+  export SBXCTR_CODE_DIR=$TMP/a/b/code
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/a/b/code/_demo/demo/.git" ]
+}
+
+@test "init: options work in any order" {
+  run_init --repo "$REPO" --no-relative-worktrees --name demo
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/demo/.git" ]
+}
+
+@test "init: seeds local/ from templates/ and links sandbox-local" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  cmp "$PROJ/sandbox/templates/squid.conf" "$PROJ/sandbox/local/squid.conf"
+  cmp "$PROJ/sandbox/templates/compose.mounts.yaml" \
+    "$PROJ/sandbox/local/compose.mounts.yaml"
+  [ -L "$PROJ/sandbox-local" ]
+  [ "$(readlink "$PROJ/sandbox-local")" = sandbox/local/ ]
+  [ -f "$PROJ/sandbox-local/squid.conf" ]
+}
+
+@test "init: the seeded sandbox passes cf check" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  run "$PROJ/sandbox/sbxctr.sh" cf check
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: local files OK (0 mounts)"
+  run git -C "$PROJ/sandbox" status --porcelain
+  [ -z "$output" ]
+}
+
+@test "init: sets worktree.useRelativePaths in the repo clone" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  run git -C "$PROJ/demo" config --local --get worktree.useRelativePaths
+  [ "$status" -eq 0 ]
+  [ "$output" = true ]
+}
+
+@test "init: --no-relative-worktrees skips the config step" {
+  run_init --name demo --repo "$REPO" --no-relative-worktrees
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/demo/.git" ]
+  run git -C "$PROJ/demo" config --local --get worktree.useRelativePaths
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
+@test "init: prints the summary without asking" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$PROJ"* ]]
+  [[ "$output" == *"$REPO"* ]]
+  [[ "$output" == *"$SBXCTR_SANDBOX_URL"* ]]
+  local v
+  v=$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)
+  grep -Eq "Git on this machine: .*$v" <<<"$output"
+  [[ "$output" != *"absolute paths"* ]]
+  [[ "$output" != *aborted* ]]
+}
+
+@test "init: warns about Git older than 2.48 on this machine" {
+  mkdir "$TMP/oldgit"
+  cat >"$TMP/oldgit/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$*" = --version ] || [ "\$*" = version ]; then echo "git version 2.47.1"; exit 0; fi
+exec "$REAL_GIT" "\$@"
+EOF
+  chmod +x "$TMP/oldgit/git"
+  PATH="$TMP/oldgit:$PATH" run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Git on this machine: "*"2.47.1"* ]]
+  [[ "$output" == *"worktrees will use absolute paths; Git inside the container fails on them"* ]]
+}
+
+@test "init: prints the next steps" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"cd $PROJ/sandbox"* ]]
+  [[ "$output" == *"local/squid.conf"* ]]
+  [[ "$output" == *"local/compose.mounts.yaml"* ]]
+  [[ "$output" == *"sandbox-local/"* ]]
+  [[ "$output" == *"./sbxctr.sh pm up --build"* ]]
+}
+
+# --- init --dir ---
+
+@test "init: --dir creates the project there and ignores SBXCTR_CODE_DIR" {
+  mkdir "$TMP/work"
+  run_init --dir "$TMP/work/_proj" --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/work/_proj/proj/.git" ]
+  [ -d "$TMP/work/_proj/sandbox/.git" ]
+  [ -L "$TMP/work/_proj/sandbox-local" ]
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: a relative --dir is made absolute" {
+  mkdir "$TMP/work"
+  cd "$TMP/work"
+  run "$SCRIPT" init --dir ./_rel --repo "$REPO" </dev/null
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/work/_rel/rel/.git" ]
+  [[ "$output" == *"cd $TMP/work/_rel/sandbox"* ]]
+}
+
+@test "init: --dir with a missing parent exits 1 and creates nothing" {
+  run_init --dir "$TMP/nope/_demo" --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/nope"* ]]
+  [ ! -e "$TMP/nope" ]
+}
+
+@test "init: --dir not named _<name> exits 1" {
+  run_init --dir "$TMP/demo" --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"_<name>"* || "$output" == *"'demo'"* ]]
+  [ ! -e "$TMP/demo" ]
+}
+
+@test "init: --dir with a reserved name exits 1" {
+  run_init --dir "$TMP/_sandbox" --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sbxctr.sh: 'sandbox' is reserved"* ]]
+  [ ! -e "$TMP/_sandbox" ]
+}
+
+# --- init: usage errors ---
+
+@test "init: --name with --dir exits 2" {
+  run_init --name demo --dir "$TMP/_demo2" --repo "$REPO"
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$PROJ" ]
+  [ ! -e "$TMP/_demo2" ]
+}
+
+@test "init: missing --repo exits 2 without prompting" {
+  cd "$TMP"
+  run "$SCRIPT" init --name demo <&-
+  [ "$status" -eq 2 ]
+  assert_usage
+  [[ "$output" != *"Bad file descriptor"* && "$output" != *"read error"* ]]
+  [ ! -e "$PROJ" ]
+}
+
+@test "init: missing --name and --dir exits 2" {
+  cd "$TMP"
+  run "$SCRIPT" init --repo "$REPO" <&-
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: an empty --repo or --name exits 2 without reading stdin" {
+  run_init_input $'demo\n'"$REPO"$'\ny' --name demo --repo ""
+  [ "$status" -eq 2 ]
+  assert_usage
+  [[ "$output" == *"--repo required"* ]]
+  [[ "$output" != *"Repository (git URL or path)"* ]]
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+  run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$REPO"
+  [ "$status" -eq 2 ]
+  assert_usage
+  [[ "$output" == *"--name or --dir required"* ]]
+  [[ "$output" != *"Sandbox name"* ]]
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: an option given twice exits 2" {
+  run_init --name demo --name other --repo "$REPO"
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: an option without its value exits 2" {
+  run_init --name demo --repo
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: an unknown option exits 2" {
+  run_init --name demo --repo "$REPO" --bogus
+  [ "$status" -eq 2 ]
+  assert_usage
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+# --- init: name checks ---
+
+@test "init: an invalid name exits 1 and creates nothing" {
+  local n
+  for n in Bad 1abc a_b "$(printf 'a%.0s' {1..41})"; do
+    run_init --name "$n" --repo "$REPO"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$n"* ]]
+  done
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: a reserved name exits 1 and creates nothing" {
+  local n
+  for n in sandbox worktrees mounts sandbox-local; do
+    run_init --name "$n" --repo "$REPO"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"sbxctr.sh: '$n' is reserved"* ]]
+  done
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: an existing project folder exits 1" {
+  mkdir -p "$PROJ"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
+  [ -z "$(ls -A "$PROJ")" ]
+}
+
+@test "init: an existing symlink as project folder exits 1" {
+  mkdir -p "$SBXCTR_CODE_DIR"
+  ln -s nowhere "$PROJ"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
+  [ "$(readlink "$PROJ")" = nowhere ]
+}
+
+# --- init --interactive ---
+
+@test "init --interactive: prompts for name and repo, y proceeds" {
+  run_init_input $'demo\n'"$REPO"$'\ny' --interactive
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/demo/.git" ]
+  [ -d "$PROJ/sandbox/.git" ]
+  [[ "$output" == *"Git on this machine: "* ]]
+}
+
+@test "init --interactive: prompts only for what is missing" {
+  run_init_input "$REPO"$'\nYES' --interactive --name demo
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/demo/.git" ]
+  run_init_input "y" --interactive --dir "$TMP/_other" --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/_other/other/.git" ]
+}
+
+@test "init --interactive: prompts for an empty --name and --repo" {
+  run_init_input $'demo\n'"$REPO"$'\ny' --interactive --name "" --repo ""
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Sandbox name: "* && "$output" == *"Repository (git URL or path): "* ]]
+  [ -d "$PROJ/demo/.git" ]
+}
+
+@test "init --interactive: n aborts without creating the folder" {
+  run_init_input n --interactive --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *aborted* ]]
+  [[ "$output" == *"Git on this machine: "* ]]
+  [ ! -e "$PROJ" ]
+}
+
+@test "init --interactive: end of input aborts" {
+  cd "$TMP"
+  run "$SCRIPT" init --interactive --name demo --repo "$REPO" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *aborted* ]]
+  [ ! -e "$PROJ" ]
+}
+
+@test "init --interactive: an existing folder exits 1 before the summary" {
+  mkdir -p "$PROJ"
+  run_init_input $'demo\n'"$REPO"$'\ny' --interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
+  [[ "$output" != *"Git on this machine"* ]]
+  [ -z "$(ls -A "$PROJ")" ]
+}
+
+@test "init --interactive: an invalid typed name exits 1" {
+  run_init_input $'Bad\n'"$REPO"$'\ny' --interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *Bad* ]]
+  [ ! -e "$SBXCTR_CODE_DIR/_Bad" ]
+}
+
+# --- init: failures continue ---
+
+@test "init: a failed repo clone reports an error and continues" {
+  local bad=$TMP/repos/nope.git
+  run_init --name demo --repo "$bad"
+  [ "$status" -eq 1 ]
+  grep -i error <<<"$output" | grep -q 'nope.git'
+  [[ "$output" == *"git clone"*"$bad"*"$PROJ/demo"* ]]
+  [ ! -e "$PROJ/demo" ]
+  [ "$(cat "$PROJ/.hidden")" = mounts ]
+  [ -d "$PROJ/sandbox/.git" ]
+  [ -f "$PROJ/sandbox/local/squid.conf" ]
+  [ -L "$PROJ/sandbox-local" ]
+}
+
+@test "init: a failed sandbox clone reports the cf local and ln -s hints" {
+  export SBXCTR_SANDBOX_URL=$TMP/repos/nope.git
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  grep -i error <<<"$output" | grep -q 'nope.git'
+  [[ "$output" == *"cd $PROJ/sandbox && ./sbxctr.sh cf local"* ]]
+  grep -Eq "ln -s sandbox/local/ ($PROJ/)?sandbox-local" <<<"$output"
+  [ -d "$PROJ/demo/.git" ]
+  [ ! -e "$PROJ/sandbox-local" ]
+}
+
+@test "init: a sandbox without local/ or templates/ reports the hints" {
+  make_repo "$TMP/repos/plain.git"
+  export SBXCTR_SANDBOX_URL=$TMP/repos/plain.git
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cd $PROJ/sandbox && ./sbxctr.sh cf local"* ]]
+  grep -Eq "ln -s sandbox/local/ ($PROJ/)?sandbox-local" <<<"$output"
+  [ -d "$PROJ/sandbox/.git" ]
+  [ ! -e "$PROJ/sandbox/local" ]
+  [ ! -e "$PROJ/sandbox-local" ]
+}
+
+@test "init: errors are plain with NO_COLOR or without a terminal" {
+  run_init --name demo --repo "$TMP/repos/nope.git"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *error* ]]
+  [[ "$output" != *$'\e['* ]]
+  unset NO_COLOR
+  rm -rf "$PROJ"
+  run_init --name demo --repo "$TMP/repos/nope.git"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *error* ]]
+  [[ "$output" != *$'\e['* ]]
+}
+
+@test "init: errors are red on a terminal without NO_COLOR" {
+  command -v script >/dev/null || skip "script (util-linux) not installed"
+  unset NO_COLOR
+  cd "$TMP"
+  run script -qefc "'$SCRIPT' init --name demo --repo '$TMP/repos/nope.git' </dev/null" /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'\e[31m'*nope.git* ]]
+}
+
+# --- config file ---
+
+@test "config: file values are used by init" {
+  unset SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL
+  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile" \
+    "SBXCTR_SANDBOX_URL=$TMP/repos/sandbox.git"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/fromfile/_demo/demo/.git" ]
+  [ -d "$TMP/fromfile/_demo/sandbox/.git" ]
+}
+
+@test "config: the environment beats the file" {
+  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile" "SBXCTR_SANDBOX_URL=$TMP/nope.git"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$PROJ/sandbox/.git" ]
+  [ ! -e "$TMP/fromfile" ]
+}
+
+@test "config: an empty environment variable counts as unset" {
+  export SBXCTR_CODE_DIR=
+  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/fromfile/_demo/demo/.git" ]
+}
+
+@test "config: --sandbox-url beats the environment" {
+  export SBXCTR_SANDBOX_URL=$TMP/nope.git
+  run_init --name demo --repo "$REPO" --sandbox-url "$TMP/repos/sandbox.git"
+  [ "$status" -eq 0 ]
+  [ -f "$PROJ/sandbox/sbxctr.sh" ]
+  [[ "$output" != *"nope.git"* ]]
+}
+
+@test "config: an empty XDG_CONFIG_HOME means ~/.config" {
+  unset SBXCTR_CODE_DIR
+  export XDG_CONFIG_HOME=
+  mkdir -p "$HOME/.config/sbxctr"
+  echo "SBXCTR_CODE_DIR=$TMP/fromhome" >"$HOME/.config/sbxctr/sbxctr.conf"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/fromhome/_demo/demo/.git" ]
+}
+
+@test "config: trims spaces and strips one pair of matching quotes" {
+  unset SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL
+  write_conf "  SBXCTR_CODE_DIR = \"$TMP/quoted dir\"  " \
+    "SBXCTR_SANDBOX_URL='$TMP/repos/sandbox.git'"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/quoted dir/_demo/demo/.git" ]
+  [ -d "$TMP/quoted dir/_demo/sandbox/.git" ]
+}
+
+@test "config: unmatched quotes stay part of the value" {
+  unset SBXCTR_CODE_DIR
+  write_conf "SBXCTR_CODE_DIR=$TMP/q'"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/q'/_demo/demo/.git" ]
+}
+
+@test "config: ~/ and ~ expand to HOME" {
+  unset SBXCTR_CODE_DIR
+  write_conf 'SBXCTR_CODE_DIR=~/projects'
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$HOME/projects/_demo/demo/.git" ]
+  write_conf 'SBXCTR_CODE_DIR=~'
+  run_init --name other --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$HOME/_other/other/.git" ]
+}
+
+@test "config: shell syntax stays literal and never runs" {
+  unset SBXCTR_SANDBOX_URL
+  write_conf "SBXCTR_SANDBOX_URL=\$(touch $TMP/marker1)\`touch $TMP/marker2\`\$HOME"
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"\$(touch $TMP/marker1)\`touch $TMP/marker2\`\$HOME"* ]]
+  [ ! -e "$TMP/marker1" ]
+  [ ! -e "$TMP/marker2" ]
+  [ -d "$PROJ/demo/.git" ]
+}
+
+@test "config: unknown keys and malformed lines warn on stderr and are skipped" {
+  unset SBXCTR_CODE_DIR
+  write_conf '# comment' '   # indented comment' '' \
+    "SBXCTR_CODE_DIR=$TMP/fromfile" 'SBXCTR_BOGUS=1' 'not a pair' \
+    'SBX_CODE_DIR=/elsewhere'
+  cd "$TMP"
+  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/fromfile/_demo/demo/.git" ]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:5: "* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:6: "* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:7: "* ]]
+  [ "$(grep -c "warning: $CONF:" <<<"$stderr")" -eq 3 ]
+  [ ! -e /elsewhere ]
+}
+
+@test "config: a missing file gives no message" {
+  [ ! -e "$CONF" ]
+  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *sbxctr.conf* ]]
+  [[ "$output" != *sbxctr.conf* ]]
+}

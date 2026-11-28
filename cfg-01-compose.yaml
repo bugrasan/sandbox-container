@@ -1,9 +1,9 @@
 # CFG-01-compose: ARC-01 as one compose file – agent without network, Squid sidecar, Unix-socket bridge
-# Run it through sbxctr.sh: it sets SBX_NAME, SBX_SQUID_CONF, and COMPOSE_FILE (with the mounts file)
+# Run it through sbxctr.sh: it sets SBXCTR_NAME, and COMPOSE_FILE (with the mounts file)
 # Relative paths start at this sandbox folder; ../ is the project folder _<name>
 # The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
-name: ${SBX_NAME:?run through sbxctr.sh or set SBX_NAME}
+name: ${SBXCTR_NAME:?run through sbxctr.sh or set SBXCTR_NAME}
 
 # Shared hardening: no capabilities and no privilege gain (HRD-01, HRD-02)
 x-hardening: &hardening
@@ -59,7 +59,7 @@ services:
     tmpfs: [/tmp]
     environment: *proxy-env
     volumes:
-      - ${SBX_SQUID_CONF:-./squid.conf}:/config/squid.conf:ro
+      - ./local/squid.conf:/config/squid.conf:ro
       - egress:/run/egress
     command:
       - bash
@@ -82,9 +82,9 @@ services:
     environment:
       <<: *proxy-env
       HOME: /home/vscode
-    working_dir: /workspaces/${SBX_NAME}
+    working_dir: /workspaces/${SBXCTR_NAME}
     volumes:
-      - ../${SBX_NAME}:/workspaces/${SBX_NAME}
+      - ../${SBXCTR_NAME}:/workspaces/${SBXCTR_NAME}
       - ../worktrees:/workspaces/worktrees
       - egress:/run/egress:ro
     command:

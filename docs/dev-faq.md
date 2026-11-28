@@ -1,6 +1,6 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
-Sources: `.agent-policy/` (`sbxctr.sh`, compose files, `squid.conf`), `handover-secure-container-env.md`, and the Docker, Podman, and Git docs linked below.
+Sources: `.agent-policy/` (`sbxctr.sh`, compose files, `templates/`), `handover-secure-container-env.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
@@ -11,7 +11,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
 - `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
 - The `_` keeps the project folder apart from the repo folder `<name>/` inside it
-- A wrong parent folder name stops every command except `init`, `-h`, and `-v` (AD-01 in `arch-decisions.md`)
+- A wrong parent folder name stops `pm` and `cf`; `init`, the completion commands, `-h`, and `-v` work anywhere (AD-01 in `arch-decisions.md`)
 
 **Why must the repo folder on the host have the same name as its mount in the container?**
 - With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
@@ -25,11 +25,11 @@ Statements marked "unverified" or "untested" have not been run.
 - A relative worktree sets `extensions.relativeWorktrees` and `core.repositoryformatversion=1`; extensions need version 1 ([extensions](https://raw.githubusercontent.com/git/git/master/Documentation/config/extensions.adoc))
 - Git that does not know an extension of a version 1 repository must not operate on it ([repository-version](https://raw.githubusercontent.com/git/git/master/Documentation/technical/repository-version.adoc))
 - So an older Git on either side refuses the whole repository, not only the worktree
-- `init` warns on an old host Git; `pm test` warns on an old Git in the agent (AT-L5)
+- `init` sets `worktree.useRelativePaths` (AD-10); see "How is the Git version checked?" for the warnings
 
 **Where did `.env`, `P`, and `WS` go?**
 - `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
-- `SBX_NAME` replaces `P`; the fixed paths `../<name>` and `../worktrees` replace `WS`
+- `SBXCTR_NAME` replaces `P` (`SBX_NAME` in v3, AD-11); the fixed paths `../<name>` and `../worktrees` replace `WS`
 - A separate `.env` could drift from the folder layout; the derived values cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, "Docker")
 
@@ -40,16 +40,41 @@ Statements marked "unverified" or "untested" have not been run.
 - In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `cf mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
 - Compose still applies the unchecked lines, so long-syntax mounts work but skip the checks (AD-02, TD-02 in `tech-debt.md`)
 
-**Why is `sandbox/local/` ignored by Git, and what is `sandbox-local`?**
-- `local/` holds per-project files: the mount list, the generated auto-mount file, and an optional `squid.conf` copy (AD-03)
-- Ignoring it keeps `git pull` in `sandbox/` free of conflicts and keeps project data out of the sandbox repo
+**Why are the files in `sandbox/local/` ignored by Git, and what is `sandbox-local`?**
+- `local/` holds the per-project files `squid.conf` and `compose.mounts.yaml`, seeded from `templates/` (AD-03, AD-06)
+- Ignoring them keeps `git pull` in `sandbox/` free of conflicts and keeps project data out of the sandbox repo
 - `sandbox-local` is a relative symlink in the project folder, so you find these files next to `mounts/`
-- Re-cloning `sandbox/` deletes `local/`; back it up first
+- Re-cloning `sandbox/` deletes them; back them up first
 
-**Why does `.gitignore` list `/local/` and not `local/`?**
-- A leading `/` anchors the pattern to the folder of the `.gitignore` file ([gitignore](https://git-scm.com/docs/gitignore))
-- `local/` without the `/` would also ignore any `local/` folder deeper in the tree, for example under `tests/`
-- The trailing `/` matches only a directory
+**Why is `local/` committed with only `.gitkeep`?**
+- The folder must exist in every clone: compose mounts `./local/squid.conf`, and `sbxctr.sh` never creates `local/` (AD-06)
+- Git tracks files, not folders, so the empty `.gitkeep` keeps the folder in the repository
+- `.gitignore` holds `/local/*` and `!/local/.gitkeep`
+- `/local/` would not work: Git cannot re-include a file if a parent directory of that file is excluded ([gitignore.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/gitignore.adoc))
+- `/local/*` excludes the entries inside `local/`, not the folder itself, so the `!` line can re-include `.gitkeep`
+- A leading `/` anchors the pattern to the folder of the `.gitignore` file; without it the pattern would also match a `local/` folder deeper in the tree, for example under `tests/` ([gitignore.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/gitignore.adoc))
+- A missing `local/` is restored with `git checkout -- local`
+
+**How do I update local files after a template change?**
+- Line 1 of each template holds a version, for example `# sbxctr-template: 1`
+- `cf check`, `pm up`, and `cf local` warn when a local file has a lower version or no version line
+- `./sbxctr.sh cf local --diff` shows `templates/<file>` against `local/<file>` and writes nothing
+- Merge the changes by hand and set line 1 to the template's version
+- Or run `./sbxctr.sh cf local --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
+- For the mounts file, `./sbxctr.sh cf mounts --force` also rebuilds it from the new template and the entries of `mounts/`, with the same kind of backup
+- Run `./sbxctr.sh pm proxy-restart` after a change to `local/squid.conf`
+
+**How is the Git version checked?**
+- Relative worktrees need Git 2.48 or later on the host and in the agent image
+- `init` runs `git --version` on the machine it runs on, which is usually the host, and warns below 2.48
+- `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails, it prints `warning: could not check Git in the agent`
+- Neither check changes the exit code
+- `pm test` also warns on an old Git in the agent (AT-L5)
+
+**Why does `init` set `worktree.useRelativePaths`?**
+- With absolute links, a worktree's `.git` file names a host path that does not exist in the container, so Git fails there
+- Git in the container also sees the host worktrees as deleted; `git worktree prune` or automatic cleanup removes their administrative files ([git-worktree.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/git-worktree.adoc))
+- `--no-relative-worktrees` skips the setting (AD-10)
 
 ## Volumes and the socket
 
@@ -92,12 +117,18 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Operations
 
+**Why are the placeholder ACLs in `templates/squid.conf` commented out together with their references?**
+- `acl project` and `acl lan` are examples; the template must parse as is, and with all examples enabled
+- Squid 6.13 stops when a line names an ACL that has no active `acl` line: `squid -k parse` prints `ERROR: ACL not found: project` and `FATAL: Bungled ... line <n>` (checked locally with Squid 6.13)
+- So the template comments out each placeholder together with every line that names it: the long `acl allowlist` line and `http_access allow lan`
+- When you enable an example, enable or remove its references in the same edit; `pm proxy-restart` parses the file first and restarts nothing on an error
+
 **Can I reload Squid with a HUP instead of restarting?**
 - Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
-- Not with `squid -k reconfigure`: `squid.conf` sets `pid_filename none`
+- Not with `squid -k reconfigure`: `templates/squid.conf` sets `pid_filename none`
 - Possible, untested: run `squid -k parse` first, then `exec` into the container and send `kill -HUP` to the PID whose `/proc/<pid>/comm` is `squid`
 - Do not use `docker kill --signal`; it counts as a user stop (PIT-17)
-- Risk: if an editor replaces `squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
+- Risk: if an editor replaces `local/squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
 - Restarting is the supported path: `./sbxctr.sh pm proxy-restart` checks the file, then restarts only the proxy
 
 ## Podman specifics

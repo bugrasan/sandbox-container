@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
-# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBX_NAME, and SBX_MOUNT_TARGETS.
+# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXCTR_NAME, and SBXCTR_MOUNT_TARGETS.
 # Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBX_NAME:-}" ]; then
+if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXCTR_NAME:-}" ]; then
   echo "acceptance.sh: run through 'sbxctr.sh pm test'" >&2
   exit 2
 fi
@@ -51,12 +51,12 @@ check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || ec
 
 # AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
 f=.acceptance-$$
-agent bash -c "id -u; touch /workspaces/$SBX_NAME/$f"
-echo "AT-20: inspect $project/$SBX_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+agent bash -c "id -u; touch /workspaces/$SBXCTR_NAME/$f"
+echo "AT-20: inspect $project/$SBXCTR_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
 
 # Layout: the agent sees the repo, the worktrees, and the home mounts only
-check AT-L1 yes "$(agent test -d "/workspaces/$SBX_NAME" && echo yes || echo no)"
-check AT-L2 "$(printf '%s\n' "$SBX_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
+check AT-L1 yes "$(agent test -d "/workspaces/$SBXCTR_NAME" && echo yes || echo no)"
+check AT-L2 "$(printf '%s\n' "$SBXCTR_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
   "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
 
 # AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
@@ -67,7 +67,7 @@ for g in "${gitfiles[@]}"; do
   check "AT-L3 $wt" ok "$(agent git -C "$wt" status --porcelain >/dev/null </dev/null && echo ok || echo failed)"
 done
 
-mapfile -t targets <<< "${SBX_MOUNT_TARGETS:-}"
+mapfile -t targets <<< "${SBXCTR_MOUNT_TARGETS:-}"
 for t in "${targets[@]}"; do
   [ -n "$t" ] || continue
   check "AT-L4 $t" yes "$(agent test -e "$t" </dev/null && echo yes || echo no)"

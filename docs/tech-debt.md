@@ -16,4 +16,12 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - It checks only lines of the form `- "../mounts/<S>:/home/vscode/<T>"`, with an optional mode and trailing comment
 - It warns about other lines, and compose applies them unchecked, for example long-syntax mounts or extra settings
 - In those lines it only finds `../mounts/<X>` and `/home/vscode/<Y>` by pattern: `--update` adds no duplicate of `X`, and a repeated or nested `Y` is an error
+- The checks ignore commented entry lines; `cf mounts` uses them only to find a line to uncomment
 - Decision: [AD-02](arch-decisions.md#ad-02--localcomposemountsyaml-as-a-compose-override-with-one-line-entries)
+
+## TD-03 – local copies of templates need a manual merge
+
+- `init` and `cf local` copy `templates/squid.conf` and `templates/compose.mounts.yaml` into `local/` once and never merge later template changes
+- A version line on line 1 only reports outdated copies; `cf local --diff` shows the change, and the user merges it by hand or overwrites with `cf local --force`
+- After a manual merge, the user must also update the version line, or the warning stays
+- Decision: [AD-06](arch-decisions.md#ad-06--templates-seeded-into-a-committed-but-ignored-local-with-fixed-paths)
