@@ -1,7 +1,9 @@
 # CFG-01-compose: ARC-01 as one compose file – agent without network, Squid sidecar, Unix-socket bridge
-# Keep this folder outside the agent's workspace (WS); the agent could otherwise rewrite its own policy
+# Run it through sbxctr.sh: it sets SBX_NAME, SBX_SQUID_CONF, and COMPOSE_FILE (with the mounts file)
+# Relative paths start at this sandbox folder; ../ is the project folder _<name>
+# The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
-name: ${P:-agent-a}
+name: ${SBX_NAME:?run through sbxctr.sh or set SBX_NAME}
 
 # Shared hardening: no capabilities and no privilege gain (HRD-01, HRD-02)
 x-hardening: &hardening
@@ -32,6 +34,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.agent
+      args:
+        AGENT_UID: ${AGENT_UID:-1000}
+        AGENT_GID: ${AGENT_GID:-1000}
     user: "0"
     cap_add: [CHOWN]
     network_mode: none
@@ -54,7 +59,7 @@ services:
     tmpfs: [/tmp]
     environment: *proxy-env
     volumes:
-      - ./squid.conf:/config/squid.conf:ro
+      - ${SBX_SQUID_CONF:-./squid.conf}:/config/squid.conf:ro
       - egress:/run/egress
     command:
       - bash
@@ -74,10 +79,13 @@ services:
     image: ${AGENT_IMAGE:-localhost/agent:1}
     user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
     network_mode: none
-    environment: *proxy-env
-    working_dir: /workspace
+    environment:
+      <<: *proxy-env
+      HOME: /home/vscode
+    working_dir: /workspaces/${SBX_NAME}
     volumes:
-      - ${WS:?set WS to the absolute workspace path}:/workspace
+      - ../${SBX_NAME}:/workspaces/${SBX_NAME}
+      - ../worktrees:/workspaces/worktrees
       - egress:/run/egress:ro
     command:
       - bash

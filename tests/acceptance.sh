@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
-# Covers AT-01 to AT-06, AT-09, AT-10, AT-16, and AT-20; run from any folder:
-#   .agent-policy/tests/acceptance.sh [-f override.yaml]...
-# Set COMPOSE to the compose command if it is not `docker compose`.
+# Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
+# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBX_NAME, and SBX_MOUNT_TARGETS.
+# Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
 
-dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-read -ra compose <<< "${COMPOSE:-docker compose}"
-files=(-f "$dir/cfg-01-compose.yaml")
-while getopts f: o; do
-  case $o in f) files+=(-f "$OPTARG") ;; *) exit 2 ;; esac
-done
-dc() { "${compose[@]}" "${files[@]}" "$@"; }
+if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBX_NAME:-}" ]; then
+  echo "acceptance.sh: run through 'sbxctr.sh pm test'" >&2
+  exit 2
+fi
+project=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+read -ra compose <<< "${COMPOSE:-docker-compose}"
+dc() { "${compose[@]}" "$@"; }
 agent() { dc exec -T agent "$@"; }
 
 fail=0
@@ -51,7 +51,36 @@ check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || ec
 
 # AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
 f=.acceptance-$$
-agent bash -c "id -u; touch /workspace/$f"
-echo "AT-20: inspect \$WS/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+agent bash -c "id -u; touch /workspaces/$SBX_NAME/$f"
+echo "AT-20: inspect $project/$SBX_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+
+# Layout: the agent sees the repo, the worktrees, and the home mounts only
+check AT-L1 yes "$(agent test -d "/workspaces/$SBX_NAME" && echo yes || echo no)"
+check AT-L2 "$(printf '%s\n' "$SBX_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
+  "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
+
+# AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
+mapfile -t gitfiles < <(agent find /workspaces/worktrees -maxdepth 4 -name .git -type f)
+[ ${#gitfiles[@]} -gt 0 ] || echo "SKIP AT-L3: no worktrees"
+for g in "${gitfiles[@]}"; do
+  wt=${g%/.git}
+  check "AT-L3 $wt" ok "$(agent git -C "$wt" status --porcelain >/dev/null </dev/null && echo ok || echo failed)"
+done
+
+mapfile -t targets <<< "${SBX_MOUNT_TARGETS:-}"
+for t in "${targets[@]}"; do
+  [ -n "$t" ] || continue
+  check "AT-L4 $t" yes "$(agent test -e "$t" </dev/null && echo yes || echo no)"
+done
+
+git_version=$(agent git --version 2>&1)
+if [[ $git_version =~ ([0-9]+)\.([0-9]+) ]] &&
+  ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 48))); then
+  echo "PASS AT-L5"
+else
+  echo "WARN AT-L5: '$git_version' in the agent; worktrees with relative paths need Git 2.48 or later"
+fi
+
+check AT-L6 /home/vscode "$(grep '^HOME=' <<< "$env_out" | cut -d= -f2-)"
 
 exit $fail

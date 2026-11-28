@@ -14,4 +14,14 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# Docker (GAP-04): give vscode the host user's IDs, so files the agent writes
+# in the repo belong to that user; -o allows IDs that exist already. No-op at
+# 1000:1000. Files outside /home/vscode keep the old owner (tech debt)
+ARG AGENT_UID=1000
+ARG AGENT_GID=1000
+RUN changed=0 \
+    && if [ "$(id -g vscode)" != "$AGENT_GID" ]; then groupmod -o -g "$AGENT_GID" vscode && changed=1; fi \
+    && if [ "$(id -u vscode)" != "$AGENT_UID" ]; then usermod -o -u "$AGENT_UID" vscode && changed=1; fi \
+    && if [ "$changed" = 1 ]; then chown -R vscode:vscode /home/vscode; fi
+
 USER vscode

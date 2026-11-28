@@ -1,0 +1,157 @@
+# Dev FAQ – agent sandbox (phase 1, Podman focus)
+
+Sources: `.agent-policy/` (`sbxctr.sh`, compose files, `squid.conf`), `handover-secure-container-env.md`, and the Docker, Podman, and Git docs linked below.
+Statements marked "unverified" or "untested" have not been run.
+
+## Layout
+
+**Why is the project folder named `_<name>`? Where does the name come from?**
+- `sbxctr.sh` derives everything from the parent of its own folder (`readlink -f`): `~/code/_<name>/sandbox/sbxctr.sh`
+- `<name>` is the folder name without the leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$`
+- `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
+- `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
+- The `_` keeps the project folder apart from the repo folder `<name>/` inside it
+- A wrong parent folder name stops every command except `init`, `-h`, and `-v` (AD-01 in `arch-decisions.md`)
+
+**Why must the repo folder on the host have the same name as its mount in the container?**
+- With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
+- These links resolve only if `<name>/` and `worktrees/` are siblings with the same names on both sides (G-03 in the layout spec)
+- `init` therefore clones the repo into `_<name>/<name>/`, and compose mounts it at `/workspaces/<name>`
+- Absolute links (the Git default) break in the container, because host paths differ from container paths
+
+**Why do relative worktrees need Git 2.48 or later on the host and in the image?**
+- Git 2.48 added relative worktree links and a repository extension that protects them from older Git ([Git 2.48 release notes](https://raw.githubusercontent.com/git/git/master/Documentation/RelNotes/2.48.0.adoc))
+- Setting `worktree.useRelativePaths` to `true` implies `extensions.relativeWorktrees` and makes the repository incompatible with older Git ([git-worktree](https://git-scm.com/docs/git-worktree))
+- A relative worktree sets `extensions.relativeWorktrees` and `core.repositoryformatversion=1`; extensions need version 1 ([extensions](https://raw.githubusercontent.com/git/git/master/Documentation/config/extensions.adoc))
+- Git that does not know an extension of a version 1 repository must not operate on it ([repository-version](https://raw.githubusercontent.com/git/git/master/Documentation/technical/repository-version.adoc))
+- So an older Git on either side refuses the whole repository, not only the worktree
+- `init` warns on an old host Git; `pm test` warns on an old Git in the agent (AT-L5)
+
+**Where did `.env`, `P`, and `WS` go?**
+- `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
+- `SBX_NAME` replaces `P`; the fixed paths `../<name>` and `../worktrees` replace `WS`
+- A separate `.env` could drift from the folder layout; the derived values cannot
+- On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, "Docker")
+
+**Why does `sbxctr.sh` parse `compose.mounts.yaml` line by line?**
+- The host has no YAML parser that `sbxctr.sh` can rely on; it uses Bash and GNU tools only
+- It checks only one-line short-syntax entries such as `- "../mounts/.claude:/home/vscode/.claude"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
+- It warns about every other line except `services:`, `agent:`, `volumes:`, comments, and blank lines
+- In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `cf mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
+- Compose still applies the unchecked lines, so long-syntax mounts work but skip the checks (AD-02, TD-02 in `tech-debt.md`)
+
+**Why is `sandbox/local/` ignored by Git, and what is `sandbox-local`?**
+- `local/` holds per-project files: the mount list, the generated auto-mount file, and an optional `squid.conf` copy (AD-03)
+- Ignoring it keeps `git pull` in `sandbox/` free of conflicts and keeps project data out of the sandbox repo
+- `sandbox-local` is a relative symlink in the project folder, so you find these files next to `mounts/`
+- Re-cloning `sandbox/` deletes `local/`; back it up first
+
+**Why does `.gitignore` list `/local/` and not `local/`?**
+- A leading `/` anchors the pattern to the folder of the `.gitignore` file ([gitignore](https://git-scm.com/docs/gitignore))
+- `local/` without the `/` would also ignore any `local/` folder deeper in the tree, for example under `tests/`
+- The trailing `/` matches only a directory
+
+## Volumes and the socket
+
+**Why is there a `socket-owner` container?**
+- Squid runs as UID 13 and must create `/run/egress/http.sock` in the `egress` named volume
+- A fresh named volume is root-owned, and Docker has no `:U` volume option
+- `socket-owner` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
+- `egress-proxy` waits for it through `depends_on` with `service_completed_successfully`
+- On Podman, `:U` may make it unnecessary (unverified, AT-26)
+
+**Is the socket created on the host? How does `socket-owner` touch `egress-proxy`?**
+- The socket lives in the `egress` named volume, in the engine's storage area, not in the project folder
+- `socket-owner` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
+- Containers share the volume, not each other's filesystems
+
+**Can other UID 13 processes write to the socket?**
+- Any process that can reach the socket can connect, because `socat` creates it with `mode=666`
+- Replacing or deleting it needs write access to the directory
+- Only `egress-proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
+- Risk: a future container that mounts `egress` read-write and runs as UID 13
+
+**Named volume vs. bind mount vs. anonymous volume?**
+- Named volume: engine-managed storage, referenced by name, kept until removed
+- Bind mount: a host path you choose, visible on the host; the repo, `worktrees/`, and the home mounts are bind mounts
+- Anonymous volume: a named volume with a random name, from `VOLUME` in a Dockerfile or `-v /path`
+- Bind mounts can hold Unix sockets on Linux; named volumes avoid the host path and ownership problem (my reasoning; macOS file-share limits are unverified)
+
+**What does "survives `down` unless you use `-v`" mean?**
+- `docker compose down` removes containers and networks but keeps named volumes
+- `down -v` also deletes the named volumes declared in the compose file
+- A stale `http.sock` can remain after a plain `down`; `socat` uses `unlink-early` to replace it
+- `./sbxctr.sh pm down` runs `down -v`; bind mounts such as `mounts/` are never deleted
+
+**Do Docker and Podman support tmpfs-backed named volumes?**
+- Yes, through the `local` driver: `--opt type=tmpfs --opt device=tmpfs --opt o=size=100m,uid=1000`
+  - Docker: https://docs.docker.com/reference/cli/docker/volume/create/
+  - Podman: https://docs.podman.io/en/latest/markdown/podman-volume-create.1.html
+- Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless may fail (unverified)
+- Tracked as a phase 2 todo in `.agent-policy/README.md`
+
+## Operations
+
+**Can I reload Squid with a HUP instead of restarting?**
+- Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
+- Not with `squid -k reconfigure`: `squid.conf` sets `pid_filename none`
+- Possible, untested: run `squid -k parse` first, then `exec` into the container and send `kill -HUP` to the PID whose `/proc/<pid>/comm` is `squid`
+- Do not use `docker kill --signal`; it counts as a user stop (PIT-17)
+- Risk: if an editor replaces `squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
+- Restarting is the supported path: `./sbxctr.sh pm proxy-restart` checks the file, then restarts only the proxy
+
+## Podman specifics
+
+**Why `http_proxy = false` in `containers.conf`?**
+- `podman run` copies the host's proxy variables into containers, which could let the agent bypass Squid (PIT-01, HRD-05)
+- docker-compose has no `--http-proxy=false` flag, so the handover uses the config setting
+- The compose file already sets all proxy variables explicitly, so it is probably defense in depth (precedence unverified)
+- Cost: no container gets your host proxy, for example during builds
+
+**Why does Docker not need it?**
+- Docker injects proxy variables only from `proxies` in `~/.docker/config.json`: https://docs.docker.com/engine/cli/proxy/
+- If you set `proxies`, the same bypass risk applies
+
+**Is docker-compose a Podman binary?**
+- No, it is Docker's own Compose tool
+- It talks to Podman through the API socket via `DOCKER_HOST`
+- `podman compose` is a thin wrapper that runs `docker-compose` or `podman-compose`: https://docs.podman.io/en/latest/markdown/podman-compose.1.html
+
+**Why start `podman.socket`? Is it related to `docker context`?**
+- Podman has no daemon; docker-compose needs an API endpoint
+- `podman.socket` is a socket-activated, opt-in systemd unit; the service starts on the first connection and exits after idle time: https://docs.podman.io/en/latest/markdown/podman-system-service.1.html
+- `./sbxctr.sh pm` runs `systemctl --user start podman.socket` and sets `DOCKER_HOST` for its own compose calls
+- Use `systemctl --user enable --now podman.socket` to start it at login (unverified)
+- A `docker context` is an alternative to `DOCKER_HOST` for the `docker` CLI; this setup uses `DOCKER_HOST`
+- Contexts: https://docs.docker.com/engine/manage-resources/contexts/
+
+**What does `cfg-01-compose-podman.yaml` override?**
+- Nothing; it adds `userns_mode: keep-id:uid=1000,gid=1000` to `agent`
+- Files the agent writes in `/workspaces/<name>` belong to the host user
+- `socket-owner` and `egress-proxy` keep the default mapping
+- `./sbxctr.sh pm` adds it to `COMPOSE_FILE` and sets `AGENT_UID` and `AGENT_GID` to 1000
+- Agent access to a socket owned by a subuid is untested (AT-26, OPEN-21)
+
+**How different are the files with podman-compose?**
+- The podman-compose source handles the keys used here (checked, not run)
+- Expect `_` in container names unless `x-podman: name_separator_compat: true` is set
+- No `podman.socket` or `DOCKER_HOST` needed; `http_proxy = false` is still needed
+- The pod and `network_mode: none` interaction is unverified (EV-13, PIT-12)
+- `sbxctr.sh` supports only docker-compose; podman-compose needs manual exports as on Docker (untested)
+
+## Build and run issues (Podman)
+
+**Why does the agent image build fail at `apt-get purge -y sudo`?**
+- The `sudo` pre-removal script refuses to run when no root password is set, so `apt-get` exits with code 100
+- `Dockerfile.agent` sets `SUDO_FORCE_REMOVE=yes` for this step; the image must ship without sudo (HRD-02)
+
+**Why does `docker-compose exec egress-proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
+- `DOCKER_HOST` is not set in that shell, and rootless Podman has no `/var/run/docker.sock`
+- `sbxctr.sh` sets `DOCKER_HOST` only for its own calls, not for your shell
+- Run `systemctl --user start podman.socket` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`
+- Add the export to `~/.bashrc` to keep it
+
+**Why does `mount` in a container show my host username and home directory?**
+- It prints the root overlay options (`lowerdir`, `upperdir`, `workdir`), which are host paths in Podman's storage under `~/.local/share/containers/storage`
+- Only path metadata leaks; the container cannot reach those paths (no capabilities, no-new-privileges)
+- No container option hides it; a neutral `graphroot` or a dedicated host user would (untested, optional item in the README Todo)
