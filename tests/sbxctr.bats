@@ -105,6 +105,21 @@ setup() {
   no_compose_call
 }
 
+@test "context: a copy outside sandbox/ exits 1 and writes nothing" {
+  local copy=$DEMO/demo cmd
+  rsync -a "$SBX/" "$copy/"
+  for cmd in "cf show" "pm up"; do
+    # shellcheck disable=SC2086
+    run "$copy/sbxctr.sh" $cmd
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"_<name>/sandbox"* ]]
+    [[ "$output" != *"mkdir"* ]]
+  done
+  no_compose_call
+  [ ! -e "$copy/local/compose.automounts.yaml" ]
+  [ ! -e "$AUTO_FILE" ]
+}
+
 # --- pm: compose call and exports ---
 
 @test "pm: ps runs docker-compose ps -a without -f options" {

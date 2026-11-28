@@ -192,6 +192,7 @@ Copy `local/compose.mounts.yaml` and `local/squid.conf` before you remove or re-
 
 ## Troubleshooting
 
+- `run the copy in _<name>/sandbox/`: you ran a copy of `sbxctr.sh` outside the sandbox folder, for example in `_<name>/<name>/`; run `~/code/_<name>/sandbox/sbxctr.sh` instead
 - `the parent folder '...' must be named _<name>`: run `sbxctr.sh` from `~/code/_<name>/sandbox`, or create the layout with `sbxctr.sh init`
 - `'<name>' is reserved`: rename the project folder; `sandbox`, `worktrees`, `mounts`, and `sandbox-local` collide with the layout
 - `local/` missing: run `mkdir local` in the sandbox folder and `ln -s sandbox/local/ sandbox-local` in the project folder

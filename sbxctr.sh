@@ -92,6 +92,9 @@ reject_reserved() {
 load_context() {
   local base
   SBX_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+  # A copy in _<name>/<name>/ would mount its own folder into the agent
+  [ "$(basename "$SBX_DIR")" = sandbox ] ||
+    die "run the copy in _<name>/sandbox/, not $SBX_DIR"
   PROJECT_DIR=$(dirname "$SBX_DIR")
   base=$(basename "$PROJECT_DIR")
   NAME=${base#_}
