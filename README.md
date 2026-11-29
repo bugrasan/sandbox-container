@@ -7,12 +7,12 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control: `init` creates a project folder; `pm` runs compose on rootless Podman; `cf` checks and seeds local files and manages mounts; `sh` and `zsh` print shell completion; see `./sbxctr.sh -h` |
-| `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot), `egress-proxy`, `agent` |
+| `sbxctr.sh` | Sandbox control (version 5): `init` creates a project folder; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `cf` (`config`) checks and seeds local files and manages mounts; `uc` (`user-config`) writes the config file; `install` copies the script to `~/.local/bin/sbxctr`; `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; `sh` and `zsh` print shell completion; see `./sbxctr.sh -h` |
+| `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `egress-proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.egress-proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
 | `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`; `sudo` removed |
 | `Dockerfile.proxy` | `mcr.microsoft.com/devcontainers/base:trixie` plus `squid` and `socat`; runs as UID 13 |
-| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
+| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 2 with a comment above every directive and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
 | `docs/` | `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
@@ -56,11 +56,13 @@ Rootless Podman, after the one-time setup in `INSTRUCTIONS.md`.
 Create the project folder from any clone of this repository:
 
 ```bash
-./sbxctr.sh init --name <name> --repo <git URL or path> --sandbox-url <sandbox URL or path>
+./sbxctr.sh init --repo <git URL or path> --sandbox-url <sandbox URL or path>
 cd ~/code/_<name>/sandbox
 ```
 
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
+- Without `--name`, `init` derives `<name>` from the repo URL: last part, `.git` removed, lowercase, invalid characters to `-`, leading non-letters removed, at most 40 characters
+- `--code-dir <path>` sets the folder that holds the project folders for one run; it beats `SBXCTR_CODE_DIR` and excludes `--dir`
 - `init` sets `worktree.useRelativePaths` in the repo clone; `--no-relative-worktrees` skips it
 - The default sandbox URL is `https://github.com/bugrasan/sandbox-container`
   - This repository started as `.agent-policy/` of `bugrasan/devcontainer-base-ai` (see `docs/dev-faq.md`, "Where does this repository come from?")
@@ -75,13 +77,22 @@ A command-line option beats an environment variable, which beats the file:
 SBXCTR_CODE_DIR=~/code
 SBXCTR_SANDBOX_URL=/path/to/sandbox
 SBXCTR_COMPLETE_NAMES="sbx"
+SBXCTR_RUNTIME=podman
+SBXCTR_INSTALL_DIR=~/.local/bin
 ```
+
+`./sbxctr.sh uc gen` writes this file with every key commented out, its default, and a one-line explanation; `uc gen --force` replaces an existing file and keeps a backup `<file>.bak-<UTC time>`.
+`./sbxctr.sh uc keys` lists the keys.
+`pm` and `cf` read the file as well.
+`SBXCTR_RUNTIME` (`podman` or `docker`, default `podman`) picks the runtime of the top-level commands; `docker` is not implemented yet.
+`SBXCTR_INSTALL_DIR` is the folder of `install`.
 
 Edit the egress allowlist:
 - `init` seeds `local/squid.conf` and `local/compose.mounts.yaml` from `templates/`; `sandbox-local/` in the project folder points to the same files
 - Add your project hosts to `local/squid.conf`: uncomment `acl project`, comment out the short `acl allowlist` line, and uncomment the long one below it
 - Remove `lan` from the long line unless you also uncomment `acl lan` and `http_access allow lan`; Squid stops on a name it cannot find (`ACL not found: lan`)
 - After a change, run `./sbxctr.sh pm proxy-restart`; it checks the file and restarts only the proxy
+- To allow all hosts except a deny list, or to disable filtering, enable an "Open up the proxy" example in `local/squid.conf` (see `INSTRUCTIONS.md`, "Open up the proxy"); the agent can then reach any public host
 - `./sbxctr.sh cf local` re-seeds missing local files and keeps existing ones
 
 Start and stop:
@@ -92,8 +103,27 @@ Start and stop:
 ./sbxctr.sh cf check              # check the local files and the mounts
 ./sbxctr.sh pm up --build
 ./sbxctr.sh pm test               # acceptance tests
+./sbxctr.sh pm stop               # stop the containers; keep them and the socket volume
+./sbxctr.sh pm start              # start them again
 ./sbxctr.sh pm down               # stop and remove everything, including the socket volume
 ```
+
+Aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`, `uc` = `user-config`.
+The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group, for example `./sbxctr.sh up --build`; they run the group of the default runtime (`SBXCTR_RUNTIME`, default `podman`).
+
+Install a copy to run it from any folder of a project:
+
+```bash
+./sbxctr.sh install [--install-dir <dir>] [--force]   # <dir>/sbxctr; default ~/.local/bin
+```
+
+A copy outside `_<name>/sandbox/` walks up from the current folder to the first `_<name>/` that holds `sandbox/sbxctr.sh`, and works on that project.
+It warns if its version is older than the project copy.
+
+The containers are named `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
+The network and the volume keep the compose names (`<name>_default`, `<name>_egress`).
+`socket-owner` runs `docker.io/library/debian:trixie-slim` and only changes an owner; the `agent` service builds `Dockerfile.agent`.
+The first `pm up` can take minutes (see `INSTRUCTIONS.md`, "Troubleshooting").
 
 `./sbxctr.sh cf show` prints the name, the paths, the local files, and the mounts.
 `sbxctr.sh` has no `exec` command.
@@ -104,6 +134,8 @@ DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock SBXCTR_NAME=<name> \
   docker-compose -p <name> -f cfg-01-compose.yaml -f cfg-01-compose-podman.yaml exec agent claude
 ```
 
+Upgrading from version 4: see `INSTRUCTIONS.md`, "Upgrade a v4 project folder".
+
 Shell completion for `sbxctr.sh` and `sbxctr` (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
 
 ```bash
@@ -111,8 +143,8 @@ Shell completion for `sbxctr.sh` and `sbxctr` (default paths; see `INSTRUCTIONS.
 ./sbxctr.sh zsh-file              # zsh: writes ~/.local/share/zsh/site-functions/_sbxctr; add the printed fpath line to ~/.zshrc
 ```
 
-Docker: the `dk` group of `sbxctr.sh` is not implemented yet.
-The manual path is untested:
+Docker: the `dk` group of `sbxctr.sh` is not implemented yet; planned after `pm` is stable.
+The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
 - Export `SBXCTR_NAME=<name>`, `AGENT_UID=$(id -u)`, and `AGENT_GID=$(id -g)`; unset `COMPOSE_PROJECT_NAME`, which would override the project name
 - Pass `-f cfg-01-compose.yaml -f local/compose.mounts.yaml`
 - Plain `docker compose` does not find `cfg-01-compose.yaml`: the default file names are `compose.yaml` and `docker-compose.yaml` ([How Compose works](https://docs.docker.com/compose/intro/compose-application-model/))

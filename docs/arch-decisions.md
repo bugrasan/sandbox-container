@@ -12,6 +12,7 @@ Context:
 
 Decision:
 - `sbxctr.sh` takes `<name>` from the parent folder of its own folder, which must be named `_<name>`
+  - amended by AD-14: a copy outside `_<name>/sandbox/` finds the project folder from the current folder
 - It exports `SBX_NAME`; compose mounts `../${SBX_NAME}` and `../worktrees` relative to the sandbox folder
   - superseded by AD-11: the variable is `SBXCTR_NAME`
 - `.env`, `P`, and `WS` are removed
@@ -20,6 +21,7 @@ Consequences:
 - No configuration file can drift from the folder layout
 - The sandbox works only inside the layout; `sbxctr.sh init` creates it
 - `pm` and `cf` never read the config file of AD-08; only `init` and the completion commands do
+  - superseded by AD-15: `pm`, `cf`, and the other commands read the config file as well
 - Renaming a project means renaming its folder and recreating the containers
 
 ## AD-02 – `local/compose.mounts.yaml` as a compose override with one-line entries
@@ -115,6 +117,7 @@ Consequences:
 - One fixed path per file; the proxy mounts `local/squid.conf` read-only
 - `pm` fails until both local files exist; `cf local` seeds them
 - Template changes still need a manual merge, but `cf check`, `pm up`, and `cf local --diff` point to them
+  - AD-18 raises the version of `templates/squid.conf` to 2
 - Re-cloning `sandbox/` still deletes the local files
 
 ## AD-07 – no auto-mount
@@ -149,8 +152,10 @@ Decision:
   - `$`, backticks, and other shell syntax stay literal
   - an unknown key or a malformed line prints a warning with file and line number and is skipped
 - Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`, the same names as the environment variables
+  - amended by AD-15: `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` are added; one key table in the script defines them
 - Precedence: command-line option, environment variable (set and not empty), config file, default
 - `pm` and `cf` never read the file (AD-01)
+  - superseded by AD-15: `pm` and `cf` read the file
 
 Consequences:
 - The file cannot run code
@@ -165,7 +170,9 @@ Context:
 Decision:
 - `init` takes `--name <name>` or `--dir <path>`, `--repo <url>`, `--sandbox-url <url>`, and `--no-relative-worktrees`
 - Without `--interactive` it never prompts; a missing name, folder, or repo is a usage error (exit code 2)
+  - amended by AD-16: the name is optional; without `--name` and `--dir`, it comes from the repo URL
 - `--interactive` prompts for missing values and asks for confirmation
+  - amended by AD-16: it asks for the repo first and offers the derived name as an editable default
 - `init` prints the summary in both modes and stops if the project folder exists
 - A failed step prints a red error with the manual command; `init` continues and exits with code 1
 
@@ -200,6 +207,7 @@ Decision:
 - All variables use the prefix `SBXCTR_`: `SBXCTR_NAME`, `SBXCTR_MOUNT_TARGETS`, `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`
 - `SBX_SQUID_CONF` is removed (AD-06)
 - `AGENT_UID`, `AGENT_GID`, and `COMPOSE_FILE` keep their names
+  - amended by AD-15: the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` use the same prefix
 
 Consequences:
 - Manual compose calls and `tests/acceptance.sh` use `SBXCTR_NAME`
@@ -215,9 +223,128 @@ Decision:
 - `sbxctr.sh sh` and `sbxctr.sh zsh` print completion code; `sh-file` and `zsh-file` write it to the user completion folders
 - The structure, messages, and sourcing guard follow `pm.sh`
 - Names: `sbxctr.sh`, `sbxctr`, and the valid names in `SBXCTR_COMPLETE_NAMES`
+  - amended by AD-13 to AD-16: it also completes the aliases, the top-level commands, `install`, `uc`, and `init --code-dir`; `sbxctr` is the name of the installed copy (AD-14)
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`
 - The script refuses to be sourced and points to `eval "$(sbxctr.sh sh)"`
 
 Consequences:
 - Completion changes with the script; rerun `sh-file --force` or `zsh-file --force` after an update
 - Bash and zsh must return the same words; `tests/sbxctr.bats` checks both
+
+## AD-13 – runtime dispatch and group aliases
+
+Context:
+- `pm` runs compose on rootless Podman; a `dk` group for Docker is planned, so users would type the group name every time
+- Short names save typing, and completion must offer the same words in bash and zsh
+
+Decision:
+- Group aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`, `uc` = `user-config`
+- The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work at the top level; they run the same command in the group of the default runtime
+- The default runtime is the config key `SBXCTR_RUNTIME` (`podman` or `docker`), default `podman`; any other value is an error
+- `dk` and `SBXCTR_RUNTIME=docker` stop with `dk (Docker) is not implemented yet`; the `dk` group follows after `pm` is stable
+- `pm stop` and `pm start` run `compose stop` and `compose start`: they keep the containers and the socket volume; `pm down` still removes everything (`down -v`)
+- No `pm` command has the name of a group, an alias, or another top-level word, so a top-level word never means two things
+
+Consequences:
+- `sbxctr up` works the same after `dk` exists; only `SBXCTR_RUNTIME` changes
+- A future `pm` command must not reuse a group name or alias; the completion words and the top-level list must change together
+- `pm start` does not recreate containers, so a change of a compose file or local file needs `pm up`
+- Users who need a pause without data loss use `pm stop`; the cost of `pm down` is a new socket volume and new containers
+
+## AD-14 – project detection from the current folder, and `install`
+
+Context:
+- AD-01 ties the script to its place in `_<name>/sandbox/`; users must `cd` there or type its full path
+- A copy on `PATH`, for example in `~/.local/bin`, is handy but has no project folder next to it
+
+Decision:
+- A script in a folder named `sandbox` uses the parent folder as the project folder, as before
+- A script anywhere else walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`, and works on that project
+- Without such a folder it stops with `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`
+- It reads the `VERSION` line of the project copy and warns when its own version is lower; it never runs the project copy
+- `install [--install-dir <dir>] [--force]` copies the script to `<dir>/sbxctr` with mode 755; `<dir>` comes from the option, `SBXCTR_INSTALL_DIR`, or `~/.local/bin`
+- `install` refuses to replace an existing target without `--force`, and warns when `<dir>` is not on `PATH`
+
+Consequences:
+- Compose files, templates, and tests always come from the project's `sandbox/`; the command logic comes from the installed copy, so the copies can differ
+  - the version warning reports this; `install --force` from the project copy updates the installed one
+- The installed copy cannot detect a project outside the current folder; run it inside the project
+- Nested project folders resolve to the nearest `_<name>` above the current folder
+- The installed copy is a plain copy, not a link: it does not follow `git pull` in `sandbox/`
+
+## AD-15 – one config key table, read by all commands, and `uc`
+
+Context:
+- Settings were few, so the script had no single list of keys, defaults, and explanations
+- `pm` and `cf` did not read the config file (AD-01, AD-08), but the default runtime (AD-13) and the install folder (AD-14) are settings that `pm` and the top-level commands need
+
+Decision:
+- The script holds one table of keys, each with a default and a one-line explanation; the parser, `uc gen`, and `uc keys` use it
+- Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`
+- `pm`, `cf`, `init`, `install`, the top-level commands, and the completion commands read the file; the file is still parsed, never sourced (AD-08), and the precedence is unchanged
+- `uc gen [--force]` writes the config file with every key commented out, its default, and an explanation; it fails if the file exists, and `--force` keeps a backup `<file>.bak-<UTC time>`
+- `uc keys` prints the keys
+
+Consequences:
+- The names, defaults, and explanations of the keys cannot drift between `uc gen` and the parser
+- Amends AD-01 and AD-08: the path of the sandbox still comes from the folder layout, but settings may come from the file
+- A config file cannot change the name or the paths of a project; the folder layout decides them
+- An existing file is never replaced without `--force`, so users copy values from the backup after `uc gen --force`
+
+## AD-16 – `init` derives the name and takes `--code-dir`
+
+Context:
+- AD-09 required `--name` or `--dir`; the name usually repeats the last part of the repo URL
+- `SBXCTR_CODE_DIR` fixed the code folder for every run; one project in another folder needed `--dir` and a full `_<name>` path
+
+Decision:
+- `--name` is optional; without `--name` and `--dir`, the name comes from the repo URL or path:
+  - remove trailing `/` and `.git`, keep the part after the last `/` or `:`, lowercase it, replace invalid characters with `-`, merge repeated `-`, remove leading non-letters and trailing `-`, and cut it to 40 characters
+  - if no valid or non-reserved name remains, `init` is a usage error and asks for `--name`
+- `--interactive` asks for the repo first and offers the derived name as an editable default
+- `--code-dir <path>` sets the code folder for one run; it beats `SBXCTR_CODE_DIR`, and it excludes `--dir`
+
+Consequences:
+- `init --repo <url>` is enough for most projects
+- The derived name may differ from the name a user expects, for example `My_Repo` becomes `my-repo`; the summary shows the folder before anything is created
+- Two repos with the same last part get the same name; the second `init` stops because the folder exists
+- Names of the form `<digits>` or other names without letters cannot be derived
+
+## AD-17 – containers named `<name>.<service>`, and a minimal `socket-owner` image
+
+Context:
+- Compose generates default container names from the project, the service, and a number, so a name is hard to type and hard to predict
+- `socket-owner` built the agent image only to run `chown`, so the first `pm up` built that image for a helper
+
+Decision:
+- Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+- The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
+- `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
+- The hardening of `socket-owner` stays: only `CHOWN`, no network
+
+Consequences:
+- Tools find a container by a stable name, for example `podman exec -it <name>.agent claude` (untested)
+- `container_name` prevents scaling a service beyond one container ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); TD-04 in `tech-debt.md`
+- v4 projects get new names: `pm down`, then `pm up --build`
+- The first `pm up` pulls the `debian` image from a registry; `socket-owner` no longer depends on the agent build
+- `socket-owner` no longer shares the agent image, so an agent image change cannot break it
+
+## AD-18 – `templates/squid.conf` version 2 with open-up examples
+
+Context:
+- The template explained only the project and LAN examples; opening the proxy further had no guide
+- Squid stops on a name without an active `acl` line, so examples must be commented out in full
+
+Decision:
+- Template version 2: a one-line comment above every directive
+- Two commented-out examples: "Open up the proxy (a)" allows all hosts except a deny list; "(b)" disables filtering
+  - both keep `http_access deny private`; both need two lines commented out (`http_access deny !allowlist` and `http_access allow allowlist`)
+  - an optional note names the two lines to comment out for other ports and plain HTTP
+- The template, and the template with each example enabled, parse with `squid -k parse` (checked locally with Squid 6.13)
+- Existing local copies count as outdated (version 1); `cf local --diff` shows the change
+
+Consequences:
+- Opening up the proxy is a reviewed edit of one file plus `pm proxy-restart`
+- An open proxy lets the agent send data to any public host; this removes the allowlist control of the handover
+- Users merge the new comments by hand (TD-03)
+

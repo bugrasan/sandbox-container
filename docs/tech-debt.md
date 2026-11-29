@@ -25,3 +25,13 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - A version line on line 1 only reports outdated copies; `cf local --diff` shows the change, and the user merges it by hand or overwrites with `cf local --force`
 - After a manual merge, the user must also update the version line, or the warning stays
 - Decision: [AD-06](arch-decisions.md#ad-06--templates-seeded-into-a-committed-but-ignored-local-with-fixed-paths)
+
+## TD-04 – fixed container names allow one project per name and one container per service
+
+- `cfg-01-compose.yaml` sets `container_name` to `<name>.<service>`
+- Compose does not scale a service beyond one container when `container_name` is set; it reports an error ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name))
+- Two project folders with the same `<name>`, for example in two code folders, cannot run at the same time: they share the container names, and the compose project name `<name>`, which also names the network and the volume
+- How compose reports the clash is untested
+- Workaround for the user: give the second project another name (`init --name`)
+- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
+
