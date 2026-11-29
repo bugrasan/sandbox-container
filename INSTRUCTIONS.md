@@ -20,7 +20,7 @@ SBXCTR_COMPLETE_NAMES="sbx"
 | Key | Default | Use |
 |---|---|---|
 | `SBXCTR_CODE_DIR` | `~/code` | Folder that holds the project folders |
-| `SBXCTR_SANDBOX_URL` | `https://github.com/bugrasan/sandbox` | Sandbox repository that `init` clones |
+| `SBXCTR_SANDBOX_URL` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
 | `SBXCTR_COMPLETE_NAMES` | empty | Extra command names for shell completion, separated by spaces |
 
 - Each key is also an environment variable with the same name
@@ -31,14 +31,7 @@ SBXCTR_COMPLETE_NAMES="sbx"
 - An unknown key or a malformed line prints `sbxctr.sh: warning: <file>:<n>: <reason>`; the line is skipped
 - A missing file is fine
 
-The default sandbox URL returns 404 today.
-Until the repository exists, set `SBXCTR_SANDBOX_URL` or pass `--sandbox-url`.
-One option is a clone of `git subtree split --prefix=.agent-policy` from `bugrasan/devcontainer-base-ai` (untested):
-
-```bash
-git -C <devcontainer-base-ai clone> subtree split --prefix=.agent-policy -b sandbox
-git clone -b sandbox <devcontainer-base-ai clone> ~/src/sandbox
-```
+If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
 ## 2. Create a project folder (`init`)
 
@@ -370,8 +363,8 @@ Version 4 removes these fallbacks.
 - `local/` missing: it is part of the sandbox repository; restore it with `git -C <project folder>/sandbox checkout -- local`
 - A local file is missing: run `./sbxctr.sh cf local`
 - `local/<file> is older than templates/<file>`: see "Local files and templates"
-- `init` reports that the sandbox clone has no `local/` or `templates/`: the sandbox URL points to a version before v4 or to another repository; fix the URL, then run `cd <project folder>/sandbox && ./sbxctr.sh cf local` and `ln -s sandbox/local/ sandbox-local` in the project folder
-- `init` fails to clone the sandbox: the default URL returns 404 today; pass `--sandbox-url` or set `SBXCTR_SANDBOX_URL`
+- `init` reports that the sandbox clone has no `local/` or `templates/`: the sandbox URL points to a version before v4, or to another repository without the sandbox files (see section 1); fix the URL, then run `cd <project folder>/sandbox && ./sbxctr.sh cf local` and `ln -s sandbox/local/ sandbox-local` in the project folder
+- `init` fails to clone the sandbox: check the URL and your access to it; pass `--sandbox-url` or set `SBXCTR_SANDBOX_URL`
 - `init` warns that worktrees will use absolute paths: Git on this machine is older than 2.48; update it, then set `worktree.useRelativePaths` as shown in "Relative worktrees"
 - `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; rebuild the image on a newer base
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `./sbxctr.sh pm ps`

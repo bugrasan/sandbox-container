@@ -495,7 +495,7 @@ EOF
 @test "repo: .gitignore ignores local/ except .gitkeep" {
   local r=$TMP/gitrepo
   git init -q "$r"
-  rsync -a --include=/local/.gitkeep --exclude='/local/*' \
+  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
     "$BATS_TEST_DIRNAME/../" "$r/"
   [ "$(cat "$r/.gitignore")" = $'/local/*\n!/local/.gitkeep' ]
   touch "$r/local/squid.conf" "$r/local/compose.mounts.yaml" "$r/local/x.bak-20260101T000000Z"

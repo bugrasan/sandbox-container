@@ -88,6 +88,24 @@ setup() {
   [[ "$output" != *aborted* ]]
 }
 
+@test "init: clones the default sandbox URL without option, env, or config" {
+  local url=https://github.com/bugrasan/sandbox-container
+  unset SBXCTR_SANDBOX_URL
+  # Git rewrites the default URL to the local bare repo: no network
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$TMP/repos/sandbox.git.insteadOf" \
+    GIT_CONFIG_VALUE_0=$url
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -f "$PROJ/sandbox/sbxctr.sh" ]
+  output_has_line "  git clone -- $url $PROJ/sandbox"
+}
+
+@test "init: -h shows the default sandbox URL" {
+  run "$SCRIPT" init -h
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"default: https://github.com/bugrasan/sandbox-container;"* ]]
+}
+
 @test "init: warns about Git older than 2.48 on this machine" {
   mkdir "$TMP/oldgit"
   cat >"$TMP/oldgit/git" <<EOF

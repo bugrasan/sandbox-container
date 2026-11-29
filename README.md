@@ -53,7 +53,7 @@ The agent therefore cannot rewrite its own policy (handover 0.4).
 
 Rootless Podman, after the one-time setup in `INSTRUCTIONS.md`.
 
-Create the project folder from any clone of this folder:
+Create the project folder from any clone of this repository:
 
 ```bash
 ./sbxctr.sh init --name <name> --repo <git URL or path> --sandbox-url <sandbox URL or path>
@@ -62,7 +62,9 @@ cd ~/code/_<name>/sandbox
 
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
 - `init` sets `worktree.useRelativePaths` in the repo clone; `--no-relative-worktrees` skips it
-- The default sandbox URL `https://github.com/bugrasan/sandbox` returns 404 today; pass `--sandbox-url` or set `SBXCTR_SANDBOX_URL` until it exists, for example to a clone of `git subtree split --prefix=.agent-policy` (untested)
+- The default sandbox URL is `https://github.com/bugrasan/sandbox-container`
+  - The files are maintained in `.agent-policy/` of `bugrasan/devcontainer-base-ai` and published to that repository (see `docs/dev-faq.md`, "How are the sandbox files published?")
+  - If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them
 
 Set defaults once in `~/.config/sbxctr/sbxctr.conf` (or `$XDG_CONFIG_HOME/sbxctr/sbxctr.conf`).
 `sbxctr.sh` parses the file and never sources it; shell syntax stays literal.
@@ -129,8 +131,11 @@ The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; a
   - Check on Docker and on rootless Podman: Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless tmpfs volumes may fail (unverified)
   - Check that docker-compose passes the options through Podman's API socket (AT-26, OPEN-21)
 - Phase 2: implement the `dk` group of `sbxctr.sh` for Docker
-- Publish the sandbox repository at `https://github.com/bugrasan/sandbox`; until then `init` needs `--sandbox-url` or `SBXCTR_SANDBOX_URL`
 - Phase 3 or later (optional): hide the host username and home path that `mount` shows inside rootless Podman containers
   - Cause: the overlay mount options (`lowerdir`, `upperdir`, `workdir`) list the host's Podman storage path under `~/.local/share/containers/storage`
   - Option: set `graphroot` in `~/.config/containers/storage.conf` to a neutral path, or run the sandbox under a dedicated host user (untested)
   - See [`docs/dev-faq.md`](docs/dev-faq.md)
+
+## License
+
+MIT; see `LICENSE`.

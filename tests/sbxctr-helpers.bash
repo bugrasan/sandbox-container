@@ -23,8 +23,9 @@ setup_fixture() {
   DEMO=$TMP/_demo
   SBX=$DEMO/sandbox
   mkdir -p "$SBX"
-  # local/ as in a fresh clone: only .gitkeep
-  rsync -a --include=/local/.gitkeep --exclude='/local/*' \
+  # local/ as in a fresh clone: only .gitkeep; /.git exists when this folder
+  # is the root of the sandbox-container repo and must not be copied
+  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
     "$BATS_TEST_DIRNAME/../" "$SBX/"
   mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
   SCRIPT=$SBX/sbxctr.sh
@@ -195,7 +196,7 @@ make_repo() {
   git init -q --bare -b main "$bare"
   git init -q -b main "$work"
   if [ -n "$src" ]; then
-    rsync -a "$src/" "$work/"
+    rsync -a --exclude=/.git "$src/" "$work/"
   else
     echo x >"$work/README"
   fi

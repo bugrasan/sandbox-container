@@ -21,6 +21,7 @@ shopt -s extglob
 
 readonly VERSION=4
 readonly PROG=sbxctr.sh
+readonly DEFAULT_SANDBOX_URL=https://github.com/bugrasan/sandbox-container
 readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
 readonly MOUNTS_YAML=local/compose.mounts.yaml
 readonly LOCAL_FILES=(squid.conf compose.mounts.yaml)
@@ -42,6 +43,7 @@ usage() {
 Usage: $PROG <group> <command> [options]   version $VERSION
   init (--name <name> | --dir <path>) --repo <url> [--sandbox-url <url>] [--no-relative-worktrees]
   init --interactive [same options]
+       --sandbox-url <url>  default: $DEFAULT_SANDBOX_URL; also SBXCTR_SANDBOX_URL in env or config
   pm build | up [--build] | ps | down | proxy-restart | test   (docker-compose)
   dk ...   not implemented
   cf check | show | local [--force] [--diff] | mounts [--force | --update] [--diff]
@@ -647,7 +649,7 @@ init_main() {
   load_config
   local code_dir sandbox_url
   code_dir=$(setting SBXCTR_CODE_DIR "$HOME/code")
-  sandbox_url=${sburl:-$(setting SBXCTR_SANDBOX_URL https://github.com/bugrasan/sandbox)}
+  sandbox_url=${sburl:-$(setting SBXCTR_SANDBOX_URL "$DEFAULT_SANDBOX_URL")}
   if [ -n "$dir" ]; then
     dir=$(realpath -m -- "$dir")
     local base=${dir##*/}
