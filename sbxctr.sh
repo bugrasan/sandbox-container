@@ -44,9 +44,13 @@ Usage: $PROG <group> <command> [options]   version $VERSION
   init (--name <name> | --dir <path>) --repo <url> [--sandbox-url <url>] [--no-relative-worktrees]
   init --interactive [same options]
        --sandbox-url <url>  default: $DEFAULT_SANDBOX_URL; also SBXCTR_SANDBOX_URL in env or config
-  pm build | up [--build] | ps | down | proxy-restart | test   (docker-compose)
-  dk ...   not implemented
-  cf check | show | local [--force] [--diff] | mounts [--force | --update] [--diff]
+  pm (podman) build | up [--build] | ps | stop | start | down | proxy-restart | test   (docker-compose)
+  dk (docker) ...   not implemented
+  build | up [--build] | ps | stop | start | down | proxy-restart | test
+       run the command of the runtime group; SBXCTR_RUNTIME=podman|docker, default podman
+  install [--install-dir <dir>] [--force]
+       copy this script to <dir>/sbxctr; default: SBXCTR_INSTALL_DIR or ~/.local/bin
+  cf (config) check | show | local [--force] [--diff] | mounts [--force | --update] [--diff]
   sh | zsh | sh-file [--force] | zsh-file [--force]
   -h, --help | -v, --version
 USAGE
@@ -66,12 +70,36 @@ reject_reserved() {
   esac
 }
 
+# Prints the number in the 'readonly VERSION=<n>' line of file $1 (never sourced)
+script_version() {
+  sed -n 's/^readonly VERSION=\([0-9][0-9]*\)$/\1/p;T;q' "$1"
+}
+
+# Sets PROJECT_DIR to the first folder _<name> with sandbox/sbxctr.sh at or above $PWD
+find_project() {
+  local dir theirs
+  dir=$(pwd -P)
+  until [[ ${dir##*/} == _* && -f $dir/sandbox/sbxctr.sh ]]; do
+    [ "$dir" != / ] ||
+      die "no project folder _<name> with sandbox/sbxctr.sh found above $(pwd -P); cd into a project or create one with 'init'"
+    dir=$(dirname "$dir")
+  done
+  PROJECT_DIR=$dir
+  SBX_DIR=$dir/sandbox
+  theirs=$(script_version "$SBX_DIR/sbxctr.sh")
+  if [[ $theirs =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
+    warn "installed sbxctr.sh version $VERSION is older than the project copy version $theirs in $SBX_DIR/sbxctr.sh; run '$SBX_DIR/sbxctr.sh install --force'"
+  fi
+}
+
 load_context() {
   local base
   SBX_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-  [ "$(basename "$SBX_DIR")" = sandbox ] ||
-    die "run the copy in _<name>/sandbox/, not $SBX_DIR"
-  PROJECT_DIR=$(dirname "$SBX_DIR")
+  if [ "$(basename "$SBX_DIR")" = sandbox ]; then
+    PROJECT_DIR=$(dirname "$SBX_DIR")
+  else
+    find_project
+  fi
   base=$(basename "$PROJECT_DIR")
   NAME=${base#_}
   if [[ $base != _* || ! $NAME =~ $NAME_RE ]]; then
@@ -476,11 +504,12 @@ cf_main() {
     -h | --help) usage ;;
     check | show)
       [ $# -eq 0 ] || usage_error "cf $cmd: unexpected argument '$1'"
+      load_config
       load_context
       if [ "$cmd" = check ]; then cf_check_logic; else cf_show; fi
       ;;
-    local) cf_local "$@" ;;
-    mounts) cf_mounts "$@" ;;
+    local) load_config; cf_local "$@" ;;
+    mounts) load_config; cf_mounts "$@" ;;
     '') usage_error ;;
     *) usage_error "unknown cf command '$cmd'" ;;
   esac
@@ -539,12 +568,13 @@ pm_main() {
   [ $# -eq 0 ] || shift
   case $cmd in
     -h | --help) usage; return ;;
-    build | ps | down | proxy-restart | test)
+    build | ps | stop | start | down | proxy-restart | test)
       [ $# -eq 0 ] || usage_error "pm $cmd: unexpected argument '$1'" ;;
     up) [[ $# -eq 0 || ($# -eq 1 && $1 == --build) ]] || usage_error "pm up: bad argument" ;;
     '') usage_error ;;
     *) usage_error "unknown pm command '$cmd'" ;;
   esac
+  load_config
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
   require_local_files
@@ -557,6 +587,8 @@ pm_main() {
     build) exec docker-compose build ;;
     up) docker-compose up -d "$@"; check_agent_git ;;
     ps) exec docker-compose ps -a ;;
+    stop) exec docker-compose stop ;;
+    start) exec docker-compose start ;;
     down) exec docker-compose down -v ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
@@ -578,7 +610,7 @@ load_config() {
     fi
     key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
     case $key in
-      SBXCTR_CODE_DIR | SBXCTR_SANDBOX_URL | SBXCTR_COMPLETE_NAMES) ;;
+      SBXCTR_CODE_DIR | SBXCTR_SANDBOX_URL | SBXCTR_COMPLETE_NAMES | SBXCTR_RUNTIME | SBXCTR_INSTALL_DIR) ;;
       *) warn "$file:$n: unknown key '$key'"; continue ;;
     esac
     val=${val##+([[:space:]])}
@@ -927,6 +959,66 @@ write_completion() {
   fi
 }
 
+# --- runtime dispatch and install ---
+
+# Forwards a top-level command to the group of the configured runtime
+run_runtime() {
+  local runtime
+  load_config
+  runtime=$(setting SBXCTR_RUNTIME podman)
+  case $runtime in
+    podman) pm_main "$@" ;;
+    docker) dk_main ;;
+    *) die "SBXCTR_RUNTIME is '$runtime'; use podman or docker" ;;
+  esac
+}
+
+dk_main() { die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md"; }
+
+install_main() {
+  local dir='' force=0 src target tmp abs p
+  local -a path_dirs
+  while (($#)); do
+    case $1 in
+      --install-dir)
+        [ $# -ge 2 ] || usage_error "install: --install-dir needs a folder"
+        dir=$2
+        shift
+        ;;
+      --force) force=1 ;;
+      *) usage_error "install: unknown option '$1'" ;;
+    esac
+    shift
+  done
+  load_config
+  [ -n "$dir" ] || dir=$(setting SBXCTR_INSTALL_DIR "$HOME/.local/bin")
+  if [[ $dir == '~' ]]; then dir=$HOME
+  elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
+  fi
+  src=$(readlink -f "${BASH_SOURCE[0]}")
+  target=$dir/sbxctr
+  [ ! -d "$target" ] || die "$target is a folder; remove it first"
+  [ ! -e "$target" ] || [ "$src" != "$(readlink -f "$target")" ] ||
+    die "$target and $src are the same file"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    ((force)) || die "$target exists; use --force to replace it"
+  fi
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.sbxctr.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  cp "$src" "$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$target"
+  trap - EXIT
+  echo "$PROG: installed $target"
+  abs=$(cd "$dir" && pwd -P)
+  IFS=: read -ra path_dirs <<<"$PATH"
+  for p in "${path_dirs[@]}"; do
+    [[ ${p%/} == "${dir%/}" || ${p%/} == "$abs" ]] && return 0
+  done
+  warn "$dir is not on PATH"
+}
+
 main() {
   local group=${1:-}
   [ $# -eq 0 ] || shift
@@ -934,9 +1026,11 @@ main() {
     -h | --help) [ $# -eq 0 ] || usage_error; usage ;;
     -v | --version) [ $# -eq 0 ] || usage_error; echo "$PROG version $VERSION" ;;
     init) init_main "$@" ;;
-    pm) pm_main "$@" ;;
-    dk) die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md" ;;
-    cf) cf_main "$@" ;;
+    pm | podman) pm_main "$@" ;;
+    dk | docker) dk_main ;;
+    cf | config) cf_main "$@" ;;
+    build | up | ps | stop | start | down | proxy-restart | test) run_runtime "$group" "$@" ;;
+    install) install_main "$@" ;;
     sh | zsh)
       [ $# -eq 0 ] || usage_error "$group: unexpected argument '$1'"
       complete_names

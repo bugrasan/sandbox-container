@@ -183,30 +183,102 @@ setup() {
   [ "$(cat "$LOCAL")" = x ]
 }
 
-@test "context: a copy outside sandbox/ exits 1 and writes nothing" {
+@test "context: a copy outside sandbox/ and outside a project exits 1 and writes nothing" {
   local copy=$DEMO/demo cmd before
   rsync -a "$SBX/" "$copy/"
   rm -f "$copy/local/squid.conf" "$copy/local/compose.mounts.yaml"
   before=$(tree_sum "$copy")
+  cd "$TMP"
   for cmd in "cf show" "cf local" "pm up"; do
     # shellcheck disable=SC2086
     run "$copy/sbxctr.sh" $cmd
     [ "$status" -eq 1 ]
-    [[ "$output" == *"sbxctr.sh: run the copy in _<name>/sandbox/, not $copy"* ]]
+    [[ "$output" == *"sbxctr.sh: no project folder _<name> with sandbox/sbxctr.sh found above $TMP;"* ]]
+    [[ "$output" == *"'init'"* ]]
   done
   no_compose_call
   [ "$(tree_sum "$copy")" = "$before" ]
 }
 
-@test "context: the sandbox/ check comes before the parent and local/ checks" {
-  local copy=$TMP/Bad_Parent/copy
-  mkdir -p "$copy"
-  cp "$SCRIPT" "$copy/"
-  run "$copy/sbxctr.sh" cf check
+# Copy of the script outside any project, as installed in ~/.local/bin
+installed_copy() {
+  mkdir -p "$TMP/bin"
+  cp "$SCRIPT" "$TMP/bin/sbxctr"
+  INSTALLED=$TMP/bin/sbxctr
+}
+
+@test "context: an installed copy finds the project from sandbox/, mounts/, and the repo folder" {
+  installed_copy
+  mkdir -p "$DEMO/demo/src"
+  local d
+  for d in "$SBX" "$DEMO/mounts" "$DEMO/demo/src"; do
+    cd "$d"
+    run "$INSTALLED" pm ps
+    [ "$status" -eq 0 ]
+    [ "$(compose_args)" = "ps -a" ]
+    [ "$(compose_var SBXCTR_NAME)" = demo ]
+    [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
+  done
+}
+
+@test "context: an installed copy resolves a symlinked PWD to the physical path" {
+  installed_copy
+  ln -s "$DEMO/mounts" "$TMP/link"
+  cd "$TMP/link"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+}
+
+@test "context: an installed copy outside any project exits 1" {
+  installed_copy
+  cd "$TMP"
+  run "$INSTALLED" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"run the copy in _<name>/sandbox/, not $copy"* ]]
-  [[ "$output" != *"Bad_Parent'"* ]]
-  [[ "$output" != *"checkout -- local"* ]]
+  [[ "$output" == *"no project folder _<name> with sandbox/sbxctr.sh found above $TMP; cd into a project or create one with 'init'"* ]]
+  no_compose_call
+}
+
+@test "context: an installed copy skips _<name> folders without sandbox/sbxctr.sh" {
+  installed_copy
+  mkdir -p "$TMP/_empty/sub"
+  cd "$TMP/_empty/sub"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no project folder"* ]]
+}
+
+@test "context: an installed copy keeps the name and local/ checks" {
+  installed_copy
+  mv "$DEMO" "$TMP/_sandbox"
+  cd "$TMP/_sandbox"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'sandbox' is reserved"* ]]
+  mv "$TMP/_sandbox" "$DEMO"
+  rm -rf "$LOCAL"
+  cd "$DEMO"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
+}
+
+@test "context: an installed copy older than the project copy warns and still runs" {
+  installed_copy
+  sed -i 's/^readonly VERSION=4$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: warning: installed sbxctr.sh version 4 is older than the project copy version 5 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
+  [ "$(compose_args)" = "ps -a" ]
+}
+
+@test "context: an installed copy with the same version does not warn" {
+  installed_copy
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* ]]
 }
 
 @test "context: a symlink to the script works from another folder" {
@@ -219,15 +291,15 @@ setup() {
   [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
 }
 
-@test "context: pm and cf do not read the config file" {
-  write_conf 'this is not a key value line' 'SBXCTR_BOGUS=1'
+@test "context: pm and cf read the config file" {
+  write_conf 'SBXCTR_BOGUS=1'
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [[ "$output" != *warning* ]]
+  [[ "$output" == *"unknown key 'SBXCTR_BOGUS'"* ]]
   [ "$(compose_args)" = "ps -a" ]
   run "$SCRIPT" cf check
   [ "$status" -eq 0 ]
-  [[ "$output" != *"sbxctr.conf"* ]]
+  [[ "$output" == *"unknown key 'SBXCTR_BOGUS'"* ]]
 }
 
 # --- pm: compose call and exports ---
@@ -470,6 +542,195 @@ EOF
   [ "$status" -eq 2 ]
   [[ "$output" == *"run through 'sbxctr.sh pm test'"* ]]
   no_compose_call
+}
+
+# --- group aliases, stop/start, runtime dispatch ---
+
+@test "alias: podman, docker, and config work like pm, dk, and cf" {
+  run "$SCRIPT" podman ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "ps -a" ]
+  run "$SCRIPT" docker ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not implemented yet"* ]]
+  run "$SCRIPT" config check
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+}
+
+@test "alias: help works for the long group names" {
+  local g
+  for g in podman config; do
+    run "$SCRIPT" "$g" --help
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "pm: stop and start run docker-compose stop and start" {
+  run "$SCRIPT" pm stop
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = stop ]
+  run "$SCRIPT" pm start
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = start ]
+  run "$SCRIPT" pm down
+  [ "$(compose_args)" = "down -v" ]
+}
+
+@test "pm: stop and start reject arguments" {
+  local c
+  for c in stop start; do
+    run "$SCRIPT" pm "$c" extra
+    [ "$status" -eq 2 ]
+    assert_usage
+  done
+  no_compose_call
+}
+
+@test "runtime: top-level commands forward to pm by default" {
+  run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "ps -a" ]
+  run "$SCRIPT" up --build
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "up -d --build" ]
+  local c
+  for c in stop start build down; do
+    run "$SCRIPT" "$c"
+    [ "$status" -eq 0 ]
+    [ "$(compose_args)" = "${c/down/down -v}" ]
+  done
+  run "$SCRIPT" ps extra
+  [ "$status" -eq 2 ]
+}
+
+@test "runtime: SBXCTR_RUNTIME=podman in env forwards to pm" {
+  SBXCTR_RUNTIME=podman run "$SCRIPT" up
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "up -d" ]
+}
+
+@test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
+  local c
+  for c in build up ps stop start down proxy-restart test; do
+    SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not implemented yet"* ]]
+  done
+  no_compose_call
+}
+
+@test "runtime: the config file sets the runtime and env wins" {
+  write_conf 'SBXCTR_RUNTIME=docker'
+  run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not implemented yet"* ]]
+  SBXCTR_RUNTIME=podman run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "ps -a" ]
+  SBXCTR_RUNTIME= run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+}
+
+@test "runtime: an invalid value in env or config exits 1 without compose" {
+  SBXCTR_RUNTIME=lxc run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SBXCTR_RUNTIME"* && "$output" == *"'lxc'"* && "$output" == *"podman"* && "$output" == *"docker"* ]]
+  write_conf 'SBXCTR_RUNTIME=Podman'
+  run "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'Podman'"* ]]
+  no_compose_call
+}
+
+@test "runtime: the config file accepts SBXCTR_RUNTIME and SBXCTR_INSTALL_DIR" {
+  write_conf 'SBXCTR_RUNTIME=podman' 'SBXCTR_INSTALL_DIR=~/x'
+  run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *warning* ]]
+}
+
+# --- install ---
+
+@test "install: copies the script to ~/.local/bin/sbxctr with mode 755" {
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"sbxctr.sh: installed $HOME/.local/bin/sbxctr"* ]]
+  [ -x "$HOME/.local/bin/sbxctr" ]
+  [ "$(stat -c %a "$HOME/.local/bin/sbxctr")" = 755 ]
+  cmp "$SCRIPT" "$HOME/.local/bin/sbxctr"
+}
+
+@test "install: --install-dir wins over the env var and the config file" {
+  write_conf "SBXCTR_INSTALL_DIR=$TMP/conf-bin"
+  SBXCTR_INSTALL_DIR=$TMP/env-bin run "$SCRIPT" install --install-dir "$TMP/opt/bin"
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/opt/bin/sbxctr" ]
+  [ ! -e "$TMP/env-bin" ] && [ ! -e "$TMP/conf-bin" ]
+  [[ "$output" == *"installed $TMP/opt/bin/sbxctr"* ]]
+}
+
+@test "install: the env var wins over the config file, which wins over the default" {
+  write_conf "SBXCTR_INSTALL_DIR=$TMP/conf-bin"
+  SBXCTR_INSTALL_DIR=$TMP/env-bin run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/env-bin/sbxctr" ]
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/conf-bin/sbxctr" ]
+  [ ! -e "$HOME/.local/bin" ]
+}
+
+@test "install: expands ~/ in --install-dir and in the env var" {
+  run "$SCRIPT" install --install-dir '~/a'
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/a/sbxctr" ]
+  SBXCTR_INSTALL_DIR='~/b' run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/b/sbxctr" ]
+}
+
+@test "install: an existing target needs --force and is replaced atomically" {
+  mkdir -p "$TMP/bin"
+  echo old >"$TMP/bin/sbxctr"
+  run "$SCRIPT" install --install-dir "$TMP/bin"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/bin/sbxctr exists"* && "$output" == *"--force"* ]]
+  [ "$(cat "$TMP/bin/sbxctr")" = old ]
+  run "$SCRIPT" install --install-dir "$TMP/bin" --force
+  [ "$status" -eq 0 ]
+  cmp "$SCRIPT" "$TMP/bin/sbxctr"
+  [ "$(find "$TMP/bin" -mindepth 1 | wc -l)" -eq 1 ]
+}
+
+@test "install: the same file as source and target exits 1" {
+  mkdir -p "$TMP/bin"
+  cp "$SCRIPT" "$TMP/bin/sbxctr"
+  run "$TMP/bin/sbxctr" install --install-dir "$TMP/bin" --force
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"same file"* ]]
+  ln -s "$TMP/bin/sbxctr" "$TMP/bin2"
+  run "$TMP/bin2" install --install-dir "$TMP/bin" --force
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"same file"* ]]
+}
+
+@test "install: warns when the folder is not on PATH and not when it is" {
+  run "$SCRIPT" install --install-dir "$TMP/off"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: $TMP/off is not on PATH"* ]]
+  PATH=$TMP/on:$PATH run "$SCRIPT" install --install-dir "$TMP/on"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"not on PATH"* ]]
+}
+
+@test "install: an unknown option or a missing value exits 2" {
+  run "$SCRIPT" install --bogus
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" install --install-dir
+  [ "$status" -eq 2 ]
+  [ ! -e "$HOME/.local/bin" ]
 }
 
 # --- repo files ---
