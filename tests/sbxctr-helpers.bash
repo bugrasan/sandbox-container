@@ -12,6 +12,8 @@ setup_fixture() {
   TMP=$(readlink -f "$BATS_TEST_TMPDIR")
   export HOME=$TMP/home NO_COLOR=1
   export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share
+  # Block network clones: test URLs must fail fast, never prompt for credentials
+  export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
   CONF=$XDG_CONFIG_HOME/sbxctr/sbxctr.conf
   mkdir -p "$HOME"
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
