@@ -2,6 +2,7 @@
 # Run it through sbxctr.sh: it sets SBXCTR_NAME, and COMPOSE_FILE (with the mounts file)
 # Relative paths start at this sandbox folder; ../ is the project folder _<name>
 # The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
+# Containers are named <name>.<service>; the network and volume keep compose names
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
 name: ${SBXCTR_NAME:?run through sbxctr.sh or set SBXCTR_NAME}
 
@@ -30,13 +31,9 @@ services:
   # One-shot: hand the socket volume to Squid's UID 13; Docker has no :U volume option
   socket-owner:
     <<: *hardening
-    image: ${AGENT_IMAGE:-localhost/agent:1}
-    build:
-      context: .
-      dockerfile: Dockerfile.agent
-      args:
-        AGENT_UID: ${AGENT_UID:-1000}
-        AGENT_GID: ${AGENT_GID:-1000}
+    # Minimal image: it only runs chown
+    image: docker.io/library/debian:trixie-slim
+    container_name: ${SBXCTR_NAME}.socket-owner
     user: "0"
     cap_add: [CHOWN]
     network_mode: none
@@ -50,6 +47,7 @@ services:
   # and the restart policy brings it back
   egress-proxy:
     <<: *hardening
+    container_name: ${SBXCTR_NAME}.egress-proxy
     image: ${SQUID_IMAGE:-localhost/squid:1}
     build:
       context: .
@@ -76,7 +74,14 @@ services:
   # Agent: no network at all; socat turns its local proxy port into the socket file
   agent:
     <<: *hardening
+    container_name: ${SBXCTR_NAME}.agent
     image: ${AGENT_IMAGE:-localhost/agent:1}
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+      args:
+        AGENT_UID: ${AGENT_UID:-1000}
+        AGENT_GID: ${AGENT_GID:-1000}
     user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
     network_mode: none
     environment:
