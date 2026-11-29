@@ -638,3 +638,68 @@ compose_config() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"run through sbxctr.sh or set SBXCTR_NAME"* ]]
 }
+
+# --- user-config ---
+
+@test "uc keys: prints the key names in table order" {
+  run "$SCRIPT" uc keys
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL \
+    SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR)" ]
+  run "$SCRIPT" user-config keys
+  [ "$status" -eq 0 ]
+}
+
+@test "uc gen: writes a commented config file" {
+  run "$SCRIPT" uc gen
+  [ "$status" -eq 0 ]
+  [ "$output" = "sbxctr.sh: wrote $CONF" ]
+  grep -q '^# SBXCTR_CODE_DIR=~/code$' "$CONF"
+  grep -q '^# SBXCTR_RUNTIME=podman$' "$CONF"
+  grep -q '^# SBXCTR_COMPLETE_NAMES=$' "$CONF"
+  ! grep -q '^[^#]' <(grep -v '^$' "$CONF")
+}
+
+@test "uc gen: an existing file needs --force and is backed up" {
+  run "$SCRIPT" uc gen
+  echo mine >>"$CONF"
+  run "$SCRIPT" uc gen
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--force"* ]]
+  grep -q '^mine$' "$CONF"
+  run "$SCRIPT" uc gen --force
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: wrote $CONF"
+  [[ "$output" == "saved $CONF.bak-"* ]]
+  grep -q '^mine$' "$(backup_of "$CONF")"
+  ! grep -q '^mine$' "$CONF"
+}
+
+@test "uc gen: an empty XDG_CONFIG_HOME means ~/.config" {
+  export XDG_CONFIG_HOME=
+  run "$SCRIPT" uc gen
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.config/sbxctr/sbxctr.conf" ]
+}
+
+@test "uc gen: the file loads without warnings" {
+  run "$SCRIPT" uc gen
+  init_fixture
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *warning* ]]
+}
+
+@test "uc: no command, an unknown command, or extra arguments exit 2" {
+  run "$SCRIPT" uc
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" uc bogus
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" uc keys extra
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" uc gen --bogus
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" uc -h
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"user-config"* ]]
+}

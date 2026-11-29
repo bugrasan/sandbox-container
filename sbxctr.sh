@@ -41,11 +41,14 @@ INIT_FAILED=0
 usage() {
   cat <<USAGE
 Usage: $PROG <group> <command> [options]   version $VERSION
-  init (--name <name> | --dir <path>) --repo <url> [--sandbox-url <url>] [--no-relative-worktrees]
+  init [--name <name> | --dir <path>] --repo <url> [--code-dir <path>] [--sandbox-url <url>] [--no-relative-worktrees]
+       without --name and --dir, the name comes from the repo URL
   init --interactive [same options]
+       --code-dir <path>    overrides SBXCTR_CODE_DIR; excludes --dir
        --sandbox-url <url>  default: $DEFAULT_SANDBOX_URL; also SBXCTR_SANDBOX_URL in env or config
   pm build | up [--build] | ps | down | proxy-restart | test   (docker-compose)
   dk ...   not implemented
+  user-config (uc) gen [--force] | keys   (config file ~/.config/sbxctr/sbxctr.conf)
   cf check | show | local [--force] [--diff] | mounts [--force | --update] [--diff]
   sh | zsh | sh-file [--force] | zsh-file [--force]
   -h, --help | -v, --version
@@ -565,7 +568,24 @@ pm_main() {
 
 # --- config ---
 
+# Config keys: name|default shown to users|explanation
+CONF_KEYS=(
+  "SBXCTR_CODE_DIR|~/code|folder that holds the project folders"
+  "SBXCTR_SANDBOX_URL|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
+  "SBXCTR_COMPLETE_NAMES||extra command names for shell completion, separated by spaces"
+  "SBXCTR_RUNTIME|podman|container runtime for top-level commands: podman or docker"
+  "SBXCTR_INSTALL_DIR|~/.local/bin|folder that 'install' copies sbxctr to"
+)
+
 declare -A CONF=()
+is_conf_key() {
+  local row
+  for row in "${CONF_KEYS[@]}"; do
+    [ "${row%%|*}" = "$1" ] && return 0
+  done
+  return 1
+}
+
 load_config() {
   local file=${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf line n=0 key val
   [ -f "$file" ] || return 0
@@ -577,10 +597,7 @@ load_config() {
       continue
     fi
     key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
-    case $key in
-      SBXCTR_CODE_DIR | SBXCTR_SANDBOX_URL | SBXCTR_COMPLETE_NAMES) ;;
-      *) warn "$file:$n: unknown key '$key'"; continue ;;
-    esac
+    is_conf_key "$key" || { warn "$file:$n: unknown key '$key'"; continue; }
     val=${val##+([[:space:]])}
     val=${val%%+([[:space:]])}
     if [[ ${#val} -ge 2 && ( ($val == \"*\" ) || ($val == \'*\') ) ]]; then
@@ -601,6 +618,48 @@ setting() {
   fi
 }
 
+# --- user-config ---
+
+uc_gen() {
+  local file=${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf force=0 row key def help
+  while (($#)); do
+    case $1 in
+      --force) force=1 ;;
+      *) usage_error "uc gen: unknown option '$1'" ;;
+    esac
+    shift
+  done
+  if [[ -e $file || -L $file ]]; then
+    ((force)) || die "$file exists; use --force to replace it (a backup is kept)"
+    backup_file "$file"
+  fi
+  mkdir -p -- "$(dirname "$file")"
+  {
+    echo "# $PROG config file; every line is optional"
+    echo "# The file is parsed, not sourced: no shell syntax, one KEY=value per line"
+    echo "# Precedence: command-line option > environment variable > this file > default"
+    for row in "${CONF_KEYS[@]}"; do
+      IFS='|' read -r key def help <<<"$row"
+      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
+    done
+  } >"$file"
+  echo "$PROG: wrote $file"
+}
+
+uc_main() {
+  local cmd=${1:-} row
+  [ $# -eq 0 ] || shift
+  case $cmd in
+    -h | --help) usage ;;
+    gen) uc_gen "$@" ;;
+    keys)
+      [ $# -eq 0 ] || usage_error "uc keys: unexpected argument '$1'"
+      for row in "${CONF_KEYS[@]}"; do echo "${row%%|*}"; done ;;
+    '') usage_error "uc: command required" ;;
+    *) usage_error "uc: unknown command '$cmd'" ;;
+  esac
+}
+
 # --- init ---
 
 ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
@@ -614,6 +673,26 @@ red_error() {
   INIT_FAILED=1
 }
 
+# Prints a name derived from repo URL or path $1; prints nothing if none fits
+derive_name() {
+  local s=$1 n
+  s=${s%%+(/)}
+  s=${s%.git}
+  s=${s%%+(/)}
+  s=${s##*/}
+  s=${s##*:}
+  n=${s,,}
+  n=${n//[^a-z0-9-]/-}
+  n=${n//+(-)/-}
+  n=${n##+([^a-z])}
+  n=${n%%+(-)}
+  n=${n:0:40}
+  n=${n%%+(-)}
+  [[ $n =~ $NAME_RE ]] || return 0
+  case $n in sandbox | worktrees | mounts | sandbox-local) return 0 ;; esac
+  echo "$n"
+}
+
 check_name() {
   [[ $1 =~ $NAME_RE ]] ||
     die "invalid name '$1': use lowercase letters, digits, and '-'; start with a letter; max 40"
@@ -621,16 +700,17 @@ check_name() {
 }
 
 init_main() {
-  local name='' dir='' repo='' sburl='' norel=0 inter=0 seen=' ' opt answer version
+  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 seen=' ' opt answer version
   while (($#)); do
     opt=$1
     case $opt in
       -h | --help) usage; return ;;
-      --name | --dir | --repo | --sandbox-url)
+      --name | --dir | --repo | --sandbox-url | --code-dir)
         (($# >= 2)) || usage_error "init: $opt needs a value"
         [[ $seen != *" $opt "* ]] || usage_error "init: $opt given twice"
         case $opt in
           --name) name=$2 ;; --dir) dir=$2 ;; --repo) repo=$2 ;; --sandbox-url) sburl=$2 ;;
+          --code-dir) cdir=$2 ;;
         esac
         shift ;;
       --no-relative-worktrees | --interactive)
@@ -642,14 +722,22 @@ init_main() {
     shift
   done
   [[ $seen != *" --name "* || $seen != *" --dir "* ]] || usage_error "init: --name and --dir exclude each other"
+  [[ $seen != *" --code-dir "* || $seen != *" --dir "* ]] || usage_error "init: --code-dir and --dir exclude each other"
   if ((!inter)); then
-    [[ -n $name || -n $dir ]] || usage_error "init: --name or --dir required, not empty"
     [ -n "$repo" ] || usage_error "init: --repo required, not empty"
+    if [[ -z $name && -z $dir ]]; then
+      name=$(derive_name "$repo")
+      [ -n "$name" ] || usage_error "init: no name can be derived from '$repo'; give --name"
+    fi
   fi
   load_config
   local code_dir sandbox_url
-  code_dir=$(setting SBXCTR_CODE_DIR "$HOME/code")
+  if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
+  else code_dir=$(setting SBXCTR_CODE_DIR "$HOME/code")
+  fi
   sandbox_url=${sburl:-$(setting SBXCTR_SANDBOX_URL "$DEFAULT_SANDBOX_URL")}
+  [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
+  [ -n "$repo" ] || die "no repository given"
   if [ -n "$dir" ]; then
     dir=$(realpath -m -- "$dir")
     local base=${dir##*/}
@@ -658,13 +746,20 @@ init_main() {
     check_name "$name"
     [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
   else
-    [ -n "$name" ] || ask name "Sandbox name: "
+    if [ -z "$name" ]; then
+      local derived
+      derived=$(derive_name "$repo")
+      if [ -t 0 ]; then
+        read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
+      else
+        ask name "Sandbox name [$derived]: "
+        name=${name:-$derived}
+      fi
+    fi
     check_name "$name"
     dir=$code_dir/_$name
   fi
   [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
-  [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
-  [ -n "$repo" ] || die "no repository given"
 
   echo "Project folder: $dir"
   echo "  git clone -- $repo $dir/$name"
@@ -937,6 +1032,7 @@ main() {
     pm) pm_main "$@" ;;
     dk) die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md" ;;
     cf) cf_main "$@" ;;
+    user-config | uc) uc_main "$@" ;;
     sh | zsh)
       [ $# -eq 0 ] || usage_error "$group: unexpected argument '$1'"
       complete_names
