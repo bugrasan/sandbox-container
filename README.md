@@ -16,6 +16,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
 | `docs/` | `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
 | `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project |
 | `tests/sbxctr.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
 
