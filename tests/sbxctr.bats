@@ -638,3 +638,12 @@ compose_config() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"run through sbxctr.sh or set SBXCTR_NAME"* ]]
 }
+
+@test "compose: containers are named <name>.<service>; agent builds the image" {
+  f=$BATS_TEST_DIRNAME/../cfg-01-compose.yaml
+  for s in agent egress-proxy socket-owner; do
+    grep -qF "container_name: \${SBXCTR_NAME}.$s" "$f"
+  done
+  grep -q 'image: docker.io/library/debian:trixie-slim' "$f"
+  [ "$(grep -c 'dockerfile: Dockerfile.agent' "$f")" = 1 ]
+}
