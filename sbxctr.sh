@@ -19,7 +19,7 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=4
+readonly VERSION=5
 readonly PROG=sbxctr.sh
 readonly DEFAULT_SANDBOX_URL=https://github.com/bugrasan/sandbox-container
 readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
@@ -883,26 +883,37 @@ _sbxctr_candidates() {
   used=" ${_sbxctr_words[*]:2:n-3} "
   if (( n == 2 )); then
     _sbxctr_kind=words
-    _sbxctr_reply=(init pm dk cf sh zsh sh-file zsh-file -h --help -v --version)
+    _sbxctr_reply=(init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version)
     return 0
   fi
   case $sub in
     init)
       case $prev in
-        --dir) _sbxctr_kind=dirs; return 0 ;;
+        --dir|--code-dir) _sbxctr_kind=dirs; return 0 ;;
         --name|--repo|--sandbox-url) return 0 ;;
       esac
       _sbxctr_kind=words
-      for f in --name --dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
+      for f in --name --dir --code-dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
         [[ $used == *" $f "* ]] && continue
         [[ $f == --name && $used == *" --dir "* ]] && continue
-        [[ $f == --dir && $used == *" --name "* ]] && continue
+        [[ $f == --dir && ( $used == *" --name "* || $used == *" --code-dir "* ) ]] && continue
+        [[ $f == --code-dir && $used == *" --dir "* ]] && continue
         _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
       done ;;
-    pm)
-      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(build up ps down proxy-restart test)
+    pm|podman)
+      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(build up ps stop start down proxy-restart test)
       elif (( n == 4 )) && [[ ${_sbxctr_words[2]} == up ]]; then _sbxctr_kind=words; _sbxctr_reply=(--build); fi ;;
-    cf)
+    up) (( n == 3 )) && { _sbxctr_kind=words; _sbxctr_reply=(--build); } ;;
+    uc|user-config)
+      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(gen keys)
+      elif (( n == 4 )) && [[ ${_sbxctr_words[2]} == gen ]]; then _sbxctr_kind=words; _sbxctr_reply=(--force); fi ;;
+    install)
+      [[ $prev == --install-dir ]] && { _sbxctr_kind=dirs; return 0; }
+      _sbxctr_kind=words
+      for f in --install-dir --force; do
+        [[ $used == *" $f "* ]] || _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
+      done ;;
+    cf|config)
       if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(check show local mounts); return 0; fi
       used=" ${_sbxctr_words[*]:3:n-4} "
       case ${_sbxctr_words[2]} in
@@ -949,26 +960,37 @@ _sbxctr_candidates() {
   used=( ${words[3,n-1]} )
   if (( n == 2 )); then
     REPLY=words
-    reply=( init pm dk cf sh zsh sh-file zsh-file -h --help -v --version )
+    reply=( init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version )
     return 0
   fi
   case $sub in
     init)
       case $prev in
-        --dir) REPLY=dirs; return 0 ;;
+        --dir|--code-dir) REPLY=dirs; return 0 ;;
         --name|--repo|--sandbox-url) return 0 ;;
       esac
       REPLY=words
-      for f in --name --dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
+      for f in --name --dir --code-dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
         (( ${used[(Ie)$f]} )) && continue
         [[ $f == --name ]] && (( ${used[(Ie)--dir]} )) && continue
-        [[ $f == --dir ]] && (( ${used[(Ie)--name]} )) && continue
+        [[ $f == --dir ]] && { (( ${used[(Ie)--name]} )) || (( ${used[(Ie)--code-dir]} )) } && continue
+        [[ $f == --code-dir ]] && (( ${used[(Ie)--dir]} )) && continue
         reply+=( $f )
       done ;;
-    pm)
-      if (( n == 3 )); then REPLY=words; reply=( build up ps down proxy-restart test )
+    pm|podman)
+      if (( n == 3 )); then REPLY=words; reply=( build up ps stop start down proxy-restart test )
       elif (( n == 4 )) && [[ ${words[3]} == up ]]; then REPLY=words; reply=( --build ); fi ;;
-    cf)
+    up) (( n == 3 )) && { REPLY=words; reply=( --build ); } ;;
+    uc|user-config)
+      if (( n == 3 )); then REPLY=words; reply=( gen keys )
+      elif (( n == 4 )) && [[ ${words[3]} == gen ]]; then REPLY=words; reply=( --force ); fi ;;
+    install)
+      [[ $prev == --install-dir ]] && { REPLY=dirs; return 0; }
+      REPLY=words
+      for f in --install-dir --force; do
+        (( ${used[(Ie)$f]} )) || reply+=( $f )
+      done ;;
+    cf|config)
       if (( n == 3 )); then REPLY=words; reply=( check show local mounts ); return 0; fi
       used=( ${words[4,n-1]} )
       case ${words[3]} in
