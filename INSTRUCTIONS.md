@@ -60,9 +60,9 @@ Write a config file with all keys:
 `uc gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
 `uc` is the short form of `user-config`.
 
+- Each key is also an environment variable with the same name
 - Precedence: command-line option, then environment variable, then the `.sbxctr` file of the project, then this file, then the default
 - An empty value counts as unset in every layer
-- Precedence: command-line option, then environment variable (set and not empty), then the `.sbxctr` file of the project, then this file, then the default
 - `sbxctr.sh` parses the file and never sources it; `$`, backticks, and other shell syntax stay literal
 - Spaces around key and value are trimmed, and one pair of matching quotes around the value is removed
 - A value that starts with `~/` (or is exactly `~`) starts at your home folder
