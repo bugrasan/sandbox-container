@@ -187,15 +187,10 @@ Statements marked "unverified" or "untested" have not been run.
 - Only path metadata leaks; the container cannot reach those paths (no capabilities, no-new-privileges)
 - No container option hides it; a neutral `graphroot` or a dedicated host user would (untested, optional item in the README Todo)
 
-## Publishing
+## Origin
 
-**How are the sandbox files published?**
-- The source lives in `.agent-policy/` of `bugrasan/devcontainer-base-ai`; `bugrasan/sandbox-container` is the published copy
-- The plan is to sync them with git-subrepo (`git subrepo init`, `pull`, and `push` on `.agent-policy`)
-- git-subrepo 0.4.9 mishandles a folder name with a leading dot (tested in a throwaway clone):
-  - the first sync splits the whole repository instead of `.agent-policy/`, because `git filter-branch` gets the encoded name `%2eagent-policy`
-  - `git subrepo commit` looks for the branch `subrepo/.agent-policy`, but the branch is named `subrepo/%2eagent-policy`
-  - so a plain `git subrepo push .agent-policy` stops with "doesn't contain upstream HEAD"
-- A manual repair with `git filter-branch --subdirectory-filter` works, but it is a workaround for an upstream defect; it is not applied in this repository
-- Source of the defective code: https://raw.githubusercontent.com/ingydotnet/git-subrepo/master/lib/git-subrepo (an upstream issue for it was not found; unverified)
-
+**Where does this repository come from?**
+- It started as the folder `.agent-policy/` of `bugrasan/devcontainer-base-ai` and moved here once, with its history
+- The move used `git filter-branch --subdirectory-filter .agent-policy`, so the commit hashes differ from the original repository
+- The commits sit on top of this repository's first commit, which added `LICENSE`
+- `bugrasan/devcontainer-base-ai` no longer holds the folder; changes happen here

@@ -63,7 +63,7 @@ cd ~/code/_<name>/sandbox
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
 - `init` sets `worktree.useRelativePaths` in the repo clone; `--no-relative-worktrees` skips it
 - The default sandbox URL is `https://github.com/bugrasan/sandbox-container`
-  - The files are maintained in `.agent-policy/` of `bugrasan/devcontainer-base-ai` and published to that repository (see `docs/dev-faq.md`, "How are the sandbox files published?")
+  - This repository started as `.agent-policy/` of `bugrasan/devcontainer-base-ai` (see `docs/dev-faq.md`, "Where does this repository come from?")
   - If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them
 
 Set defaults once in `~/.config/sbxctr/sbxctr.conf` (or `$XDG_CONFIG_HOME/sbxctr/sbxctr.conf`).
