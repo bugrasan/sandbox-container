@@ -163,6 +163,16 @@ The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; a
   - Check on Docker and on rootless Podman: Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless tmpfs volumes may fail (unverified)
   - Check that docker-compose passes the options through Podman's API socket (AT-26, OPEN-21)
 - Phase 2: implement the `dk` group of `sbxctr.sh` for Docker
+- Move the per-project files from `<root>/sandbox/local/` to `<root>/local/`
+  - Goal: re-cloning `sandbox/` no longer deletes `squid.conf` and `compose.mounts.yaml`
+  - `<root>/local/` sits next to the `.sbxctr` marker, outside the sandbox clone
+- Mount one workspace folder: create `<root>/workspaces/worktrees/` and mount `<root>/workspaces/` at `/workspaces`, instead of mounting `<root>/<name>/` and `<root>/worktrees/` separately
+  - Goal: agents can work with several repos in one sandbox
+  - Goal: each extra container added later mounts its own folders
+  - Relative worktree links must still resolve on the host and in the container
+- Skeleton for home mounts: a folder under `~/.config/sbxctr/` or `~/.local/share/sbxctr/` whose files are copied into `<root>/mounts/`
+  - Goal: no manual copying of home files from several places for each project
+  - Open: which of the two folders, and whether `init` copies the skeleton automatically
 - Phase 3 or later (optional): hide the host username and home path that `mount` shows inside rootless Podman containers
   - Cause: the overlay mount options (`lowerdir`, `upperdir`, `workdir`) list the host's Podman storage path under `~/.local/share/containers/storage`
   - Option: set `graphroot` in `~/.config/containers/storage.conf` to a neutral path, or run the sandbox under a dedicated host user (untested)
