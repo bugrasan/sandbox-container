@@ -516,11 +516,26 @@ EOF
 # --- templates ---
 
 @test "templates: both start with the version and copy lines" {
-  local f
+  local f v
   for f in squid.conf compose.mounts.yaml; do
-    [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: 1" ]
+    v=1; [ "$f" = squid.conf ] && v=2
+    [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
     [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh cf local'; edit the copy in local/, not this file" ]
   done
+}
+
+@test "templates: squid.conf has a comment above every directive and open-up examples" {
+  local t=$TEMPLATES/squid.conf prev="" line n=0
+  while IFS= read -r line; do
+    if [[ $line =~ ^(acl|http_access|http_port|cache|pid_filename|hosts_file|pinger_enable|access_log|cache_log|coredump_dir)\  ]] \
+      && [[ $prev != "#"* ]]; then
+      echo "no comment above: $line" >&2; return 1
+    fi
+    prev=$line
+  done <"$t"
+  run grep -c 'Open up the proxy' "$t"
+  [ "$output" -eq 2 ]
+  file_has_line "$t" '# acl denylist dstdomain -n .example.net'
 }
 
 @test "templates: squid.conf keeps project and lan as commented examples" {
@@ -561,6 +576,22 @@ EOF
   [[ "$output" == *"Processing: acl project   dstdomain -n .example.org"* ]]
   [[ "$output" == *"Processing: acl lan       dst -n 192.168.1.10"* ]]
   [[ "$output" == *"Processing: http_access allow lan"* ]]
+  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
+}
+
+@test "templates: squid.conf passes squid -k parse with each open-up example enabled" {
+  [ -n "$REAL_SQUID" ] || skip "squid not installed"
+  local conf=$TMP/squid-open.conf
+  sed -E -e 's/^(http_access (deny !allowlist|allow allowlist))$/# \1/' \
+    -e 's/^# (acl denylist .*|http_access (deny denylist|allow all))$/\1/' \
+    "$TEMPLATES/squid.conf" >"$conf"
+  run "$REAL_SQUID" -k parse -f "$conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
+  sed -E -e 's/^(http_access (deny !allowlist|allow allowlist|deny !CONNECT|deny !SSL_ports))$/# \1/' \
+    -e 's/^# (http_access allow all)$/\1/' "$TEMPLATES/squid.conf" >"$conf"
+  run "$REAL_SQUID" -k parse -f "$conf"
+  [ "$status" -eq 0 ]
   [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
