@@ -46,7 +46,7 @@ setup() {
   sed -i 1d "$SQUID_FILE"
   run "$SCRIPT" cf check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see 'sbxctr.sh cf local --diff'"* ]]
+  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see './sbxctr.sh cf local --diff'"* ]]
   [[ "$output" != *"compose.mounts.yaml is older"* ]]
   output_has_line "sbxctr.sh: local files OK (0 mounts)"
 }
@@ -55,7 +55,7 @@ setup() {
   sed -i '1s/.*/# sbxctr-template: 0/' "$MOUNTS_FILE"
   run "$SCRIPT" cf check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"local/compose.mounts.yaml is older than templates/compose.mounts.yaml; see 'sbxctr.sh cf local --diff'"* ]]
+  [[ "$output" == *"local/compose.mounts.yaml is older than templates/compose.mounts.yaml; see './sbxctr.sh cf local --diff'"* ]]
   [[ "$output" != *"squid.conf is older"* ]]
 }
 

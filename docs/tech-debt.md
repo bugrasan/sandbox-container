@@ -35,3 +35,9 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - Workaround for the user: give the second project another name (`init --name`)
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
 
+## TD-05 – `socket-owner` uses an unpinned image tag
+
+- `cfg-01-compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy
+- The container runs as root with `CHOWN`, so a changed image runs with those rights
+- Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
+- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
