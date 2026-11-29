@@ -22,6 +22,7 @@ Steps:
 
 - Both examples keep `http_access deny private`, so private, loopback, and link-local ranges stay blocked
 - Only CONNECT to port 443 stays allowed; a comment below example (b) names the two lines to comment out for other ports and plain HTTP
+- A deny list of host names does not block a CONNECT to the IP address of that host
 - Security impact: with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets
 
 ## 1. Set defaults (optional)

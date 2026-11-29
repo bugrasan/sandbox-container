@@ -21,6 +21,10 @@ shopt -s extglob
 
 readonly VERSION=5
 readonly PROG=sbxctr.sh
+readonly CMD=${0##*/}
+# How a user runs this script in hints: the project copy needs './'
+RUN=$CMD
+[ "$CMD" != sbxctr.sh ] || RUN=./sbxctr.sh
 readonly DEFAULT_SANDBOX_URL=https://github.com/bugrasan/sandbox-container
 readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
 readonly MOUNTS_YAML=local/compose.mounts.yaml
@@ -67,10 +71,15 @@ usage_error() {
 die() { echo "$PROG: $*" >&2; exit 1; }
 warn() { echo "$PROG: warning: $*" >&2; }
 
-reject_reserved() {
+is_reserved() {
   case $1 in
-    sandbox | worktrees | mounts | sandbox-local) die "'$1' is reserved" ;;
+    sandbox | worktrees | mounts | sandbox-local) return 0 ;;
   esac
+  return 1
+}
+
+reject_reserved() {
+  ! is_reserved "$1" || die "'$1' is reserved"
 }
 
 # Prints the number in the 'readonly VERSION=<n>' line of file $1 (never sourced)
@@ -98,7 +107,7 @@ find_project() {
 load_context() {
   local base
   SBX_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-  if [ "$(basename "$SBX_DIR")" = sandbox ]; then
+  if [[ $(basename "$SBX_DIR") == sandbox && $(basename "$(dirname "$SBX_DIR")") == _* ]]; then
     PROJECT_DIR=$(dirname "$SBX_DIR")
   else
     find_project
@@ -270,7 +279,7 @@ is_outdated() {
 }
 
 warn_outdated_one() {
-  warn "local/$1 is older than templates/$1; see '$PROG cf local --diff'"
+  warn "local/$1 is older than templates/$1; see '$RUN cf local --diff'"
 }
 
 # Copies file $1 to $1.bak-<UTC time>, adding -<n> if that name exists;
@@ -290,7 +299,7 @@ backup_file() {
 require_local_files() {
   local f
   for f in "${LOCAL_FILES[@]}"; do
-    [ -f "local/$f" ] || die "local/$f missing; create it with './$PROG cf local'"
+    [ -f "local/$f" ] || die "local/$f missing; create it with '$RUN cf local'"
   done
 }
 
@@ -485,7 +494,7 @@ cf_mounts() {
   ((!(force && update))) || usage_error "cf mounts: --force and --update exclude each other"
   load_context
   if ((update)); then
-    [ -f "$MOUNTS_YAML" ] || die "$MOUNTS_YAML missing; create it with '$PROG cf local'"
+    [ -f "$MOUNTS_YAML" ] || die "$MOUNTS_YAML missing; create it with '$RUN cf local'"
     merge_mounts "$MOUNTS_YAML" update
   else
     if ((!force && !diff)) && [ -e "$MOUNTS_YAML" ]; then
@@ -618,8 +627,11 @@ is_conf_key() {
   return 1
 }
 
+CONF_LOADED=0
 load_config() {
   local file=${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf line n=0 key val
+  ((!CONF_LOADED)) || return 0
+  CONF_LOADED=1
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -663,7 +675,7 @@ uc_gen() {
   done
   if [[ -e $file || -L $file ]]; then
     ((force)) || die "$file exists; use --force to replace it (a backup is kept)"
-    backup_file "$file"
+    if [ -e "$file" ]; then backup_file "$file"; else rm -f -- "$file"; fi
   fi
   mkdir -p -- "$(dirname "$file")"
   {
@@ -721,7 +733,7 @@ derive_name() {
   n=${n:0:40}
   n=${n%%+(-)}
   [[ $n =~ $NAME_RE ]] || return 0
-  case $n in sandbox | worktrees | mounts | sandbox-local) return 0 ;; esac
+  ! is_reserved "$n" || return 0
   echo "$n"
 }
 
@@ -739,6 +751,7 @@ init_main() {
       -h | --help) usage; return ;;
       --name | --dir | --repo | --sandbox-url | --code-dir)
         (($# >= 2)) || usage_error "init: $opt needs a value"
+        [[ $opt != --code-dir || -n $2 ]] || usage_error "init: --code-dir needs a value"
         [[ $seen != *" $opt "* ]] || usage_error "init: $opt given twice"
         case $opt in
           --name) name=$2 ;; --dir) dir=$2 ;; --repo) repo=$2 ;; --sandbox-url) sburl=$2 ;;
@@ -1098,7 +1111,7 @@ install_main() {
   while (($#)); do
     case $1 in
       --install-dir)
-        [ $# -ge 2 ] || usage_error "install: --install-dir needs a folder"
+        [ -n "${2:-}" ] || usage_error "install: --install-dir needs a folder"
         dir=$2
         shift
         ;;

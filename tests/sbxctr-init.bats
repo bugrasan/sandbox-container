@@ -514,6 +514,12 @@ EOF
   [ ! -e "$TMP/fromfile" ]
 }
 
+@test "init: an empty --code-dir is a usage error" {
+  run_init --name demo --repo "$REPO" --code-dir ''
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--code-dir needs a value"* ]]
+}
+
 @test "init: --code-dir excludes --dir and cannot be given twice" {
   run_init --dir "$TMP/_x" --repo "$REPO" --code-dir "$TMP/opt"
   [ "$status" -eq 2 ]

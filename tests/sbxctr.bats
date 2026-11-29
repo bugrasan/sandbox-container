@@ -142,7 +142,7 @@ setup() {
   mv "$DEMO" "$TMP/demo"
   run "$TMP/demo/sandbox/sbxctr.sh" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"'demo'"* && "$output" == *"_<name>"* ]]
+  [[ "$output" == *"no project folder _<name>"* ]]
   no_compose_call
 }
 
@@ -302,6 +302,36 @@ installed_copy() {
   [[ "$output" == *"unknown key 'SBXCTR_BOGUS'"* ]]
 }
 
+@test "context: a config warning prints once for the dispatch and for cf check" {
+  write_conf 'SBXCTR_BOGUS=1'
+  run --separate-stderr "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+  run --separate-stderr "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+}
+
+@test "context: an installed copy in a folder named sandbox finds the project" {
+  mkdir -p "$TMP/home-bin/sandbox"
+  cp "$SCRIPT" "$TMP/home-bin/sandbox/sbxctr.sh"
+  cd "$DEMO/demo"
+  run "$TMP/home-bin/sandbox/sbxctr.sh" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+}
+
+@test "context: hints name the invoked command" {
+  installed_copy
+  rm "$LOCAL/squid.conf"
+  cd "$SBX"
+  run "$INSTALLED" cf check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"create it with 'sbxctr cf local'"* ]]
+  run "$SCRIPT" cf check
+  [[ "$output" == *"create it with './sbxctr.sh cf local'"* ]]
+}
+
 # --- pm: compose call and exports ---
 
 @test "pm: ps runs docker-compose ps -a without -f options" {
@@ -394,7 +424,7 @@ installed_copy() {
   sed -i 1d "$SQUID_FILE"
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see 'sbxctr.sh cf local --diff'"* ]]
+  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see './sbxctr.sh cf local --diff'"* ]]
   [ "$(compose_args)" = "up -d" ]
 }
 
@@ -974,6 +1004,21 @@ compose_config() {
   [[ "$output" == "saved $CONF.bak-"* ]]
   grep -q '^mine$' "$(backup_of "$CONF")"
   ! grep -q '^mine$' "$CONF"
+}
+
+@test "uc gen: --force replaces a dangling symlink without a backup" {
+  mkdir -p "$(dirname "$CONF")"
+  ln -s "$TMP/nowhere" "$CONF"
+  run "$SCRIPT" uc gen --force
+  [ "$status" -eq 0 ]
+  [ -f "$CONF" ] && [ ! -L "$CONF" ]
+  [[ "$output" != *"saved"* ]]
+}
+
+@test "install: an empty --install-dir is a usage error" {
+  run "$SCRIPT" install --install-dir ''
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--install-dir needs a folder"* ]]
 }
 
 @test "uc gen: an empty XDG_CONFIG_HOME means ~/.config" {
