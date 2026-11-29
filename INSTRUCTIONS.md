@@ -5,6 +5,7 @@ Run all commands as your normal user, never with `sudo`.
 Run `./sbxctr.sh -h` for all commands and `./sbxctr.sh <group> -h` for one group.
 Run `sbxctr.sh` as a command; it refuses to be sourced.
 Examples use `./sbxctr.sh` in the sandbox folder; a copy made by `install` (section 7) runs as `sbxctr` from any folder inside the project.
+Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `.sbxctr` (section 7).
 
 ## Open up the proxy
 
@@ -60,12 +61,19 @@ Write a config file with all keys:
 `uc` is the short form of `user-config`.
 
 - Each key is also an environment variable with the same name
-- Precedence: command-line option, then environment variable (set and not empty), then the file, then the default
+- Precedence: command-line option, then environment variable (set and not empty), then the `.sbxctr` file of the project, then this file, then the default
 - `sbxctr.sh` parses the file and never sources it; `$`, backticks, and other shell syntax stay literal
 - Spaces around key and value are trimmed, and one pair of matching quotes around the value is removed
 - A value that starts with `~/` (or is exactly `~`) starts at your home folder
 - An unknown key or a malformed line prints `sbxctr.sh: warning: <file>:<n>: <reason>`; the line is skipped
 - A missing file is fine
+
+The project root marker `.sbxctr` (sections 2 and 7) is also a project config file with the same syntax, parsed by the same code and never sourced:
+- It accepts only `SBXCTR_RUNTIME` for now; the other keys are user settings
+- A user setting in `.sbxctr` prints `sbxctr.sh: warning: <file>:<n>: '<key>' is a user setting; put it in <user config file>`; the line is skipped
+- An unknown key or a malformed line prints the same warning as in the user config file
+- `.sbxctr` beats the user config file for `SBXCTR_RUNTIME`; the environment beats `.sbxctr`
+- Each file loads at most once per run
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
@@ -76,7 +84,7 @@ Run `sbxctr.sh init` from any clone of the sandbox; it does not need a project f
 ```bash
 ./sbxctr.sh init --repo <git URL or path>
 ./sbxctr.sh init --name <name> --repo <git URL or path>
-./sbxctr.sh init --dir ~/work/_<name> --repo <git URL or path> --sandbox-url <URL or path>
+./sbxctr.sh init --dir ~/work/<name> --repo <git URL or path> --sandbox-url <URL or path>
 ./sbxctr.sh init --code-dir ~/work --repo <git URL or path>
 ./sbxctr.sh init --interactive
 ```
@@ -84,7 +92,7 @@ Run `sbxctr.sh init` from any clone of the sandbox; it does not need a project f
 | Option | Effect |
 |---|---|
 | `--name <name>` | Project folder `<code dir>/_<name>`; creates `<code dir>` if it is missing; optional, see "Derived name" |
-| `--dir <path>` | Project folder at `<path>`; its last component must be `_<name>`, and its parent folder must exist; ignores `SBXCTR_CODE_DIR` |
+| `--dir <path>` | Project folder at `<path>`; its last component is `_<name>` or `<name>`, and its parent folder must exist; ignores `SBXCTR_CODE_DIR` |
 | `--code-dir <path>` | `<code dir>` for this run; beats `SBXCTR_CODE_DIR` (environment and config file); excludes `--dir` |
 | `--repo <url>` | Git URL or path of the project repository; required without `--interactive` |
 | `--sandbox-url <url>` | Sandbox repository to clone; beats `SBXCTR_SANDBOX_URL` and the config file |
@@ -97,6 +105,7 @@ Run `sbxctr.sh init` from any clone of the sandbox; it does not need a project f
 - With `--interactive`, `init` asks for the repo first, then offers the derived name as an editable default
   - a name given with `--name` or `--dir` is not asked again
 - `<name>`: lowercase letters, digits, and `-`; starts with a letter; at most 40 characters
+  - the project name is the name of the project folder without one leading `_`: `_foo` and `foo` both give `foo`
   - reserved, because they collide with the layout: `sandbox`, `worktrees`, `mounts`, and `sandbox-local`
 
 ### Derived name
@@ -125,8 +134,36 @@ Otherwise it prints a summary and then creates:
 - `sandbox/local/squid.conf` and `sandbox/local/compose.mounts.yaml`, copied from `sandbox/templates/`
 - the symlink `sandbox-local -> sandbox/local/`
 
+The project folder looks like this (the full tree is in `README.md`):
+
+```text
+<project folder>/
+├── .sbxctr          # project root marker and project config
+├── <name>/
+├── worktrees/
+├── mounts/
+└── sandbox/         # holds sbxctr.sh
+```
+
+`init` writes `<project folder>/.sbxctr`, the project root marker, and lists it in its summary.
 A failed step prints a red error with the manual command; `init` continues and exits with code 1.
 It prints the next steps at the end.
+
+### Mark an existing project folder (`mark`)
+
+`mark` writes the `.sbxctr` marker into a folder that has none, for example a project made by v4:
+
+```bash
+./sbxctr.sh mark                  # current folder
+./sbxctr.sh mark <dir>            # another folder
+./sbxctr.sh mark [<dir>] --force  # no question
+```
+
+- `<dir>` must exist and hold `sandbox/`; its name without one leading `_` must be a valid, not reserved project name (see `init`)
+- `mark` never overwrites an existing `.sbxctr`; it exits with code 1 instead
+- It prints `root: <dir>` and `name: <name>`, then asks `Create <dir>/.sbxctr? [y/N]`; only `y` or `yes` writes the file
+- `--force` skips the question; without a terminal on stdin and without `--force`, `mark` stops with `stdin is not a terminal; use --force`
+- The file holds a short comment and the commented project key `SBXCTR_RUNTIME`; edit it to set a project default
 
 ### Relative worktrees
 
@@ -145,13 +182,13 @@ Relative links need Git 2.48 or later on the host and in the container image.
 git -C <project folder>/<name> config worktree.useRelativePaths true
 ```
 
-Run all later commands from the sandbox folder, or from any folder inside the project with an installed copy (section 7):
+Run all later commands from any folder inside the project (section 7); the sandbox folder is a good start:
 
 ```bash
 cd <project folder>/sandbox
 ```
 
-`sbxctr.sh` derives the name and all paths from the project folder `_<name>`; there is no `.env` file.
+`sbxctr.sh` derives the name and all paths from the project folder, which holds the file `.sbxctr`; there is no `.env` file.
 
 ## 3. Podman: one-time setup (rootless)
 
@@ -334,14 +371,18 @@ No `pm` command has the name of a group, so a name never means two things.
 - It fails if the target exists, unless you pass `--force`, and if the target is a folder or the script itself
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 
-A copy outside `_<name>/sandbox/` finds its project from the current folder:
-1. It walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`
-2. It works on that project, as `./sbxctr.sh` in its `sandbox/` folder would
-3. It stops with `no project folder _<name> with sandbox/sbxctr.sh found above <folder>` when there is none; `init`, `install`, `uc`, `sh`, `zsh`, `-h`, and `-v` need no project
+Every copy of the script finds its project from the current folder, never from its own location:
+1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `.sbxctr`; that folder is the project root
+2. The name is the folder name without one leading `_`; it must match the rules of `init` and not be reserved
+3. It works on `<root>/sandbox`, which must hold `sbxctr.sh` and `local/`; a missing `sandbox/` stops it with the path
+4. It stops with `no project root found: no .sbxctr in <folder> or above; run '<command> mark' in the project folder, or create a project with 'init'` when there is no marker; `init`, `mark`, `install`, `uc`, `sh`, `zsh`, `-h`, and `-v` need no project
+5. There is no fallback to the folder of the script, so any copy, newer or older, can work on any project; `mark` adds the marker to a project that has none
 
 - The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project; run `<project folder>/sandbox/sbxctr.sh install --force` to update it
 - The compose files, templates, and `tests/` come from the project's `sandbox/`; the logic of the commands comes from the installed copy
 - The warning checks the `VERSION` line of the project copy; it never runs that copy
+- Nested projects: the nearest `.sbxctr` above the current folder wins
+- `SBXCTR_RUNTIME` in `.sbxctr` sets the runtime of the top-level commands for that project (section 1)
 
 ## 8. Open a shell or an agent session
 
@@ -428,9 +469,7 @@ Completed words:
 - A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
 
 `eval "$(sbxctr.sh sh)"` needs `sbxctr.sh` on your `PATH`.
-`sbxctr.sh` follows symlinks to find its folder, so a link on `PATH` that points into a sandbox folder runs `pm` and `cf` for that project.
-A copy made by `install` finds the project from the current folder instead (section 7).
-Otherwise, run `./sbxctr.sh` in the sandbox folder for `pm` and `cf`.
+A link on `PATH`, like a copy made by `install`, runs `pm` and `cf` for the project of the current folder (section 7).
 
 ## 11. Run without `sbxctr.sh` (Docker and rootless Podman)
 
@@ -585,7 +624,7 @@ Version 4 removes these fallbacks.
 
 ## Upgrade a v4 project folder
 
-Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, and adds commands and config keys.
+Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds the `.sbxctr` project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
 
 1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 2).
@@ -603,10 +642,15 @@ Your local files, `mounts/`, and the repo stay.
 4. Optional: run `./sbxctr.sh install` to get `sbxctr` on your `PATH` (section 7).
 5. Optional: run `./sbxctr.sh uc keys` to see the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR`.
    `./sbxctr.sh uc gen` writes a config file with all keys if you have none; with `--force` it replaces yours and keeps a backup.
+6. Run `./sbxctr.sh mark` in each existing project folder (the one that holds `sandbox/`); version 5 no longer guesses the project from the `_<name>` folder and stops with `no project root found` without the `.sbxctr` marker.
 
 ## Troubleshooting
 
-- `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`: you ran a copy of `sbxctr.sh` outside a project; `cd` into the project folder or one of its subfolders, or run `<project folder>/sandbox/sbxctr.sh`; create a project with `init`
+- `no project root found: no .sbxctr in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `mark` in the project folder (existing projects), or create a project with `init`
+- `<root>/sandbox missing` or `<root>/sandbox/sbxctr.sh missing`: the folder with `.sbxctr` is not a project; remove a stray `.sbxctr` in a parent folder or clone the sandbox repo into `sandbox/`
+- `invalid project name '<name>' from <folder>`: the name of the folder with `.sbxctr`, without one leading `_`, breaks the name rules; rename the folder
+- `<dir>/.sbxctr exists; it is never overwritten`: `mark` keeps an existing marker; edit the file by hand
+- `<file>:<n>: '<key>' is a user setting; put it in <user config file>`: `.sbxctr` accepts only project keys; move the line
 - `installed sbxctr.sh version <n> is older than the project copy version <m> in <folder>/sandbox/sbxctr.sh`: the installed copy lags behind the project; run the `install --force` command that the warning prints
 - `<target> exists; use --force to replace it`: `install` keeps an existing copy; add `--force`
 - `<dir> is not on PATH`: `install` wrote the copy, but your shell does not search `<dir>`; add it to `PATH`
@@ -619,7 +663,6 @@ Your local files, `mounts/`, and the repo stay.
   - `pm up --build` of both images took about 133 s (measured)
   - The creation of the agent container took about 100 s; the cause is under investigation (unverified)
   - After the first build, run `./sbxctr.sh pm up` without `--build`; use `--build` only after a change of a Dockerfile
-- The parent folder is not named `_<name>`: run `sbxctr.sh` from `<project folder>/sandbox`, or create the layout with `sbxctr.sh init`
 - `'<name>' is reserved`: choose another name; `sandbox`, `worktrees`, `mounts`, and `sandbox-local` collide with the layout
 - `<path> exists; choose another name or remove it`: `init` never reuses a project folder
 - `local/` missing: it is part of the sandbox repository; restore it with `git -C <project folder>/sandbox checkout -- local`

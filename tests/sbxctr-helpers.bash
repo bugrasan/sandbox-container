@@ -3,8 +3,9 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # Copies this sandbox folder to $TMP/_demo/sandbox with local/ seeded from
-# templates/; stubs docker-compose, systemctl, and podman; HOME and XDG_*
-# point into the test's temp dir
+# templates/ and the .sbxctr marker in $TMP/_demo; stubs docker-compose,
+# systemctl, and podman; HOME and XDG_* point into the test's temp dir; the
+# test starts in the project's sandbox/ folder, where detection finds the root
 setup_fixture() {
   REAL_COMPOSE=$(command -v docker-compose || true)
   REAL_SQUID=$(command -v squid || command -v /usr/sbin/squid || true)
@@ -30,6 +31,7 @@ setup_fixture() {
   rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
     "$BATS_TEST_DIRNAME/../" "$SBX/"
   mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
+  printf '# test marker\n' >"$DEMO/.sbxctr"
   SCRIPT=$SBX/sbxctr.sh
   LOCAL=$SBX/local
   TEMPLATES=$SBX/templates
@@ -42,6 +44,7 @@ setup_fixture() {
   mkdir -p "$XDG_RUNTIME_DIR" "$TMP/stubs"
   write_stubs "$TMP/stubs"
   export PATH="$TMP/stubs:$PATH"
+  cd "$SBX" || return 1
 }
 
 # Copies both templates to local/, as 'cf local' does

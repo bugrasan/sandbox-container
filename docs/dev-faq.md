@@ -5,29 +5,35 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
 
-**Why is the project folder named `_<name>`? Where does the name come from?**
-- `sbxctr.sh` derives everything from the project folder `_<name>`: `~/code/_<name>/sandbox/sbxctr.sh` uses the parent of its own folder (`readlink -f`)
-- A copy outside a folder named `sandbox`, for example from `install`, walks up from the current folder instead (see "Where can I run `sbxctr` from?")
-- `<name>` is the folder name without the leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$`
+**Why is the project folder usually named `_<name>`? Where does the name come from?**
+- The folder that holds the file `.sbxctr` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19 in `arch-decisions.md`)
+- `<name>` is the root folder name without one leading `_`; `_foo` and `foo` both give `foo`; it must match `^[a-z][a-z0-9-]{0,39}$`
+- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
 - `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
 - The `_` keeps the project folder apart from the repo folder `<name>/` inside it
-- A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere (AD-01, AD-14 in `arch-decisions.md`)
+- A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `mark`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere
 
 **Where can I run `sbxctr` from? What does the version warning mean?**
-- `./sbxctr.sh` in `_<name>/sandbox/` works on its own project, from any current folder (`readlink -f` resolves symlinks to the sandbox folder)
-- A copy elsewhere, for example `~/.local/bin/sbxctr` from `./sbxctr.sh install`, walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`
+- From any folder at or below a folder that holds `.sbxctr`: the command walks up from the current folder (`pwd -P`) to the first such folder
+- It never uses the location of the script, so `./sbxctr.sh` in one project's `sandbox/` works on project B when the current folder is inside B
 - It then uses that project's compose files, templates, and tests; the code of the commands is its own
-- Without such a folder: `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`; `cd` into the project
+- Without a marker: `no project root found: no .sbxctr in <folder> or above; run '<command> mark' ...`; run `mark` in the project folder of an existing project, or `cd` into a project
 - It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
 - The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
-- Nested projects: the nearest `_<name>` above the current folder wins
+- Nested projects: the nearest `.sbxctr` above the current folder wins
+
+**What does `.sbxctr` hold?**
+- It is the root marker and the project config file; `init` and `mark` write it from one template
+- It uses the syntax of the user config file and the same parser; it is never sourced
+- Only `SBXCTR_RUNTIME` is a project key for now; a user key such as `SBXCTR_CODE_DIR` prints a warning and is skipped
+- Precedence: command-line option, environment variable, `.sbxctr`, user config file, default
 
 **Which commands read the config file?**
 - Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need it
 - v4 read it only in `init` and the completion commands; AD-15 changed that
-- The file sets `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`; it never sets the project name or the paths
+- The user config file sets `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`; it never sets the project name or the paths
 - `./sbxctr.sh uc gen` writes a file with all keys commented out; `uc keys` lists them
 
 **Why must the repo folder on the host have the same name as its mount in the container?**

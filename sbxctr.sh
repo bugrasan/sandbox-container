@@ -54,6 +54,9 @@ Usage: $PROG <group> <command> [options]   version $VERSION
   dk (docker) ...   not implemented
   build | up [--build] | ps | stop | start | down | proxy-restart | test
        run the command of the runtime group; SBXCTR_RUNTIME=podman|docker, default podman
+  mark [<dir>] [--force]
+       write the .sbxctr project root marker and config into <dir> (default: current folder; needs <dir>/sandbox/)
+       commands that need a project use the first folder with .sbxctr at or above the current folder
   install [--install-dir <dir>] [--force]
        copy this script to <dir>/sbxctr; default: SBXCTR_INSTALL_DIR or ~/.local/bin
   user-config (uc) gen [--force] | keys   (config file ~/.config/sbxctr/sbxctr.conf)
@@ -87,37 +90,42 @@ script_version() {
   sed -n 's/^readonly VERSION=\([0-9][0-9]*\)$/\1/p;T;q' "$1"
 }
 
-# Sets PROJECT_DIR to the first folder _<name> with sandbox/sbxctr.sh at or above $PWD
-find_project() {
-  local dir theirs
+# Sets PROJECT_DIR to the first folder at or above $PWD that holds a file .sbxctr
+find_root() {
+  local dir
   dir=$(pwd -P)
-  until [[ ${dir##*/} == _* && -f $dir/sandbox/sbxctr.sh ]]; do
+  until [ -f "$dir/.sbxctr" ]; do
     [ "$dir" != / ] ||
-      die "no project folder _<name> with sandbox/sbxctr.sh found above $(pwd -P); cd into a project or create one with 'init'"
+      die "no project root found: no .sbxctr in $(pwd -P) or above; run '$RUN mark' in the project folder, or create a project with 'init'"
     dir=$(dirname "$dir")
   done
   PROJECT_DIR=$dir
-  SBX_DIR=$dir/sandbox
+}
+
+PCONF_LOADED=0
+# Finds the project root and loads its .sbxctr settings once
+load_project_config() {
+  find_root
+  ((!PCONF_LOADED)) || return 0
+  PCONF_LOADED=1
+  parse_config_file "$PROJECT_DIR/.sbxctr" PCONF project
+}
+
+load_context() {
+  local base theirs
+  load_project_config
+  base=${PROJECT_DIR##*/}
+  NAME=${base#_}
+  [[ $NAME =~ $NAME_RE ]] ||
+    die "invalid project name '$NAME' from $PROJECT_DIR: use lowercase letters, digits, and '-'; start with a letter; max 40"
+  reject_reserved "$NAME"
+  SBX_DIR=$PROJECT_DIR/sandbox
+  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has a .sbxctr but no sandbox/ folder"
+  [ -f "$SBX_DIR/sbxctr.sh" ] || die "$SBX_DIR/sbxctr.sh missing"
   theirs=$(script_version "$SBX_DIR/sbxctr.sh")
   if [[ $theirs =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
     warn "installed sbxctr.sh version $VERSION is older than the project copy version $theirs in $SBX_DIR/sbxctr.sh; run '$SBX_DIR/sbxctr.sh install --force'"
   fi
-}
-
-load_context() {
-  local base
-  SBX_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-  if [[ $(basename "$SBX_DIR") == sandbox && $(basename "$(dirname "$SBX_DIR")") == _* ]]; then
-    PROJECT_DIR=$(dirname "$SBX_DIR")
-  else
-    find_project
-  fi
-  base=$(basename "$PROJECT_DIR")
-  NAME=${base#_}
-  if [[ $base != _* || ! $NAME =~ $NAME_RE ]]; then
-    die "the parent folder '$base' must be named _<name>, with <name> matching $NAME_RE"
-  fi
-  reject_reserved "$NAME"
   [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local/ missing; it is part of the repo: git -C $SBX_DIR checkout -- local"
   MOUNTS_DIR=$PROJECT_DIR/mounts
   cd "$SBX_DIR"
@@ -618,7 +626,10 @@ CONF_KEYS=(
   "SBXCTR_INSTALL_DIR|~/.local/bin|folder that 'install' copies sbxctr to"
 )
 
-declare -A CONF=()
+# Keys that .sbxctr may set; all other keys belong in the user config file
+PROJECT_KEYS=(SBXCTR_RUNTIME)
+
+declare -A CONF=() PCONF=()
 is_conf_key() {
   local row
   for row in "${CONF_KEYS[@]}"; do
@@ -627,11 +638,21 @@ is_conf_key() {
   return 1
 }
 
-CONF_LOADED=0
-load_config() {
-  local file=${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf line n=0 key val
-  ((!CONF_LOADED)) || return 0
-  CONF_LOADED=1
+is_project_key() {
+  local key
+  for key in "${PROJECT_KEYS[@]}"; do
+    [ "$key" = "$1" ] && return 0
+  done
+  return 1
+}
+
+user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf"; }
+
+# Parses file $1 (never sourced) into the associative array named $2; scope
+# $3 (user or project) selects the allowed keys
+parse_config_file() {
+  local file=$1 scope=$3 line n=0 key val
+  local -n out=$2
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -642,6 +663,10 @@ load_config() {
     fi
     key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
     is_conf_key "$key" || { warn "$file:$n: unknown key '$key'"; continue; }
+    if [[ $scope == project ]] && ! is_project_key "$key"; then
+      warn "$file:$n: '$key' is a user setting; put it in $(user_config_path)"
+      continue
+    fi
     val=${val##+([[:space:]])}
     val=${val%%+([[:space:]])}
     if [[ ${#val} -ge 2 && ( ($val == \"*\" ) || ($val == \'*\') ) ]]; then
@@ -650,22 +675,48 @@ load_config() {
     if [[ $val == '~' ]]; then val=$HOME
     elif [[ $val == \~/* ]]; then val=$HOME/${val#\~/}
     fi
-    CONF[$key]=$val
+    # shellcheck disable=SC2004
+    out[$key]=$val
   done <"$file"
 }
 
+CONF_LOADED=0
+load_config() {
+  ((!CONF_LOADED)) || return 0
+  CONF_LOADED=1
+  parse_config_file "$(user_config_path)" CONF user
+}
+
+# Environment (set, not empty) > .sbxctr > user config file > default
 setting() {
   local key=$1 default=$2
   if [ -n "${!key:-}" ]; then echo "${!key}"
+  elif [ -n "${PCONF[$key]+x}" ]; then echo "${PCONF[$key]}"
   elif [ -n "${CONF[$key]+x}" ]; then echo "${CONF[$key]}"
   else echo "$default"
   fi
 }
 
+# Prints the .sbxctr text; the explanation of each key comes from CONF_KEYS
+marker_template() {
+  local key row def help
+  echo "# sbxctr project root marker and project config; parsed, never sourced"
+  echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
+  echo "# Precedence: command-line option > environment variable > this file > user config file > default"
+  for key in "${PROJECT_KEYS[@]}"; do
+    for row in "${CONF_KEYS[@]}"; do
+      [ "${row%%|*}" = "$key" ] || continue
+      IFS='|' read -r _ def help <<<"$row"
+      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
+    done
+  done
+}
+
 # --- user-config ---
 
 uc_gen() {
-  local file=${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf force=0 row key def help
+  local file force=0 row key def help
+  file=$(user_config_path)
   while (($#)); do
     case $1 in
       --force) force=1 ;;
@@ -786,7 +837,6 @@ init_main() {
   if [ -n "$dir" ]; then
     dir=$(realpath -m -- "$dir")
     local base=${dir##*/}
-    [[ $base == _* ]] || die "the folder '$base' must be named _<name>"
     name=${base#_}
     check_name "$name"
     [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
@@ -809,7 +859,7 @@ init_main() {
   echo "Project folder: $dir"
   echo "  git clone -- $repo $dir/$name"
   echo "  git clone -- $sandbox_url $dir/sandbox"
-  echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
+  echo "  creates mounts/, worktrees/, .hidden, .sbxctr, local/ files, sandbox-local"
   ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
   version=$(git --version)
   echo "Git on this machine: $version"
@@ -823,6 +873,7 @@ init_main() {
   [ -n "${base-}" ] || mkdir -p "$code_dir"
   mkdir -p "$dir/mounts" "$dir/worktrees"
   printf 'mounts\n' >"$dir/.hidden"
+  marker_template >"$dir/.sbxctr"
   git clone -- "$repo" "$dir/$name" ||
     red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
   if ((!norel)) && [ -d "$dir/$name" ]; then
@@ -847,6 +898,39 @@ Next steps:
   ./sbxctr.sh pm up --build
 NEXT
   exit "$INIT_FAILED"
+}
+
+# --- mark ---
+
+mark_main() {
+  local dir='' force=0 name answer
+  while (($#)); do
+    case $1 in
+      -h | --help) usage; return ;;
+      --force) force=1 ;;
+      -*) usage_error "mark: unknown option '$1'" ;;
+      *)
+        [ -z "$dir" ] || usage_error "mark: only one folder allowed"
+        dir=$1 ;;
+    esac
+    shift
+  done
+  dir=$(realpath -m -- "${dir:-.}")
+  [ -d "$dir" ] || die "$dir is not a folder"
+  name=${dir##*/}
+  name=${name#_}
+  check_name "$name"
+  [ -d "$dir/sandbox" ] || die "$dir/sandbox missing; clone the sandbox repo there first"
+  [[ ! -e $dir/.sbxctr && ! -L $dir/.sbxctr ]] || die "$dir/.sbxctr exists; it is never overwritten"
+  echo "root: $dir"
+  echo "name: $name"
+  if ((!force)); then
+    [ -t 0 ] || die "stdin is not a terminal; use --force"
+    ask answer "Create $dir/.sbxctr? [y/N] "
+    case ${answer,,} in y | yes) ;; *) die aborted ;; esac
+  fi
+  marker_template >"$dir/.sbxctr"
+  echo "$PROG: wrote $dir/.sbxctr"
 }
 
 # --- completion ---
@@ -896,7 +980,7 @@ _sbxctr_candidates() {
   used=" ${_sbxctr_words[*]:2:n-3} "
   if (( n == 2 )); then
     _sbxctr_kind=words
-    _sbxctr_reply=(init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version)
+    _sbxctr_reply=(init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version)
     return 0
   fi
   case $sub in
@@ -940,6 +1024,8 @@ _sbxctr_candidates() {
             _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
           done ;;
       esac ;;
+    mark) _sbxctr_kind=dirs
+      [[ $used == *" --force "* ]] || _sbxctr_reply=(--force) ;;
     sh-file|zsh-file) (( n == 3 )) && { _sbxctr_kind=words; _sbxctr_reply=(--force); } ;;
   esac
   return 0
@@ -953,7 +1039,10 @@ _sbxctr() {
   COMPREPLY=()
   case $_sbxctr_kind in
     words) COMPREPLY=( $(compgen -W "${_sbxctr_reply[*]}" -- "$cur") ) ;;
-    dirs) COMPREPLY=( $(compgen -d -- "$cur") ); compopt -o filenames 2>/dev/null ;;
+    dirs)
+      COMPREPLY=( $(compgen -d -- "$cur") )
+      (( ${#_sbxctr_reply[@]} )) && COMPREPLY+=( $(compgen -W "${_sbxctr_reply[*]}" -- "$cur") )
+      compopt -o filenames 2>/dev/null ;;
   esac
   return 0
 }
@@ -973,7 +1062,7 @@ _sbxctr_candidates() {
   used=( ${words[3,n-1]} )
   if (( n == 2 )); then
     REPLY=words
-    reply=( init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version )
+    reply=( init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version )
     return 0
   fi
   case $sub in
@@ -1017,6 +1106,8 @@ _sbxctr_candidates() {
             reply+=( $f )
           done ;;
       esac ;;
+    mark) REPLY=dirs
+      (( ${used[(Ie)--force]} )) || reply=( --force ) ;;
     sh-file|zsh-file) (( n == 3 )) && { REPLY=words; reply=( --force ); } ;;
   esac
   return 0
@@ -1027,7 +1118,7 @@ _sbxctr() {
   _sbxctr_candidates
   case $REPLY in
     words) compadd -a reply ;;
-    dirs) _path_files -/ ;;
+    dirs) _path_files -/; (( $#reply )) && compadd -a reply ;;
   esac
 }
 Z
@@ -1095,6 +1186,7 @@ write_completion() {
 run_runtime() {
   local runtime
   load_config
+  load_project_config
   runtime=$(setting SBXCTR_RUNTIME podman)
   case $runtime in
     podman) pm_main "$@" ;;
@@ -1161,6 +1253,7 @@ main() {
     cf | config) cf_main "$@" ;;
     build | up | ps | stop | start | down | proxy-restart | test) run_runtime "$group" "$@" ;;
     install) install_main "$@" ;;
+    mark) mark_main "$@" ;;
     user-config | uc) uc_main "$@" ;;
     sh | zsh)
       [ $# -eq 0 ] || usage_error "$group: unexpected argument '$1'"

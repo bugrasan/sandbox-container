@@ -19,7 +19,7 @@ setup() {
   [ "$status" -eq 0 ]
   assert_usage
   local w
-  for w in check show local mounts sh zsh sh-file zsh-file proxy-restart; do
+  for w in check show local mounts mark sh zsh sh-file zsh-file proxy-restart; do
     output_has_word "$w" || { echo "help lacks '$w'" >&2; return 1; }
   done
   [[ "$output" == *docker-compose* ]]
@@ -138,19 +138,79 @@ setup() {
 
 # --- project context ---
 
-@test "context: parent folder without underscore exits 1" {
-  mv "$DEMO" "$TMP/demo"
-  run "$TMP/demo/sandbox/sbxctr.sh" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"no project folder _<name>"* ]]
-  no_compose_call
+@test "context: the root is found from the root, sandbox/, mounts/, and a repo subfolder" {
+  mkdir -p "$DEMO/demo/src" "$DEMO/mounts/x"
+  local d
+  for d in "$DEMO" "$SBX" "$DEMO/mounts/x" "$DEMO/demo/src"; do
+    cd "$d"
+    run "$SCRIPT" pm ps
+    [ "$status" -eq 0 ]
+    [ "$(compose_args)" = "ps -a" ]
+    [ "$(compose_var SBXCTR_NAME)" = demo ]
+    [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
+  done
 }
 
-@test "context: parent folder _Bad_Name exits 1" {
+@test "context: the nearest .sbxctr wins and a folder named .sbxctr is no marker" {
+  mkdir -p "$DEMO/demo/.sbxctr"
+  cd "$DEMO/demo"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  mkdir "$DEMO/demo/sub"
+  : >"$DEMO/demo/sub/.sbxctr"
+  cd "$DEMO/demo/sub"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$DEMO/demo/sub/sandbox missing"* ]]
+}
+
+@test "context: a symlinked PWD resolves to the physical path" {
+  ln -s "$DEMO/mounts" "$TMP/link"
+  cd "$TMP/link"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+}
+
+@test "context: no marker exits 1, names mark, and writes nothing" {
+  rm "$DEMO/.sbxctr"
+  local before cmd
+  before=$(tree_sum "$DEMO")
+  for cmd in "cf show" "cf local" "pm up" "ps"; do
+    # shellcheck disable=SC2086
+    run "$SCRIPT" $cmd
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"sbxctr.sh: no project root found: no .sbxctr in $SBX or above; run './sbxctr.sh mark' in the project folder"* ]]
+    [[ "$output" == *"'init'"* ]]
+  done
+  no_compose_call
+  [ "$(tree_sum "$DEMO")" = "$before" ]
+}
+
+@test "context: a marker in a folder without a leading underscore works" {
+  mv "$DEMO" "$TMP/demo"
+  cd "$TMP/demo/mounts"
+  run "$TMP/demo/sandbox/sbxctr.sh" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_var SBXCTR_NAME)" = demo ]
+}
+
+@test "context: only one leading underscore is removed from the name" {
+  mv "$DEMO" "$TMP/__demo"
+  cd "$TMP/__demo/sandbox"
+  run "$TMP/__demo/sandbox/sbxctr.sh" cf check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'_demo'"* ]]
+}
+
+@test "context: an invalid project name exits 1" {
   mv "$DEMO" "$TMP/_Bad_Name"
+  cd "$TMP/_Bad_Name"
   run "$TMP/_Bad_Name/sandbox/sbxctr.sh" cf check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"'_Bad_Name'"* && "$output" == *"_<name>"* ]]
+  [[ "$output" == *"'Bad_Name'"* ]]
+  no_compose_call
 }
 
 @test "context: a reserved name exits 1 and skips compose" {
@@ -158,10 +218,25 @@ setup() {
   for n in sandbox worktrees mounts sandbox-local; do
     mv "$dir" "$TMP/_$n"
     dir=$TMP/_$n
+    cd "$dir"
     run "$dir/sandbox/sbxctr.sh" pm ps
     [ "$status" -eq 1 ]
     [[ "$output" == *"sbxctr.sh: '$n' is reserved"* ]]
   done
+  no_compose_call
+}
+
+@test "context: a missing sandbox/ or sandbox/sbxctr.sh exits 1 and names the path" {
+  mkdir "$TMP/_nosbx"
+  : >"$TMP/_nosbx/.sbxctr"
+  cd "$TMP/_nosbx"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/_nosbx/sandbox missing"* ]]
+  mkdir -p "$TMP/_nosbx/sandbox/local"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/_nosbx/sandbox/sbxctr.sh missing"* ]]
   no_compose_call
 }
 
@@ -183,23 +258,6 @@ setup() {
   [ "$(cat "$LOCAL")" = x ]
 }
 
-@test "context: a copy outside sandbox/ and outside a project exits 1 and writes nothing" {
-  local copy=$DEMO/demo cmd before
-  rsync -a "$SBX/" "$copy/"
-  rm -f "$copy/local/squid.conf" "$copy/local/compose.mounts.yaml"
-  before=$(tree_sum "$copy")
-  cd "$TMP"
-  for cmd in "cf show" "cf local" "pm up"; do
-    # shellcheck disable=SC2086
-    run "$copy/sbxctr.sh" $cmd
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"sbxctr.sh: no project folder _<name> with sandbox/sbxctr.sh found above $TMP;"* ]]
-    [[ "$output" == *"'init'"* ]]
-  done
-  no_compose_call
-  [ "$(tree_sum "$copy")" = "$before" ]
-}
-
 # Copy of the script outside any project, as installed in ~/.local/bin
 installed_copy() {
   mkdir -p "$TMP/bin"
@@ -207,27 +265,13 @@ installed_copy() {
   INSTALLED=$TMP/bin/sbxctr
 }
 
-@test "context: an installed copy finds the project from sandbox/, mounts/, and the repo folder" {
-  installed_copy
-  mkdir -p "$DEMO/demo/src"
-  local d
-  for d in "$SBX" "$DEMO/mounts" "$DEMO/demo/src"; do
-    cd "$d"
-    run "$INSTALLED" pm ps
-    [ "$status" -eq 0 ]
-    [ "$(compose_args)" = "ps -a" ]
-    [ "$(compose_var SBXCTR_NAME)" = demo ]
-    [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
-  done
-}
-
-@test "context: an installed copy resolves a symlinked PWD to the physical path" {
-  installed_copy
-  ln -s "$DEMO/mounts" "$TMP/link"
-  cd "$TMP/link"
-  run "$INSTALLED" pm ps
+@test "context: a script copy of another project uses the project of the current folder" {
+  rsync -a "$DEMO/" "$TMP/_other/"
+  cd "$TMP/_other/mounts"
+  run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXCTR_NAME)" = other ]
+  [[ "$(compose_var COMPOSE_FILE)" == "$TMP/_other/sandbox/cfg-01-compose.yaml:"* ]]
 }
 
 @test "context: an installed copy outside any project exits 1" {
@@ -235,32 +279,8 @@ installed_copy() {
   cd "$TMP"
   run "$INSTALLED" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no project folder _<name> with sandbox/sbxctr.sh found above $TMP; cd into a project or create one with 'init'"* ]]
+  [[ "$output" == *"no .sbxctr in $TMP or above; run 'sbxctr mark' in the project folder"* ]]
   no_compose_call
-}
-
-@test "context: an installed copy skips _<name> folders without sandbox/sbxctr.sh" {
-  installed_copy
-  mkdir -p "$TMP/_empty/sub"
-  cd "$TMP/_empty/sub"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"no project folder"* ]]
-}
-
-@test "context: an installed copy keeps the name and local/ checks" {
-  installed_copy
-  mv "$DEMO" "$TMP/_sandbox"
-  cd "$TMP/_sandbox"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'sandbox' is reserved"* ]]
-  mv "$TMP/_sandbox" "$DEMO"
-  rm -rf "$LOCAL"
-  cd "$DEMO"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
 }
 
 @test "context: an installed copy older than the project copy warns and still runs" {
@@ -281,10 +301,10 @@ installed_copy() {
   [[ "$output" != *older* ]]
 }
 
-@test "context: a symlink to the script works from another folder" {
+@test "context: a symlink to the script works from a project folder" {
   mkdir "$TMP/bin"
   ln -s "$SCRIPT" "$TMP/bin/sbxctr.sh"
-  cd /
+  cd "$DEMO"
   run "$TMP/bin/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXCTR_NAME)" = demo ]
@@ -674,11 +694,180 @@ EOF
   no_compose_call
 }
 
+@test ".sbxctr: SBXCTR_RUNTIME=docker makes up hit the docker stub" {
+  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
+  run "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not implemented yet"* ]]
+  no_compose_call
+}
+
+@test ".sbxctr: env beats .sbxctr and .sbxctr beats the user config file" {
+  write_conf 'SBXCTR_RUNTIME=docker'
+  printf 'SBXCTR_RUNTIME=podman\n' >"$DEMO/.sbxctr"
+  run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "ps -a" ]
+  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
+  write_conf 'SBXCTR_RUNTIME=podman'
+  SBXCTR_RUNTIME=podman run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  SBXCTR_RUNTIME=lxc run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'lxc'"* ]]
+}
+
+@test ".sbxctr: an empty env value falls back to .sbxctr" {
+  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
+  SBXCTR_RUNTIME= run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not implemented yet"* ]]
+}
+
+@test ".sbxctr: a user-level key warns once and is skipped; an unknown key warns" {
+  printf '# c\nSBXCTR_CODE_DIR=/x\nSBXCTR_BOGUS=1\nbad line\n' >"$DEMO/.sbxctr"
+  run --separate-stderr "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'SBXCTR_CODE_DIR' <<<"$stderr")" -eq 1 ]
+  [[ "$stderr" == *"$DEMO/.sbxctr:2: 'SBXCTR_CODE_DIR' is a user setting; put it in $CONF"* ]]
+  [[ "$stderr" == *"$DEMO/.sbxctr:3: unknown key 'SBXCTR_BOGUS'"* ]]
+  [[ "$stderr" == *"$DEMO/.sbxctr:4: malformed line"* ]]
+}
+
+@test ".sbxctr: a user-level key in .sbxctr does not set the setting" {
+  printf 'SBXCTR_INSTALL_DIR=%s\n' "$TMP/wrong" >"$DEMO/.sbxctr"
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.local/bin/sbxctr" ]
+  [ ! -e "$TMP/wrong" ]
+}
+
+@test ".sbxctr: a quoted value is unquoted and a template-only file loads without warnings" {
+  printf 'SBXCTR_RUNTIME="podman"\n' >"$DEMO/.sbxctr"
+  run "$SCRIPT" ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *warning* ]]
+}
+
 @test "runtime: the config file accepts SBXCTR_RUNTIME and SBXCTR_INSTALL_DIR" {
   write_conf 'SBXCTR_RUNTIME=podman' 'SBXCTR_INSTALL_DIR=~/x'
   run "$SCRIPT" ps
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* ]]
+}
+
+# --- mark ---
+
+# Project folder $1 with sandbox/ but without a marker
+unmarked_project() {
+  mkdir -p "$1/sandbox"
+  UNMARKED=$1
+}
+
+@test "mark: --force writes the template to the current folder" {
+  unmarked_project "$TMP/_proj"
+  cd "$TMP/_proj"
+  run "$SCRIPT" mark --force </dev/null
+  [ "$status" -eq 0 ]
+  output_has_line "root: $TMP/_proj"
+  output_has_line "name: proj"
+  output_has_line "sbxctr.sh: wrote $TMP/_proj/.sbxctr"
+  [ "$(sed -n 1p "$TMP/_proj/.sbxctr")" = '# sbxctr project root marker and project config; parsed, never sourced' ]
+  file_has_line "$TMP/_proj/.sbxctr" '# container runtime for top-level commands: podman or docker'
+  file_has_line "$TMP/_proj/.sbxctr" '# SBXCTR_RUNTIME=podman'
+  run "$SCRIPT" mark --force </dev/null
+  [ "$status" -eq 1 ]
+}
+
+@test "mark: a folder argument, with or without a leading underscore, and --force first" {
+  unmarked_project "$TMP/a"
+  unmarked_project "$TMP/_b"
+  cd "$TMP"
+  run "$SCRIPT" mark a --force </dev/null
+  [ "$status" -eq 0 ]
+  output_has_line "name: a"
+  run "$SCRIPT" mark --force ./_b/../_b </dev/null
+  [ "$status" -eq 0 ]
+  output_has_line "root: $TMP/_b"
+  output_has_line "name: b"
+  [ -f "$TMP/a/.sbxctr" ] && [ -f "$TMP/_b/.sbxctr" ]
+}
+
+@test "mark: the written file loads without warnings and a project can be used" {
+  rm "$DEMO/.sbxctr"
+  cd "$DEMO"
+  run "$SCRIPT" mark --force </dev/null
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+  [[ "$output" != *warning* ]]
+}
+
+@test "mark: without a terminal and without --force exits 1 and writes nothing" {
+  unmarked_project "$TMP/_proj"
+  cd "$TMP/_proj"
+  run "$SCRIPT" mark </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"stdin is not a terminal; use --force"* ]]
+  [ ! -e "$TMP/_proj/.sbxctr" ]
+}
+
+# Runs `sbxctr.sh mark` on a pseudo terminal; $1 is the answer
+run_mark_tty() {
+  command -v script >/dev/null || skip "script not installed"
+  run bash -c 'printf "%s\n" "$1" | script -qec "$2 mark" /dev/null' _ "$1" "$SCRIPT"
+}
+
+@test "mark: asks on a terminal; y writes and anything else aborts" {
+  unmarked_project "$TMP/_proj"
+  cd "$TMP/_proj"
+  run_mark_tty n
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Create $TMP/_proj/.sbxctr? [y/N]"* ]]
+  [ ! -e "$TMP/_proj/.sbxctr" ]
+  run_mark_tty y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"wrote $TMP/_proj/.sbxctr"* ]]
+  [ -f "$TMP/_proj/.sbxctr" ]
+}
+
+@test "mark: an existing marker exits 1 and keeps the file" {
+  unmarked_project "$TMP/_proj"
+  echo keep >"$TMP/_proj/.sbxctr"
+  cd "$TMP/_proj"
+  run "$SCRIPT" mark --force </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/_proj/.sbxctr"*"exists"* ]]
+  [ "$(cat "$TMP/_proj/.sbxctr")" = keep ]
+}
+
+@test "mark: a missing sandbox/, a missing folder, or a bad name exits 1" {
+  mkdir "$TMP/_nosbx" "$TMP/Bad_Name"
+  mkdir "$TMP/Bad_Name/sandbox"
+  mkdir -p "$TMP/_sandbox/sandbox"
+  cd "$TMP"
+  run "$SCRIPT" mark --force _nosbx </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/_nosbx/sandbox missing"* ]]
+  run "$SCRIPT" mark --force nope </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TMP/nope"* ]]
+  run "$SCRIPT" mark --force Bad_Name </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid name 'Bad_Name'"* ]]
+  run "$SCRIPT" mark --force _sandbox </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'sandbox' is reserved"* ]]
+  [ ! -e "$TMP/_nosbx/.sbxctr" ] && [ ! -e "$TMP/Bad_Name/.sbxctr" ] && [ ! -e "$TMP/_sandbox/.sbxctr" ]
+}
+
+@test "mark: unknown options and a second folder exit 2" {
+  run "$SCRIPT" mark --bogus
+  [ "$status" -eq 2 ]
+  assert_usage
+  run "$SCRIPT" mark a b --force
+  [ "$status" -eq 2 ]
+  output_has_word mark
 }
 
 # --- install ---
