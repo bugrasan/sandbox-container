@@ -687,12 +687,12 @@ load_config() {
   parse_config_file "$(user_config_path)" CONF user
 }
 
-# Environment (set, not empty) > .sbxctr > user config file > default
+# Environment > .sbxctr > user config file > default; empty values count as unset
 setting() {
   local key=$1 default=$2
   if [ -n "${!key:-}" ]; then echo "${!key}"
-  elif [ -n "${PCONF[$key]+x}" ]; then echo "${PCONF[$key]}"
-  elif [ -n "${CONF[$key]+x}" ]; then echo "${CONF[$key]}"
+  elif [ -n "${PCONF[$key]:-}" ]; then echo "${PCONF[$key]}"
+  elif [ -n "${CONF[$key]:-}" ]; then echo "${CONF[$key]}"
   else echo "$default"
   fi
 }
@@ -908,6 +908,12 @@ mark_main() {
     case $1 in
       -h | --help) usage; return ;;
       --force) force=1 ;;
+      --)
+        shift
+        (($# <= 1)) || usage_error "mark: only one folder allowed"
+        [ $# -eq 0 ] || [ -z "$dir" ] || usage_error "mark: only one folder allowed"
+        [ $# -eq 0 ] || dir=$1
+        break ;;
       -*) usage_error "mark: unknown option '$1'" ;;
       *)
         [ -z "$dir" ] || usage_error "mark: only one folder allowed"

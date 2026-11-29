@@ -724,6 +724,14 @@ EOF
   [[ "$output" == *"not implemented yet"* ]]
 }
 
+@test ".sbxctr: an empty value falls back to the user config file" {
+  printf 'SBXCTR_RUNTIME=\n' >"$DEMO/.sbxctr"
+  write_conf 'SBXCTR_RUNTIME=docker'
+  run "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not implemented yet"* ]]
+}
+
 @test ".sbxctr: a user-level key warns once and is skipped; an unknown key warns" {
   printf '# c\nSBXCTR_CODE_DIR=/x\nSBXCTR_BOGUS=1\nbad line\n' >"$DEMO/.sbxctr"
   run --separate-stderr "$SCRIPT" cf check
@@ -791,6 +799,18 @@ unmarked_project() {
   output_has_line "root: $TMP/_b"
   output_has_line "name: b"
   [ -f "$TMP/a/.sbxctr" ] && [ -f "$TMP/_b/.sbxctr" ]
+}
+
+@test "mark: -- ends the options, so a path may start with '-'" {
+  mkdir -p "$TMP/-p"
+  unmarked_project "$TMP/-p/_d"
+  cd "$TMP"
+  run "$SCRIPT" mark --force -- -p/_d </dev/null
+  [ "$status" -eq 0 ]
+  output_has_line "name: d"
+  [ -f "$TMP/-p/_d/.sbxctr" ]
+  run "$SCRIPT" mark --force -- a b </dev/null
+  [ "$status" -eq 2 ]
 }
 
 @test "mark: the written file loads without warnings and a project can be used" {
