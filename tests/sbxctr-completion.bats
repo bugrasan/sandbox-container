@@ -174,7 +174,7 @@ check_line() {
 
 @test "completion: word 1" {
   gen_completion
-  check_line "" init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
 }
 
 @test "completion: word 1 with a prefix" {
@@ -296,6 +296,28 @@ check_line() {
   check_line "install --force --install-dir d "
 }
 
+@test "completion: mark offers folders and --force once" {
+  gen_completion
+  mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
+  touch "$TMP/cwd/file"
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark ""
+  [ "$output" = $'--force\nalpha\nbeta' ]
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark a
+  [ "$output" = alpha ]
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark --force ""
+  [ "$output" = $'alpha\nbeta' ]
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark --f
+  [ "$output" = --force ]
+  run zsh_complete sbxctr.sh mark ""
+  [ "$output" = $'kind=dirs\n--force' ]
+  run zsh_complete sbxctr.sh mark alpha ""
+  [ "$output" = $'kind=dirs\n--force' ]
+  run zsh_complete sbxctr.sh mark --force ""
+  [ "$output" = kind=dirs ]
+  run zsh_complete sbxctr.sh mark --f
+  [ "$output" = $'kind=dirs\n--force' ]
+}
+
 @test "completion: install --install-dir completes directories" {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
@@ -342,7 +364,7 @@ check_line() {
   gen_completion
   CMD=./sbxctr.sh check_line "cf " check show local mounts
   CMD=$SBX/sbxctr.sh check_line "pm up " --build
-  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
 }
 
 # Types $1 and a Tab into an interactive zsh (zsh/zpty) with compinit and

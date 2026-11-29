@@ -19,6 +19,11 @@ setup() {
   [ -d "$PROJ/mounts" ]
   [ -d "$PROJ/worktrees" ]
   [ "$(cat "$PROJ/.hidden")" = mounts ]
+  [ -f "$PROJ/.sbxctr" ]
+  [ "$(sed -n 1p "$PROJ/.sbxctr")" = '# sbxctr project root marker and project config; parsed, never sourced' ]
+  file_has_line "$PROJ/.sbxctr" '# container runtime for top-level commands: podman or docker'
+  file_has_line "$PROJ/.sbxctr" '# SBXCTR_RUNTIME=podman'
+  [[ "$output" == *".sbxctr"* ]]
   [ "$(git -C "$PROJ/demo" log --format=%s)" = init ]
   [ -f "$PROJ/sandbox/sbxctr.sh" ]
   [ -f "$PROJ/sandbox/local/.gitkeep" ]
@@ -51,6 +56,7 @@ setup() {
 @test "init: the seeded sandbox passes cf check" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
+  cd "$PROJ/sandbox"
   run "$PROJ/sandbox/sbxctr.sh" cf check
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: local files OK (0 mounts)"
@@ -158,11 +164,32 @@ EOF
   [ ! -e "$TMP/nope" ]
 }
 
-@test "init: --dir not named _<name> exits 1" {
-  run_init --dir "$TMP/demo" --repo "$REPO"
+@test "init: --dir without a leading underscore uses the folder name as the name" {
+  mkdir "$TMP/work"
+  run_init --dir "$TMP/work/proj" --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/work/proj/proj/.git" ]
+  [ -f "$TMP/work/proj/.sbxctr" ]
+  cd "$TMP/work/proj/sandbox"
+  run "$TMP/work/proj/sandbox/sbxctr.sh" cf show
+  [ "$status" -eq 0 ]
+  grep -Eq '^name:[[:space:]]+proj$' <<<"$output"
+}
+
+@test "init: --dir with an invalid name exits 1" {
+  run_init --dir "$TMP/Bad_Name" --repo "$REPO"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"_<name>"* || "$output" == *"'demo'"* ]]
-  [ ! -e "$TMP/demo" ]
+  [[ "$output" == *"invalid name 'Bad_Name'"* ]]
+  [ ! -e "$TMP/Bad_Name" ]
+}
+
+@test "init: a project made by init is found from its folders" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  cd "$PROJ/demo"
+  run "$PROJ/sandbox/sbxctr.sh" cf show
+  [ "$status" -eq 0 ]
+  grep -Eq "^project:[[:space:]]+$PROJ\$" <<<"$output"
 }
 
 @test "init: --dir with a reserved name exits 1" {

@@ -13,6 +13,7 @@ Context:
 Decision:
 - `sbxctr.sh` takes `<name>` from the parent folder of its own folder, which must be named `_<name>`
   - amended by AD-14: a copy outside `_<name>/sandbox/` finds the project folder from the current folder
+  - superseded by AD-19: the project root is the folder with the `.sbxctr` marker; the name is its folder name without one leading `_`
 - It exports `SBX_NAME`; compose mounts `../${SBX_NAME}` and `../worktrees` relative to the sandbox folder
   - superseded by AD-11: the variable is `SBXCTR_NAME`
 - `.env`, `P`, and `WS` are removed
@@ -259,8 +260,11 @@ Context:
 
 Decision:
 - A script in a folder named `sandbox` uses the parent folder as the project folder, as before
+  - superseded by AD-19: the script's own folder no longer decides
 - A script anywhere else walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`, and works on that project
+  - superseded by AD-19: the walk looks for a `.sbxctr` file in every case
 - Without such a folder it stops with `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`
+  - superseded by AD-19: without a `.sbxctr` it stops with an error that names `mark`
 - It reads the `VERSION` line of the project copy and warns when its own version is lower; it never runs the project copy
 - `install [--install-dir <dir>] [--force]` copies the script to `<dir>/sbxctr` with mode 755; `<dir>` comes from the option, `SBXCTR_INSTALL_DIR`, or `~/.local/bin`
 - `install` refuses to replace an existing target without `--force`, and warns when `<dir>` is not on `PATH`
@@ -270,6 +274,7 @@ Consequences:
   - the version warning reports this; `install --force` from the project copy updates the installed one
 - The installed copy cannot detect a project outside the current folder; run it inside the project
 - Nested project folders resolve to the nearest `_<name>` above the current folder
+  - superseded by AD-19: the nearest `.sbxctr` wins
 - The installed copy is a plain copy, not a link: it does not follow `git pull` in `sandbox/`
 
 ## AD-15 – one config key table, read by all commands, and `uc`
@@ -348,3 +353,29 @@ Consequences:
 - An open proxy lets the agent send data to any public host; this removes the allowlist control of the handover
 - Users merge the new comments by hand (TD-03)
 
+## AD-19 – `.sbxctr` root marker and project config
+
+Context:
+- AD-01 and AD-14 guessed the project root from the folder name `_<name>`, the place of the script, and `sandbox/sbxctr.sh`
+- The guess needs the `_` prefix, breaks when the script copy lives elsewhere, and cannot hold per-project settings
+
+Decision:
+- The project root is the first folder at or above the current folder (`pwd -P`) that holds a regular file `.sbxctr`
+  - the walk always starts at the current folder, never at the script's own folder, so any script copy can work on any project
+  - the old guess is removed; there is no fallback
+- The name is the root folder name without one leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$` and not be reserved
+- `<root>/sandbox` must exist and hold `sbxctr.sh` and `local/`; the version warning of AD-14 stays
+- Without a marker the command stops with `no project root found: no .sbxctr in <folder> or above; run 'mark' ...`
+- `.sbxctr` is also the project config file
+  - the same parser as the user config file reads it (parsed, never sourced); a key filter allows only `SBXCTR_RUNTIME` for now
+  - other known keys print `'<key>' is a user setting; put it in <user config file>` and are skipped
+  - precedence: command-line option, environment variable, `.sbxctr`, user config file, default
+- `init` writes `.sbxctr`; `init --dir` accepts a last component with or without `_`; `--name` still creates `<code dir>/_<name>`
+- `mark [<dir>] [--force]` writes the marker into an existing project folder; it never overwrites a marker and asks for confirmation on a terminal
+- `init` and `mark` generate the file from one template function; the key explanations come from the config key table of AD-15
+
+Consequences:
+- Projects made before this change need one `sbxctr mark` in the project folder (upgrade step in `INSTRUCTIONS.md`)
+- Project folders need no `_` prefix; the marker, not the name, makes a folder a project
+- The nearest `.sbxctr` wins: a stray one between the current folder and the real root hides the root and stops with a `sandbox missing` error; one above the real root is ignored
+- Tests run the script from inside the project folder instead of relying on its location

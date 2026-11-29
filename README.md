@@ -22,11 +22,13 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 ## Layout
 
 `sbxctr.sh init` creates one project folder per sandbox.
-`<name>` is the project folder name without the leading `_`.
+`<name>` is the project folder name without one leading `_`.
 `<code dir>` is `~/code` unless you set `SBXCTR_CODE_DIR` or pass `--dir`.
+The file `.sbxctr` marks the project root; with `--dir`, the folder name may have the `_` or not.
 
 ```text
-<code dir>/_<name>/            # project folder
+<code dir>/_<name>/            # project folder; the folder with .sbxctr is the project root
+├── .sbxctr                    # root marker and project config (SBXCTR_RUNTIME)
 ├── .hidden                    # single line "mounts"
 ├── <name>/                    # clone of the project repo
 ├── worktrees/                 # Git worktrees of <name>
@@ -46,7 +48,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `_<name>/mounts/<source>` | `/home/vscode/<target>`, as listed in `local/compose.mounts.yaml` |
 | `sandbox/local/squid.conf` | `/config/squid.conf` in `egress-proxy`, read-only |
 
-The project folder, `sandbox/`, `sandbox-local`, and `.hidden` are not mounted into the agent.
+The project folder, `.sbxctr`, `sandbox/`, `sandbox-local`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4).
 
 ## Run
@@ -117,8 +119,10 @@ Install a copy to run it from any folder of a project:
 ./sbxctr.sh install [--install-dir <dir>] [--force]   # <dir>/sbxctr; default ~/.local/bin
 ```
 
-A copy outside `_<name>/sandbox/` walks up from the current folder to the first `_<name>/` that holds `sandbox/sbxctr.sh`, and works on that project.
-It warns if its version is older than the project copy.
+Every copy of the script, in `sandbox/` or installed, walks up from the current folder to the first folder that holds a file `.sbxctr`, and works on that project.
+It never looks at its own location, and it warns if its version is older than the project copy.
+Without a marker it stops with `no project root found`; add one to an existing project with `./sbxctr.sh mark` in the project folder.
+`.sbxctr` also holds project settings; it accepts `SBXCTR_RUNTIME` and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
 The containers are named `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
 The network and the volume keep the compose names (`<name>_default`, `<name>_egress`).
