@@ -191,9 +191,9 @@ EOF
   [ ! -e "$PROJ" ]
 }
 
-@test "init: missing --name and --dir exits 2" {
+@test "init: no --name, no --dir, and no derivable name exits 2" {
   cd "$TMP"
-  run "$SCRIPT" init --repo "$REPO" <&-
+  run "$SCRIPT" init --repo "$TMP/9" <&-
   [ "$status" -eq 2 ]
   assert_usage
   [ ! -e "$SBXCTR_CODE_DIR" ]
@@ -206,10 +206,10 @@ EOF
   [[ "$output" == *"--repo required"* ]]
   [[ "$output" != *"Repository (git URL or path)"* ]]
   [ ! -e "$SBXCTR_CODE_DIR" ]
-  run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$REPO"
+  run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/9"
   [ "$status" -eq 2 ]
   assert_usage
-  [[ "$output" == *"--name or --dir required"* ]]
+  [[ "$output" == *"--name"* ]]
   [[ "$output" != *"Sandbox name"* ]]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
@@ -277,7 +277,7 @@ EOF
 # --- init --interactive ---
 
 @test "init --interactive: prompts for name and repo, y proceeds" {
-  run_init_input $'demo\n'"$REPO"$'\ny' --interactive
+  run_init_input "$REPO"$'\ndemo\ny' --interactive
   [ "$status" -eq 0 ]
   [ -d "$PROJ/demo/.git" ]
   [ -d "$PROJ/sandbox/.git" ]
@@ -294,9 +294,9 @@ EOF
 }
 
 @test "init --interactive: prompts for an empty --name and --repo" {
-  run_init_input $'demo\n'"$REPO"$'\ny' --interactive --name "" --repo ""
+  run_init_input "$REPO"$'\ndemo\ny' --interactive --name "" --repo ""
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Sandbox name: "* && "$output" == *"Repository (git URL or path): "* ]]
+  [[ "$output" == *"Repository (git URL or path): "*"Sandbox name [project]: "* ]]
   [ -d "$PROJ/demo/.git" ]
 }
 
@@ -318,7 +318,7 @@ EOF
 
 @test "init --interactive: an existing folder exits 1 before the summary" {
   mkdir -p "$PROJ"
-  run_init_input $'demo\n'"$REPO"$'\ny' --interactive
+  run_init_input "$REPO"$'\ndemo\ny' --interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
   [[ "$output" != *"Git on this machine"* ]]
@@ -326,7 +326,7 @@ EOF
 }
 
 @test "init --interactive: an invalid typed name exits 1" {
-  run_init_input $'Bad\n'"$REPO"$'\ny' --interactive
+  run_init_input "$REPO"$'\nBad\ny' --interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *Bad* ]]
   [ ! -e "$SBXCTR_CODE_DIR/_Bad" ]
@@ -501,4 +501,71 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$stderr" != *sbxctr.conf* ]]
   [[ "$output" != *sbxctr.conf* ]]
+}
+
+# --- init: --code-dir ---
+
+@test "init: --code-dir beats the environment and the file" {
+  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile"
+  run_init --name demo --repo "$REPO" --code-dir "$TMP/rel/../opt"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/opt/_demo/demo/.git" ]
+  [ ! -e "$PROJ" ]
+  [ ! -e "$TMP/fromfile" ]
+}
+
+@test "init: --code-dir excludes --dir and cannot be given twice" {
+  run_init --dir "$TMP/_x" --repo "$REPO" --code-dir "$TMP/opt"
+  [ "$status" -eq 2 ]
+  assert_usage
+  [[ "$output" == *"--code-dir and --dir exclude each other"* ]]
+  run_init --name demo --repo "$REPO" --code-dir a --code-dir b
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--code-dir given twice"* ]]
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+# --- init: name from the repo ---
+
+@test "init: derives the name from the repo" {
+  local r
+  local -A cases=(
+    ["https://github.com/o/Some.Repo.git"]=some-repo
+    ["https://github.com/o/tool/"]=tool
+    ["git@github.com:o/My_Repo.git"]=my-repo
+    ["/srv/git/local-repo"]=local-repo
+    ["/srv/git/9lives"]=lives
+  )
+  for r in "${!cases[@]}"; do
+    run_init --repo "$r" --code-dir "$TMP/c"
+    [[ "$output" == *"Project folder: $TMP/c/_${cases[$r]}"* ]]
+  done
+}
+
+@test "init: an underivable name exits 2 asking for --name" {
+  local r
+  for r in /srv/9 /srv/sandbox "https://h/o/_.git"; do
+    run_init --repo "$r"
+    [ "$status" -eq 2 ]
+    assert_usage
+    [[ "$output" == *"--name"* ]]
+  done
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+}
+
+@test "init: a long derived name is cut to 40 characters" {
+  run_init --repo "/srv/$(printf 'a%.0s' {1..39})-bbbbbb" --code-dir "$TMP/c"
+  [[ "$output" == *"Project folder: $TMP/c/_$(printf 'a%.0s' {1..39})"$'\n'* ]]
+}
+
+@test "init --interactive: an empty answer takes the derived name" {
+  run_init_input "$REPO"$'\n\ny' --interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Sandbox name [project]: "* ]]
+  [ -d "$SBXCTR_CODE_DIR/_project/project/.git" ]
+}
+
+@test "init --interactive: no name prompt when --name or --dir is given" {
+  run_init_input "y" --interactive --name demo --repo "$REPO"
+  [[ "$output" != *"Sandbox name"* ]]
 }
