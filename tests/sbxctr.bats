@@ -33,13 +33,13 @@ setup() {
   [ "$output" = "$short" ]
 }
 
-@test "cli: -v and --version print version 4" {
+@test "cli: -v and --version print version 5" {
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 4" ]
+  [ "$output" = "sbxctr.sh version 5" ]
   run "$SCRIPT" --version
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 4" ]
+  [ "$output" = "sbxctr.sh version 5" ]
 }
 
 @test "cli: -v with an extra argument exits 2" {
@@ -265,11 +265,11 @@ installed_copy() {
 
 @test "context: an installed copy older than the project copy warns and still runs" {
   installed_copy
-  sed -i 's/^readonly VERSION=4$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=5$/readonly VERSION=6/' "$SBX/sbxctr.sh"
   cd "$DEMO/mounts"
   run "$INSTALLED" pm ps
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: warning: installed sbxctr.sh version 4 is older than the project copy version 5 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
+  output_has_line "sbxctr.sh: warning: installed sbxctr.sh version 5 is older than the project copy version 6 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
   [ "$(compose_args)" = "ps -a" ]
 }
 

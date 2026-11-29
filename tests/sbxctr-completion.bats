@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v4 completion (spec v2 section 8) and the sourcing
+# Tests of sbxctr.sh v5 completion (spec v2 section 8) and the sourcing
 # guard (section 7); bash 5.2 and zsh 5.9, no bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
@@ -174,25 +174,35 @@ check_line() {
 
 @test "completion: word 1" {
   gen_completion
-  check_line "" init pm dk cf sh zsh sh-file zsh-file -h --help -v --version
+  check_line "" init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
 }
 
 @test "completion: word 1 with a prefix" {
   gen_completion
   check_line "--v" --version
   check_line "sh" sh sh-file
+  check_line "st" stop start
+  check_line "p" pm podman ps proxy-restart
   check_line "x"
 }
 
 @test "completion: init options" {
   gen_completion
-  check_line "init " --name --dir --repo --sandbox-url \
+  check_line "init " --name --dir --code-dir --repo --sandbox-url \
     --no-relative-worktrees --interactive --help
 }
 
 @test "completion: init --name x hides --name and --dir" {
   gen_completion
-  check_line "init --name x " --repo --sandbox-url --no-relative-worktrees \
+  check_line "init --name x " --code-dir --repo --sandbox-url --no-relative-worktrees \
+    --interactive --help
+}
+
+@test "completion: init --code-dir d hides --code-dir and --dir" {
+  gen_completion
+  check_line "init --code-dir d " --name --repo --sandbox-url \
+    --no-relative-worktrees --interactive --help
+  check_line "init --dir d " --repo --sandbox-url --no-relative-worktrees \
     --interactive --help
 }
 
@@ -205,7 +215,7 @@ check_line() {
 @test "completion: init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --name --dir \
-    --repo --sandbox-url --help
+    --code-dir --repo --sandbox-url --help
 }
 
 @test "completion: init offers nothing after --name, --repo, --sandbox-url" {
@@ -213,6 +223,18 @@ check_line() {
   check_line "init --name "
   check_line "init --repo "
   check_line "init --name x --sandbox-url "
+}
+
+@test "completion: init --code-dir completes directories" {
+  gen_completion
+  mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
+  touch "$TMP/cwd/file"
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --code-dir ""
+  [ "$output" = $'alpha\nbeta' ]
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --name x --code-dir a
+  [ "$output" = alpha ]
+  run zsh_complete sbxctr.sh init --code-dir ""
+  [ "$output" = kind=dirs ]
 }
 
 @test "completion: init --dir completes directories" {
@@ -227,11 +249,63 @@ check_line() {
   [ "$output" = kind=dirs ]
 }
 
-@test "completion: pm commands and pm up --build" {
+@test "completion: pm and podman commands and up --build" {
   gen_completion
-  check_line "pm " build up ps down proxy-restart test
-  check_line "pm up " --build
-  check_line "pm p" ps proxy-restart
+  local g
+  for g in pm podman; do
+    check_line "$g " build up ps stop start down proxy-restart test
+    check_line "$g up " --build
+    check_line "$g up --build "
+    check_line "$g ps "
+    check_line "$g p" ps proxy-restart
+  done
+}
+
+@test "completion: top-level up offers --build, other commands nothing" {
+  gen_completion
+  check_line "up " --build
+  check_line "up --build "
+  check_line "build "
+  check_line "ps "
+  check_line "test "
+}
+
+@test "completion: cf and config are the same" {
+  gen_completion
+  check_line "config " check show local mounts
+  check_line "config local " --force --diff
+  check_line "config mounts --force " --diff
+}
+
+@test "completion: uc and user-config commands and gen --force" {
+  gen_completion
+  local g
+  for g in uc user-config; do
+    check_line "$g " gen keys
+    check_line "$g gen " --force
+    check_line "$g gen --force "
+    check_line "$g keys "
+  done
+}
+
+@test "completion: install offers --install-dir and --force once" {
+  gen_completion
+  check_line "install " --install-dir --force
+  check_line "install --force " --install-dir
+  check_line "install --install-dir d " --force
+  check_line "install --force --install-dir d "
+}
+
+@test "completion: install --install-dir completes directories" {
+  gen_completion
+  mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
+  touch "$TMP/cwd/file"
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh install --install-dir ""
+  [ "$output" = $'alpha\nbeta' ]
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh install --force --install-dir b
+  [ "$output" = beta ]
+  run zsh_complete sbxctr.sh install --install-dir ""
+  [ "$output" = kind=dirs ]
 }
 
 @test "completion: cf commands" {
@@ -256,9 +330,10 @@ check_line() {
   check_line "zsh-file " --force
 }
 
-@test "completion: dk, sh, and zsh offer nothing" {
+@test "completion: dk, docker, sh, and zsh offer nothing" {
   gen_completion
   check_line "dk "
+  check_line "docker "
   check_line "sh "
   check_line "zsh "
 }
@@ -267,8 +342,7 @@ check_line() {
   gen_completion
   CMD=./sbxctr.sh check_line "cf " check show local mounts
   CMD=$SBX/sbxctr.sh check_line "pm up " --build
-  CMD=sbxctr check_line "" init pm dk cf sh zsh sh-file zsh-file -h --help \
-    -v --version
+  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
 }
 
 # Types $1 and a Tab into an interactive zsh (zsh/zpty) with compinit and
@@ -547,7 +621,7 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *'eval "$(sbxctr.sh sh)"'* ]]
   output_has_line "returned 2"
-  [[ "$output" != *"version 4"* ]]
+  [[ "$output" != *"version 5"* ]]
 }
 
 @test "guard: sourcing in zsh prints the eval hint and returns 2" {
@@ -555,5 +629,5 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *'eval "$(sbxctr.sh zsh)"'* ]]
   output_has_line "returned 2"
-  [[ "$output" != *"version 4"* ]]
+  [[ "$output" != *"version 5"* ]]
 }
