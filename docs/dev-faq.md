@@ -6,12 +6,29 @@ Statements marked "unverified" or "untested" have not been run.
 ## Layout
 
 **Why is the project folder named `_<name>`? Where does the name come from?**
-- `sbxctr.sh` derives everything from the parent of its own folder (`readlink -f`): `~/code/_<name>/sandbox/sbxctr.sh`
+- `sbxctr.sh` derives everything from the project folder `_<name>`: `~/code/_<name>/sandbox/sbxctr.sh` uses the parent of its own folder (`readlink -f`)
+- A copy outside a folder named `sandbox`, for example from `install`, walks up from the current folder instead (see "Where can I run `sbxctr` from?")
 - `<name>` is the folder name without the leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$`
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
 - `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
 - The `_` keeps the project folder apart from the repo folder `<name>/` inside it
-- A wrong parent folder name stops `pm` and `cf`; `init`, the completion commands, `-h`, and `-v` work anywhere (AD-01 in `arch-decisions.md`)
+- A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere (AD-01, AD-14 in `arch-decisions.md`)
+
+**Where can I run `sbxctr` from? What does the version warning mean?**
+- `./sbxctr.sh` in `_<name>/sandbox/` works on its own project, from any current folder (`readlink -f` resolves symlinks to the sandbox folder)
+- A copy elsewhere, for example `~/.local/bin/sbxctr` from `./sbxctr.sh install`, walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`
+- It then uses that project's compose files, templates, and tests; the code of the commands is its own
+- Without such a folder: `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`; `cd` into the project
+- It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
+- Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
+- The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
+- Nested projects: the nearest `_<name>` above the current folder wins
+
+**Which commands read the config file?**
+- Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need it
+- v4 read it only in `init` and the completion commands; AD-15 changed that
+- The file sets `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`; it never sets the project name or the paths
+- `./sbxctr.sh uc gen` writes a file with all keys commented out; `uc keys` lists them
 
 **Why must the repo folder on the host have the same name as its mount in the container?**
 - With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
@@ -31,7 +48,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
 - `SBXCTR_NAME` replaces `P` (`SBX_NAME` in v3, AD-11); the fixed paths `../<name>` and `../worktrees` replace `WS`
 - A separate `.env` could drift from the folder layout; the derived values cannot
-- On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, "Docker")
+- On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
 **Why does `sbxctr.sh` parse `compose.mounts.yaml` line by line?**
 - The host has no YAML parser that `sbxctr.sh` can rely on; it uses Bash and GNU tools only
@@ -56,7 +73,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A missing `local/` is restored with `git checkout -- local`
 
 **How do I update local files after a template change?**
-- Line 1 of each template holds a version, for example `# sbxctr-template: 1`
+- Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
 - `cf check`, `pm up`, and `cf local` warn when a local file has a lower version or no version line
 - `./sbxctr.sh cf local --diff` shows `templates/<file>` against `local/<file>` and writes nothing
 - Merge the changes by hand and set line 1 to the template's version
@@ -82,6 +99,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Squid runs as UID 13 and must create `/run/egress/http.sock` in the `egress` named volume
 - A fresh named volume is root-owned, and Docker has no `:U` volume option
 - `socket-owner` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
+- It uses the small `docker.io/library/debian:trixie-slim` image, because it only runs `chown`; before v5 it used the agent image, which `agent` now builds alone (AD-17)
 - `egress-proxy` waits for it through `depends_on` with `service_completed_successfully`
 - On Podman, `:U` may make it unnecessary (unverified, AT-26)
 
@@ -108,12 +126,28 @@ Statements marked "unverified" or "untested" have not been run.
 - A stale `http.sock` can remain after a plain `down`; `socat` uses `unlink-early` to replace it
 - `./sbxctr.sh pm down` runs `down -v`; bind mounts such as `mounts/` are never deleted
 
+**What is the difference between `pm stop` and `pm down`?**
+- `pm stop` runs `compose stop`: the containers stay, stopped, and so do the network and the `egress` volume
+- `pm start` runs `compose start` and starts those containers again; it creates nothing and applies no changed compose file or local file
+- `pm down` runs `down -v`: it removes the containers, the network, and the `egress` volume; the next `pm up` creates them again
+- Use `pm stop` and `pm start` for a pause, and `pm down` then `pm up` after a change that needs new containers
+- Bind mounts and files in the repo are never affected
+
 **Do Docker and Podman support tmpfs-backed named volumes?**
 - Yes, through the `local` driver: `--opt type=tmpfs --opt device=tmpfs --opt o=size=100m,uid=1000`
   - Docker: https://docs.docker.com/reference/cli/docker/volume/create/
   - Podman: https://docs.podman.io/en/latest/markdown/podman-volume-create.1.html
 - Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless may fail (unverified)
 - Tracked as a phase 2 todo in `README.md`
+
+## Containers
+
+**How are the containers named, and why?**
+- `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17)
+- A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.egress-proxy` without `docker-compose` (both untested)
+- The network and the volume keep the compose names: `<name>_default` and `<name>_egress`; `container_name` does not rename them
+- `container_name` allows one container per service, so `--scale` fails ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); see TD-04 in `tech-debt.md`
+- A v4 project has the old names; `pm down` and `pm up --build` recreate the containers with the new ones (`INSTRUCTIONS.md`, "Upgrade a v4 project folder")
 
 ## Operations
 
@@ -122,6 +156,14 @@ Statements marked "unverified" or "untested" have not been run.
 - Squid 6.13 stops when a line names an ACL that has no active `acl` line: `squid -k parse` prints `ERROR: ACL not found: project` and `FATAL: Bungled ... line <n>` (checked locally with Squid 6.13)
 - So the template comments out each placeholder together with every line that names it: the long `acl allowlist` line and `http_access allow lan`
 - When you enable an example, enable or remove its references in the same edit; `pm proxy-restart` parses the file first and restarts nothing on an error
+
+**How do I open up the proxy, and what does it cost?**
+- Template version 2 has two commented examples: "Open up the proxy (a)" allows all hosts except a deny list, and "(b)" disables filtering
+- Both need `http_access deny !allowlist` and `http_access allow allowlist` commented out, and both keep `http_access deny private`
+- Both still allow only CONNECT to port 443; a comment below (b) names the two lines to comment out for other ports and plain HTTP
+- The template and both examples parse with `squid -k parse` (checked locally with Squid 6.13); an existing local copy has version 1 and counts as outdated (AD-18)
+- Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets; the private-range deny still blocks the local network
+- After the edit, `./sbxctr.sh pm proxy-restart`
 
 **Can I reload Squid with a HUP instead of restarting?**
 - Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
@@ -165,7 +207,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How different are the files with podman-compose?**
 - The podman-compose source handles the keys used here (checked, not run)
-- Expect `_` in container names unless `x-podman: name_separator_compat: true` is set
+- Expect `_` in the names of networks and volumes unless `x-podman: name_separator_compat: true` is set; container names come from `container_name` (AD-17)
 - No `podman.socket` or `DOCKER_HOST` needed; `http_proxy = false` is still needed
 - The pod and `network_mode: none` interaction is unverified (EV-13, PIT-12)
 - `sbxctr.sh` supports only docker-compose; podman-compose needs manual exports as on Docker (untested)
