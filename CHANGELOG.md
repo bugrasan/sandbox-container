@@ -16,6 +16,11 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 ### Fixed
 
 - `gh-test` macOS cell: the install puts the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, so tests no longer fail on BSD `sed` and `find`
+- Terminal tests (`init` error colors, `mark` prompt) run on macOS: the `run_in_tty` test helper uses BSD `script` syntax there
+
+### Removed
+
+- Four bats tests that ran the host `squid -k parse`: `sbxctr.sh` parses `squid.conf` only inside the proxy image, and the Podman end-to-end cells cover that path
 
 ## [5] - 2026-11-29
 

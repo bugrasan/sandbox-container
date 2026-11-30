@@ -411,10 +411,10 @@ EOF
 }
 
 @test "init: errors are red on a terminal without NO_COLOR" {
-  command -v script >/dev/null || skip "script (util-linux) not installed"
+  command -v script >/dev/null || skip "script not installed"
   unset NO_COLOR
   cd "$TMP"
-  run script -qefc "'$SCRIPT' init --name demo --repo '$TMP/repos/nope.git' </dev/null" /dev/null
+  run run_in_tty "'$SCRIPT' init --name demo --repo '$TMP/repos/nope.git' </dev/null"
   [ "$status" -eq 1 ]
   [[ "$output" == *$'\e[31m'*nope.git* ]]
 }

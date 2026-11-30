@@ -233,8 +233,6 @@ write_versions() {
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
     echo "bats: ${v:-unknown}"
-    v=$(squid -v 2>/dev/null | awk '/Version/ {print $4; exit}') || true
-    echo "squid: ${v:-unknown}"
     v=$(docker-compose version --short 2>/dev/null) || true
     echo "docker-compose: ${v:-unknown}"
     if command -v podman >/dev/null 2>&1; then
@@ -251,14 +249,13 @@ write_versions() {
 install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
-    brew install bash coreutils findutils gnu-sed bats-core squid \
-      docker-compose age
+    brew install bash coreutils findutils gnu-sed bats-core docker-compose age
     path_first "$brew_bin"
     use_gnu_tools
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats squid uidmap age zsh nftables
+  sudo apt-get install -y bats uidmap age zsh nftables
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;

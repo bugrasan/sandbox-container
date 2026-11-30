@@ -70,7 +70,7 @@ Runtime is `podman`, `docker`, or `none`.
 Every run installs the latest versions, never the image or distro defaults.
 
 Linux (all cells):
-- apt: `bats`, `squid`, `uidmap`, `age`, `zsh`, `nftables` (macOS ships zsh)
+- apt: `bats`, `uidmap`, `age`, `zsh`, `nftables` (macOS ships zsh)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
 - the token reaches only the `gh api` call of `docker-compose` (passed as `GH_TEST_API_TOKEN`, not `GH_TOKEN`), never Homebrew or apt
 - `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
@@ -95,13 +95,13 @@ Linux docker cells:
 - check: `sudo docker info` succeeds
 
 macOS (`none`):
-- `brew install bash coreutils findutils gnu-sed bats-core squid docker-compose age`
+- `brew install bash coreutils findutils gnu-sed bats-core docker-compose age`
 - the install puts the Homebrew `bin` folder and then the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, Homebrew `bin`, system folders
 - the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools, and `sbxctr.sh` expects all required tools on `PATH`
 - the install fails with a clear message when a `gnubin` folder is missing
 - the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`)
 
-Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, squid, docker-compose, and, where installed, podman and docker.
+Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, and, where installed, podman and docker.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
 
 ## G5 – run (`gh-test-run.sh <cell> <runtime> <src> <out>`)
