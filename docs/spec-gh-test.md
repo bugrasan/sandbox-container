@@ -70,7 +70,7 @@ Runtime is `podman`, `docker`, or `none`.
 Every run installs the latest versions, never the image or distro defaults.
 
 Linux (all cells):
-- apt: `bats`, `squid`, `uidmap`, `age`, `zsh` (macOS ships zsh)
+- apt: `bats`, `squid`, `uidmap`, `age`, `zsh`, `nftables` (macOS ships zsh)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
 - `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
 
@@ -82,10 +82,10 @@ Linux podman cells:
   - subordinate IDs for the runner user in `/etc/subuid` and `/etc/subgid` when missing
   - `~/.config/containers/policy.json` (insecureAcceptAnything) and `registries.conf` (`unqualified-search-registries = ["docker.io"]`) when missing
   - `~/.config/containers/storage.conf` when missing: `[storage]` with `driver = "overlay"`, `graphroot = "$HOME/.local/share/containers/storage"`, and `runroot = "$XDG_RUNTIME_DIR/containers"`; the Homebrew podman otherwise uses rootful paths (`XDG_RUNTIME_DIR` is set before this file is written)
-  - `~/.config/containers/containers.conf` when missing: `[engine]` with `static_dir = "$HOME/.local/share/containers/storage/libpod"` and `tmp_dir = "$XDG_RUNTIME_DIR/libpod/tmp"` (rootless defaults)
+  - `~/.config/containers/containers.conf` when missing: `[engine]` with `static_dir = "$HOME/.local/share/containers/storage/libpod"` and `tmp_dir = "$XDG_RUNTIME_DIR/libpod/tmp"` (rootless defaults) and `[network]` with `firewall_driver = "nftables"` (the Homebrew netavark otherwise fails with `Must provide a valid firewall backend, got iptables`)
   - user units `~/.config/systemd/user/podman.socket` (ListenStream `%t/podman/podman.sock`) and `podman.service` (ExecStart the Homebrew `podman system service --time=0`, Environment `PATH` with the Homebrew `bin` first), then `systemctl --user daemon-reload`
   - lingering for the runner user and `XDG_RUNTIME_DIR=/run/user/<uid>` exported through `$GITHUB_ENV` when not set
-- checks: `podman --version` resolves to the Homebrew binary; `podman info` succeeds rootless
+- checks: `podman --version` resolves to the Homebrew binary; `podman info` succeeds rootless; `podman run --rm docker.io/library/busybox true` starts a rootless container on the default network, else the install fails with a clear message
 
 Linux docker cells:
 - remove the image's `moby-*` packages (finding none is not an error), add Docker's apt repository for the runner's Ubuntu codename, install `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin`, start the service, and add the runner user to group `docker`

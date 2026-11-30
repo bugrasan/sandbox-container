@@ -110,7 +110,8 @@ setup_podman_rootless() {
   [[ -e $cfg/containers.conf ]] ||
     printf '%s\n' '[engine]' \
       "static_dir = \"$HOME/.local/share/containers/storage/libpod\"" \
-      "tmp_dir = \"$XDG_RUNTIME_DIR/libpod/tmp\"" >"$cfg/containers.conf"
+      "tmp_dir = \"$XDG_RUNTIME_DIR/libpod/tmp\"" '' '[network]' \
+      'firewall_driver = "nftables"' >"$cfg/containers.conf"
 
   printf '%s\n' '[Socket]' 'ListenStream=%t/podman/podman.sock' \
     'SocketMode=0600' '' '[Install]' 'WantedBy=sockets.target' \
@@ -131,6 +132,11 @@ setup_podman_rootless() {
   fi
   podman --version
   podman info >/dev/null
+  # Smoke check: a rootless container on the default network must start
+  if ! podman run --rm docker.io/library/busybox true; then
+    echo "podman cannot start a rootless container (default network)" >&2
+    return 1
+  fi
 }
 
 # Docker CE from Docker's apt repository
@@ -194,7 +200,7 @@ install_all() {
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats squid uidmap age zsh
+  sudo apt-get install -y bats squid uidmap age zsh nftables
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
