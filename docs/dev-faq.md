@@ -242,6 +242,8 @@ Statements marked "unverified" or "untested" have not been run.
 - At `pm up`, `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-22)
 - In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
 - It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
+- On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
+- The client `gh-token-client` waits 10 s for the broker; `GH_BROKER_TIMEOUT` overrides it
 - The agent container never gets it, not even a path
 
 **Why a FIFO, and why does the key not touch a file?**

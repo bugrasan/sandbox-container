@@ -46,7 +46,7 @@ SBXCTR_INSTALL_DIR=~/.local/bin
 | `SBXCTR_CODE_DIR` | `~/code` | Folder that holds the project folders |
 | `SBXCTR_SANDBOX_URL` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
 | `SBXCTR_COMPLETE_NAMES` | empty | Extra command names for shell completion, separated by spaces |
-| `SBXCTR_RUNTIME` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
+| `SBXCTR_RUNTIME` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test`: `podman` or `docker` |
 | `SBXCTR_INSTALL_DIR` | `~/.local/bin` | Folder that `install` copies `sbxctr` to |
 
 Write a config file with all keys:
@@ -70,10 +70,10 @@ Write a config file with all keys:
 - A missing file is fine
 
 The project root marker `.sbxctr` (sections 2 and 7) is also a project config file with the same syntax, parsed by the same code and never sourced:
-- It accepts only `SBXCTR_RUNTIME` for now; the other keys are user settings
+- It accepts `SBXCTR_RUNTIME` and the project keys of section 12; the other keys are user settings
 - A user setting in `.sbxctr` prints `sbxctr.sh: warning: <file>:<n>: '<key>' is a user setting; put it in <user config file>`; the line is skipped
 - An unknown key or a malformed line prints the same warning as in the user config file
-- `.sbxctr` beats the user config file for `SBXCTR_RUNTIME`; the environment beats `.sbxctr`
+- `.sbxctr` beats the user config file for `SBXCTR_RUNTIME` and the project keys; the environment beats `.sbxctr`
 - Each file loads at most once per run
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
@@ -220,7 +220,7 @@ cd <project folder>/sandbox
 Edit the files in `local/`, never in `templates/`.
 `pm` fails if a local file is missing and names `./sbxctr.sh cf local`.
 
-Line 1 of each template holds its version, for example `# sbxctr-template: 2`; `templates/squid.conf` is at version 2 and `templates/compose.mounts.yaml` at version 1.
+Line 1 of each template holds its version, for example `# sbxctr-template: 3`; `templates/squid.conf` is at version 3 and `templates/compose.mounts.yaml` at version 1.
 A local file is outdated when its version is lower than the template's, or when the line is missing.
 `cf check`, `pm up`, and `cf local` then warn:
 
@@ -355,7 +355,8 @@ Each group has a long and a short name; both run the same code:
 | `config` | `cf` | Check and seed local files, manage mounts |
 | `user-config` | `uc` | Write the config file, list its keys |
 
-The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group.
+The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` also work without a group.
+`doctor` is a top-level command with no group; it checks the host tools and needs no project (section 12).
 `./sbxctr.sh up --build` runs the command of the default runtime: `SBXCTR_RUNTIME=podman|docker` (environment, config file; default `podman`).
 Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `SBXCTR_RUNTIME is '<value>'; use podman or docker`.
 No `pm` command has the name of a group, so a name never means two things.
@@ -415,7 +416,7 @@ Read the proxy log with `logs egress-proxy` in place of `exec ...`.
 
 The proxy always reads `local/squid.conf`, mounted read-only at `/config/squid.conf`.
 Edit it on the host, in `local/` or `sandbox-local/`; no rebuild is needed.
-Every directive has a one-line comment above it (template version 2).
+Every directive has a one-line comment above it (template version 3 adds the broker listener and the `github` group).
 For an open proxy, see "Open up the proxy" at the top.
 
 The template keeps the project-specific ACLs as commented examples:
@@ -673,8 +674,8 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 3. Decrypts the key on the host and pipes it into the broker; **it prompts on the host terminal**: the passphrase, or the YubiKey PIN and touch
 4. Starts the agent after the broker is healthy
 
-- If the key load fails, the broker stops and `pm up` prints `key load failed; the agent was not started`
-- The key lives only in the memory of the host `age` process and the broker; it never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store
+- If the key load fails, the broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped`
+- The key never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store; it passes through the host `age`, `docker-compose`, and Podman service processes into the broker's memory (the stdin path is untested)
 - `pm start` starts the proxy and the broker, loads the key again, then starts the rest
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes its token), then the proxy
 - Every broker start needs the key again; a stopped broker means no token (`restart: "no"`)
@@ -686,9 +687,10 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 ### Use it in the agent
 
 - `git clone https://github.com/<owner>/<repo>.git` and `git push` work with no token in the URL; the system Git config sets a credential helper
-- `gh` reads the token on every call through a shim
+- `gh` reads the token on every call through a shim (script-tested only)
 - `gh-token-client token` prints the current token
-- Without the broker, the helper stays silent and `gh` runs unchanged
+- Without the broker, the helper stays silent and `gh` runs unchanged (script-tested only)
+- `gh-token-client` stops waiting for the broker after 10 s; set `GH_BROKER_TIMEOUT` (seconds) in the agent environment to change it
 - `~/.gitconfig` and `.git/config` in the agent can add other helpers after the system one; the setup is a convenience, not a control
 - Agent tools with their own GitHub sign-in (Copilot, Claude) do not use the broker token
 
@@ -702,6 +704,7 @@ It prints one line per check, `ok` or `failed`, and exits 1 if a required check 
 - Required on macOS: the Homebrew GNU tools on `PATH`, and a running Podman machine
 - Optional: `age-plugin-yubikey`, `shellcheck`, `bats`
 - Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-06 in `docs/tech-debt.md`)
+  - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and bash 4.3 are verified minimums; other tools show their version with no minimum
 
 ### macOS (Podman machine)
@@ -751,9 +754,12 @@ Version 4 removes these fallbacks.
 Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds the `.sbxctr` project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
 
-1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 2).
-2. Run `./sbxctr.sh cf local --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
-   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh cf local --force` and copy your hosts back from the backup.
+1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 3).
+2. Run `./sbxctr.sh cf local --diff` and read the change of `squid.conf`: version 2 added a comment above every directive and the "Open up the proxy" examples; version 3 adds a `github` group and the broker listener.
+   Every user gets the outdated-file warning, with the broker on or off; with it off, merging is optional.
+   The merge also adds the `github` group to the agent allowlist: it widens the allowlist for `github.com`, `api.github.com`, and `codeload.github.com`; the `copilot` group already allows the first two, so `codeload.github.com` is the new host in a default setup.
+   With the broker on, the merge is required (section 12).
+   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 3`, or run `./sbxctr.sh cf local --force` and copy your hosts back from the backup.
    `compose.mounts.yaml` has no new template version.
 3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
    Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket-owner` and rebuilds the images):
@@ -804,7 +810,8 @@ Your local files, `mounts/`, and the repo stay.
 - Files in the repo have the wrong owner: on Podman start through `./sbxctr.sh pm`, which adds `cfg-01-compose-podman.yaml`; on Docker rebuild with `AGENT_UID` and `AGENT_GID` set
 - `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh sh)"`
 - A push fails when it changes `.github/workflows/`: the app lacks the Workflows permission; see [Workflows permission](docs/github-app-setup.md#workflows-permission), and add it only for a project that needs it
-- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `SBXCTR_GH_KEY_FILE`, and `./sbxctr.sh pm ps`; the broker is stopped, so run `pm up` again
+- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `SBXCTR_GH_KEY_FILE`, and `./sbxctr.sh pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
+- `key load failed; the broker was stopped`: the same causes, from `pm broker-restart`; the agent keeps running without a token until you repeat `pm broker-restart`
 - `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`SBXCTR_GH_KEY_TIMEOUT`); run `pm broker-restart` and enter the key without delay
 - The broker exits right after the start with a key error (exit code 3): the key was missing, empty, invalid, or late; check the encrypted file with `age -d <file> | openssl pkey -noout`
 - `local/squid.conf` has no `http_port 127.0.0.1:3129 name=broker` line (the broker is on): the local file predates template version 3; follow "Update the proxy file once" in section 12

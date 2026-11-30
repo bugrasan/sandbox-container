@@ -434,12 +434,12 @@ Decision:
 - Host mode stays: without `GH_APP_KEY_FIFO`, `gh-app-token` reads the file named by `GH_APP_KEY`
 
 Rejected options:
-- Podman secrets: the key would sit in the secret store (my reasoning: on disk, outside the encrypted file); KEY-09 forbids it (unverified how Podman stores secrets)
+- Podman secrets: the key would sit in the secret store Reasoning (unverified): the store is on disk, outside the encrypted file; KEY-09 forbids it
 - A tmpfs file in the broker: the key would exist as a file for the life of the container, which KEY-09 forbids; the FIFO holds no data on the filesystem
-- A host signer (a process on the host that signs for the broker): the key never enters the container, but the broker needs a channel to the host (my reasoning: this weakens the no-network isolation); kept open as T2 (FUT-03)
+- A host signer (a process on the host that signs for the broker): the key never enters the container, but the broker needs a channel to the host Reasoning (unverified): this weakens the no-network isolation; kept open as T2 (FUT-03)
 
 Consequences:
-- No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store
+- No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; the stream passes through the host `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
 - Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-06 in `tech-debt.md`)
 - A process running as UID 10015 in the broker may read the memory of `gh-app-token` (unverified under `no-new-privileges`)
 - Every start needs a person at the terminal; unattended starts do not work

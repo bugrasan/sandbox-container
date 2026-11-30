@@ -47,6 +47,7 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - The app key is decrypted by `age` on the host and held in the memory of the host pipeline and of `gh-app-token` in the broker
 - The operating system can write that memory to swap; an unencrypted swap area then holds the key on disk
 - `./sbxctr.sh doctor` reports the swap state (`no swap`, `zram (in memory)`, `encrypted`, `not encrypted`, `encryption unknown`, or `unknown`); it never fails on it
+- `encryption unknown` also covers a device-mapper swap that is not dm-crypt, and swap files and other devices
 - A process that runs as UID 10015 in the broker may read the memory of `gh-app-token`; whether `no-new-privileges` prevents it is unverified
 - Fix: sign outside process memory with Azure Key Vault or a YubiKey (FUT-01, FUT-02), or enable encrypted swap on the host
 - Decision: [AD-22](arch-decisions.md#ad-22--the-key-travels-over-stdin-into-broker-memory-t1)
