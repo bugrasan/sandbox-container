@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v4 init and the config file (spec v2 sections 3 and
-# 7.1); clones local bare repos, no network
+# Tests of sbxctr.sh init and the TOML config files (docs/spec-toml-config.md
+# S1, S3-S6, S9); clones local bare repos, no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -19,14 +19,35 @@ setup() {
   [ -d "$PROJ/mounts" ]
   [ -d "$PROJ/worktrees" ]
   [ "$(cat "$PROJ/.hidden")" = mounts ]
-  [ -f "$PROJ/.sbxctr" ]
-  [ "$(sed -n 1p "$PROJ/.sbxctr")" = '# sbxctr project root marker and project config; parsed, never sourced' ]
-  file_has_line "$PROJ/.sbxctr" '# container runtime for top-level commands: podman or docker'
-  file_has_line "$PROJ/.sbxctr" '# SBXCTR_RUNTIME=podman'
-  [[ "$output" == *".sbxctr"* ]]
+  [ -f "$PROJ/sbxctr.conf" ]
+  [ ! -e "$PROJ/.sbxctr" ]
+  file_has_line "$PROJ/sbxctr.conf" '[project]'
+  file_has_line "$PROJ/sbxctr.conf" '# container runtime for top-level commands: podman or docker'
+  file_has_line "$PROJ/sbxctr.conf" '# runtime = "podman"'
   [ "$(git -C "$PROJ/demo" log --format=%s)" = init ]
   [ -f "$PROJ/sandbox/sbxctr.sh" ]
   [ -f "$PROJ/sandbox/local/.gitkeep" ]
+}
+
+@test "init: lists <dir>/sbxctr.conf in its summary" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$PROJ/sbxctr.conf"* ]]
+  [[ "$output" != *".sbxctr"* ]]
+}
+
+@test "init: the project file has all six sections and loads cleanly" {
+  local s
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  for s in '[general]' '[project]' '[container]' '[container.agent]' \
+    '[container.proxy]' '[container.broker]'; do
+    file_has_line "$PROJ/sbxctr.conf" "$s"
+  done
+  cd "$PROJ/sandbox"
+  run --separate-stderr "$PROJ/sandbox/sbxctr.sh" cf show
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *warning* ]]
 }
 
 @test "init: creates a missing code dir" {
@@ -169,7 +190,7 @@ EOF
   run_init --dir "$TMP/work/proj" --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/work/proj/proj/.git" ]
-  [ -f "$TMP/work/proj/.sbxctr" ]
+  [ -f "$TMP/work/proj/sbxctr.conf" ]
   cd "$TMP/work/proj/sandbox"
   run "$TMP/work/proj/sandbox/sbxctr.sh" cf show
   [ "$status" -eq 0 ]
@@ -423,8 +444,8 @@ EOF
 
 @test "config: file values are used by init" {
   unset SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL
-  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile" \
-    "SBXCTR_SANDBOX_URL=$TMP/repos/sandbox.git"
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\"" \
+    "sandbox_url = \"$TMP/repos/sandbox.git\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/_demo/demo/.git" ]
@@ -432,7 +453,8 @@ EOF
 }
 
 @test "config: the environment beats the file" {
-  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile" "SBXCTR_SANDBOX_URL=$TMP/nope.git"
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\"" \
+    "sandbox_url = \"$TMP/nope.git\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$PROJ/sandbox/.git" ]
@@ -441,7 +463,7 @@ EOF
 
 @test "config: an empty environment variable counts as unset" {
   export SBXCTR_CODE_DIR=
-  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile"
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/_demo/demo/.git" ]
@@ -455,41 +477,78 @@ EOF
   [[ "$output" != *"nope.git"* ]]
 }
 
+@test "config: --sandbox-url beats the environment and the file" {
+  export SBXCTR_SANDBOX_URL=$TMP/nope.git
+  write_conf '[general]' "sandbox_url = \"$TMP/nope2.git\""
+  run_init --name demo --repo "$REPO" --sandbox-url "$TMP/repos/sandbox.git"
+  [ "$status" -eq 0 ]
+  [ -f "$PROJ/sandbox/sbxctr.sh" ]
+}
+
+@test "config: code_dir precedence is option, then env, then file" {
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  run_init --name demo --repo "$REPO" --code-dir "$TMP/fromopt"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/fromopt/_demo/demo/.git" ]
+  [ ! -e "$PROJ" ]
+  run_init --name other --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ -d "$SBXCTR_CODE_DIR/_other/other/.git" ]
+  [ ! -e "$TMP/fromfile" ]
+}
+
+@test "config: code_dir in [project] of the user file warns and is ignored" {
+  unset SBXCTR_CODE_DIR
+  write_conf '[project]' "code_dir = \"$TMP/fromfile\""
+  cd "$TMP"
+  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" \
+    --code-dir "$TMP/c" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: "* ]]
+  [ ! -e "$TMP/fromfile" ]
+  run --separate-stderr "$SCRIPT" init --name other --repo "$REPO" </dev/null
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: "* ]]
+  [ ! -e "$TMP/fromfile" ]
+}
+
 @test "config: an empty XDG_CONFIG_HOME means ~/.config" {
   unset SBXCTR_CODE_DIR
   export XDG_CONFIG_HOME=
   mkdir -p "$HOME/.config/sbxctr"
-  echo "SBXCTR_CODE_DIR=$TMP/fromhome" >"$HOME/.config/sbxctr/sbxctr.conf"
+  printf '[general]\ncode_dir = "%s"\n' "$TMP/fromhome" \
+    >"$HOME/.config/sbxctr/sbxctr.conf"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromhome/_demo/demo/.git" ]
 }
 
-@test "config: trims spaces and strips one pair of matching quotes" {
+@test "config: trims spaces; basic and literal strings both work" {
   unset SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL
-  write_conf "  SBXCTR_CODE_DIR = \"$TMP/quoted dir\"  " \
-    "SBXCTR_SANDBOX_URL='$TMP/repos/sandbox.git'"
+  write_conf '[general]' "  code_dir   =   \"$TMP/quoted dir\"   # note" \
+    "sandbox_url='$TMP/repos/sandbox.git'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/quoted dir/_demo/demo/.git" ]
   [ -d "$TMP/quoted dir/_demo/sandbox/.git" ]
 }
 
-@test "config: unmatched quotes stay part of the value" {
+@test "config: an unquoted string value warns and is skipped" {
   unset SBXCTR_CODE_DIR
-  write_conf "SBXCTR_CODE_DIR=$TMP/q'"
-  run_init --name demo --repo "$REPO"
+  write_conf '[general]' "code_dir = $TMP/fromfile"
+  cd "$TMP"
+  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" \
+    --code-dir "$TMP/c" </dev/null
   [ "$status" -eq 0 ]
-  [ -d "$TMP/q'/_demo/demo/.git" ]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: "*"value must be quoted"* ]]
 }
 
 @test "config: ~/ and ~ expand to HOME" {
   unset SBXCTR_CODE_DIR
-  write_conf 'SBXCTR_CODE_DIR=~/projects'
+  write_conf '[general]' 'code_dir = "~/projects"'
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$HOME/projects/_demo/demo/.git" ]
-  write_conf 'SBXCTR_CODE_DIR=~'
+  write_conf '[general]' 'code_dir = "~"'
   run_init --name other --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$HOME/_other/other/.git" ]
@@ -497,7 +556,8 @@ EOF
 
 @test "config: shell syntax stays literal and never runs" {
   unset SBXCTR_SANDBOX_URL
-  write_conf "SBXCTR_SANDBOX_URL=\$(touch $TMP/marker1)\`touch $TMP/marker2\`\$HOME"
+  write_conf '[general]' \
+    "sandbox_url = '\$(touch $TMP/marker1)\`touch $TMP/marker2\`\$HOME'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
   [[ "$output" == *"\$(touch $TMP/marker1)\`touch $TMP/marker2\`\$HOME"* ]]
@@ -508,17 +568,16 @@ EOF
 
 @test "config: unknown keys and malformed lines warn on stderr and are skipped" {
   unset SBXCTR_CODE_DIR
-  write_conf '# comment' '   # indented comment' '' \
-    "SBXCTR_CODE_DIR=$TMP/fromfile" 'SBXCTR_BOGUS=1' 'not a pair' \
-    'SBX_CODE_DIR=/elsewhere'
+  write_conf '# comment' '   # indented comment' '' '[general]' \
+    "code_dir = \"$TMP/fromfile\"" 'bogus = 1' 'not a pair' \
+    '[bogus]' 'code_dir = "/elsewhere"'
   cd "$TMP"
   run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/_demo/demo/.git" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:5: "* ]]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:6: "* ]]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:7: "* ]]
-  [ "$(grep -c "warning: $CONF:" <<<"$stderr")" -eq 3 ]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:8: "* ]]
   [ ! -e /elsewhere ]
 }
 
@@ -527,13 +586,12 @@ EOF
   run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
   [ "$status" -eq 0 ]
   [[ "$stderr" != *sbxctr.conf* ]]
-  [[ "$output" != *sbxctr.conf* ]]
 }
 
 # --- init: --code-dir ---
 
 @test "init: --code-dir beats the environment and the file" {
-  write_conf "SBXCTR_CODE_DIR=$TMP/fromfile"
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/rel/../opt"
   [ "$status" -eq 0 ]
   [ -d "$TMP/opt/_demo/demo/.git" ]
