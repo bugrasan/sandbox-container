@@ -1,0 +1,55 @@
+#!/bin/sh
+# gh-token-client – agent-side client for the token broker sidecar.
+# Reads the current token from the broker's Unix socket; never mints.
+#
+# Env:
+#   GH_BROKER_SOCK   socket path, default /run/broker/token.sock
+#   GH_TOKEN_HOST    git host the token is for, default github.com
+#   GH_REAL          path of the real gh binary, default /usr/bin/gh
+#
+# Usage:
+#   gh-token-client token              print the current token
+#   gh-token-client credential get     git credential helper
+#   gh-token-client gh <args...>       run the real gh with the current token;
+#                                      without a broker socket, run it unchanged
+set -eu
+
+SOCK="${GH_BROKER_SOCK:-/run/broker/token.sock}"
+HOST="${GH_TOKEN_HOST:-github.com}"
+GH_REAL="${GH_REAL:-/usr/bin/gh}"
+
+# One connection per call; the broker writes the token and closes
+token() {
+  t=$(socat -u "UNIX-CONNECT:$SOCK" -) || { echo "gh-token-client: broker unreachable" >&2; exit 1; }
+  [ -n "$t" ] || { echo "gh-token-client: empty token" >&2; exit 1; }
+  printf '%s' "$t"
+}
+
+# git credential helper: answer only HTTPS requests for the GitHub host
+credential() {
+  [ "${1:-}" = "get" ] || exit 0
+  host="" proto=""
+  while IFS= read -r line && [ -n "$line" ]; do
+    case "$line" in
+      host=*) host="${line#host=}" ;;
+      protocol=*) proto="${line#protocol=}" ;;
+    esac
+  done
+  [ "$proto" = "https" ] && [ "$host" = "$HOST" ] || exit 0
+  # Stay silent without a socket or token, so git falls back to its normal
+  # behavior and never sends an empty password
+  [ -S "$SOCK" ] || exit 0
+  t=$(token 2>/dev/null) || exit 0
+  printf 'username=x-access-token\npassword=%s\n' "$t"
+}
+
+case "${1:-}" in
+  token)      token ;;
+  credential) shift; credential "$@" ;;
+  # GH_REAL, not PATH lookup: a shim named gh on PATH would call itself
+  gh)         shift
+              # Broker off (no socket): run the real gh unchanged (BR-40)
+              [ -S "$SOCK" ] || exec "$GH_REAL" "$@"
+              GH_TOKEN=$(token); export GH_TOKEN; exec "$GH_REAL" "$@" ;;
+  *)          sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

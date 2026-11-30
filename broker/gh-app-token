@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# gh-app-token – mint, revoke, or wrap a command with short-lived
+# GitHub App installation tokens scoped to given repos and permissions.
+#
+# Env:
+#   GH_APP_CLIENT_ID        app client ID (used as JWT issuer)
+#   GH_APP_KEY_FIFO         FIFO that delivers the private key once; wins
+#                           over GH_APP_KEY (the broker sidecar uses this)
+#   GH_APP_KEY_TIMEOUT      seconds to wait for the key on the FIFO, default 120
+#   GH_APP_KEY              path to the app private key (.pem), host mode
+#   GH_APP_INSTALLATION_ID  installation ID (see: installations)
+#   GH_API                  optional, default https://api.github.com
+#                           (GHES, untested: https://HOST/api/v3)
+#
+# Usage:
+#   gh-app-token installations
+#   gh-app-token mint   <repo1,repo2> '<permissions-json>'
+#   gh-app-token revoke <token>
+#   gh-app-token run [--refresh[=SECONDS]] <repos> '<perms-json>' -- <cmd...>
+#
+# Exit codes: 2 invalid input, 3 key missing, empty, invalid, or late,
+# 1 other failures; run passes the command's code (143 on TERM, 130 on INT).
+# Tests only: GH_APP_REFRESH_MIN (default 300) and GH_APP_REFRESH_GRACE
+# (default 60) shorten the refresh limits.
+#
+# run: wires git (credential helper) and gh (shim) to a token file,
+# revokes the token on exit. --refresh re-mints every SECONDS
+# (default 2700, range 300-3300) so runs can exceed the 1 h token life.
+set -euo pipefail
+
+API="${GH_API:-https://api.github.com}"
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+WORKDIR="" LOOP_PID="" CHILD_PID=""
+REFRESH_MIN="${GH_APP_REFRESH_MIN:-300}" GRACE="${GH_APP_REFRESH_GRACE:-60}"
+# Private key in memory only; never exported, so no child inherits it
+unset APP_KEY
+APP_KEY=""
+
+usage() { sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//' >&2; }
+
+# Base64url without padding, as JWT requires
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# Read the key once into APP_KEY: from the FIFO (KEY-05), else from the
+# file in host mode (KEY-11); check it before any request (KEY-06)
+load_key() {
+  [ -z "$APP_KEY" ] || return 0
+  local fifo="${GH_APP_KEY_FIFO:-}" t="${GH_APP_KEY_TIMEOUT:-120}"
+  case "$t" in ''|*[!0-9]*)
+    echo "gh-app-token: GH_APP_KEY_TIMEOUT must be whole seconds" >&2
+    exit 2 ;; esac
+  if [ -n "$fifo" ]; then
+    # timeout ends the blocked open when nobody writes
+    APP_KEY=$(timeout "$t" cat "$fifo" 2>/dev/null) || APP_KEY=""
+    rm -f "$fifo"
+    rmdir "$(dirname "$fifo")" 2>/dev/null || true
+  elif [ -n "${GH_APP_KEY:-}" ]; then
+    APP_KEY=$(cat "$GH_APP_KEY" 2>/dev/null) || APP_KEY=""
+  fi
+  if [ -z "$APP_KEY" ] \
+    || ! openssl pkey -noout -in <(printf '%s\n' "$APP_KEY") 2>/dev/null; then
+    APP_KEY=""
+    echo "gh-app-token: private key missing, empty, invalid, or late" >&2
+    exit 3
+  fi
+}
+
+# Sign stdin with the key; it passes through a /dev/fd pipe, never a file
+sign() {
+  openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary
+}
+
+# App JWT: RS256, iat 60 s in the past for clock drift, exp < 10 min
+jwt() {
+  : "${GH_APP_CLIENT_ID:?set GH_APP_CLIENT_ID}"
+  local now header payload unsigned sig
+  now=$(date +%s)
+  header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+  payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' \
+    $((now - 60)) $((now + 540)) "$GH_APP_CLIENT_ID" | b64url)
+  unsigned="$header.$payload"
+  sig=$(printf '%s' "$unsigned" | sign | b64url)
+  printf '%s.%s' "$unsigned" "$sig"
+}
+
+# Bounded calls: a hung proxy must not outlast the stop grace period
+api() {
+  curl -fsS --connect-timeout 10 --max-time 20 \
+    -H "Accept: application/vnd.github+json" "$@"
+}
+
+# List installations of the app: id, account, repo selection
+installations() {
+  load_key
+  local j; j=$(jwt) || return 1
+  api -H "Authorization: Bearer $j" "$API/app/installations" \
+    | jq -r '.[] | "\(.id)\t\(.account.login)\t\(.repository_selection)"'
+}
+
+# An empty or invalid body would mint a token for the whole installation
+check_mint_args() {
+  case "$1" in ''|*[!A-Za-z0-9._,-]*|*,,*|,*|*,)
+    echo "gh-app-token: invalid repo list: '$1'" >&2; return 2 ;; esac
+  printf '%s' "$2" | jq -e 'type == "object" and length > 0' >/dev/null 2>&1 \
+    || { echo "gh-app-token: permissions must be a non-empty JSON object" >&2; return 2; }
+}
+
+# Mint an installation token limited to the listed repos and permissions
+mint() {
+  : "${GH_APP_INSTALLATION_ID:?set GH_APP_INSTALLATION_ID}"
+  local repos="${1:-}" perms="${2:-}" body j
+  check_mint_args "$repos" "$perms" || return 2
+  load_key
+  j=$(jwt) || return 1
+  body=$(jq -nc --arg r "$repos" --argjson p "$perms" \
+    '{repositories: ($r | split(",")), permissions: $p}') || return 1
+  [ -n "$body" ] || return 1
+  api -X POST -H "Authorization: Bearer $j" -d "$body" \
+    "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
+    | jq -er .token
+}
+
+# Revoke the token by authenticating with it; GitHub returns 204
+revoke() {
+  api -X DELETE -H "Authorization: Bearer ${1:?token required}" \
+    "$API/installation/token" >/dev/null
+}
+
+# git credential helper: answers "get" from GH_TOKEN_FILE, but only
+# for the GitHub host, so other remotes never receive the token
+credential() {
+  [ "${1:-}" = "get" ] || exit 0
+  local line host="" proto=""
+  while IFS= read -r line && [ -n "$line" ]; do
+    case "$line" in
+      host=*) host="${line#host=}" ;;
+      protocol=*) proto="${line#protocol=}" ;;
+    esac
+  done
+  [ "$proto" = "https" ] && [ "$host" = "$GH_TOKEN_HOST" ] || exit 0
+  # Stay silent without a token, so git never sends an empty password
+  local t
+  t=$(cat "$GH_TOKEN_FILE" 2>/dev/null) || exit 0
+  [ -n "$t" ] || exit 0
+  printf 'username=x-access-token\npassword=%s\n' "$t"
+}
+
+# Atomically replace the token file so readers never see a partial write
+write_token() {
+  printf '%s' "$1" > "$WORKDIR/token.tmp"
+  mv -f "$WORKDIR/token.tmp" "$WORKDIR/token"
+}
+
+# Background loop: mint new token, swap file, revoke old after 60 s grace.
+# On mint failure retry every 60 s; the old token stays valid meanwhile.
+refresh_loop() {
+  local interval="$1" repos="$2" perms="$3" old new nap_pid=""
+  # Sleep as a waited child so TERM stops it too; an orphaned sleep
+  # would keep the caller's stdout/stderr pipe open
+  trap '[ -n "$nap_pid" ] && kill "$nap_pid" 2>/dev/null; exit 0' TERM
+  nap() { sleep "$1" & nap_pid=$!; wait "$nap_pid"; nap_pid=""; }
+  while nap "$interval"; do
+    until new=$(mint "$repos" "$perms"); do
+      echo "gh-app-token: refresh failed, retrying in 60s" >&2
+      nap "$GRACE"
+    done
+    old=$(cat "$WORKDIR/token")
+    cp "$WORKDIR/token" "$WORKDIR/old"
+    write_token "$new"
+    nap "$GRACE"
+    revoke "$old" || true
+    rm -f "$WORKDIR/old"
+  done
+}
+
+cleanup() {
+  local rc=$?
+  if [ -n "$LOOP_PID" ]; then
+    kill "$LOOP_PID" 2>/dev/null || true
+    wait "$LOOP_PID" 2>/dev/null || true
+  fi
+  if [ -s "$WORKDIR/old" ]; then
+    revoke "$(cat "$WORKDIR/old")" || true
+  fi
+  if [ -s "$WORKDIR/token" ]; then
+    revoke "$(cat "$WORKDIR/token")" \
+      || echo "gh-app-token: revoke failed; token expires within 1h" >&2
+  fi
+  rm -rf "$WORKDIR"
+  exit "$rc"
+}
+
+# Forward a signal to the command, then exit with 128+signal
+on_signal() {
+  if [ -n "$CHILD_PID" ]; then
+    kill "-$1" "$CHILD_PID" 2>/dev/null || true
+    wait "$CHILD_PID" 2>/dev/null || true
+  fi
+  exit "$2"
+}
+
+run() {
+  local interval=""
+  case "${1:-}" in
+    --refresh) interval=2700; shift
+      case "${1:-}" in ''|*[!0-9]*) ;; *)
+        echo "gh-app-token: use --refresh=$1, not --refresh $1" >&2; exit 2 ;; esac ;;
+    --refresh=*) interval="${1#--refresh=}"; shift ;;
+  esac
+  if [ -n "$interval" ]; then
+    case "$interval" in *[!0-9]*) interval=0 ;; esac
+    if [ "$interval" -lt "$REFRESH_MIN" ] || [ "$interval" -gt 3300 ]; then
+      echo "gh-app-token: --refresh must be 300-3300 s" >&2; exit 2
+    fi
+  fi
+  local repos="${1:?repos required}" perms="${2:?permissions required}"
+  shift 2
+  [ "${1:-}" = "--" ] && shift
+  [ $# -gt 0 ] || { usage; exit 2; }
+  # Validate first, so bad input exits 2 without waiting for the key
+  check_mint_args "$repos" "$perms" || exit 2
+  # Load the key in this shell; the refresh loop and the mint calls inherit it
+  load_key
+
+  WORKDIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/gh-app-token.XXXXXX")
+  chmod 700 "$WORKDIR"
+  trap cleanup EXIT
+  trap 'on_signal INT 130' INT
+  trap 'on_signal TERM 143' TERM
+  umask 077
+  local tok
+  local mrc=0
+  tok=$(mint "$repos" "$perms") || mrc=$?
+  if [ "$mrc" -ne 0 ]; then echo "gh-app-token: mint failed" >&2; exit "$mrc"; fi
+  write_token "$tok"
+  export GH_TOKEN_FILE="$WORKDIR/token"
+  # git host the token is valid for: github.com, or the GHES host
+  local h="${API#https://}"; h="${h%%/*}"
+  [ "$h" = "api.github.com" ] && h="github.com"
+  export GH_TOKEN_HOST="$h"
+  # Drop inherited tokens so the command can only use the scoped one
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+
+  # git: drop inherited helpers, then use ours (git >= 2.31)
+  local n="${GIT_CONFIG_COUNT:-0}"
+  export "GIT_CONFIG_KEY_$n=credential.helper" "GIT_CONFIG_VALUE_$n="
+  export "GIT_CONFIG_KEY_$((n + 1))=credential.helper"
+  export "GIT_CONFIG_VALUE_$((n + 1))=!'$SELF' credential"
+  export GIT_CONFIG_COUNT=$((n + 2))
+
+  # gh: shim on PATH reads the current token per call
+  local real_gh
+  if real_gh=$(command -v gh); then
+    mkdir "$WORKDIR/bin"
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\nGH_TOKEN=$(cat "%s") exec "%s" "$@"\n' \
+      "$GH_TOKEN_FILE" "$real_gh" > "$WORKDIR/bin/gh"
+    chmod 700 "$WORKDIR/bin/gh"
+    export PATH="$WORKDIR/bin:$PATH"
+  fi
+
+  if [ -n "$interval" ]; then
+    refresh_loop "$interval" "$repos" "$perms" &
+    LOOP_PID=$!
+  else
+    # Without refresh the token is fixed, so GH_TOKEN is safe to export
+    GH_TOKEN=$(cat "$GH_TOKEN_FILE"); export GH_TOKEN
+  fi
+
+  # Run as child so traps fire at once; keep the caller's stdin.
+  # Hide app credentials from the command; the key file itself stays
+  # readable to the same user, so isolate it with a separate user or container.
+  # Async jobs start with INT/QUIT ignored; the subshell restores them.
+  (trap - INT QUIT
+   exec env -u GH_APP_KEY -u GH_APP_KEY_FIFO -u GH_APP_KEY_TIMEOUT \
+     -u GH_APP_CLIENT_ID -u GH_APP_INSTALLATION_ID "$@") <&0 &
+  CHILD_PID=$!
+  local rc=0
+  wait "$CHILD_PID" || rc=$?
+  exit "$rc"
+}
+
+case "${1:-}" in
+  installations) shift; installations ;;
+  mint)          shift; mint "$@" ;;
+  revoke)        shift; revoke "$@" ;;
+  credential)    shift; credential "$@" ;;
+  run)           shift; run "$@" ;;
+  *)             usage; exit 2 ;;
+esac
