@@ -1,0 +1,214 @@
+#!/usr/bin/env bats
+# Tests of `sbxctr.sh doctor` (spec CMD-10, CMD-11): output lines and exit
+# codes with stubbed tools and files; doctor needs no project and starts nothing
+# shellcheck disable=SC2030,SC2031,SC2016,SC2154
+
+bats_require_minimum_version 1.5.0
+load sbxctr-helpers
+
+setup() {
+  setup_fixture
+  cd "$TMP" || return 1
+  # a root folder for /proc/swaps and /sys/block (test hook SBXCTR_ROOT)
+  export SBXCTR_ROOT=$TMP/root
+  mkdir -p "$SBXCTR_ROOT/proc"
+  swaps
+  stub_tool git 'git version 2.53.0'
+  stub_tool jq 'jq-1.7.1'
+  stub_tool docker-compose 'docker-compose version 2.40.0'
+  stub_tool shellcheck 'ShellCheck - shell script analysis tool'
+  stub_tool bats 'Bats 1.11.0'
+  stub_tool age-plugin-yubikey 'age-plugin-yubikey 0.5.0'
+}
+
+# Stub $1 that prints $2 for --version and logs any other call
+stub_tool() {
+  printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo %q; exit 0; fi\necho "%s $*" >>"$STUB_LOG"\n' "$2" "$1" >"$TMP/stubs/$1"
+  chmod +x "$TMP/stubs/$1"
+}
+
+# Writes /proc/swaps of the fake root: the header and one line per argument
+swaps() {
+  { printf 'Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n'
+    local f
+    for f in "$@"; do printf '%s\tpartition\t1024\t0\t-2\n' "$f"; done
+  } >"$SBXCTR_ROOT/proc/swaps"
+}
+
+# Fake device-mapper entry $1 (dm-0) with name $2 and uuid $3
+dm_entry() {
+  mkdir -p "$SBXCTR_ROOT/sys/block/$1/dm"
+  printf '%s\n' "$2" >"$SBXCTR_ROOT/sys/block/$1/dm/name"
+  printf '%s\n' "$3" >"$SBXCTR_ROOT/sys/block/$1/dm/uuid"
+}
+
+@test "doctor: all tools present exits 0 with ok lines and the label" {
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == *"version 5-broker"* ]]
+  [[ "$output" == *"ok"*"bash"*"4.3"* ]]
+  [[ "$output" == *"ok"*"git 2.53.0"*"2.48"* ]]
+  [[ "$output" == *"ok"*"jq 1.7.1"* ]]
+  [[ "$output" == *"ok"*"age 1.2.1"* ]]
+  [[ "$output" == *"ok"*"podman 5.4.0"* ]]
+  [[ "$output" == *"ok"*"docker-compose 2.40.0"* ]]
+  [[ "$output" != *failed* ]]
+}
+
+@test "doctor: needs no project folder and starts nothing" {
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  no_compose_call
+  log_lacks systemctl
+  log_lacks "podman machine start"
+}
+
+@test "doctor: a missing required tool fails with exit 1" {
+  local t
+  for t in podman docker-compose jq age git; do
+    stub_tool "$t" "$t 1.0"
+    (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
+    [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
+    grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+  done
+}
+
+@test "doctor: git older than 2.48 fails, 2.48 passes" {
+  stub_tool git 'git version 2.47.3'
+  run "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed"*"git 2.47.3"*"2.48"* ]]
+  stub_tool git 'git version 2.48.0'
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  stub_tool git 'git version 2.100.1'
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor: optional tools show failed lines but never change the exit code" {
+  rm "$TMP/stubs/shellcheck" "$TMP/stubs/bats" "$TMP/stubs/age-plugin-yubikey"
+  hide_command shellcheck
+  rm -f "$TMP/path-without-shellcheck/bats" "$TMP/path-without-shellcheck/age-plugin-yubikey"
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"failed"*shellcheck* ]]
+}
+
+@test "doctor: Linux needs systemctl and XDG_RUNTIME_DIR" {
+  run "$SCRIPT" doctor
+  [[ "$output" == *"ok"*systemctl* ]]
+  [[ "$output" == *"ok"*XDG_RUNTIME_DIR* ]]
+  unset XDG_RUNTIME_DIR
+  run "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed"*XDG_RUNTIME_DIR* ]]
+  rm "$TMP/stubs/systemctl"
+  hide_command systemctl
+  run "$SCRIPT" doctor
+  [[ "$output" == *"failed"*systemctl* ]]
+}
+
+@test "doctor: on Darwin the Podman machine must be running and GNU tools work" {
+  export STUB_UNAME=Darwin
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok"*"podman machine"* ]]
+  [[ "$output" != *systemctl* ]]
+  grep -Fq "podman machine inspect --format {{.State}}" "$STUB_LOG"
+  STUB_MACHINE_STATE=stopped run "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed"*"podman machine"* ]]
+}
+
+@test "doctor: on Darwin failing GNU tools fail the GNU check" {
+  export STUB_UNAME=Darwin
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/stubs/realpath"
+  chmod +x "$TMP/stubs/realpath"
+  run "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed"*GNU* ]]
+}
+
+@test "doctor: colors only on a terminal without NO_COLOR" {
+  run "$SCRIPT" doctor
+  [[ "$output" != *$'\e'* ]]
+  unset NO_COLOR
+  run "$SCRIPT" doctor
+  [[ "$output" != *$'\e'* ]]
+  if command -v script >/dev/null; then
+    run script -qec "$SCRIPT doctor" /dev/null
+    [[ "$output" == *$'\e[32m'* ]]
+    NO_COLOR=1 run script -qec "$SCRIPT doctor" /dev/null
+    [[ "$output" != *$'\e'* ]]
+  fi
+}
+
+@test "doctor: rejects arguments with exit 2 and -h prints usage" {
+  run "$SCRIPT" doctor extra
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" doctor -h
+  [ "$status" -eq 0 ]
+  assert_usage
+}
+
+# --- swap info (CMD-11) ---
+
+@test "doctor swap: no entries, zram, and unknown devices" {
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: no swap"* ]]
+  swaps /dev/zram0
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: zram (in memory)"* ]]
+  swaps /dev/sda2
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: encryption unknown"* ]]
+  swaps /swapfile
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: encryption unknown"* ]]
+}
+
+@test "doctor swap: device-mapper swap is encrypted with a CRYPT- uuid" {
+  dm_entry dm-1 cryptswap CRYPT-LUKS2-abc-cryptswap
+  swaps /dev/dm-1
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: encrypted"* ]]
+  swaps /dev/mapper/cryptswap
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: encrypted"* ]]
+}
+
+@test "doctor swap: device-mapper swap without CRYPT- is not encrypted" {
+  dm_entry dm-2 vg-swap LVM-abc
+  swaps /dev/dm-2
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: not encrypted"* ]]
+  swaps /dev/mapper/vg-swap
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: not encrypted"* ]]
+}
+
+@test "doctor swap: never fails, even when /proc/swaps is unreadable" {
+  rm "$SBXCTR_ROOT/proc/swaps"
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"swap: unknown"* ]]
+}
+
+@test "doctor swap: macOS reads sysctl vm.swapusage" {
+  export STUB_UNAME=Darwin
+  printf '#!/usr/bin/env bash\necho "sysctl $*" >>"$STUB_LOG"\necho "vm.swapusage: total = 1.00G (encrypted)"\n' >"$TMP/stubs/sysctl"
+  chmod +x "$TMP/stubs/sysctl"
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: encrypted"* ]]
+  grep -Fxq 'sysctl -n vm.swapusage' "$STUB_LOG"
+  printf '#!/usr/bin/env bash\necho "total = 1.00G used = 0.00M free = 1.00G"\n' >"$TMP/stubs/sysctl"
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: not encrypted"* ]]
+}
+
+@test "doctor swap: another system prints unknown" {
+  export STUB_UNAME=FreeBSD
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: unknown"* ]]
+}
