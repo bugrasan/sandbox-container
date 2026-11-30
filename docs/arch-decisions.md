@@ -379,3 +379,30 @@ Consequences:
 - Project folders need no `_` prefix; the marker, not the name, makes a folder a project
 - The nearest `.sbxctr` wins: a stray one between the current folder and the real root hides the root and stops with a `sandbox missing` error; one above the real root is ignored
 - Tests run the script from inside the project folder instead of relying on its location
+
+## AD-26 – manual PR test matrix on GitHub-hosted runners
+
+Context:
+- The owner cannot test every platform and runtime by hand: Linux amd64 and arm64, Podman and Docker, and macOS
+- Details are in `docs/spec-gh-test.md`
+
+Decision:
+- G2: the workflow `gh-test.yml` starts only on request
+  - a `/gh-test <cells>` comment by an owner, member, or collaborator on a PR
+  - the actor must also have admin, maintain, or write permission, because an association such as `MEMBER` or `COLLABORATOR` does not imply write access
+  - or `workflow_dispatch` with the inputs `pr` and `cells`
+  - there is no label trigger and no `pull_request` trigger
+- G3: a cell is a platform plus a runtime; the default selection is the four Linux cells, and `all` adds macOS
+- G4: every run installs the latest tool versions on a GitHub-hosted runner and records them in the report
+- G7: scripts come from the default branch; only the tests run code from the PR head
+  - jobs have minimal permissions, actions are pinned to commit SHAs, and user text passes through `env:`
+  - the result is one sticky PR comment and a commit status `gh-test`
+  - `setup` and `report` need `pull-requests: write`, because run 46464075635 failed with HTTP 403 "Resource not accessible by integration" on `POST issues/<pr>/comments` with `issues: write`
+  - the running comment in `setup` is best effort (`continue-on-error: true`), so a reporting failure never blocks the tests; the `report` step fails on error
+
+Consequences:
+- Fork PRs are not supported; the workflow refuses them
+- The workflow file must be on the default branch, or neither trigger works
+- macOS runs only bats, because arm64 macOS runners have no nested virtualization, so no container engine runs there
+- `dk` reports `not implemented`, so Docker cells end as `not implemented` when bats passes
+- Latest tool versions mean a run can break when an upstream release changes; the report lists the versions to help find the cause

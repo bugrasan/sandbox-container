@@ -600,6 +600,20 @@ After you edit `local/squid.conf` (section 9):
    Squid is not PID 1 here, so `kill -HUP 1` does not reload it.
    Egress stops for a moment; the agent container keeps running.
 
+## Testing a pull request on GitHub
+
+Comment `/gh-test <cells>` on a pull request, or start the workflow `gh-test` in the Actions tab with the inputs `pr` and `cells`.
+The words in `<cells>` combine as a union:
+- empty or `default` – the four Linux cells
+- `all` – the four Linux cells and macOS
+- `linux`, `linux-amd64`, `linux-arm64`, `macos` – the cells of that platform
+- `podman`, `docker` – the cells of that runtime
+- a cell id such as `linux-arm64:podman`
+
+Only an owner, member, or collaborator can start a run, and fork PRs are not supported.
+The bot reports the result in one comment on the PR.
+Details are in `docs/spec-gh-test.md`.
+
 ## Backup
 
 Git ignores the files in `local/`; `git pull` in `sandbox/` keeps them.
