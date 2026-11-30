@@ -8,7 +8,6 @@
 # test starts in the project's sandbox/ folder, where detection finds the root
 setup_fixture() {
   REAL_COMPOSE=$(command -v docker-compose || true)
-  REAL_SQUID=$(command -v squid || command -v /usr/sbin/squid || true)
   REAL_GIT=$(command -v git)
   TMP=$(readlink -f "$BATS_TEST_TMPDIR")
   export HOME=$TMP/home NO_COLOR=1
@@ -264,4 +263,16 @@ hide_command() {
     done
   done
   export PATH=$farm
+}
+
+# Runs the shell command string $1 on a pseudo terminal and returns its exit
+# status; util-linux script takes -c, BSD script (macOS) takes the command as
+# arguments and returns the child status by default; callers skip when
+# script is missing, as skip does not work inside run
+run_in_tty() {
+  if script --version 2>&1 | grep -q util-linux; then
+    script -qefc "$1" /dev/null
+  else
+    script -q /dev/null bash -c "$1"
+  fi
 }
