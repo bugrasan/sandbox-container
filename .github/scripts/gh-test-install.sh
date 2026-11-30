@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Installs the tools of one gh-test cell on its runner (Linux or macOS).
+# Usage: gh-test-install.sh <podman|docker|none>
+set -euo pipefail
+
+runtime=${1:-}
+case $runtime in
+  podman | docker | none) ;;
+  *) echo "usage: gh-test-install.sh <podman|docker|none>" >&2; exit 2 ;;
+esac
+
+os=$(uname -s)
+arch=$(uname -m)
+versions=${RUNNER_TEMP:-/tmp}/gh-test-versions.txt
+brew_bin=""
+
+# Puts a folder first on PATH now and for later workflow steps
+path_first() {
+  PATH=$1:$PATH
+  export PATH
+  if [[ -n ${GITHUB_PATH:-} ]]; then echo "$1" >>"$GITHUB_PATH"; fi
+}
+
+# Finds the Homebrew prefix and puts its bin folder first on PATH
+find_brew() {
+  local p
+  for p in /home/linuxbrew/.linuxbrew /opt/homebrew /usr/local; do
+    if [[ -x $p/bin/brew ]]; then
+      brew_bin=$p/bin
+      path_first "$brew_bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Latest docker-compose standalone binary, verified against checksums.txt
+install_docker_compose() {
+  local asset name url want got dir
+  case $arch in
+    x86_64 | amd64) asset=docker-compose-linux-x86_64 ;;
+    aarch64 | arm64) asset=docker-compose-linux-aarch64 ;;
+    *) echo "unsupported arch: $arch" >&2; return 1 ;;
+  esac
+  dir=$(mktemp -d)
+  for name in "$asset" checksums.txt; do
+    url=$(gh api repos/docker/compose/releases/latest \
+      --jq ".assets[] | select(.name == \"$name\") | .browser_download_url")
+    [[ -n $url ]] || { echo "asset $name not found" >&2; return 1; }
+    curl -fsSL -o "$dir/$name" "$url"
+  done
+  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' \
+    "$dir/checksums.txt")
+  got=$(sha256sum "$dir/$asset" | awk '{print $1}')
+  if [[ -z $want || $want != "$got" ]]; then
+    echo "docker-compose checksum mismatch for $asset" >&2
+    return 1
+  fi
+  sudo install -m 0755 "$dir/$asset" /usr/local/bin/docker-compose
+  rm -rf "$dir"
+}
+
+# Installs Homebrew on Linux when it is missing, then the latest podman
+install_podman_linux() {
+  if ! find_brew; then
+    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL \
+      https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    find_brew || { echo "Homebrew not found after install" >&2; return 1; }
+  fi
+  brew install podman
+}
+
+# Rootless podman: user namespaces, subuid/subgid, config, systemd units
+setup_podman_rootless() {
+  local user uid cfg unit
+  user=$(id -un)
+  uid=$(id -u)
+  cfg=$HOME/.config/containers
+  unit=$HOME/.config/systemd/user
+
+  if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  fi
+  grep -q "^$user:" /etc/subuid ||
+    echo "$user:100000:65536" | sudo tee -a /etc/subuid >/dev/null
+  grep -q "^$user:" /etc/subgid ||
+    echo "$user:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+
+  mkdir -p "$cfg" "$unit"
+  [[ -e $cfg/policy.json ]] ||
+    printf '%s\n' '{"default":[{"type":"insecureAcceptAnything"}]}' \
+      >"$cfg/policy.json"
+  [[ -e $cfg/registries.conf ]] ||
+    printf '%s\n' 'unqualified-search-registries = ["docker.io"]' \
+      >"$cfg/registries.conf"
+
+  printf '%s\n' '[Socket]' 'ListenStream=%t/podman/podman.sock' \
+    'SocketMode=0600' '' '[Install]' 'WantedBy=sockets.target' \
+    >"$unit/podman.socket"
+  printf '%s\n' '[Unit]' 'Description=Podman API service' '' '[Service]' \
+    'Type=exec' "Environment=PATH=$brew_bin:/usr/local/bin:/usr/bin:/bin" \
+    "ExecStart=$brew_bin/podman system service --time=0" \
+    >"$unit/podman.service"
+
+  # Lingering gives the runner user a systemd user manager and /run/user
+  sudo loginctl enable-linger "$user"
+  if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+    XDG_RUNTIME_DIR=/run/user/$uid
+    export XDG_RUNTIME_DIR
+    if [[ -n ${GITHUB_ENV:-} ]]; then
+      echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
+    fi
+  fi
+  systemctl --user daemon-reload || true
+
+  # The Homebrew podman must win over any distro podman
+  if [[ $(command -v podman) != "$brew_bin/podman" ]]; then
+    echo "podman does not resolve to $brew_bin/podman" >&2
+    return 1
+  fi
+  podman --version
+  podman info >/dev/null
+}
+
+# Docker CE from Docker's apt repository
+install_docker_linux() {
+  local codename pkgs
+  pkgs=$(dpkg-query -W -f '${Package} ${Status}\n' 'moby-*' 2>/dev/null |
+    awk '$NF == "installed" {print $1}')
+  if [[ -n $pkgs ]]; then
+    # shellcheck disable=SC2086
+    sudo apt-get remove -y $pkgs
+  fi
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+    -o /etc/apt/keyrings/docker.asc
+  sudo chmod a+r /etc/apt/keyrings/docker.asc
+  # shellcheck disable=SC1091
+  codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  echo "deb [arch=$(dpkg --print-architecture)" \
+    "signed-by=/etc/apt/keyrings/docker.asc]" \
+    "https://download.docker.com/linux/ubuntu $codename stable" |
+    sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+  sudo apt-get update
+  sudo apt-get install -y docker-ce docker-ce-cli containerd.io \
+    docker-buildx-plugin docker-compose-plugin
+  sudo systemctl enable --now docker
+  sudo usermod -aG docker "$(id -un)"
+  sudo docker info >/dev/null
+}
+
+# One "name: version" line per tool; unknown when a tool is missing
+write_versions() {
+  local v
+  {
+    echo "os: $(uname -sr)"
+    echo "arch: $arch"
+    echo "bash: $BASH_VERSION"
+    echo "git: $(git --version | awk '{print $3}')"
+    v=$(bats --version 2>/dev/null | awk '{print $2}') || true
+    echo "bats: ${v:-unknown}"
+    v=$(squid -v 2>/dev/null | awk '/Version/ {print $4; exit}') || true
+    echo "squid: ${v:-unknown}"
+    v=$(docker-compose version --short 2>/dev/null) || true
+    echo "docker-compose: ${v:-unknown}"
+    if command -v podman >/dev/null 2>&1; then
+      echo "podman: $(podman --version | awk '{print $3}')"
+    fi
+    if [[ $runtime == docker ]]; then
+      v=$(sudo docker --version 2>/dev/null | awk '{print $3}' | tr -d ,) ||
+        true
+      echo "docker: ${v:-unknown}"
+    fi
+  } >"$versions"
+}
+
+install_all() {
+  if [[ $os == Darwin ]]; then
+    find_brew || { echo "Homebrew not found" >&2; return 1; }
+    brew install bash coreutils findutils gnu-sed bats-core squid \
+      docker-compose age
+    return 0
+  fi
+  sudo apt-get update
+  sudo apt-get install -y bats squid uidmap age
+  install_docker_compose
+  case $runtime in
+    podman) install_podman_linux && setup_podman_rootless ;;
+    docker) install_docker_linux ;;
+    *) ;;
+  esac
+}
+
+# Runs in a child so that set -e stays active inside install_all
+if [[ ${2:-} == --do ]]; then
+  install_all
+  exit 0
+fi
+rc=0
+"$BASH" "$0" "$runtime" --do || rc=$?
+find_brew || true
+write_versions || true
+cat "$versions"
+exit "$rc"
