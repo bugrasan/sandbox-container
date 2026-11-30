@@ -293,6 +293,15 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
 }
 
+@test "context: an installed copy newer than the project copy does not warn" {
+  installed_copy
+  sed -i 's/^readonly VERSION=5$/readonly VERSION=4/' "$SBX/sbxctr.sh"
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* ]]
+}
+
 @test "context: an installed copy with the same version does not warn" {
   installed_copy
   cd "$DEMO/mounts"
@@ -1201,7 +1210,7 @@ compose_config() {
   grep -q '^# SBXCTR_CODE_DIR=~/code$' "$CONF"
   grep -q '^# SBXCTR_RUNTIME=podman$' "$CONF"
   grep -q '^# SBXCTR_COMPLETE_NAMES=$' "$CONF"
-  ! grep -q '^[^#]' <(grep -v '^$' "$CONF")
+  run ! grep -q '^[^#]' <(grep -v '^$' "$CONF")
 }
 
 @test "uc gen: an existing file needs --force and is backed up" {
@@ -1216,7 +1225,7 @@ compose_config() {
   output_has_line "sbxctr.sh: wrote $CONF"
   [[ "$output" == "saved $CONF.bak-"* ]]
   grep -q '^mine$' "$(backup_of "$CONF")"
-  ! grep -q '^mine$' "$CONF"
+  run ! grep -q '^mine$' "$CONF"
 }
 
 @test "uc gen: --force replaces a dangling symlink without a backup" {
