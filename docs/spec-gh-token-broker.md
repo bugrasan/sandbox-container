@@ -84,8 +84,8 @@ Keep every behavior of SCR-01 v5, and change:
 Keep SCR-02 v3, and change:
 
 - **BR-40** `gh` subcommand: when `$GH_BROKER_SOCK` is not a socket (broker off), run `"$GH_REAL" "$@"` unchanged, with no token; when it is a socket but the read fails, exit 1 with `broker unreachable`
-- **BR-42** Every socket read has a time limit, `GH_BROKER_TIMEOUT` (default 10 s), so a hung broker cannot hang git or `gh`
 - **BR-41** `credential get` stays silent without a socket or token, so git falls back to its normal behavior
+- **BR-42** Every socket read has a time limit, `GH_BROKER_TIMEOUT` (default 10 s), so a hung broker cannot hang git or `gh`
 
 ## 5. Images
 
