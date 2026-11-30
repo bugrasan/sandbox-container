@@ -762,10 +762,12 @@ plain_version() {
 }
 
 @test "config: an unknown section warns and skips its keys until the next header" {
-  write_proj '[bogus]' 'runtime = "docker"' '[project]' 'runtime = "podman"'
+  write_proj '[bogus]' 'runtime = "docker"' 'a.b = 1' '[project]' \
+    'runtime = "podman"'
   run_load
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"$DEMO/sbxctr.conf:1: "*bogus* ]]
+  [[ "$stderr" != *"sbxctr.conf:3:"* ]]
   [[ "$stderr" != *"sbxctr.conf:2:"* && "$stderr" != *"sbxctr.conf:4:"* ]]
   runtime_is_podman
   write_proj '[bogus]' 'runtime = "podman"' '[project]' 'runtime = "docker"'

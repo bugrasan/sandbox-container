@@ -5,7 +5,7 @@ Run all commands as your normal user, never with `sudo`.
 Run `./sbxctr.sh -h` for all commands and `./sbxctr.sh <group> -h` for one group.
 Run `sbxctr.sh` as a command; it refuses to be sourced.
 Examples use `./sbxctr.sh` in the sandbox folder; a copy made by `install` (section 7) runs as `sbxctr` from any folder inside the project.
-Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `.sbxctr` (section 7).
+Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.conf` (section 7).
 
 ## Open up the proxy
 
@@ -711,7 +711,7 @@ The steps below describe version 5; the marker and config names changed again in
 4. Optional: run `./sbxctr.sh install` to get `sbxctr` on your `PATH` (section 7).
 5. Optional: run `./sbxctr.sh uc keys` to see the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR`.
    `./sbxctr.sh uc gen` writes a config file with all keys if you have none; with `--force` it replaces yours and keeps a backup.
-6. Run `./sbxctr.sh mark` in each existing project folder (the one that holds `sandbox/`); version 5 no longer guesses the project from the `_<name>` folder and stops with `no project root found` without the `.sbxctr` marker.
+6. Run `./sbxctr.sh mark` in each existing project folder (the one that holds `sandbox/`); it creates `sbxctr.conf`, and without that file the script stops with `no project root found`.
 
 ## Troubleshooting
 

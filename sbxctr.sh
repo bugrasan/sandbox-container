@@ -743,13 +743,13 @@ parse_config_file() {
       continue
     fi
     key=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+    [ "$sec" != SKIP ] || continue
     if [[ ! $key =~ ^[a-z][a-z0-9_]*$ ]]; then
       if [[ $key == *[.\"\']* ]]; then warn "$file:$n: dotted or quoted keys are not supported"
       else warn "$file:$n: invalid key '$key'"
       fi
       continue
     fi
-    [ "$sec" != SKIP ] || continue
     if [ -z "$sec" ]; then
       warn "$file:$n: key '$key' before the first section header"
       continue
@@ -791,6 +791,7 @@ load_config() {
 # Prints the value of key $1 for container $3 (optional); $2 is the default.
 # Order: env SBXCTR_<KEY> > project file > user file, each by section
 # [container.<c>], [container], [project], [general] > default; empty = unset
+# The container section order is untested until a key allows one; that adds it
 setting() {
   local key=$1 default=$2 c=${3:-} env sec file v
   local -a secs=()

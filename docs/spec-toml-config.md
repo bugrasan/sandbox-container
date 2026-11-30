@@ -108,6 +108,7 @@ For a lookup of key `k` for container `c` (or no container):
 - Empty values count as unset at every level
 - A lookup without a container skips the two container sections
 - With the keys on `main`, only `runtime` uses more than one section; the lookup function still implements the full order so later keys work unchanged
+- The container section order is untested until the first key allows a container section; that change adds the test
 
 ## S7 – internal compose variables
 
