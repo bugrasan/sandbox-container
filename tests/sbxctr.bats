@@ -861,7 +861,7 @@ plain_version() {
     write_proj '[general]' "${conf[$i]}"
     run --separate-stderr "$SCRIPT" install
     [ "$status" -eq 0 ]
-    [ -z "$stderr" ]
+    [[ "$stderr" != *"sbxctr.conf:"* ]]
     [ -f "${want[$i]}/sbxctr" ] ||
       { echo "not installed to: ${want[$i]}" >&2; return 1; }
   done

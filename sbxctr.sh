@@ -733,7 +733,7 @@ parse_config_file() {
         if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
         hdrs[$sec]=1
       else
-        warn "$file:$n: unknown or invalid section header; skipping its keys"
+        warn "$file:$n: unknown section ${line%%+([[:space:]])}; skipping its keys"
         sec=SKIP
       fi
       continue
@@ -978,7 +978,8 @@ init_main() {
   echo "Project folder: $dir"
   echo "  git clone -- $repo $dir/$name"
   echo "  git clone -- $sandbox_url $dir/sandbox"
-  echo "  creates mounts/, worktrees/, .hidden, sbxctr.conf, local/ files, sandbox-local"
+  echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
+  echo "  writes $dir/sbxctr.conf (project root marker and config)"
   ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
   version=$(git --version)
   echo "Git on this machine: $version"
