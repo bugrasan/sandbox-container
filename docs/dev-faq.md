@@ -241,6 +241,36 @@ Statements marked "unverified" or "untested" have not been run.
 - Only path metadata leaks; the container cannot reach those paths (no capabilities, no-new-privileges)
 - No container option hides it; a neutral `graphroot` or a dedicated host user would (untested, optional item in the README Todo)
 
+## Testing a pull request on GitHub
+
+**How do I start a test run for a pull request?**
+- Comment `/gh-test` on the PR to run the four Linux cells
+- Comment `/gh-test linux-arm64:podman` to run that single cell
+- Words combine as a union: `/gh-test linux-arm64 podman` runs `linux-amd64:podman`, `linux-arm64:podman`, and `linux-arm64:docker`
+- Or open the Actions tab, pick `gh-test`, choose "Run workflow", and fill in `pr` (the PR number) and `cells`
+- The comment must start with `/gh-test` as its first word; `/gh-testing` does nothing
+- Selection words are in `INSTRUCTIONS.md`, "Testing a pull request on GitHub"
+
+**Who may start a run?**
+- A comment starts a run only when its author is the owner, a member, or a collaborator; other comments are ignored
+- The author must also have admin, maintain, or write permission on the repository; otherwise the job summary notes the refusal and no test runs
+- `workflow_dispatch` needs write access to the repository
+- The PR must be open and come from a branch of this repository; fork PRs are refused
+- The workflow file must exist on the default branch
+
+**How do I read the report?**
+- The bot posts one comment and updates it: first a `pending` note, then a table with one row per cell
+- Columns: status (`pass`, `fail`, `not implemented`, `error`, `no result`), tests, failed, skipped, and e2e
+- `error` means the install step failed or bats produced no output; `no result` means the cell left no result
+- A `<details>` block under the table lists up to 20 failing test names per failing cell
+- The block "tool versions" lists the versions each cell used; compare them when a run breaks without a code change
+- The full logs are in the run linked in the comment; the commit status `gh-test` shows the overall result
+
+**Why does macOS have no Podman or Docker?**
+- arm64 macOS runners have no nested virtualization, so no container engine can start a VM
+- The macOS cell runs bats only
+- `sbxctr.sh` has no macOS support yet (out of scope of the spec)
+
 ## Origin
 
 **Where does this repository come from?**

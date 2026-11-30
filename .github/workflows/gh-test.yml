@@ -1,0 +1,284 @@
+name: gh-test
+
+# Manual PR test matrix; the spec is docs/spec-gh-test.md
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number
+        required: true
+        type: number
+      cells:
+        description: Cell selection (default, all, linux, a platform, a runtime, or cell ids)
+        required: false
+        default: default
+        type: string
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+# Only dispatch and /gh-test comments from trusted authors share a group per PR;
+# every other event gets a unique group so it never cancels a run
+concurrency:
+  group: >-
+    ${{
+      (github.event_name == 'workflow_dispatch' && format('gh-test-{0}', inputs.pr))
+      || (github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && (github.event.comment.body == '/gh-test'
+              || startsWith(github.event.comment.body, '/gh-test ')
+              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\n"')))
+              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\r"')))
+              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\t"'))))
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && format('gh-test-{0}', github.event.issue.number))
+      || format('gh-test-ignore-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.issue.pull_request
+          && startsWith(github.event.comment.body, '/gh-test'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    outputs:
+      run: ${{ steps.pr.outputs.run == 'true' && 'true' || 'false' }}
+      pr: ${{ steps.pr.outputs.pr }}
+      sha: ${{ steps.pr.outputs.sha }}
+      cells: ${{ steps.select.outputs.cells }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      trigger: ${{ steps.select.outputs.trigger }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out the default branch (scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Select cells
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          ASSOC: ${{ github.event.comment.author_association }}
+          ACTOR: ${{ github.actor }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PR_INPUT: ${{ inputs.pr }}
+          CELLS_INPUT: ${{ inputs.cells }}
+        run: |
+          if [[ $EVENT == issue_comment ]]; then
+            case $ASSOC in
+              OWNER | MEMBER | COLLABORATOR) ;;
+              *) echo "run=false" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+            # An association is not write access: check the repo permission
+            perm=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" \
+              --jq .permission 2>/dev/null || echo none)
+            case $perm in
+              admin | maintain | write) ;;
+              *)
+                echo "run=false" >>"$GITHUB_OUTPUT"
+                echo "gh-test refused: @$ACTOR has no write access ($perm)." |
+                  tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+            esac
+            pr=$ISSUE_NUMBER
+            trigger="comment by @$ACTOR"
+            result=$(.github/scripts/gh-test-cells.sh --comment "$COMMENT_BODY")
+          else
+            pr=$PR_INPUT
+            trigger="dispatch by @$ACTOR"
+            result=$(.github/scripts/gh-test-cells.sh "$CELLS_INPUT")
+          fi
+          if [[ ! $pr =~ ^[0-9]{1,9}$ ]]; then
+            echo "Invalid PR number" >&2
+            exit 1
+          fi
+          printf '%s\n' "$result" >>"$GITHUB_OUTPUT"
+          {
+            echo "pr=$pr"
+            echo "trigger=$trigger"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Resolve the PR
+        id: pr
+        if: steps.select.outputs.run == 'true'
+        env:
+          PR_NUMBER: ${{ steps.select.outputs.pr }}
+        run: |
+          pr=$PR_NUMBER
+          if ! info=$(gh api "repos/$REPO/pulls/$pr" \
+            --jq '[.state, (.head.repo.full_name // ""), .head.sha] | @tsv'); then
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "PR #$pr not found." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          IFS=$'\t' read -r state head_repo sha <<<"$info"
+          if [[ $state != open ]]; then
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "gh-test refused: PR #$pr is not open." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ $head_repo != "$REPO" ]]; then
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "gh-test refused: PR #$pr comes from a fork ($head_repo)." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "run=true"
+            echo "pr=$pr"
+            echo "sha=$sha"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Post the running comment and the pending status
+        if: steps.pr.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          PR: ${{ steps.pr.outputs.pr }}
+          SHA: ${{ steps.pr.outputs.sha }}
+          CELLS: ${{ steps.select.outputs.cells }}
+          TRIGGER: ${{ steps.select.outputs.trigger }}
+        run: |
+          .github/scripts/gh-test-report.sh --running --cells "$CELLS" \
+            --pr "$PR" --sha "$SHA" --trigger "$TRIGGER" \
+            --run-url "$RUN_URL" --state "$RUNNER_TEMP/state" \
+            >"$RUNNER_TEMP/body.md"
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- gh-test-report -->"))) | .id' |
+            tail -n 1)
+          if [[ -n $id ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" \
+              -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" \
+              -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending \
+            -f context=gh-test -f description="gh-test is running" \
+            -f target_url="$RUN_URL" >/dev/null
+
+  test:
+    needs: setup
+    if: needs.setup.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.setup.outputs.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Check out the default branch (scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: ci
+          persist-credentials: false
+
+      - name: Install tools
+        id: install
+        continue-on-error: true
+        env:
+          GH_TEST_API_TOKEN: ${{ github.token }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: ci/.github/scripts/gh-test-install.sh "$RUNTIME"
+
+      - name: Run tests
+        env:
+          CELL: ${{ matrix.cell }}
+          RUNTIME: ${{ matrix.runtime }}
+          GH_TEST_RUNNER: ${{ matrix.runner }}
+          GH_TEST_INSTALL_FAILED: ${{ steps.install.outcome == 'failure' }}
+        run: |
+          ci/.github/scripts/gh-test-run.sh "$CELL" "$RUNTIME" \
+            "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP/gh-test-out"
+
+      - name: Upload the cell result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gh-test-${{ matrix.slug }}
+          path: ${{ runner.temp }}/gh-test-out
+          if-no-files-found: ignore
+
+  report:
+    needs: [setup, test]
+    if: ${{ !cancelled() && needs.setup.outputs.run == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      PR: ${{ needs.setup.outputs.pr }}
+      SHA: ${{ needs.setup.outputs.sha }}
+      CELLS: ${{ needs.setup.outputs.cells }}
+      TRIGGER: ${{ needs.setup.outputs.trigger }}
+    steps:
+      - name: Check out the default branch (scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download the cell results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gh-test-*
+          path: artifacts
+
+      - name: Build the report
+        run: |
+          # One folder per slug: strip the artifact prefix
+          mkdir -p results
+          for d in artifacts/gh-test-*; do
+            [[ -d $d ]] || continue
+            mv "$d" "results/${d#artifacts/gh-test-}"
+          done
+          .github/scripts/gh-test-report.sh --results results \
+            --cells "$CELLS" --pr "$PR" --sha "$SHA" --trigger "$TRIGGER" \
+            --run-url "$RUN_URL" --state "$RUNNER_TEMP/state" \
+            >"$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Update the comment and set the status
+        run: |
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- gh-test-report -->"))) | .id' |
+            tail -n 1)
+          if [[ -n $id ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" \
+              -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" \
+              -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          fi
+          state=$(<"$RUNNER_TEMP/state")
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" \
+            -f context=gh-test -f description="gh-test: $state" \
+            -f target_url="$RUN_URL" >/dev/null

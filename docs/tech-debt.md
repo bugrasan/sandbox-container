@@ -41,3 +41,11 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - The container runs as root with `CHOWN`, so a changed image runs with those rights
 - Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
+
+## TD-06 – `gh-test-install.sh` runs the unpinned Homebrew installer
+
+- On Linux podman cells without `brew`, the script runs the Homebrew `install.sh` from the `HEAD` of its repository
+- A changed installer runs with `sudo` rights on the runner
+- The spec requires the latest Homebrew, so a pin needs a deliberate update
+- Fix: pin a commit of `Homebrew/install` and update it on purpose
+- Decision: [AD-26](arch-decisions.md#ad-26--manual-pr-test-matrix-on-github-hosted-runners)

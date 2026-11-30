@@ -8,6 +8,11 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 
 ## [Unreleased]
 
+### Added
+
+- Manual PR test matrix on GitHub-hosted runners: `/gh-test [<cells>]` in a PR comment or the `gh-test` workflow in the Actions tab runs bats and end-to-end tests on Linux (amd64, arm64; Podman, Docker) and macOS (bats only), and posts one report comment
+- `INSTRUCTIONS.md`: "Testing a pull request on GitHub"; `docs/arch-decisions.md`: AD-26
+
 ## [5-toml] - 2026-11-30
 
 ### Changed
@@ -22,7 +27,6 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 - An environment variable overrides its key for every section and container; it cannot target one container (may change in a future version)
 - Version `5-toml`: `install` refuses a tagged version
 - No migration: write new files with `uc gen` and `mark`
-
 
 ## [5] - 2026-11-29
 
