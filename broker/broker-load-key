@@ -1,0 +1,33 @@
+#!/bin/sh
+# broker-load-key – hand the app key to the broker through its FIFO.
+# Usage: age -d key.age | docker-compose exec -T token-broker broker-load-key
+# Env:
+#   BROKER_KEY_DIR   folder of the FIFO, default /tmp/key
+#   BROKER_LOAD_WAIT seconds to wait for the FIFO, default 30
+# The key goes only into the FIFO; no file, no argument, no variable beyond
+# its first line.
+set -eu
+
+fifo="${BROKER_KEY_DIR:-/tmp/key}/key.fifo"
+wait_s="${BROKER_LOAD_WAIT:-30}"
+
+# Wait for the broker to create the FIFO (5 checks per second)
+n=0
+until [ -p "$fifo" ]; do
+  if [ "$n" -ge $((wait_s * 5)) ]; then
+    echo "broker-load-key: broker is not waiting for a key" >&2
+    exit 1
+  fi
+  n=$((n + 1))
+  sleep 0.2
+done
+
+# Read the first line to reject empty input before the FIFO is opened;
+# an empty key would only make the broker exit
+IFS= read -r first || [ -n "$first" ] || {
+  echo "broker-load-key: no key on stdin" >&2; exit 1; }
+
+# timeout ends the write if the broker stopped reading
+# shellcheck disable=SC2016
+{ printf '%s\n' "$first"; cat; } \
+  | timeout "$wait_s" sh -c 'cat > "$1"' sh "$fifo"

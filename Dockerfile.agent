@@ -24,4 +24,17 @@ RUN changed=0 \
     && if [ "$(id -u vscode)" != "$AGENT_UID" ]; then usermod -o -u "$AGENT_UID" vscode && changed=1; fi \
     && if [ "$changed" = 1 ]; then chown -R vscode:vscode /home/vscode; fi
 
+# Token broker client (AGT-01 to AGT-04): git and gh read the current token
+# from the broker socket; with the broker off, both behave as before (AGT-05).
+# The system git config is a convenience, not a control (AGT-06)
+COPY --chmod=0755 broker/gh-token-client /usr/local/bin/gh-token-client
+RUN real_gh=$(command -v gh || true) \
+    && if [ -n "$real_gh" ] && [ "$real_gh" != /usr/local/bin/gh ]; then \
+         printf '#!/bin/sh\nGH_REAL=%s exec /usr/local/bin/gh-token-client gh "$@"\n' "$real_gh" > /usr/local/bin/gh \
+         && chmod 0755 /usr/local/bin/gh; \
+       fi \
+    && git config --system --add credential.helper '' \
+    && git config --system --add credential.helper '!/usr/local/bin/gh-token-client credential'
+ENV GH_BROKER_SOCK=/run/broker/token.sock GH_TOKEN_HOST=github.com
+
 USER vscode
