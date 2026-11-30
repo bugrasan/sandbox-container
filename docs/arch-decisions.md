@@ -404,5 +404,6 @@ Consequences:
 - Fork PRs are not supported; the workflow refuses them
 - The workflow file must be on the default branch, or neither trigger works
 - macOS runs only bats, because arm64 macOS runners have no nested virtualization, so no container engine runs there
+  - the install puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
 - `dk` reports `not implemented`, so Docker cells end as `not implemented` when bats passes
 - Latest tool versions mean a run can break when an upstream release changes; the report lists the versions to help find the cause

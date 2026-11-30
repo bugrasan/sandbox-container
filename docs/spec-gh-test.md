@@ -96,7 +96,10 @@ Linux docker cells:
 
 macOS (`none`):
 - `brew install bash coreutils findutils gnu-sed bats-core squid docker-compose age`
-- the Homebrew `bin` folder first on `PATH`; the recorded bash version is the Homebrew bash; the GNU `gnubin` folders are NOT added, because `sbxctr.sh` adds them itself where it supports macOS
+- the install puts the Homebrew `bin` folder and then the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, Homebrew `bin`, system folders
+- the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools, and `sbxctr.sh` expects all required tools on `PATH`
+- the install fails with a clear message when a `gnubin` folder is missing
+- the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`)
 
 Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, squid, docker-compose, and, where installed, podman and docker.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
