@@ -720,7 +720,7 @@ All macOS behavior is untested.
 
 - Memory of the host pipeline and of the broker can be swapped; `doctor` reports swap encryption
 - The agent can read the current token; it is limited in repos, permissions, and lifetime
-- A token minted at stop, after a `SIGKILL`, or when the stop takes more than 60 s stays valid until its hour ends
+- After a `SIGKILL`, or when the stop takes more than 60 s, tokens stay valid until their hour ends; a stop during a refresh still revokes the new token
 - The token can leave through any host that the agent's allowlist allows
 - `cf check` warns when a mount target is `.config`, `.config/gh`, or below it: personal `gh` credentials in the agent would bypass the broker
 - Not tested on a container engine; the tests of the scripts run against a mock GitHub API
