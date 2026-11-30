@@ -33,13 +33,13 @@ setup() {
   [ "$output" = "$short" ]
 }
 
-@test "cli: -v and --version print version 5" {
+@test "cli: -v and --version print version 5-toml" {
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 5" ]
+  [ "$output" = "sbxctr.sh version 5-toml" ]
   run "$SCRIPT" --version
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 5" ]
+  [ "$output" = "sbxctr.sh version 5-toml" ]
 }
 
 @test "cli: -v with an extra argument exits 2" {
@@ -146,19 +146,19 @@ setup() {
     run "$SCRIPT" pm ps
     [ "$status" -eq 0 ]
     [ "$(compose_args)" = "ps -a" ]
-    [ "$(compose_var SBXCTR_NAME)" = demo ]
+    [ "$(compose_var SBXI_NAME)" = demo ]
     [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
   done
 }
 
-@test "context: the nearest .sbxctr wins and a folder named .sbxctr is no marker" {
-  mkdir -p "$DEMO/demo/.sbxctr"
+@test "context: the nearest sbxctr.conf wins and a folder named sbxctr.conf is no marker" {
+  mkdir -p "$DEMO/demo/sbxctr.conf"
   cd "$DEMO/demo"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXI_NAME)" = demo ]
   mkdir "$DEMO/demo/sub"
-  : >"$DEMO/demo/sub/.sbxctr"
+  : >"$DEMO/demo/sub/sbxctr.conf"
   cd "$DEMO/demo/sub"
   run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
@@ -170,18 +170,27 @@ setup() {
   cd "$TMP/link"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXI_NAME)" = demo ]
+}
+
+@test "context: a leftover .sbxctr is ignored and is no marker" {
+  mv "$DEMO/sbxctr.conf" "$DEMO/.sbxctr"
+  run --separate-stderr "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"no sbxctr.conf in"* ]]
+  [[ "$stderr" != *".sbxctr"* ]]
+  no_compose_call
 }
 
 @test "context: no marker exits 1, names mark, and writes nothing" {
-  rm "$DEMO/.sbxctr"
+  rm "$DEMO/sbxctr.conf"
   local before cmd
   before=$(tree_sum "$DEMO")
   for cmd in "cf show" "cf local" "pm up" "ps"; do
     # shellcheck disable=SC2086
     run "$SCRIPT" $cmd
     [ "$status" -eq 1 ]
-    [[ "$output" == *"sbxctr.sh: no project root found: no .sbxctr in $SBX or above; run './sbxctr.sh mark' in the project folder"* ]]
+    [[ "$output" == *"sbxctr.sh: no project root found: no sbxctr.conf in $SBX or above; run './sbxctr.sh mark' in the project folder"* ]]
     [[ "$output" == *"'init'"* ]]
   done
   no_compose_call
@@ -193,7 +202,7 @@ setup() {
   cd "$TMP/demo/mounts"
   run "$TMP/demo/sandbox/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
 @test "context: only one leading underscore is removed from the name" {
@@ -228,7 +237,7 @@ setup() {
 
 @test "context: a missing sandbox/ or sandbox/sbxctr.sh exits 1 and names the path" {
   mkdir "$TMP/_nosbx"
-  : >"$TMP/_nosbx/.sbxctr"
+  : >"$TMP/_nosbx/sbxctr.conf"
   cd "$TMP/_nosbx"
   run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
@@ -270,7 +279,7 @@ installed_copy() {
   cd "$TMP/_other/mounts"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = other ]
+  [ "$(compose_var SBXI_NAME)" = other ]
   [[ "$(compose_var COMPOSE_FILE)" == "$TMP/_other/sandbox/cfg-01-compose.yaml:"* ]]
 }
 
@@ -279,13 +288,14 @@ installed_copy() {
   cd "$TMP"
   run "$INSTALLED" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no .sbxctr in $TMP or above; run 'sbxctr mark' in the project folder"* ]]
+  [[ "$output" == *"no sbxctr.conf in $TMP or above; run 'sbxctr mark' in the project folder"* ]]
   no_compose_call
 }
 
 @test "context: an installed copy older than the project copy warns and still runs" {
   installed_copy
-  sed -i 's/^readonly VERSION=5$/readonly VERSION=6/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6/' "$SBX/sbxctr.sh"
   cd "$DEMO/mounts"
   run "$INSTALLED" pm ps
   [ "$status" -eq 0 ]
@@ -295,10 +305,26 @@ installed_copy() {
 
 @test "context: an installed copy with the same version does not warn" {
   installed_copy
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED" "$SBX/sbxctr.sh"
   cd "$DEMO/mounts"
   run "$INSTALLED" pm ps
   [ "$status" -eq 0 ]
   [[ "$output" != *older* ]]
+}
+
+@test "context: the project-copy check is skipped when a version is tagged" {
+  installed_copy
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6-toml/' "$SBX/sbxctr.sh"
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* && "$output" != *warning* ]]
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5-toml/' "$INSTALLED"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6/' "$SBX/sbxctr.sh"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* && "$output" != *warning* ]]
 }
 
 @test "context: a symlink to the script works from a project folder" {
@@ -307,23 +333,23 @@ installed_copy() {
   cd "$DEMO"
   run "$TMP/bin/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXI_NAME)" = demo ]
   [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
 }
 
 @test "context: pm and cf read the config file" {
-  write_conf 'SBXCTR_BOGUS=1'
+  write_conf '[general]' 'bogus = "1"'
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [[ "$output" == *"unknown key 'SBXCTR_BOGUS'"* ]]
+  [[ "$output" == *"$CONF:2: unknown key"*bogus* ]]
   [ "$(compose_args)" = "ps -a" ]
   run "$SCRIPT" cf check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"unknown key 'SBXCTR_BOGUS'"* ]]
+  [[ "$output" == *"$CONF:2: unknown key"*bogus* ]]
 }
 
 @test "context: a config warning prints once for the dispatch and for cf check" {
-  write_conf 'SBXCTR_BOGUS=1'
+  write_conf '[general]' 'bogus = "1"'
   run --separate-stderr "$SCRIPT" ps
   [ "$status" -eq 0 ]
   [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
@@ -338,7 +364,7 @@ installed_copy() {
   cd "$DEMO/demo"
   run "$TMP/home-bin/sandbox/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_var SBXCTR_NAME)" = demo ]
+  [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
 @test "context: hints name the invoked command" {
@@ -372,10 +398,10 @@ installed_copy() {
   [ "$(compose_args)" = "up -d" ]
 }
 
-@test "pm: exports SBXCTR_NAME, not SBX_NAME or SBX_SQUID_CONF" {
+@test "pm: exports SBXI_NAME, not SBX_NAME or SBX_SQUID_CONF" {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  compose_call | grep -q ' SBXCTR_NAME=demo '
+  compose_call | grep -q ' SBXI_NAME=demo '
   compose_call | grep -q ' SBX_NAME= '
   compose_call | grep -q ' SBX_SQUID_CONF= '
 }
@@ -533,14 +559,14 @@ installed_copy() {
 
 # --- pm proxy-restart ---
 
-@test "pm: proxy-restart checks local/squid.conf then restarts egress-proxy" {
+@test "pm: proxy-restart checks local/squid.conf then restarts proxy" {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ]
   local p
   p=$(grep '^podman ' "$STUB_LOG")
   [[ "$p" == *"squid -k parse -f /c.conf"* ]]
   [[ "$p" == *"-v $SBX/local/squid.conf:/c.conf:ro"* || "$p" == *"-v $SBX/./local/squid.conf:/c.conf:ro"* ]]
-  [ "$(compose_args)" = "restart egress-proxy" ]
+  [ "$(compose_args)" = "restart proxy" ]
 }
 
 @test "pm: proxy-restart with a failing check exits 1 without restart" {
@@ -572,22 +598,22 @@ installed_copy() {
 
 # --- pm test ---
 
-@test "pm: test runs acceptance.sh with COMPOSE and SBXCTR_MOUNT_TARGETS" {
+@test "pm: test runs acceptance.sh with COMPOSE and SBXI_MOUNT_TARGETS" {
   mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
   write_mounts_file .claude .copilot
   cat >"$SBX/tests/acceptance.sh" <<'EOF'
 #!/usr/bin/env bash
-echo "COMPOSE=$COMPOSE SBXCTR_NAME=$SBXCTR_NAME"
-printf 'target=%s\n' $SBXCTR_MOUNT_TARGETS
+echo "COMPOSE=$COMPOSE SBXI_NAME=$SBXI_NAME"
+printf 'target=%s\n' $SBXI_MOUNT_TARGETS
 EOF
   run "$SCRIPT" pm test
   [ "$status" -eq 0 ]
-  output_has_line "COMPOSE=docker-compose SBXCTR_NAME=demo"
+  output_has_line "COMPOSE=docker-compose SBXI_NAME=demo"
   output_has_line "target=/home/vscode/.claude"
   output_has_line "target=/home/vscode/.copilot"
 }
 
-@test "acceptance: refuses to run without SBXCTR_NAME" {
+@test "acceptance: refuses to run without SBXI_NAME" {
   COMPOSE_FILE=x SBX_NAME=demo run "$SBX/tests/acceptance.sh"
   [ "$status" -eq 2 ]
   [[ "$output" == *"run through 'sbxctr.sh pm test'"* ]]
@@ -672,7 +698,7 @@ EOF
 }
 
 @test "runtime: the config file sets the runtime and env wins" {
-  write_conf 'SBXCTR_RUNTIME=docker'
+  write_conf '[general]' 'runtime = "docker"'
   run "$SCRIPT" ps
   [ "$status" -eq 1 ]
   [[ "$output" == *"not implemented yet"* ]]
@@ -687,81 +713,203 @@ EOF
   SBXCTR_RUNTIME=lxc run "$SCRIPT" ps
   [ "$status" -eq 1 ]
   [[ "$output" == *"SBXCTR_RUNTIME"* && "$output" == *"'lxc'"* && "$output" == *"podman"* && "$output" == *"docker"* ]]
-  write_conf 'SBXCTR_RUNTIME=Podman'
+  write_conf '[general]' 'runtime = "Podman"'
   run "$SCRIPT" up
   [ "$status" -eq 1 ]
   [[ "$output" == *"'Podman'"* ]]
   no_compose_call
 }
 
-@test ".sbxctr: SBXCTR_RUNTIME=docker makes up hit the docker stub" {
-  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
-  run "$SCRIPT" up
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"not implemented yet"* ]]
-  no_compose_call
+# --- TOML config: sections, keys, values, and precedence ---
+
+# Writes the project file from the lines given as arguments
+write_proj() {
+  printf '%s\n' "$@" >"$DEMO/sbxctr.conf"
 }
 
-@test ".sbxctr: env beats .sbxctr and .sbxctr beats the user config file" {
-  write_conf 'SBXCTR_RUNTIME=docker'
-  printf 'SBXCTR_RUNTIME=podman\n' >"$DEMO/.sbxctr"
-  run "$SCRIPT" ps
-  [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
-  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
-  write_conf 'SBXCTR_RUNTIME=podman'
-  SBXCTR_RUNTIME=podman run "$SCRIPT" ps
-  [ "$status" -eq 0 ]
-  SBXCTR_RUNTIME=lxc run "$SCRIPT" ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'lxc'"* ]]
-}
-
-@test ".sbxctr: an empty env value falls back to .sbxctr" {
-  printf 'SBXCTR_RUNTIME=docker\n' >"$DEMO/.sbxctr"
-  SBXCTR_RUNTIME= run "$SCRIPT" ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"not implemented yet"* ]]
-}
-
-@test ".sbxctr: an empty value falls back to the user config file" {
-  printf 'SBXCTR_RUNTIME=\n' >"$DEMO/.sbxctr"
-  write_conf 'SBXCTR_RUNTIME=docker'
-  run "$SCRIPT" ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"not implemented yet"* ]]
-}
-
-@test ".sbxctr: a user-level key warns once and is skipped; an unknown key warns" {
-  printf '# c\nSBXCTR_CODE_DIR=/x\nSBXCTR_BOGUS=1\nbad line\n' >"$DEMO/.sbxctr"
+# Loads both config files through cf check; warnings land in $stderr
+run_load() {
   run --separate-stderr "$SCRIPT" cf check
-  [ "$status" -eq 0 ]
-  [ "$(grep -c 'SBXCTR_CODE_DIR' <<<"$stderr")" -eq 1 ]
-  [[ "$stderr" == *"$DEMO/.sbxctr:2: 'SBXCTR_CODE_DIR' is a user setting; put it in $CONF"* ]]
-  [[ "$stderr" == *"$DEMO/.sbxctr:3: unknown key 'SBXCTR_BOGUS'"* ]]
-  [[ "$stderr" == *"$DEMO/.sbxctr:4: malformed line"* ]]
 }
 
-@test ".sbxctr: a user-level key in .sbxctr does not set the setting" {
-  printf 'SBXCTR_INSTALL_DIR=%s\n' "$TMP/wrong" >"$DEMO/.sbxctr"
+# Asserts that top-level commands use docker (the dk stub exits 1)
+runtime_is_docker() {
+  run "$SCRIPT" ps
+  [ "$status" -eq 1 ] && [[ "$output" == *"not implemented yet"* ]] ||
+    { echo "not docker: $status $output" >&2; return 1; }
+}
+
+# Asserts that top-level commands use podman (pm ps succeeds)
+runtime_is_podman() {
+  run "$SCRIPT" ps
+  [ "$status" -eq 0 ] && [ "$(compose_args)" = "ps -a" ] ||
+    { echo "not podman: $status $output" >&2; return 1; }
+}
+
+# Makes the script a plain version, as install refuses tagged builds
+plain_version() {
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+}
+
+@test "config: every section header is accepted without a warning" {
+  write_conf '[general]' '[project]' '[container]' '[container.agent]' \
+    '[container.proxy]' '[container.broker]'
+  write_proj '[ general ]' '[project]' '[container]' '[ container.agent ]' \
+    '[container.proxy]' '[container.broker]'
+  run_load
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "config: an unknown section warns and skips its keys until the next header" {
+  write_proj '[bogus]' 'runtime = "docker"' '[project]' 'runtime = "podman"'
+  run_load
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:1: "*bogus* ]]
+  [[ "$stderr" != *"sbxctr.conf:2:"* && "$stderr" != *"sbxctr.conf:4:"* ]]
+  runtime_is_podman
+  write_proj '[bogus]' 'runtime = "podman"' '[project]' 'runtime = "docker"'
+  runtime_is_docker
+}
+
+@test "config: a key before any section warns and is skipped" {
+  write_proj 'runtime = "docker"'
+  run_load
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:1: "* ]]
+  runtime_is_podman
+}
+
+@test "config: a key in a section that does not allow it warns and is skipped" {
+  plain_version
+  write_proj '[project]' "code_dir = \"$TMP/wrong\"" \
+    "install_dir = \"$TMP/wrong\""
+  run_load
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:2: "*code_dir* ]]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:3: "*install_dir* ]]
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -f "$HOME/.local/bin/sbxctr" ]
   [ ! -e "$TMP/wrong" ]
 }
 
-@test ".sbxctr: a quoted value is unquoted and a template-only file loads without warnings" {
-  printf 'SBXCTR_RUNTIME="podman"\n' >"$DEMO/.sbxctr"
-  run "$SCRIPT" ps
+@test "config: an unknown key warns and is skipped" {
+  write_proj '[general]' 'bogus = "1"'
+  run_load
   [ "$status" -eq 0 ]
-  [[ "$output" != *warning* ]]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:2: unknown key"*bogus* ]]
 }
 
-@test "runtime: the config file accepts SBXCTR_RUNTIME and SBXCTR_INSTALL_DIR" {
-  write_conf 'SBXCTR_RUNTIME=podman' 'SBXCTR_INSTALL_DIR=~/x'
-  run "$SCRIPT" ps
+@test "config: syntax outside the TOML subset warns and the line is skipped" {
+  local line reason i=0
+  local -a lines=(
+    'runtime = docker'
+    'runtime = ["docker"]'
+    'runtime = { a = 1 }'
+    'runtime = """docker"""'
+    "runtime = '''docker'''"
+    'general.runtime = "docker"'
+    '"runtime" = "docker"'
+    'runtime = "docker'
+    "runtime = 'docker"
+    'runtime "docker"'
+  )
+  local -a reasons=(
+    'value must be quoted' 'arrays are not supported yet' '' '' '' '' '' '' '' ''
+  )
+  for line in "${lines[@]}"; do
+    reason=${reasons[$i]}
+    i=$((i + 1))
+    write_proj '[project]' "$line"
+    run_load
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"$DEMO/sbxctr.conf:2: "*"$reason"* ]] ||
+      { echo "no warning for: $line: $stderr" >&2; return 1; }
+    runtime_is_podman || { echo "line was read: $line" >&2; return 1; }
+  done
+}
+
+@test "config: a duplicate key in one section keeps the first value and warns" {
+  write_proj '[project]' 'runtime = "docker"' 'runtime = "podman"'
+  run_load
   [ "$status" -eq 0 ]
-  [[ "$output" != *warning* ]]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:3: "* ]]
+  [[ "$stderr" != *"sbxctr.conf:2:"* ]]
+  runtime_is_docker
+}
+
+@test "config: a repeated section warns and its keys are still read" {
+  write_proj '[project]' '[general]' '[project]' 'runtime = "docker"'
+  run_load
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"$DEMO/sbxctr.conf:3: "* ]]
+  runtime_is_docker
+}
+
+@test "config: trailing comments, both string kinds, and escapes are read" {
+  plain_version
+  local -a conf=(
+    "install_dir = \"$TMP/q\\\"x\" # comment"
+    "install_dir = '$TMP/lit\\x' # comment"
+    "install_dir = \"$TMP/h#x\""
+    "install_dir = \"$TMP/t\\tn\""
+  )
+  local -a want=("$TMP/q\"x" "$TMP/lit\\x" "$TMP/h#x" "$TMP/t"$'\t'n)
+  local i
+  for i in "${!conf[@]}"; do
+    write_proj '[general]' "${conf[$i]}"
+    run --separate-stderr "$SCRIPT" install
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+    [ -f "${want[$i]}/sbxctr" ] ||
+      { echo "not installed to: ${want[$i]}" >&2; return 1; }
+  done
+}
+
+@test "config: integers and booleans are accepted" {
+  local v
+  for v in 42 -7 +3 true false; do
+    write_proj '[general]' "complete_names = $v"
+    run_load
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ] || { echo "warning for $v: $stderr" >&2; return 1; }
+  done
+}
+
+@test "runtime: precedence is env, project [project] and [general], user [project] and [general], default" {
+  runtime_is_podman
+  write_conf '[general]' 'runtime = "docker"'
+  runtime_is_docker
+  write_conf '[general]' 'runtime = "docker"' '[project]' 'runtime = "podman"'
+  runtime_is_podman
+  write_proj '[general]' 'runtime = "docker"'
+  runtime_is_docker
+  write_proj '[general]' 'runtime = "docker"' '[project]' 'runtime = "podman"'
+  runtime_is_podman
+  export SBXCTR_RUNTIME=docker
+  runtime_is_docker
+}
+
+@test "runtime: empty values fall back to the next level" {
+  write_conf '[general]' 'runtime = "docker"'
+  write_proj '[project]' 'runtime = ""'
+  runtime_is_docker
+  write_conf '[general]' 'runtime = "docker"' '[project]' 'runtime = ""'
+  write_proj '[general]' 'runtime = ""'
+  runtime_is_docker
+  export SBXCTR_RUNTIME=
+  runtime_is_docker
+}
+
+@test "config: a [general] key in the project file overrides the user file" {
+  plain_version
+  write_conf '[general]' "install_dir = \"$TMP/user-bin\""
+  write_proj '[general]' "install_dir = \"$TMP/proj-bin\""
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/proj-bin/sbxctr" ]
+  [ ! -e "$TMP/user-bin" ]
 }
 
 # --- mark ---
@@ -779,10 +927,15 @@ unmarked_project() {
   [ "$status" -eq 0 ]
   output_has_line "root: $TMP/_proj"
   output_has_line "name: proj"
-  output_has_line "sbxctr.sh: wrote $TMP/_proj/.sbxctr"
-  [ "$(sed -n 1p "$TMP/_proj/.sbxctr")" = '# sbxctr project root marker and project config; parsed, never sourced' ]
-  file_has_line "$TMP/_proj/.sbxctr" '# container runtime for top-level commands: podman or docker'
-  file_has_line "$TMP/_proj/.sbxctr" '# SBXCTR_RUNTIME=podman'
+  output_has_line "sbxctr.sh: wrote $TMP/_proj/sbxctr.conf"
+  sed -n 1p "$TMP/_proj/sbxctr.conf" | grep -q 'project root marker'
+  local h
+  for h in general project container container.agent container.proxy \
+    container.broker; do
+    file_has_line "$TMP/_proj/sbxctr.conf" "[$h]"
+  done
+  file_has_line "$TMP/_proj/sbxctr.conf" '# container runtime for top-level commands: podman or docker'
+  [ "$(grep -cx '# runtime = "podman"' "$TMP/_proj/sbxctr.conf")" -eq 2 ]
   run "$SCRIPT" mark --force </dev/null
   [ "$status" -eq 1 ]
 }
@@ -798,7 +951,7 @@ unmarked_project() {
   [ "$status" -eq 0 ]
   output_has_line "root: $TMP/_b"
   output_has_line "name: b"
-  [ -f "$TMP/a/.sbxctr" ] && [ -f "$TMP/_b/.sbxctr" ]
+  [ -f "$TMP/a/sbxctr.conf" ] && [ -f "$TMP/_b/sbxctr.conf" ]
 }
 
 @test "mark: -- ends the options, so a path may start with '-'" {
@@ -808,13 +961,13 @@ unmarked_project() {
   run "$SCRIPT" mark --force -- -p/_d </dev/null
   [ "$status" -eq 0 ]
   output_has_line "name: d"
-  [ -f "$TMP/-p/_d/.sbxctr" ]
+  [ -f "$TMP/-p/_d/sbxctr.conf" ]
   run "$SCRIPT" mark --force -- a b </dev/null
   [ "$status" -eq 2 ]
 }
 
 @test "mark: the written file loads without warnings and a project can be used" {
-  rm "$DEMO/.sbxctr"
+  rm "$DEMO/sbxctr.conf"
   cd "$DEMO"
   run "$SCRIPT" mark --force </dev/null
   [ "$status" -eq 0 ]
@@ -829,7 +982,7 @@ unmarked_project() {
   run "$SCRIPT" mark </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"stdin is not a terminal; use --force"* ]]
-  [ ! -e "$TMP/_proj/.sbxctr" ]
+  [ ! -e "$TMP/_proj/sbxctr.conf" ]
 }
 
 # Runs `sbxctr.sh mark` on a pseudo terminal; $1 is the answer
@@ -843,22 +996,22 @@ run_mark_tty() {
   cd "$TMP/_proj"
   run_mark_tty n
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Create $TMP/_proj/.sbxctr? [y/N]"* ]]
-  [ ! -e "$TMP/_proj/.sbxctr" ]
+  [[ "$output" == *"Create $TMP/_proj/sbxctr.conf? [y/N]"* ]]
+  [ ! -e "$TMP/_proj/sbxctr.conf" ]
   run_mark_tty y
   [ "$status" -eq 0 ]
-  [[ "$output" == *"wrote $TMP/_proj/.sbxctr"* ]]
-  [ -f "$TMP/_proj/.sbxctr" ]
+  [[ "$output" == *"wrote $TMP/_proj/sbxctr.conf"* ]]
+  [ -f "$TMP/_proj/sbxctr.conf" ]
 }
 
 @test "mark: an existing marker exits 1 and keeps the file" {
   unmarked_project "$TMP/_proj"
-  echo keep >"$TMP/_proj/.sbxctr"
+  echo keep >"$TMP/_proj/sbxctr.conf"
   cd "$TMP/_proj"
   run "$SCRIPT" mark --force </dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/_proj/.sbxctr"*"exists"* ]]
-  [ "$(cat "$TMP/_proj/.sbxctr")" = keep ]
+  [[ "$output" == *"$TMP/_proj/sbxctr.conf"*"exists"* ]]
+  [ "$(cat "$TMP/_proj/sbxctr.conf")" = keep ]
 }
 
 @test "mark: a missing sandbox/, a missing folder, or a bad name exits 1" {
@@ -878,7 +1031,7 @@ run_mark_tty() {
   run "$SCRIPT" mark --force _sandbox </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"'sandbox' is reserved"* ]]
-  [ ! -e "$TMP/_nosbx/.sbxctr" ] && [ ! -e "$TMP/Bad_Name/.sbxctr" ] && [ ! -e "$TMP/_sandbox/.sbxctr" ]
+  [ ! -e "$TMP/_nosbx/sbxctr.conf" ] && [ ! -e "$TMP/Bad_Name/sbxctr.conf" ] && [ ! -e "$TMP/_sandbox/sbxctr.conf" ]
 }
 
 @test "mark: unknown options and a second folder exit 2" {
@@ -892,7 +1045,18 @@ run_mark_tty() {
 
 # --- install ---
 
+@test "install: refuses a tagged version and writes nothing" {
+  run "$SCRIPT" install
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"install: version 5-toml is a tagged build; tagged builds are not installable"* ]]
+  [ ! -e "$HOME/.local/bin" ]
+  run "$SCRIPT" install --install-dir "$TMP/opt" --force
+  [ "$status" -eq 1 ]
+  [ ! -e "$TMP/opt" ]
+}
+
 @test "install: copies the script to ~/.local/bin/sbxctr with mode 755" {
+  plain_version
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [[ "$output" == *"sbxctr.sh: installed $HOME/.local/bin/sbxctr"* ]]
@@ -902,7 +1066,8 @@ run_mark_tty() {
 }
 
 @test "install: --install-dir wins over the env var and the config file" {
-  write_conf "SBXCTR_INSTALL_DIR=$TMP/conf-bin"
+  plain_version
+  write_conf '[general]' "install_dir = \"$TMP/conf-bin\""
   SBXCTR_INSTALL_DIR=$TMP/env-bin run "$SCRIPT" install --install-dir "$TMP/opt/bin"
   [ "$status" -eq 0 ]
   [ -f "$TMP/opt/bin/sbxctr" ]
@@ -911,7 +1076,8 @@ run_mark_tty() {
 }
 
 @test "install: the env var wins over the config file, which wins over the default" {
-  write_conf "SBXCTR_INSTALL_DIR=$TMP/conf-bin"
+  plain_version
+  write_conf '[general]' "install_dir = \"$TMP/conf-bin\""
   SBXCTR_INSTALL_DIR=$TMP/env-bin run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -f "$TMP/env-bin/sbxctr" ]
@@ -921,16 +1087,22 @@ run_mark_tty() {
   [ ! -e "$HOME/.local/bin" ]
 }
 
-@test "install: expands ~/ in --install-dir and in the env var" {
+@test "install: expands ~/ in --install-dir, in the env var, and in the config file" {
+  plain_version
   run "$SCRIPT" install --install-dir '~/a'
   [ "$status" -eq 0 ]
   [ -f "$HOME/a/sbxctr" ]
   SBXCTR_INSTALL_DIR='~/b' run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -f "$HOME/b/sbxctr" ]
+  write_conf '[general]' 'install_dir = "~/c"'
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/c/sbxctr" ]
 }
 
 @test "install: an existing target needs --force and is replaced atomically" {
+  plain_version
   mkdir -p "$TMP/bin"
   echo old >"$TMP/bin/sbxctr"
   run "$SCRIPT" install --install-dir "$TMP/bin"
@@ -944,6 +1116,7 @@ run_mark_tty() {
 }
 
 @test "install: the same file as source and target exits 1" {
+  plain_version
   mkdir -p "$TMP/bin"
   cp "$SCRIPT" "$TMP/bin/sbxctr"
   run "$TMP/bin/sbxctr" install --install-dir "$TMP/bin" --force
@@ -956,6 +1129,7 @@ run_mark_tty() {
 }
 
 @test "install: warns when the folder is not on PATH and not when it is" {
+  plain_version
   run "$SCRIPT" install --install-dir "$TMP/off"
   [ "$status" -eq 0 ]
   [[ "$output" == *"warning: $TMP/off is not on PATH"* ]]
@@ -965,6 +1139,7 @@ run_mark_tty() {
 }
 
 @test "install: an unknown option or a missing value exits 2" {
+  plain_version
   run "$SCRIPT" install --bogus
   [ "$status" -eq 2 ]
   run "$SCRIPT" install --install-dir
@@ -974,13 +1149,13 @@ run_mark_tty() {
 
 # --- repo files ---
 
-@test "repo: code files use SBXCTR_ names, not SBX_NAME or SBX_SQUID_CONF" {
-  run grep -nwE 'SBX_(NAME|SQUID_CONF|MOUNT_TARGETS)' \
+@test "repo: code files use SBXI_ and SBXCTR_ names, not the old internal names" {
+  run grep -nwE 'SBX_(NAME|SQUID_CONF|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
     "$SBX/sbxctr.sh" "$SBX/cfg-01-compose.yaml" \
     "$SBX/cfg-01-compose-podman.yaml" "$SBX/tests/acceptance.sh"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
-  grep -q 'SBXCTR_NAME' "$SBX/cfg-01-compose.yaml"
+  grep -q 'SBXI_NAME' "$SBX/cfg-01-compose.yaml"
 }
 
 @test "repo: squid.conf lives in templates/, not at the root" {
@@ -1126,7 +1301,7 @@ run_mark_tty() {
 # Runs `docker-compose config --format json` with the env pm sets up
 compose_config() {
   cd "$SBX" || return 1
-  run --separate-stderr env -u DOCKER_HOST SBXCTR_NAME=demo \
+  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo \
     COMPOSE_FILE="$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" \
     "$REAL_COMPOSE" config --format json
 }
@@ -1136,7 +1311,7 @@ compose_config() {
   compose_config
   [ "$status" -eq 0 ]
   [ "$(jq -r '.name' <<<"$output")" = demo ]
-  [ "$(jq -c '.services["egress-proxy"].volumes[]
+  [ "$(jq -c '.services.proxy.volumes[]
       | select(.target == "/config/squid.conf") | [.source, .read_only]' \
       <<<"$output")" = "[\"$SBX/local/squid.conf\",true]" ]
   [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces/demo")
@@ -1161,19 +1336,19 @@ compose_config() {
       <<<"$output")" = "$DEMO/mounts/.claude" ]
 }
 
-@test "compose: config without SBXCTR_NAME fails with the hint" {
+@test "compose: config without SBXI_NAME fails with the hint" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   cd "$SBX"
-  run env -u SBXCTR_NAME SBX_NAME=demo "$REAL_COMPOSE" \
+  run env -u SBXI_NAME SBX_NAME=demo "$REAL_COMPOSE" \
     -f cfg-01-compose.yaml config
   [ "$status" -ne 0 ]
-  [[ "$output" == *"run through sbxctr.sh or set SBXCTR_NAME"* ]]
+  [[ "$output" == *"run through sbxctr.sh or set SBXI_NAME"* ]]
 }
 
 @test "compose: containers are named <name>.<service>; agent builds the image" {
   f=$BATS_TEST_DIRNAME/../cfg-01-compose.yaml
-  for s in agent egress-proxy socket-owner; do
-    grep -qF "container_name: \${SBXCTR_NAME}.$s" "$f"
+  for s in agent proxy socket-owner; do
+    grep -qF "container_name: \${SBXI_NAME}.$s" "$f"
   done
   grep -q 'image: docker.io/library/debian:trixie-slim' "$f"
   [ "$(grep -c 'dockerfile: Dockerfile.agent' "$f")" = 1 ]
@@ -1181,23 +1356,32 @@ compose_config() {
 
 # --- user-config ---
 
-@test "uc keys: prints the key names in table order" {
+@test "uc keys: prints <section>.<key> lines in table order" {
   run "$SCRIPT" uc keys
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL \
-    SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR)" ]
+  [ "$output" = "$(printf '%s\n' general.code_dir general.sandbox_url \
+    general.complete_names general.install_dir general.runtime \
+    project.runtime)" ]
   run "$SCRIPT" user-config keys
   [ "$status" -eq 0 ]
 }
 
-@test "uc gen: writes a commented config file" {
+@test "uc gen: writes every section and every key commented out" {
   run "$SCRIPT" uc gen
   [ "$status" -eq 0 ]
   [ "$output" = "sbxctr.sh: wrote $CONF" ]
-  grep -q '^# SBXCTR_CODE_DIR=~/code$' "$CONF"
-  grep -q '^# SBXCTR_RUNTIME=podman$' "$CONF"
-  grep -q '^# SBXCTR_COMPLETE_NAMES=$' "$CONF"
-  ! grep -q '^[^#]' <(grep -v '^$' "$CONF")
+  [ "$(sed -n 1p "$CONF")" = '# sbxctr.sh config file; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' ]
+  [ "$(sed -n 2p "$CONF")" = '# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.conf > this file > default' ]
+  local h
+  for h in general project container container.agent container.proxy \
+    container.broker; do
+    [ "$(grep -cxF "[$h]" "$CONF")" -eq 1 ] || { echo "header [$h]" >&2; return 1; }
+  done
+  file_has_line "$CONF" '# code_dir = "~/code"'
+  [ "$(grep -cxF '# runtime = "podman"' "$CONF")" -eq 2 ]
+  file_has_line "$CONF" '# container runtime for top-level commands: podman or docker'
+  # Everything but the headers is a comment or blank
+  [ -z "$(grep -vE '^(#.*|\[[a-z.]+\]|)$' "$CONF")" ]
 }
 
 @test "uc gen: an existing file needs --force and is backed up" {
@@ -1239,6 +1423,9 @@ compose_config() {
 
 @test "uc gen: the file loads without warnings" {
   run "$SCRIPT" uc gen
+  run_load
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
