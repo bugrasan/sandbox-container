@@ -137,19 +137,20 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 
 - `permissions: {}` at the top; each job sets its own
 - `concurrency`: group `gh-test-<pr>` with `cancel-in-progress: true` for dispatch and matching `/gh-test` comments; every other event gets a unique group (`gh-test-ignore-<run id>`) so an unrelated comment never cancels a run
-- Job `setup` (`ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: read`, `issues: write`, `statuses: write`)
+- Job `setup` (`ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
   - checks out the default branch (scripts only)
   - for comments: runs `gh-test-cells.sh --comment` with the body passed through an env variable, never inlined into the script; a non-matching comment or a non-allowed author ends with `run=false`
   - resolves the PR with `gh api`: refuses when the PR is not open or its head repo is not this repo (fork), with a clear message in the job summary
   - outputs `run`, `pr`, `sha`, `cells`, `matrix`, `trigger`
   - posts or updates the sticky comment with `--running` and sets commit status `pending` (context `gh-test`)
+  - this step has `continue-on-error: true`, so a reporting failure never blocks the tests
 - Job `test` (`needs: setup`, `if: run == 'true'`, matrix from setup, `fail-fast: false`, `runs-on: ${{ matrix.runner }}`, 30 min; `contents: read`)
   - checks out the PR head SHA into `src` with `persist-credentials: false`
   - checks out the default branch into `ci` for the scripts
   - runs `ci/.github/scripts/gh-test-install.sh <runtime>` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
-- Job `report` (`needs: [setup, test]`, `if: always() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `issues: write`, `statuses: write`)
+- Job `report` (`needs: [setup, test]`, `if: always() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
   - downloads all `gh-test-*` artifacts, each into its own folder named after the slug
   - runs `gh-test-report.sh`, updates the sticky comment (found by the marker among comments of `github-actions[bot]`), sets commit status `success` or `failure` with the run link, and writes the body to the job summary
 - All actions pinned to full commit SHAs with the version in a comment:

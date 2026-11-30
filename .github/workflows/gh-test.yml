@@ -46,8 +46,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
-      issues: write
+      pull-requests: write
       statuses: write
     outputs:
       run: ${{ steps.pr.outputs.run == 'true' && 'true' || 'false' }}
@@ -134,6 +133,7 @@ jobs:
 
       - name: Post the running comment and the pending status
         if: steps.pr.outputs.run == 'true'
+        continue-on-error: true
         env:
           PR: ${{ steps.pr.outputs.pr }}
           SHA: ${{ steps.pr.outputs.sha }}
@@ -216,7 +216,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      pull-requests: write
       statuses: write
     env:
       GH_TOKEN: ${{ github.token }}

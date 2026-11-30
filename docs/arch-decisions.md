@@ -396,6 +396,8 @@ Decision:
 - G7: scripts come from the default branch; only the tests run code from the PR head
   - jobs have minimal permissions, actions are pinned to commit SHAs, and user text passes through `env:`
   - the result is one sticky PR comment and a commit status `gh-test`
+  - `setup` and `report` need `pull-requests: write`, because `GITHUB_TOKEN` cannot comment on a PR with `issues: write` alone
+  - the running comment in `setup` is best effort (`continue-on-error: true`), so a reporting failure never blocks the tests; the `report` step fails on error
 
 Consequences:
 - Fork PRs are not supported; the workflow refuses them
