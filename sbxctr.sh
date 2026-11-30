@@ -1101,7 +1101,8 @@ require_project_dirs() {
   [ -d "$PROJECT_DIR/worktrees" ] || die "$PROJECT_DIR/worktrees missing; mkdir it"
 }
 
-# Sets DOCKER_HOST from the running Podman machine (macOS)
+# Sets DOCKER_HOST from the running Podman machine (macOS); untested on macOS
+# (MAC-06)
 machine_socket() {
   local state sock
   command -v podman >/dev/null || die "podman not found"
@@ -1185,6 +1186,13 @@ parse_perms() {
     --args "${items[@]}")
 }
 
+# Succeeds if $1 is a number from $2 to $3; the length test comes first so a
+# long digit string cannot overflow the arithmetic
+in_range() {
+  local n=${1##+(0)}
+  [[ $1 =~ ^[0-9]+$ ]] && ((${#n} <= 5)) && ((10#${n:-0} >= $2 && 10#${n:-0} <= $3))
+}
+
 # Sets the BR_* variables from the settings; dies on the first invalid value
 load_broker_settings() {
   local v
@@ -1196,11 +1204,12 @@ load_broker_settings() {
     die "SBXCTR_GH_INSTALLATION_ID '$BR_INSTALL_ID' is not a number; set it in $(user_config_path)"
   BR_REPOS=$(setting SBXCTR_GH_REPOS '')
   [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo)
-  [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] ||
+  [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
+    ,$BR_REPOS, != *,..,* ]] ||
     die "SBXCTR_GH_REPOS '$BR_REPOS' is invalid; use repo names separated by ','"
   parse_perms "$(setting SBXCTR_GH_PERMS "$DEFAULT_GH_PERMS")"
   v=$(setting SBXCTR_GH_REFRESH 2700)
-  if [[ ! $v =~ ^[0-9]+$ ]] || ((10#$v < 300 || 10#$v > 3300)); then
+  if ! in_range "$v" 300 3300; then
     die "SBXCTR_GH_REFRESH '$v' is invalid; use a number of seconds from 300 to 3300"
   fi
   BR_REFRESH=$((10#$v))
@@ -1208,7 +1217,7 @@ load_broker_settings() {
   [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
     die "SBXCTR_GH_MAX_RUNTIME '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
   v=$(setting SBXCTR_GH_KEY_TIMEOUT 120)
-  if [[ ! $v =~ ^[0-9]+$ ]] || ((10#$v < 10 || 10#$v > 600)); then
+  if ! in_range "$v" 10 600; then
     die "SBXCTR_GH_KEY_TIMEOUT '$v' is invalid; use a number of seconds from 10 to 600"
   fi
   BR_KEY_TIMEOUT=$((10#$v))
@@ -1232,6 +1241,13 @@ load_broker_settings() {
   esac
 }
 
+# Sets placeholder BR_* values for commands that start no broker (stop, down,
+# ps, build, proxy-restart), so cfg-02-broker.yaml still interpolates
+broker_placeholders() {
+  BR_CLIENT_ID=- BR_INSTALL_ID=0 BR_REPOS=- BR_PERMS_JSON='{}' BR_REFRESH=2700
+  BR_MAX_RUNTIME=4h BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
+}
+
 # Checks before up, start, and broker-restart (CFG-21, PRX-07)
 broker_preflight() {
   grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
@@ -1242,6 +1258,10 @@ broker_preflight() {
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
     die "age identity $BR_IDENTITY is not a readable file; check SBXCTR_GH_AGE_IDENTITY"
   command -v age >/dev/null || die "age not found; install it to decrypt the GitHub App key"
+  if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY"; then
+    command -v age-plugin-yubikey >/dev/null ||
+      die "age-plugin-yubikey not found; $BR_IDENTITY needs it to decrypt the GitHub App key"
+  fi
 }
 
 # Decrypts the key on the host and pipes it into the broker (KEY-03); on
@@ -1297,7 +1317,13 @@ pm_exec() {
   command -v docker-compose >/dev/null || die "docker-compose not found"
   require_local_files
   BROKER=off
-  ! broker_is_on || BROKER=on
+  case $cmd in
+    stop | down)
+      # a broker must stay stoppable (it revokes its token), so an invalid
+      # value counts as on
+      [ "$(setting SBXCTR_GH_BROKER off)" = off ] || BROKER=on ;;
+    *) ! broker_is_on || BROKER=on ;;
+  esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
     die "broker-restart needs SBXCTR_GH_BROKER=on"
   if [ "$cmd" = up ]; then
@@ -1305,8 +1331,12 @@ pm_exec() {
     require_project_dirs
   fi
   if [ "$BROKER" = on ]; then
-    load_broker_settings
-    case $cmd in up | start | broker-restart) broker_preflight ;; esac
+    case $cmd in
+      up | start | broker-restart)
+        load_broker_settings
+        broker_preflight ;;
+      *) broker_placeholders ;;
+    esac
   fi
   export_compose_env
   case $cmd in
@@ -2131,11 +2161,16 @@ version_ge() {
   return 0
 }
 
-# Prints the first version number in the first line of `$1 --version`
+# Prints the first version number in the first 3 lines of `$1 --version`
+# (shellcheck prints it on line 2)
 tool_version() {
-  local line='' re='[0-9]+(\.[0-9]+)*'
-  IFS= read -r line < <("$1" --version 2>/dev/null) || true
-  if [[ $line =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[0]}"; fi
+  local line='' re='[0-9]+(\.[0-9]+)*' i
+  {
+    for i in 1 2 3; do
+      IFS= read -r line || break
+      if [[ $line =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[0]}"; break; fi
+    done
+  } < <("$1" --version 2>/dev/null) || true
 }
 
 # Checks that tool $1 exists; with floor $2, also its version
@@ -2155,7 +2190,8 @@ doctor_tool() {
 }
 
 # Prints the encryption state of the swap (CMD-11); never fails. SBXCTR_ROOT
-# moves /proc and /sys for tests
+# is a test-only hook that moves /proc and /sys. The Darwin branch is untested
+# on macOS (MAC-06)
 swap_info() {
   local root=${SBXCTR_ROOT:-} dev res d uuid name sw='' r
   local -a results=()
@@ -2181,7 +2217,7 @@ swap_info() {
               [ -z "$d" ] || [ ! -r "$d/dm/uuid" ] || uuid=$(<"$d/dm/uuid")
               if [ -z "$d" ]; then res='encryption unknown'
               elif [[ $uuid == CRYPT-* ]]; then res=encrypted
-              else res='not encrypted'
+              else res='encryption unknown' # e.g. LVM on a LUKS volume
               fi ;;
             *) res='encryption unknown' ;;
           esac
@@ -2190,7 +2226,7 @@ swap_info() {
       } <"$root/proc/swaps"
       ((${#results[@]})) || { echo 'no swap'; return 0; }
       for res in "${results[@]}"; do
-        [[ $sw == *"$res"* ]] || sw+=${sw:+, }$res
+        [[ ", $sw, " == *", $res, "* ]] || sw+=${sw:+, }$res
       done
       echo "$sw" ;;
     Darwin)
@@ -2438,7 +2474,7 @@ completion_main() {
 }
 
 # On macOS, the Homebrew GNU tools come first on PATH (MAC-02): the script
-# uses realpath -m, readlink -f, and find -printf
+# uses realpath -m, readlink -f, and find -printf; untested on macOS (MAC-06)
 use_gnu_tools() {
   local prefix tool dir bp=''
   local -a prefixes=()
