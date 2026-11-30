@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
+# With SBXCTR_GH_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B07.
 # Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXCTR_NAME, and SBXCTR_MOUNT_TARGETS.
 # Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
@@ -82,5 +83,28 @@ else
 fi
 
 check AT-L6 /home/vscode "$(grep '^HOME=' <<< "$env_out" | cut -d= -f2-)"
+
+# Broker checks (TST-04): run only when the token broker is on
+if [ "${SBXCTR_GH_BROKER:-}" = on ]; then
+  broker() { dc exec -T token-broker "$@"; }
+
+  check AT-B01 "" "$(agent bash -c 'ls /run/secrets 2>/dev/null; env | grep "^GH_APP_"')"
+  check AT-B02 ghs_ "$(agent gh-token-client token | cut -c1-4)"
+  check AT-B03 "" "$(printf 'protocol=https\nhost=example.com\n\n' |
+    agent env GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | grep '^password=')"
+  check AT-B04 denied "$(agent touch /run/broker/x >/dev/null 2>&1 && echo allowed || echo denied)"
+  check AT-B05 "" "$(grep -E '^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)=' <<< "$env_out")"
+  check AT-B06-direct failed "$(broker curl --noproxy '*' -m 5 -s -o /dev/null https://api.github.com >/dev/null 2>&1 && echo ok || echo failed)"
+  check AT-B06-proxy 403 "$(broker curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-timeout 6 --max-time 15 https://example.com | cut -d/ -f2)"
+
+  # AT-B07: parallel token reads must all succeed, and the token must still work afterwards
+  fails=$(for _ in $(seq 50); do
+    agent gh-token-client token >/dev/null 2>&1 </dev/null || echo f &
+  done; wait)
+  check AT-B07-parallel "" "$fails"
+  check AT-B07-token ghs_ "$(agent gh-token-client token | cut -c1-4)"
+else
+  echo "SKIP AT-B01 to AT-B07: broker off"
+fi
 
 exit $fail
