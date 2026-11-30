@@ -53,6 +53,7 @@ Selection words, combined as a union, in table order, without duplicates:
 - `linux` → the four Linux cells
 - any other word → error `gh-test-cells.sh: unknown cell 'x'; use default, all, linux, linux-amd64, linux-arm64, macos, podman, docker, or a cell id`, exit 2
 - a word that does not match `^[a-z0-9:-]{1,32}$` is an unknown cell; at most 10 words are accepted, more is an error
+- the error echoes the word with characters outside `[a-z0-9:-]` removed
 
 Interface:
 - `gh-test-cells.sh [--comment] <text>`
