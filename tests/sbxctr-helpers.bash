@@ -3,7 +3,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # Copies this sandbox folder to $TMP/_demo/sandbox with local/ seeded from
-# templates/ and the .sbxctr marker in $TMP/_demo; stubs docker-compose,
+# templates/ and the sbxctr.conf marker in $TMP/_demo; stubs docker-compose,
 # systemctl, and podman; HOME and XDG_* point into the test's temp dir; the
 # test starts in the project's sandbox/ folder, where detection finds the root
 setup_fixture() {
@@ -18,7 +18,7 @@ setup_fixture() {
   CONF=$XDG_CONFIG_HOME/sbxctr/sbxctr.conf
   mkdir -p "$HOME"
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
-    SBX_MOUNT_TARGETS SBXCTR_NAME SBXCTR_MOUNT_TARGETS SBXCTR_CODE_DIR \
+    SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
     SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
     AGENT_UID AGENT_GID DOCKER_HOST PODMAN_RC SQUID_IMAGE STUB_EXEC_OUT \
     STUB_EXEC_RC
@@ -31,7 +31,7 @@ setup_fixture() {
   rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
     "$BATS_TEST_DIRNAME/../" "$SBX/"
   mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
-  printf '# test marker\n' >"$DEMO/.sbxctr"
+  printf '# test marker\n' >"$DEMO/sbxctr.conf"
   SCRIPT=$SBX/sbxctr.sh
   LOCAL=$SBX/local
   TEMPLATES=$SBX/templates
@@ -58,7 +58,7 @@ seed_local() {
 write_stubs() {
   cat >"$1/docker-compose" <<'STUB'
 #!/usr/bin/env bash
-echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXCTR_NAME=${SBXCTR_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
 if [ "${1-}" = exec ]; then
   printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
   exit "${STUB_EXEC_RC:-0}"
