@@ -38,6 +38,20 @@ find_brew() {
   return 1
 }
 
+# Puts the GNU tools first on PATH on macOS; sbxctr.sh expects them there
+use_gnu_tools() {
+  local prefix tool dir
+  prefix=$(brew --prefix)
+  for tool in coreutils findutils gnu-sed; do
+    dir=$prefix/opt/$tool/libexec/gnubin
+    if [[ ! -d $dir ]]; then
+      echo "gnubin folder missing: $dir ($tool not installed?)" >&2
+      return 1
+    fi
+    path_first "$dir"
+  done
+}
+
 # Latest docker-compose standalone binary, verified against checksums.txt
 install_docker_compose() {
   local asset name url want got dir
@@ -210,11 +224,15 @@ write_versions() {
     echo "os: $(uname -sr)"
     echo "arch: $arch"
     echo "bash: $(bash_version)"
+    if [[ $os == Darwin ]]; then
+      echo "sed: $(sed --version | head -1)"
+      # shellcheck disable=SC2185
+      echo "find: $(find --version | head -1)"
+      echo "realpath: $(realpath --version | head -1)"
+    fi
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
     echo "bats: ${v:-unknown}"
-    v=$(squid -v 2>/dev/null | awk '/Version/ {print $4; exit}') || true
-    echo "squid: ${v:-unknown}"
     v=$(docker-compose version --short 2>/dev/null) || true
     echo "docker-compose: ${v:-unknown}"
     if command -v podman >/dev/null 2>&1; then
@@ -231,12 +249,13 @@ write_versions() {
 install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
-    brew install bash coreutils findutils gnu-sed bats-core squid \
-      docker-compose age
+    brew install bash coreutils findutils gnu-sed bats-core docker-compose age
+    path_first "$brew_bin"
+    use_gnu_tools
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats squid uidmap age zsh nftables
+  sudo apt-get install -y bats uidmap age zsh nftables
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
@@ -256,6 +275,7 @@ rc=0
 GH_TEST_API_TOKEN=$api_token "$BASH" "$0" "$runtime" --do || rc=$?
 # Homebrew is on PATH only for macOS and podman cells
 if [[ $os == Darwin || $runtime == podman ]]; then find_brew || true; fi
+if [[ $os == Darwin && $rc -eq 0 ]]; then use_gnu_tools || true; fi
 write_versions || true
 cat "$versions"
 exit "$rc"

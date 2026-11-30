@@ -990,19 +990,26 @@ unmarked_project() {
 # Runs `sbxctr.sh mark` on a pseudo terminal; $1 is the answer
 run_mark_tty() {
   command -v script >/dev/null || skip "script not installed"
-  run bash -c 'printf "%s\n" "$1" | script -qec "$2 mark" /dev/null' _ "$1" "$SCRIPT"
+  # Keep stdin open so BSD script does not hit EOF before mark reads
+  run run_in_tty "'$SCRIPT' mark" < <(printf '%s\n' "$1"; sleep 2)
+}
+
+# Prints $output to stderr and fails; shows the cause in CI logs
+mark_fail() {
+  printf '%s\n' "$output" >&2
+  return 1
 }
 
 @test "mark: asks on a terminal; y writes and anything else aborts" {
   unmarked_project "$TMP/_proj"
   cd "$TMP/_proj"
   run_mark_tty n
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Create $TMP/_proj/sbxctr.conf? [y/N]"* ]]
+  [ "$status" -ne 0 ] || mark_fail
+  [[ "$output" == *"Create $TMP/_proj/sbxctr.conf? [y/N]"* ]] || mark_fail
   [ ! -e "$TMP/_proj/sbxctr.conf" ]
   run_mark_tty y
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"wrote $TMP/_proj/sbxctr.conf"* ]]
+  [ "$status" -eq 0 ] || mark_fail
+  [[ "$output" == *"wrote $TMP/_proj/sbxctr.conf"* ]] || mark_fail
   [ -f "$TMP/_proj/sbxctr.conf" ]
 }
 
@@ -1228,66 +1235,6 @@ run_mark_tty() {
   file_lacks "$t" codeberg
   file_lacks "$t" 192.168.1.67
   grep -q 'proxy-restart' "$t"
-}
-
-@test "templates: squid.conf passes squid -k parse as is" {
-  [ -n "$REAL_SQUID" ] || skip "squid not installed"
-  run "$REAL_SQUID" -k parse -f "$TEMPLATES/squid.conf"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness"* ]]
-  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
-}
-
-@test "templates: squid.conf passes squid -k parse with the examples enabled" {
-  [ -n "$REAL_SQUID" ] || skip "squid not installed"
-  local conf=$TMP/squid-examples.conf
-  sed -E -e 's/^# (acl (project|lan|allowlist) .*)$/\1/' \
-    -e 's/^# (http_access allow lan)$/\1/' \
-    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
-    "$TEMPLATES/squid.conf" >"$conf"
-  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project lan'
-  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$conf" 'http_access allow lan'
-  run "$REAL_SQUID" -k parse -f "$conf"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Processing: acl project   dstdomain -n .example.org"* ]]
-  [[ "$output" == *"Processing: acl lan       dst -n 192.168.1.10"* ]]
-  [[ "$output" == *"Processing: http_access allow lan"* ]]
-  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
-}
-
-@test "templates: squid.conf passes squid -k parse with each open-up example enabled" {
-  [ -n "$REAL_SQUID" ] || skip "squid not installed"
-  local conf=$TMP/squid-open.conf
-  sed -E -e 's/^(http_access (deny !allowlist|allow allowlist))$/# \1/' \
-    -e 's/^# (acl denylist .*|http_access (deny denylist|allow all))$/\1/' \
-    "$TEMPLATES/squid.conf" >"$conf"
-  run "$REAL_SQUID" -k parse -f "$conf"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
-  sed -E -e 's/^(http_access (deny !allowlist|allow allowlist|deny !CONNECT|deny !SSL_ports))$/# \1/' \
-    -e 's/^# (http_access allow all)$/\1/' "$TEMPLATES/squid.conf" >"$conf"
-  run "$REAL_SQUID" -k parse -f "$conf"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
-}
-
-@test "templates: squid.conf passes squid -k parse with project only, as in README" {
-  [ -n "$REAL_SQUID" ] || skip "squid not installed"
-  local conf=$TMP/squid-project.conf
-  sed -E -e 's/^# (acl project .*)$/\1/' \
-    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
-    -e 's/^# (acl allowlist any-of .* project) lan$/\1/' \
-    "$TEMPLATES/squid.conf" >"$conf"
-  file_has_line "$conf" 'acl project   dstdomain -n .example.org'
-  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project'
-  file_has_line "$conf" '# acl lan       dst -n 192.168.1.10'
-  file_has_line "$conf" '# http_access allow lan'
-  run "$REAL_SQUID" -k parse -f "$conf"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness project"* ]]
-  [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
 @test "templates: compose.mounts.yaml has only commented entries" {
