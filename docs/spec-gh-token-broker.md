@@ -114,7 +114,7 @@ http_access allow from_broker
 ```
 
 - **PRX-05** The agent rules stay as in v2, so `private`, open-up examples, and `lan` keep working
-- **PRX-06** `cfg-01-compose.yaml`, service `egress-proxy`, command: after the existing agent bridge, add `[ ! -d /run/egress-broker ] || socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 &`; the folder exists only when `cfg-02-broker.yaml` mounts it
+- **PRX-06** `cfg-01-compose.yaml`, service `egress-proxy`, command: after the existing agent bridge, add `if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi` (a `||` list in the background would end at once and trip `wait -n`); the folder exists only when `cfg-02-broker.yaml` mounts it
 - **PRX-07** When the broker is on, `sbxctr.sh` refuses to start if `local/squid.conf` has no line matching `^http_port 127\.0\.0\.1:3129 name=broker` and prints how to update (`cf local --diff`)
 
 ## 7. Compose override `cfg-02-broker.yaml`
