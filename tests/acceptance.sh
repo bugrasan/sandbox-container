@@ -90,6 +90,9 @@ if [ "${SBXCTR_GH_BROKER:-}" = on ]; then
 
   check AT-B01 "" "$(agent bash -c 'ls /run/secrets 2>/dev/null; env | grep "^GH_APP_"')"
   check AT-B02 ghs_ "$(agent gh-token-client token | cut -c1-4)"
+  check AT-B03-github ghs_ "$(printf 'protocol=https\nhost=github.com\n\n' |
+    agent env GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null |
+    sed -n 's/^password=//p' | cut -c1-4)"
   check AT-B03 "" "$(printf 'protocol=https\nhost=example.com\n\n' |
     agent env GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | grep '^password=')"
   check AT-B04 denied "$(agent touch /run/broker/x >/dev/null 2>&1 && echo allowed || echo denied)"
