@@ -90,13 +90,12 @@ A branch ruleset (below) lets you review such a change in a pull request before 
 - Client ID: on the app's settings page (**General**, **About**; exact place unverified); it typically starts with `Iv` (unverified)
   - Use the client ID, not the app ID
 - Installation ID: the number in the URL of the installation's settings page, for example `https://github.com/settings/installations/<id>` (URL form unverified)
-  - Or run `gh-app-token installations` from `broker/` on a host with network and a key file; it prints installation ID, account, and repo selection (works with a plain PEM file only, so use it before section 5 or skip it)
 
 Put both into your user config file (section 6).
 
 ## 5. Create and protect the private key
 
-1. On the app's settings page, open **Credentials**, then **Key pairs**, and click **New key** ([Managing private keys for GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps))
+1. On the app's settings page, open **Credentials**, then **Key pairs**, and click **New key**; the menu names match the cited page, checked on 2026-11-30 ([Managing private keys for GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps))
 2. Your browser downloads a PEM file
    - GitHub keeps only the public half; the download is the only copy
    - The file name varies; adjust the paths below
@@ -109,9 +108,9 @@ Private keys do not expire; delete a lost or compromised key in the same setting
 ### Option A: passphrase
 
 ```bash
-umask 077
-mkdir -p ~/.config/sbxctr
-age -p -o ~/.config/sbxctr/gh-app.pem.age ~/Downloads/<app-name>.<date>.private-key.pem
+( umask 077
+  mkdir -p ~/.config/sbxctr
+  age -p -o ~/.config/sbxctr/gh-app.pem.age ~/Downloads/<app-name>.<date>.private-key.pem )
 rm ~/Downloads/<app-name>.<date>.private-key.pem
 ```
 
@@ -120,6 +119,8 @@ rm ~/Downloads/<app-name>.<date>.private-key.pem
 - Leave `SBXCTR_GH_AGE_IDENTITY` empty; `pm up` then asks for the passphrase on the host terminal
 
 ### Option B: YubiKey
+
+Untested: the commands below are not run against a YubiKey yet; run them once and confirm that `age -d -i <identity file>` decrypts the result before you delete the PEM file.
 
 ```bash
 age-plugin-yubikey --generate --name sbxctr
@@ -130,6 +131,7 @@ age -R ~/.config/sbxctr/yubikey-recipients.txt \
 rm ~/Downloads/<app-name>.<date>.private-key.pem
 ```
 
+- The `--list` output has comment lines; `age -R` reads them as comments (unverified)
 - The flags come from the plugin's README; check `age-plugin-yubikey --help` for your version ([age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey))
 - `--list` prints the recipients of all connected YubiKeys; the YubiKey identity file only tells `age` which key to use
 - Decryption needs `age-plugin-yubikey` on `PATH` and the identity file passed to `age -d -i`; `sbxctr.sh` does this when `SBXCTR_GH_AGE_IDENTITY` points to the file

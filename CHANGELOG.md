@@ -19,6 +19,10 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 - `cf check` warns when a mount target exposes personal `gh` credentials while the broker is on
 - Version label `5-broker`; `VERSION` stays `5`
 - macOS support through Homebrew GNU tools and a Podman machine; untested
+- Tests: `tests/broker.bats`, `tests/mock-github-api.py`, `tests/sbxctr-*.bats`, and acceptance tests AT-B01 to AT-B07; `pm test` exports `SBXCTR_GH_BROKER=on`
+- Shell completion for `broker-restart` and `doctor`; `-v` and the usage text show the `5-broker` label
+- `GH_BROKER_TIMEOUT` (default 10 s) sets how long `gh-token-client` waits for the broker
+- `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt
 - `docs/github-app-setup.md`, `INSTRUCTIONS.md` section 12, AD-20 to AD-25, TD-06 to TD-08, and broker entries in `docs/dev-faq.md`
 
 ### Changed
@@ -26,6 +30,8 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 - `templates/squid.conf` is version 3: a `github` group in the agent allowlist, a second listener on port 3129 with its own rules for the broker; with the broker on, `pm up` stops when `local/squid.conf` lacks the listener (`cf local --diff` shows the change)
 - `cfg-01-compose.yaml`: `egress-proxy` forwards a second socket for the broker when its folder is mounted
 - `Dockerfile.agent`: adds `gh-token-client`, a `gh` shim, and a system-level Git credential helper; with the broker off they change nothing
+- `templates/squid.conf` version 3 makes `cf check`, `pm up`, and `cf local` warn about an outdated `local/squid.conf` for every user, broker on or off; with the broker off, merging is optional; merging adds the `github` group, which widens the agent allowlist for `github.com`, `api.github.com`, and `codeload.github.com` (see "Upgrade a v4 project folder")
+- `sbxctr.sh` prepends the Homebrew GNU tools to `PATH` on macOS; `script_version` uses a rewritten `sed` expression
 - `sbxctr.sh` needs Bash 4.3 or later and exits with code 2 and a hint when it is older
 
 

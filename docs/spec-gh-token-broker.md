@@ -1,6 +1,6 @@
 # Spec: GitHub token broker sidecar (phase A)
 
-- Status: v1, 2026-11-30, branch `feat/gh-auth-token`, version label `5-broker`
+- Status: v2, 2026-11-30 (review round 1 changes), branch `feat/gh-auth-token`, version label `5-broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`
 - Base: an earlier handover (not in this repo) with scripts SCR-01 to SCR-03; this file replaces it and is the only spec for the implementation
 - Evidence rule: "tested" names a test in this repo or an observed run; everything else says "unverified"
@@ -44,7 +44,7 @@ agent ── /run/broker/token.sock (read-only volume) ──> broker: current t
 - **KEY-06** `gh-app-token` checks the key with `openssl pkey -noout -in <(printf '%s\n' "$APP_KEY")`; a missing, empty, or invalid key exits with 3 and no request
 - **KEY-07** Signing: one function `sign()` runs `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file (tested here with OpenSSL 3.5)
 - **KEY-08** `APP_KEY` is never exported; the wrapped command (`timeout … socat …`) runs through `env -u …` and gets no key in its environment
-- **KEY-09** The key never appears in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store
+- **KEY-09** The key never appears in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; on the host it passes through the memory of `age`, `docker-compose`, and the Podman service (untested)
 - **KEY-10** Every broker start needs the key again: `pm up`, `pm start`, and `pm broker-restart` repeat KEY-03
 - **KEY-11** Host mode stays: without `GH_APP_KEY_FIFO`, `gh-app-token` reads the file named by `GH_APP_KEY` into `APP_KEY` and signs the same way
 - **KEY-12** Limits: process memory can be swapped (LIM-01); a process running as UID 10015 in the broker could read its memory (unverified under `no-new-privileges`)
@@ -84,6 +84,7 @@ Keep every behavior of SCR-01 v5, and change:
 Keep SCR-02 v3, and change:
 
 - **BR-40** `gh` subcommand: when `$GH_BROKER_SOCK` is not a socket (broker off), run `"$GH_REAL" "$@"` unchanged, with no token; when it is a socket but the read fails, exit 1 with `broker unreachable`
+- **BR-42** Every socket read has a time limit, `GH_BROKER_TIMEOUT` (default 10 s), so a hung broker cannot hang git or `gh`
 - **BR-41** `credential get` stays silent without a socket or token, so git falls back to its normal behavior
 
 ## 5. Images
@@ -139,7 +140,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
 | Key | Scope | Default | Check |
 |---|---|---|---|
 | `SBXCTR_GH_BROKER` | project | `off` | `on` or `off` |
-| `SBXCTR_GH_REPOS` | project | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$` |
+| `SBXCTR_GH_REPOS` | project | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
 | `SBXCTR_GH_PERMS` | project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
 | `SBXCTR_GH_REFRESH` | project | `2700` | integer 300 to 3300 |
 | `SBXCTR_GH_MAX_RUNTIME` | project | `4h` | `^[0-9]+[smhd]?$`, not 0 |
@@ -157,7 +158,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
 - **CFG-12** Git identity: `host` reads `user.name` and `user.email` with `git -C "$PROJECT_DIR/$NAME" config`; `app` uses `SBXCTR_GIT_APP_NAME` and `SBXCTR_GIT_APP_EMAIL`; empty values die with a hint
 - **CFG-20** With the broker on, `export_compose_env` exports `SBXCTR_GH_CLIENT_ID`, `SBXCTR_GH_INSTALLATION_ID`, `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS_JSON`, `SBXCTR_GH_REFRESH`, `SBXCTR_GH_MAX_RUNTIME`, `SBXCTR_GH_KEY_TIMEOUT`, `SBXCTR_GIT_NAME`, `SBXCTR_GIT_EMAIL`, and adds `cfg-02-broker.yaml` to `COMPOSE_FILE` (BR-60)
-- **CFG-21** Checks of CFG-10 to CFG-12, PRX-07, the key file, and `age` on `PATH` run before any compose command of `up`, `start`, and `broker-restart`
+- **CFG-21** Checks of CFG-10 to CFG-12, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`
 
 ## 9. Commands (`sbxctr.sh`)
 
@@ -169,7 +170,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
   5. `check_agent_git` as today
 - **CMD-02** `pm start` with the broker on: `docker-compose start egress-proxy token-broker`, key load, then `docker-compose start`
 - **CMD-03** New `pm broker-restart`: needs the broker on; `docker-compose up -d --no-deps --force-recreate token-broker`, then key load; the agent keeps running and reconnects per request; the old broker revokes its token on stop
-- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior; with the broker on, `pm test` exports `SBXCTR_GH_BROKER=on` for `tests/acceptance.sh`
+- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior; they skip the settings checks of CFG-21 and export placeholder values, so `cfg-02-broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `SBXCTR_GH_BROKER` as `on`; with the broker on, `pm test` exports `SBXCTR_GH_BROKER=on` for `tests/acceptance.sh`
 - **CMD-05** Top-level `broker-restart` forwards to the runtime group, like `up`; completion (bash and zsh) and `usage` list it
 - **CMD-06** With the broker off, all commands behave exactly as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
@@ -178,11 +179,13 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
   - required on macOS: Homebrew GNU tools on `PATH` (MAC-02), and a running Podman machine (`podman machine inspect --format '{{.State}}'` prints `running`)
   - optional: `age-plugin-yubikey`, `shellcheck`, `bats`
   - info only: swap encryption (CMD-11)
+  - versions: the first of the first 3 output lines of `--version` (`shellcheck` prints it on line 2)
   - floors: only Git 2.48 (relative worktrees) and bash 4.3 (namerefs) are verified needs; other tools show their version with no floor
 - **CMD-11** Swap info, never fails:
-  - Linux: read `/proc/swaps`; no entries: `no swap`; `/dev/zram*`: `zram (in memory)`; `/dev/dm-*` or `/dev/mapper/*`: `encrypted` if `/sys/block/<dm>/dm/uuid` starts with `CRYPT-`, else `not encrypted`; files and other devices: `encryption unknown`
+  - Linux: read `/proc/swaps`; no entries: `no swap`; `/dev/zram*`: `zram (in memory)`; `/dev/dm-*` or `/dev/mapper/*`: `encrypted` if `/sys/block/<dm>/dm/uuid` starts with `CRYPT-`, else `encryption unknown` (LVM on LUKS has an `LVM-` uuid); files and other devices: `encryption unknown`
   - macOS: `sysctl -n vm.swapusage` contains `(encrypted)`: `encrypted`, else `not encrypted`
   - else `unknown`
+  - `SBXCTR_ROOT` prefixes the `/proc` and `/sys` paths; it is a test-only hook
 - **CMD-20** `cf check` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker
 - **CMD-30** `readonly VERSION=5` stays numeric (the install check compares it); new `readonly VERSION_LABEL=5-broker`; `-v`, `--version`, `usage`, and `doctor` print the label
 
@@ -232,7 +235,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
 
 - **LIM-01** Memory of the host pipeline and of the broker can be swapped; `doctor` reports swap encryption
 - **LIM-02** The agent can read the current token; it is limited in repos, permissions, and lifetime
-- **LIM-03** A token minted at stop, a `SIGKILL`, or a stop beyond 60 s stays valid until its hour ends
+- **LIM-03** A `SIGKILL` or a stop beyond 60 s leaves tokens valid until their hour ends; a TERM during a refresh still writes the new token, so cleanup revokes it; cleanup revokes use a 10 s limit each to fit the 60 s grace period
 - **LIM-04** Permissions are per category, not per API call
 - **LIM-05** The token can leave through any host the agent's allowlist allows
 - **LIM-06** Harnesses with their own GitHub sign-in (Copilot, Claude) do not use the broker token
