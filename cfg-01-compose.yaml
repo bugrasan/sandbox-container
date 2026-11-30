@@ -1,10 +1,10 @@
 # CFG-01-compose: ARC-01 as one compose file – agent without network, Squid sidecar, Unix-socket bridge
-# Run it through sbxctr.sh: it sets SBXCTR_NAME, and COMPOSE_FILE (with the mounts file)
+# Run it through sbxctr.sh: it sets SBXI_NAME, and COMPOSE_FILE (with the mounts file)
 # Relative paths start at this sandbox folder; ../ is the project folder _<name>
 # The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
 # Containers are named <name>.<service>; the network and volume keep compose names
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
-name: ${SBXCTR_NAME:?run through sbxctr.sh or set SBXCTR_NAME}
+name: ${SBXI_NAME:?run through sbxctr.sh or set SBXI_NAME}
 
 # Shared hardening: no capabilities and no privilege gain (HRD-01, HRD-02)
 x-hardening: &hardening
@@ -33,7 +33,7 @@ services:
     <<: *hardening
     # Minimal image: it only runs chown
     image: docker.io/library/debian:trixie-slim
-    container_name: ${SBXCTR_NAME}.socket-owner
+    container_name: ${SBXI_NAME}.socket-owner
     user: "0"
     cap_add: [CHOWN]
     network_mode: none
@@ -45,9 +45,9 @@ services:
   # Squid sidecar: the only service with a network (the project's default network)
   # socat links the socket file to Squid; wait -n ends the container when either dies,
   # and the restart policy brings it back
-  egress-proxy:
+  proxy:
     <<: *hardening
-    container_name: ${SBXCTR_NAME}.egress-proxy
+    container_name: ${SBXI_NAME}.proxy
     image: ${SQUID_IMAGE:-localhost/squid:1}
     build:
       context: .
@@ -74,7 +74,7 @@ services:
   # Agent: no network at all; socat turns its local proxy port into the socket file
   agent:
     <<: *hardening
-    container_name: ${SBXCTR_NAME}.agent
+    container_name: ${SBXI_NAME}.agent
     image: ${AGENT_IMAGE:-localhost/agent:1}
     build:
       context: .
@@ -87,9 +87,9 @@ services:
     environment:
       <<: *proxy-env
       HOME: /home/vscode
-    working_dir: /workspaces/${SBXCTR_NAME}
+    working_dir: /workspaces/${SBXI_NAME}
     volumes:
-      - ../${SBXCTR_NAME}:/workspaces/${SBXCTR_NAME}
+      - ../${SBXI_NAME}:/workspaces/${SBXI_NAME}
       - ../worktrees:/workspaces/worktrees
       - egress:/run/egress:ro
     command:
@@ -100,7 +100,7 @@ services:
         wait -n; exit 1
     restart: unless-stopped
     depends_on:
-      egress-proxy:
+      proxy:
         condition: service_started
 
 volumes:
