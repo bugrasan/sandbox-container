@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v4 cf (spec v2 sections 5, 6, and 7.4): check, show,
+# Tests of sbxctr.sh v5-toml cf (spec v2 sections 5, 6, and 7.4; TOML config
+# spec S1 and S4): check, show,
 # local, mounts, and the mount entry validation; no container engine needed
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
@@ -259,6 +260,22 @@ setup() {
   grep -Eq '^mounts file:[[:space:]]+local/compose\.mounts\.yaml$' <<<"$output"
   output_has_line "mounts:"
   output_has_line "  ../mounts/.claude -> /home/vscode/.claude"
+}
+
+@test "cf show: names the sbxctr.conf project file and ignores .sbxctr" {
+  printf 'code_dir=/nowhere\n' >"$DEMO/.sbxctr"
+  run "$SCRIPT" cf show
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$DEMO/sbxctr.conf"* ]]
+  [[ "$output" != *".sbxctr"* ]]
+  grep -Eq "^project:[[:space:]]+$DEMO\$" <<<"$output"
+}
+
+@test "cf check: a TOML config warning prints once" {
+  printf '[general]\nruntime = podman\n' >"$DEMO/sbxctr.conf"
+  run --separate-stderr "$SCRIPT" cf check
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "sbxctr.conf:2: value must be quoted" <<<"$stderr")" -eq 1 ]
 }
 
 @test "cf show: marks a missing repo folder only" {
