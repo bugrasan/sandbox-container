@@ -149,10 +149,12 @@ Context:
 Decision:
 - `init` and the completion commands read `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf`; an empty `XDG_CONFIG_HOME` counts as unset
 - The file holds `KEY=value` lines; `sbxctr.sh` parses it line by line and never sources it
+  - superseded by AD-20: the file is TOML with sections; it is still parsed and never sourced
   - comments and blank lines are skipped; spaces are trimmed; one pair of matching quotes is removed; a leading `~/` becomes `$HOME/`
   - `$`, backticks, and other shell syntax stay literal
   - an unknown key or a malformed line prints a warning with file and line number and is skipped
 - Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`, the same names as the environment variables
+  - superseded by AD-20: file keys have no `SBXCTR_` prefix (`code_dir`, ...); the environment names stay
   - amended by AD-15: `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` are added; one key table in the script defines them
 - Precedence: command-line option, environment variable (set and not empty), config file, default
 - `pm` and `cf` never read the file (AD-01)
@@ -203,9 +205,11 @@ Consequences:
 Context:
 - v3 used `SBX_NAME` and `SBX_SQUID_CONF`; the prefix `SBX_` is generic and does not name the script
 - The config file of AD-08 uses the same names as the environment
+  - superseded by AD-20: the config file uses keys without prefix; `SBXCTR_<KEY>` names remain for the environment only
 
 Decision:
 - All variables use the prefix `SBXCTR_`: `SBXCTR_NAME`, `SBXCTR_MOUNT_TARGETS`, `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`
+  - superseded by AD-21: `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` are `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; `SBXCTR_` is reserved for config keys
 - `SBX_SQUID_CONF` is removed (AD-06)
 - `AGENT_UID`, `AGENT_GID`, and `COMPOSE_FILE` keep their names
   - amended by AD-15: the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` use the same prefix
@@ -286,10 +290,12 @@ Context:
 Decision:
 - The script holds one table of keys, each with a default and a one-line explanation; the parser, `uc gen`, and `uc keys` use it
 - Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`
+  - superseded by AD-20: keys are `code_dir`, `sandbox_url`, `complete_names`, `runtime`, and `install_dir`, each with its allowed sections
 - `pm`, `cf`, `init`, `install`, the top-level commands, and the completion commands read the file; the file is still parsed, never sourced (AD-08), and the precedence is unchanged
 - `uc gen [--force]` writes the config file with every key commented out, its default, and an explanation; it fails if the file exists, and `--force` keeps a backup `<file>.bak-<UTC time>`
 - `uc keys` prints the keys
 
+  - superseded by AD-20: `uc gen` writes every section; `uc keys` prints `<section>.<key>` lines
 Consequences:
 - The names, defaults, and explanations of the keys cannot drift between `uc gen` and the parser
 - Amends AD-01 and AD-08: the path of the sandbox still comes from the folder layout, but settings may come from the file
@@ -323,6 +329,7 @@ Context:
 
 Decision:
 - Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+  - superseded by AD-21: the proxy container is `<name>.proxy`
 - The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
 - `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
 - The hardening of `socket-owner` stays: only `CHOWN`, no network
@@ -361,12 +368,14 @@ Context:
 
 Decision:
 - The project root is the first folder at or above the current folder (`pwd -P`) that holds a regular file `.sbxctr`
+  - superseded by AD-20: the file name is `sbxctr.conf`; a leftover `.sbxctr` is ignored
   - the walk always starts at the current folder, never at the script's own folder, so any script copy can work on any project
   - the old guess is removed; there is no fallback
 - The name is the root folder name without one leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$` and not be reserved
 - `<root>/sandbox` must exist and hold `sbxctr.sh` and `local/`; the version warning of AD-14 stays
 - Without a marker the command stops with `no project root found: no .sbxctr in <folder> or above; run 'mark' ...`
 - `.sbxctr` is also the project config file
+  - superseded by AD-20: the marker and project config file is `sbxctr.conf`; a key filter per section replaces the single-key filter
   - the same parser as the user config file reads it (parsed, never sourced); a key filter allows only `SBXCTR_RUNTIME` for now
   - other known keys print `'<key>' is a user setting; put it in <user config file>` and are skipped
   - precedence: command-line option, environment variable, `.sbxctr`, user config file, default
@@ -379,3 +388,48 @@ Consequences:
 - Project folders need no `_` prefix; the marker, not the name, makes a folder a project
 - The nearest `.sbxctr` wins: a stray one between the current folder and the real root hides the root and stops with a `sandbox missing` error; one above the real root is ignored
 - Tests run the script from inside the project folder instead of relying on its location
+
+## AD-20 – TOML config files with sections
+
+Context:
+- `KEY=value` files had one flat key space; the single-key filter of AD-19 separated user and project settings, and per-container settings had no place
+- Planned keys (for example for a token broker) apply to one container and need a structure
+- Users know TOML; a small subset is parseable in bash without sourcing
+
+Decision:
+- The user file `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf` and the project file `<root>/sbxctr.conf` are TOML; the same bash code parses both and never sources them
+- The project file replaces `.sbxctr` as root marker and project config; there is no migration and no support for `.sbxctr` or `KEY=value` (hard break)
+- Sections: `[general]`, `[project]`, `[container]`, `[container.agent]`, `[container.proxy]`, and `[container.broker]`; both files may hold every section
+- Keys are lowercase without the `SBXCTR_` prefix; each key lists its allowed sections in the one key table of AD-15
+  - a key in a section that does not allow it, an unknown key, an unknown section, and a key before the first header print a warning and are skipped
+- The parser accepts a TOML subset: comments, headers, bare keys, basic and literal strings, integers, and booleans
+  - arrays, inline tables, multiline strings, dotted or quoted keys, and unquoted strings are rejected with a warning
+  - values stay strings; a code comment marks where arrays go when a key needs them
+- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file the order is `[container.<c>]`, `[container]`, `[project]`, `[general]`; empty values count as unset
+- The env name is `SBXCTR_` plus the key in uppercase; the section is dropped, so key names are unique across all sections
+- Limit: an environment variable overrides its key for every section and every container; it cannot target one container
+  - this may change in a future version
+- `uc gen`, `init`, and `mark` write every section and every key commented out; `uc keys` prints `<section>.<key>`
+- The version is `5-toml`; `install` refuses a tagged version, and the project-copy version check compares only plain `<n>` versions
+
+Consequences:
+- Per-container settings fit the file without new key names
+- Existing user and project files stop working; users write a new one with `uc gen` and `mark`
+- A key that needs a different value per container cannot be set through the environment; use a file
+- Because the env name drops the section, a new key must have a name that no other section uses
+
+## AD-21 – `SBXI_` prefix for internal variables, and the `proxy` service
+
+Context:
+- With AD-20, every config key has an env name `SBXCTR_<KEY>`; the internal compose variables `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` could collide with a key
+- The service name `egress-proxy` is long and does not match the section `[container.proxy]`
+
+Decision:
+- Internal variables use the prefix `SBXI_`: `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; `SBXCTR_` is reserved for config keys
+- The compose service `egress-proxy` is `proxy`; its container is `<name>.proxy`
+- `pm proxy-restart` keeps its name and restarts the service `proxy`; the volume `egress` and the socket path `/run/egress/` keep their names
+
+Consequences:
+- Compose files, `tests/acceptance.sh`, manual compose calls, and messages use the new names
+- Scripts that set `SBXCTR_NAME` or call `egress-proxy` must change; earlier changelog entries keep the old names
+- Supersedes the names in AD-11 and AD-17

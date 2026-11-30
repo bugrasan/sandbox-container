@@ -8,6 +8,22 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 
 ## [Unreleased]
 
+## [5-toml] - 2026-11-30
+
+### Changed
+
+- Breaking: config files are TOML with the sections `[general]`, `[project]`, `[container]`, `[container.agent]`, `[container.proxy]`, and `[container.broker]`; `KEY=value` files are not read
+- Breaking: the project root marker and project config is `sbxctr.conf` instead of `.sbxctr`; a leftover `.sbxctr` is ignored
+- Breaking: config keys have no `SBXCTR_` prefix (`code_dir`, `sandbox_url`, `complete_names`, `install_dir`, `runtime`); the environment names `SBXCTR_<KEY>` stay
+- Breaking: internal compose variables `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` are `SBXI_NAME` and `SBXI_MOUNT_TARGETS`
+- Breaking: the compose service `egress-proxy` is `proxy`, and its container is `<name>.proxy`
+- Precedence: option, environment, project file, user file, default; within a file `[container.<name>]`, `[container]`, `[project]`, `[general]`
+- `uc gen`, `init`, and `mark` write every section and every key commented out; `uc keys` prints `<section>.<key>`
+- An environment variable overrides its key for every section and container; it cannot target one container (may change in a future version)
+- Version `5-toml`: `install` refuses a tagged version
+- No migration: write new files with `uc gen` and `mark`
+
+
 ## [5] - 2026-11-29
 
 ### Added
