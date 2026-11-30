@@ -359,8 +359,9 @@ Statements marked "unverified" or "untested" have not been run.
 - `gh-app-token run` revokes its token when the wrapped command ends, on `TERM` and `INT`, and at the maximum runtime (`SBXCTR_GH_MAX_RUNTIME`, default 4 h)
 - On refresh, the old token stays valid for 60 s, then it is revoked
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes), then the proxy, so the revoke call still has a route (BR-08)
-- A `SIGKILL`, a stop that takes more than 60 s, or a token minted at the moment of the stop stays valid until its hour ends (LIM-03)
-- `stop_grace_period` of the broker is 60 s
+- After a `SIGKILL` or a stop that takes more than 60 s, tokens stay valid until their hour ends (LIM-03)
+- A stop during a refresh still writes the new token, so cleanup revokes it
+- `stop_grace_period` of the broker is 60 s; each revoke during cleanup has a 10 s limit, so both revokes fit
 
 **Why do my own `gh` credentials bypass the broker?**
 - The broker only controls the token that `git` and `gh` get from the socket; it cannot block other credentials in the agent
