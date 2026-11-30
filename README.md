@@ -7,18 +7,22 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 5): `init` creates a project folder; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `cf` (`config`) checks and seeds local files and manages mounts; `uc` (`user-config`) writes the config file; `install` copies the script to `~/.local/bin/sbxctr`; `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; `sh` and `zsh` print shell completion; see `./sbxctr.sh -h` |
+| `sbxctr.sh` | Sandbox control (version 5): `init` creates a project folder; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `cf` (`config`) checks and seeds local files and manages mounts; `uc` (`user-config`) writes the config file; `install` copies the script to `~/.local/bin/sbxctr`; `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` run the group of the default runtime; `doctor` checks the host tools; `sh` and `zsh` print shell completion; version label `5-broker`; see `./sbxctr.sh -h` |
 | `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `egress-proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.egress-proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
-| `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`; `sudo` removed |
+| `cfg-02-broker.yaml` | Override for the token broker (`SBXCTR_GH_BROKER=on`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
+| `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
+| `Dockerfile.broker` | `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015 |
+| `broker/` | Scripts of the token broker: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), and `gh-token-client` (agent side: git credential helper and `gh` shim) |
 | `Dockerfile.proxy` | `mcr.microsoft.com/devcontainers/base:trixie` plus `squid` and `socat`; runs as UID 13 |
-| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 2 with a comment above every directive and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
+| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 3 with a comment above every directive, the `github` group, the broker listener on port 3129, and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
-| `docs/` | `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
-| `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project |
-| `tests/sbxctr.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
+| `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B07 with `SBXCTR_GH_BROKER=on` |
+| `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
+| `tests/broker.bats`, `tests/mock-github-api.py` | Tests of the broker scripts against a mock GitHub API; no container engine needed |
 
 ## Layout
 
@@ -51,6 +55,7 @@ The file `.sbxctr` marks the project root; with `--dir`, the folder name may hav
 
 The project folder, `.sbxctr`, `sandbox/`, `sandbox-local`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4).
+With the broker on, the agent also mounts the volume `broker-sock` at `/run/broker`, read-only; it holds only the token socket.
 
 ## Run
 
@@ -148,6 +153,18 @@ Shell completion for `sbxctr.sh` and `sbxctr` (default paths; see `INSTRUCTIONS.
 ./sbxctr.sh zsh-file              # zsh: writes ~/.local/share/zsh/site-functions/_sbxctr; add the printed fpath line to ~/.zshrc
 ```
 
+GitHub token broker (optional, off by default): short-lived GitHub App tokens for `git` and `gh` in the agent, with the app key outside the agent container.
+
+```bash
+./sbxctr.sh doctor                # check the host tools
+./sbxctr.sh pm up --build         # with SBXCTR_GH_BROKER=on: asks for the key on the host terminal
+./sbxctr.sh pm broker-restart     # recreate the broker and load the key again
+```
+
+- One-time setup: [`docs/github-app-setup.md`](docs/github-app-setup.md); settings and troubleshooting: `INSTRUCTIONS.md`, section 12
+- Decisions: AD-20 to AD-25 in `docs/arch-decisions.md`; limits: TD-06 to TD-08 in `docs/tech-debt.md`
+- Phase A: rootless Podman on Linux and macOS; the key is decrypted on the host by `age` and sent over stdin into the broker's memory
+
 Docker: the `dk` group of `sbxctr.sh` is not implemented yet; planned after `pm` is stable.
 The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
 - Export `SBXCTR_NAME=<name>`, `AGENT_UID=$(id -u)`, and `AGENT_GID=$(id -g)`; unset `COMPOSE_PROJECT_NAME`, which would override the project name
@@ -159,10 +176,21 @@ The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
 Untested: the handover marks CFG-01-compose as untested (S-02), and this environment had no container engine.
 Run AT-01 to AT-26 (handover section 12) and AT-L1 to AT-L6 on Docker and on Podman before relying on it.
 Open points that affect this build: IPv6 (OPEN-08) and agent UID without an account (OPEN-15).
+The token broker (`5-broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
+Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-token-broker.md`).
 The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; add real hosts in `local/squid.conf`.
 
 ## Todo
 
+- Token broker, later phases (see `docs/spec-gh-token-broker.md`, section 14)
+  - Evaluate [`jdx/fnox`](https://github.com/jdx/fnox) (an encrypted and remote secret manager) and [`isometry/ghait`](https://github.com/isometry/ghait) (GitHub App installation tokens) for phase B or C
+  - Decide between a one-way socket from the host (T2) and the current stdin pipe (T1)
+  - Move the config from flat `KEY=value` files to YAML (AD-23)
+  - Make the broker opt-out instead of opt-in
+  - Run the macOS test: AT-B01 to AT-B07 on Linux and macOS, and a full `pm up` on a Podman machine
+  - Phase A, with an authorized `gh`: check that the read-only Actions, Checks, and Commit statuses permissions are enough for `gh pr checks` and `gh run view` (unverified: `gh pr checks` uses the GraphQL field `statusCheckRollup`), and capture the push error without the Workflows permission
+  - Phase B: Azure Key Vault signing, so the key never reaches the host
+  - Phase B or C: YubiKey PIV signing, so the key never reaches memory
 - Phase 2: test the `egress` volume as a tmpfs-backed named volume (SVC-14) via `driver_opts` `type: tmpfs`, `device: tmpfs`, `o: uid=13,gid=13`
   - Goal: no stale `http.sock` after `down` without `-v`, and possibly no need for `socket-owner`
   - Check on Docker and on rootless Podman: Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless tmpfs volumes may fail (unverified)

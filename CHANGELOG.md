@@ -6,7 +6,28 @@ Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
 Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" and "Upgrade a v4 project folder".
 
-## [Unreleased]
+## [Unreleased] – v5-broker
+
+### Added
+
+- GitHub token broker sidecar, opt-in with `SBXCTR_GH_BROKER=on`: service `token-broker` (no network, UID 10015) built from `Dockerfile.broker`, compose override `cfg-02-broker.yaml`, scripts in `broker/`
+- Short-lived GitHub App installation tokens for `git` (HTTPS) and `gh` in the agent through `gh-token-client`; tokens refresh before expiry and are revoked on stop and at a maximum runtime
+- The app key stays `age`-encrypted on the host and travels over stdin into the broker's memory at `pm up`, `pm start`, and `pm broker-restart`
+- `pm broker-restart` and the top-level `broker-restart`
+- `doctor`: checks host tools and prints swap encryption; no project needed
+- Config keys `SBXCTR_GH_BROKER`, `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS`, `SBXCTR_GH_REFRESH`, `SBXCTR_GH_MAX_RUNTIME`, `SBXCTR_GIT_AUTHOR` (project keys, accepted in `.sbxctr`), and `SBXCTR_GH_CLIENT_ID`, `SBXCTR_GH_INSTALLATION_ID`, `SBXCTR_GH_KEY_FILE`, `SBXCTR_GH_AGE_IDENTITY`, `SBXCTR_GH_KEY_TIMEOUT`, `SBXCTR_GIT_APP_NAME`, `SBXCTR_GIT_APP_EMAIL` (user keys)
+- `cf check` warns when a mount target exposes personal `gh` credentials while the broker is on
+- Version label `5-broker`; `VERSION` stays `5`
+- macOS support through Homebrew GNU tools and a Podman machine; untested
+- `docs/github-app-setup.md`, `INSTRUCTIONS.md` section 12, AD-20 to AD-25, TD-06 to TD-08, and broker entries in `docs/dev-faq.md`
+
+### Changed
+
+- `templates/squid.conf` is version 3: a `github` group in the agent allowlist, a second listener on port 3129 with its own rules for the broker; with the broker on, `pm up` stops when `local/squid.conf` lacks the listener (`cf local --diff` shows the change)
+- `cfg-01-compose.yaml`: `egress-proxy` forwards a second socket for the broker when its folder is mounted
+- `Dockerfile.agent`: adds `gh-token-client`, a `gh` shim, and a system-level Git credential helper; with the broker off they change nothing
+- `sbxctr.sh` needs Bash 4.3 or later and exits with code 2 and a hint when it is older
+
 
 ## [5] - 2026-11-29
 
