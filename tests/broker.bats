@@ -217,9 +217,27 @@ b64url_decode() {
   grep -qx 'REVOKE ghs_x' "$LOG"
 }
 
+@test "exit codes: an unreachable API gives 1 for mint, revoke, and run" {
+  export GH_API=http://127.0.0.1:1 GH_APP_KEY=$KEY
+  run gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  run gh-app-token revoke ghs_x
+  [ "$status" -eq 1 ]
+  run gh-app-token run my-repo '{"contents":"read"}' -- true
+  [ "$status" -eq 1 ]
+}
+
+@test "usage: prints comments only, no code" {
+  run gh-app-token
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Usage:"* ]]
+  [[ "$output" != *"set -euo"* ]]
+}
+
 # --- no key at rest, none in the environment ---
 
 @test "run: key is in no file, no environment, and not in /proc environ" {
+  [ -r /proc/self/environ ] || skip "needs /proc"
   make_fifo
   feed_key
   local out=$BATS_TEST_TMPDIR/child.out
@@ -229,14 +247,17 @@ b64url_decode() {
   local pid=$!
   BG_PIDS+=("$pid")
   wait_for MINT "$LOG"
-  wait_for GH_TOKEN "$out"
+  # the /proc dump is the last part of the file, so wait for it
+  wait_for 'GH_TOKEN_HOST=.*' "$out"
+  wait_for 'PATH=' "$out"
+  sleep 0.5
   # the key and the app variables are absent from the wrapped command
-  ! grep -q 'PRIVATE KEY\|APP_KEY\|GH_APP_' "$out"
+  run ! grep -q 'PRIVATE KEY\|APP_KEY\|GH_APP_' "$out"
   # and from the broker script's own environment
-  ! tr '\0' '\n' < "/proc/$pid/environ" | grep -q 'PRIVATE KEY\|APP_KEY'
+  run ! bash -c 'tr "\0" "\n" < "/proc/$1/environ" \
+    | grep -q "PRIVATE KEY\|^GH_APP_KEY="' bash "$pid"
   # no file in the work or key folders holds the key
-  ! grep -rl 'PRIVATE KEY' "$XDG_RUNTIME_DIR" "$BATS_TEST_TMPDIR/key" \
-    2>/dev/null
+  run ! grep -rl 'PRIVATE KEY' "$XDG_RUNTIME_DIR" "$BATS_TEST_TMPDIR/key"
   # the FIFO and its folder are gone
   [ ! -e "$KEYDIR" ]
 }
@@ -367,12 +388,15 @@ b64url_decode() {
     broker-entrypoint > /dev/null 2>&1 3>&- &
   BG_PIDS+=($!)
   # the entrypoint waits for a key; the bridge listens meanwhile
-  local i
+  local i up=0
   for i in $(seq 50); do
-    ss -ltn 2> /dev/null | grep -q ':39128 ' && break
+    if socat -u /dev/null TCP:127.0.0.1:39128 2> /dev/null; then
+      up=1
+      break
+    fi
     sleep 0.1
   done
-  ss -ltn | grep -q '127.0.0.1:39128 '
+  [ "$up" = 1 ]
   # the bridge outlives gh-app-token in a test; stop it
   kill $(pgrep -f "UNIX-CONNECT:$BROKER_EGRESS_SOCK")
 }
@@ -389,6 +413,17 @@ b64url_decode() {
   [ "$(cat "$BATS_TEST_TMPDIR/got")" = $'line1\nline2' ]
   # nothing else in the key folder
   [ "$(ls -A "$KEYDIR")" = key.fifo ]
+}
+
+@test "load-key: a vanished FIFO is never recreated as a file" {
+  make_fifo
+  rm "$KEYDIR/key.fifo"
+  mkfifo "$KEYDIR/key.fifo"
+  # the FIFO passes the -p check, then goes before the write
+  BROKER_LOAD_WAIT=1 run bash -c \
+    'rm "$BROKER_KEY_DIR/key.fifo"; echo x | dd of="$BROKER_KEY_DIR/key.fifo" conv=nocreat status=none'
+  [ "$status" -ne 0 ]
+  [ ! -e "$KEYDIR/key.fifo" ]
 }
 
 @test "load-key: no FIFO exits 1 with a message" {
@@ -461,6 +496,23 @@ b64url_decode() {
     run gh-token-client gh pr list
   [ "$status" -eq 0 ]
   [ "$output" = "real:pr list:ghs_1" ]
+}
+
+@test "client: a silent broker times out instead of hanging" {
+  python3 -c "
+import socket,sys,time
+s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1)
+time.sleep(30)" "$BATS_TEST_TMPDIR/silent.sock" 3>&- &
+  BG_PIDS+=($!)
+  local i
+  for i in $(seq 50); do
+    [ -S "$BATS_TEST_TMPDIR/silent.sock" ] && break
+    sleep 0.1
+  done
+  GH_BROKER_TIMEOUT=1 GH_BROKER_SOCK=$BATS_TEST_TMPDIR/silent.sock \
+    run timeout 5 gh-token-client token
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"broker unreachable"* ]]
 }
 
 @test "client: gh exits 1 when the socket exists but the broker is gone" {

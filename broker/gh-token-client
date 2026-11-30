@@ -6,6 +6,7 @@
 #   GH_BROKER_SOCK   socket path, default /run/broker/token.sock
 #   GH_TOKEN_HOST    git host the token is for, default github.com
 #   GH_REAL          path of the real gh binary, default /usr/bin/gh
+#   GH_BROKER_TIMEOUT  seconds to wait for the broker, default 10
 #
 # Usage:
 #   gh-token-client token              print the current token
@@ -18,9 +19,10 @@ SOCK="${GH_BROKER_SOCK:-/run/broker/token.sock}"
 HOST="${GH_TOKEN_HOST:-github.com}"
 GH_REAL="${GH_REAL:-/usr/bin/gh}"
 
-# One connection per call; the broker writes the token and closes
+# One connection per call; the broker writes the token and closes.
+# The timeout keeps a stuck broker from hanging every git and gh call
 token() {
-  t=$(socat -u "UNIX-CONNECT:$SOCK" -) || { echo "gh-token-client: broker unreachable" >&2; exit 1; }
+  t=$(timeout "${GH_BROKER_TIMEOUT:-10}" socat -u "UNIX-CONNECT:$SOCK" -) || { echo "gh-token-client: broker unreachable" >&2; exit 1; }
   [ -n "$t" ] || { echo "gh-token-client: empty token" >&2; exit 1; }
   printf '%s' "$t"
 }
@@ -51,5 +53,5 @@ case "${1:-}" in
               # Broker off (no socket): run the real gh unchanged (BR-40)
               [ -S "$SOCK" ] || exec "$GH_REAL" "$@"
               GH_TOKEN=$(token); export GH_TOKEN; exec "$GH_REAL" "$@" ;;
-  *)          sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *)          sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
