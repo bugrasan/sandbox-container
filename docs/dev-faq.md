@@ -6,7 +6,7 @@ Statements marked "unverified" or "untested" have not been run.
 ## Layout
 
 **Why is the project folder usually named `_<name>`? Where does the name come from?**
-- The folder that holds the file `.sbxctr` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19 in `arch-decisions.md`)
+- The folder that holds the file `sbxctr.conf` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19 and AD-20 in `arch-decisions.md`)
 - `<name>` is the root folder name without one leading `_`; `_foo` and `foo` both give `foo`; it must match `^[a-z][a-z0-9-]{0,39}$`
 - `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
@@ -15,26 +15,32 @@ Statements marked "unverified" or "untested" have not been run.
 - A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `mark`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere
 
 **Where can I run `sbxctr` from? What does the version warning mean?**
-- From any folder at or below a folder that holds `.sbxctr`: the command walks up from the current folder (`pwd -P`) to the first such folder
+- From any folder at or below a folder that holds `sbxctr.conf`: the command walks up from the current folder (`pwd -P`) to the first such folder
 - It never uses the location of the script, so `./sbxctr.sh` in one project's `sandbox/` works on project B when the current folder is inside B
 - It then uses that project's compose files, templates, and tests; the code of the commands is its own
-- Without a marker: `no project root found: no .sbxctr in <folder> or above; run '<command> mark' ...`; run `mark` in the project folder of an existing project, or `cd` into a project
+- Without a marker: `no project root found: no sbxctr.conf in <folder> or above; run '<command> mark' ...`; run `mark` in the project folder of an existing project, or `cd` into a project
 - It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
 - The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
-- Nested projects: the nearest `.sbxctr` above the current folder wins
+- Nested projects: the nearest `sbxctr.conf` above the current folder wins
 
-**What does `.sbxctr` hold?**
+**What does `sbxctr.conf` in the project folder hold?**
 - It is the root marker and the project config file; `init` and `mark` write it from one template
-- It uses the syntax of the user config file and the same parser; it is never sourced
-- Only `SBXCTR_RUNTIME` is a project key for now; a user key such as `SBXCTR_CODE_DIR` prints a warning and is skipped
-- Precedence: command-line option, environment variable, `.sbxctr`, user config file, default
+- It is TOML, like the user config file, and the same parser reads both; neither is sourced (AD-20)
+- Both files may hold every section; the key table says which sections allow a key
+- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file `[container.<c>]`, `[container]`, `[project]`, `[general]`
 
-**Which commands read the config file?**
-- Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need it
-- v4 read it only in `init` and the completion commands; AD-15 changed that
-- The user config file sets `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`; it never sets the project name or the paths
-- `./sbxctr.sh uc gen` writes a file with all keys commented out; `uc keys` lists them
+**Which commands read the config files?**
+- Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need them
+- v4 read the user file only in `init` and the completion commands; AD-15 changed that
+- The user file sets `code_dir`, `sandbox_url`, `complete_names`, `install_dir`, and `runtime`; it never sets the project name or the paths
+- `./sbxctr.sh uc gen` writes a file with every section and key commented out; `uc keys` lists `<section>.<key>`
+
+**Why can an environment variable not target one container?**
+- The env name is `SBXCTR_` plus the key in uppercase; the section is dropped (AD-20)
+- `SBXCTR_RUNTIME` therefore overrides `runtime` in every section and for every container
+- Use a file to set a key for one container, for example in `[container.agent]`
+- This limit may change in a future version
 
 **Why must the repo folder on the host have the same name as its mount in the container?**
 - With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
@@ -52,7 +58,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Where did `.env`, `P`, and `WS` go?**
 - `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
-- `SBXCTR_NAME` replaces `P` (`SBX_NAME` in v3, AD-11); the fixed paths `../<name>` and `../worktrees` replace `WS`
+- `SBXI_NAME` replaces `P` (`SBX_NAME` in v3, `SBXCTR_NAME` in v4; AD-11, AD-21); the fixed paths `../<name>` and `../worktrees` replace `WS`
 - A separate `.env` could drift from the folder layout; the derived values cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
@@ -106,10 +112,10 @@ Statements marked "unverified" or "untested" have not been run.
 - A fresh named volume is root-owned, and Docker has no `:U` volume option
 - `socket-owner` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
 - It uses the small `docker.io/library/debian:trixie-slim` image, because it only runs `chown`; before v5 it used the agent image, which `agent` now builds alone (AD-17)
-- `egress-proxy` waits for it through `depends_on` with `service_completed_successfully`
+- `proxy` waits for it through `depends_on` with `service_completed_successfully`
 - On Podman, `:U` may make it unnecessary (unverified, AT-26)
 
-**Is the socket created on the host? How does `socket-owner` touch `egress-proxy`?**
+**Is the socket created on the host? How does `socket-owner` touch `proxy`?**
 - The socket lives in the `egress` named volume, in the engine's storage area, not in the project folder
 - `socket-owner` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
 - Containers share the volume, not each other's filesystems
@@ -117,7 +123,7 @@ Statements marked "unverified" or "untested" have not been run.
 **Can other UID 13 processes write to the socket?**
 - Any process that can reach the socket can connect, because `socat` creates it with `mode=666`
 - Replacing or deleting it needs write access to the directory
-- Only `egress-proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
+- Only `proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
 - Risk: a future container that mounts `egress` read-write and runs as UID 13
 
 **Named volume vs. bind mount vs. anonymous volume?**
@@ -149,8 +155,8 @@ Statements marked "unverified" or "untested" have not been run.
 ## Containers
 
 **How are the containers named, and why?**
-- `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17)
-- A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.egress-proxy` without `docker-compose` (both untested)
+- `<name>.agent`, `<name>.proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17, AD-21)
+- A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.proxy` without `docker-compose` (both untested)
 - The network and the volume keep the compose names: `<name>_default` and `<name>_egress`; `container_name` does not rename them
 - `container_name` allows one container per service, so `--scale` fails ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); see TD-04 in `tech-debt.md`
 - A v4 project has the old names; `pm down` and `pm up --build` recreate the containers with the new ones (`INSTRUCTIONS.md`, "Upgrade a v4 project folder")
@@ -207,7 +213,7 @@ Statements marked "unverified" or "untested" have not been run.
 **What does `cfg-01-compose-podman.yaml` override?**
 - Nothing; it adds `userns_mode: keep-id:uid=1000,gid=1000` to `agent`
 - Files the agent writes in `/workspaces/<name>` belong to the host user
-- `socket-owner` and `egress-proxy` keep the default mapping
+- `socket-owner` and `proxy` keep the default mapping
 - `./sbxctr.sh pm` adds it to `COMPOSE_FILE` and sets `AGENT_UID` and `AGENT_GID` to 1000
 - Agent access to a socket owned by a subuid is untested (AT-26, OPEN-21)
 
@@ -224,7 +230,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The `sudo` pre-removal script refuses to run when no root password is set, so `apt-get` exits with code 100
 - `Dockerfile.agent` sets `SUDO_FORCE_REMOVE=yes` for this step; the image must ship without sudo (HRD-02)
 
-**Why does `docker-compose exec egress-proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
+**Why does `docker-compose exec proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
 - `DOCKER_HOST` is not set in that shell, and rootless Podman has no `/var/run/docker.sock`
 - `sbxctr.sh` sets `DOCKER_HOST` only for its own calls, not for your shell
 - Run `systemctl --user start podman.socket` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`
