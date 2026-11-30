@@ -30,13 +30,14 @@ set -euo pipefail
 
 API="${GH_API:-https://api.github.com}"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-WORKDIR="" LOOP_PID="" CHILD_PID=""
+WORKDIR="" LOOP_PID="" CHILD_PID="" API_MAX=20
 REFRESH_MIN="${GH_APP_REFRESH_MIN:-300}" GRACE="${GH_APP_REFRESH_GRACE:-60}"
 # Private key in memory only; never exported, so no child inherits it
 unset APP_KEY
 APP_KEY=""
 
-usage() { sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//' >&2; }
+# Print the leading comment block only
+usage() { sed -n '2,/^[^#]/{/^#/p}' "$SELF" | sed 's/^# \{0,1\}//' >&2; }
 
 # Base64url without padding, as JWT requires
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -85,7 +86,7 @@ jwt() {
 
 # Bounded calls: a hung proxy must not outlast the stop grace period
 api() {
-  curl -fsS --connect-timeout 10 --max-time 20 \
+  curl -fsS --connect-timeout 10 --max-time "$API_MAX" \
     -H "Accept: application/vnd.github+json" "$@"
 }
 
@@ -94,7 +95,8 @@ installations() {
   load_key
   local j; j=$(jwt) || return 1
   api -H "Authorization: Bearer $j" "$API/app/installations" \
-    | jq -r '.[] | "\(.id)\t\(.account.login)\t\(.repository_selection)"'
+    | jq -r '.[] | "\(.id)\t\(.account.login)\t\(.repository_selection)"' \
+    || return 1
 }
 
 # An empty or invalid body would mint a token for the whole installation
@@ -117,13 +119,13 @@ mint() {
   [ -n "$body" ] || return 1
   api -X POST -H "Authorization: Bearer $j" -d "$body" \
     "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
-    | jq -er .token
+    | jq -er .token || return 1
 }
 
 # Revoke the token by authenticating with it; GitHub returns 204
 revoke() {
   api -X DELETE -H "Authorization: Bearer ${1:?token required}" \
-    "$API/installation/token" >/dev/null
+    "$API/installation/token" >/dev/null || return 1
 }
 
 # git credential helper: answers "get" from GH_TOKEN_FILE, but only
@@ -154,20 +156,27 @@ write_token() {
 # Background loop: mint new token, swap file, revoke old after 60 s grace.
 # On mint failure retry every 60 s; the old token stays valid meanwhile.
 refresh_loop() {
-  local interval="$1" repos="$2" perms="$3" old new nap_pid=""
-  # Sleep as a waited child so TERM stops it too; an orphaned sleep
-  # would keep the caller's stdout/stderr pipe open
-  trap '[ -n "$nap_pid" ] && kill "$nap_pid" 2>/dev/null; exit 0' TERM
-  nap() { sleep "$1" & nap_pid=$!; wait "$nap_pid"; nap_pid=""; }
+  local interval="$1" repos="$2" perms="$3" old new nap_pid="" stop=0
+  # TERM only sets a flag, so a token minted at that moment is still
+  # written (and revoked by cleanup); nap is a waited child so TERM
+  # ends it too, and no orphaned sleep keeps the caller's pipe open
+  trap 'stop=1; [ -z "$nap_pid" ] || kill "$nap_pid" 2>/dev/null' TERM
+  nap() {
+    [ "$stop" = 0 ] || return 1
+    sleep "$1" & nap_pid=$!
+    wait "$nap_pid" || true
+    nap_pid=""
+    [ "$stop" = 0 ]
+  }
   while nap "$interval"; do
     until new=$(mint "$repos" "$perms"); do
       echo "gh-app-token: refresh failed, retrying in 60s" >&2
-      nap "$GRACE"
+      nap "$GRACE" || exit 0
     done
     old=$(cat "$WORKDIR/token")
     cp "$WORKDIR/token" "$WORKDIR/old"
     write_token "$new"
-    nap "$GRACE"
+    nap "$GRACE" || exit 0
     revoke "$old" || true
     rm -f "$WORKDIR/old"
   done
@@ -175,6 +184,8 @@ refresh_loop() {
 
 cleanup() {
   local rc=$?
+  # Two revokes must fit in the 60 s stop grace period (BR-05)
+  API_MAX=10
   if [ -n "$LOOP_PID" ]; then
     kill "$LOOP_PID" 2>/dev/null || true
     wait "$LOOP_PID" 2>/dev/null || true
@@ -229,9 +240,8 @@ run() {
   trap 'on_signal TERM 143' TERM
   umask 077
   local tok
-  local mrc=0
-  tok=$(mint "$repos" "$perms") || mrc=$?
-  if [ "$mrc" -ne 0 ]; then echo "gh-app-token: mint failed" >&2; exit "$mrc"; fi
+  tok=$(mint "$repos" "$perms") \
+    || { echo "gh-app-token: mint failed" >&2; exit 1; }
   write_token "$tok"
   export GH_TOKEN_FILE="$WORKDIR/token"
   # git host the token is valid for: github.com, or the GHES host

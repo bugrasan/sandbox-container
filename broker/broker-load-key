@@ -27,7 +27,7 @@ done
 IFS= read -r first || [ -n "$first" ] || {
   echo "broker-load-key: no key on stdin" >&2; exit 1; }
 
-# timeout ends the write if the broker stopped reading
-# shellcheck disable=SC2016
+# timeout ends the write if the broker stopped reading; nocreat makes dd
+# fail instead of creating a regular file if the FIFO vanished (KEY-09)
 { printf '%s\n' "$first"; cat; } \
-  | timeout "$wait_s" sh -c 'cat > "$1"' sh "$fifo"
+  | timeout "$wait_s" dd of="$fifo" conv=nocreat status=none
