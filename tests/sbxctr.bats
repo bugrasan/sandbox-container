@@ -241,6 +241,15 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
 }
 
+@test "context: an installed copy newer than the project copy does not warn" {
+  installed_copy
+  sed -i 's/^readonly VERSION=5$/readonly VERSION=4/' "$SBX/sbxctr.sh"
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* ]]
+}
+
 @test "context: an installed copy with the same version does not warn" {
   installed_copy
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED" "$SBX/sbxctr.sh"

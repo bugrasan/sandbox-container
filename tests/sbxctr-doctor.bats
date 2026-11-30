@@ -87,12 +87,22 @@ dm_entry() {
 }
 
 @test "doctor: optional tools show failed lines but never change the exit code" {
-  rm "$TMP/stubs/shellcheck" "$TMP/stubs/bats" "$TMP/stubs/age-plugin-yubikey"
-  hide_command shellcheck
-  rm -f "$TMP/path-without-shellcheck/bats" "$TMP/path-without-shellcheck/age-plugin-yubikey"
+  local t
+  for t in shellcheck bats age-plugin-yubikey; do
+    rm -f "$TMP/stubs/$t"
+    hide_command "$t"
+  done
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *"failed"*shellcheck* ]]
+  for t in shellcheck bats age-plugin-yubikey; do
+    [[ "$output" == *"failed"*"$t"* ]] || { echo "$t: $output" >&2; return 1; }
+  done
+}
+
+@test "doctor: shellcheck prints its version on the second line" {
+  printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then printf "ShellCheck - tool\\nversion: 0.9.0\\n"; fi\n' >"$TMP/stubs/shellcheck"
+  run "$SCRIPT" doctor
+  [[ "$output" == *"shellcheck 0.9.0"* ]]
 }
 
 @test "doctor: Linux needs systemctl and XDG_RUNTIME_DIR" {
@@ -136,7 +146,8 @@ dm_entry() {
   unset NO_COLOR
   run "$SCRIPT" doctor
   [[ "$output" != *$'\e'* ]]
-  if command -v script >/dev/null; then
+  # BSD script (macOS) takes other options
+  if command -v script >/dev/null && [ "$(/usr/bin/uname)" = Linux ]; then
     run script -qec "$SCRIPT doctor" /dev/null
     [[ "$output" == *$'\e[32m'* ]]
     NO_COLOR=1 run script -qec "$SCRIPT doctor" /dev/null
@@ -178,14 +189,21 @@ dm_entry() {
   [[ "$output" == *"swap: encrypted"* ]]
 }
 
-@test "doctor swap: device-mapper swap without CRYPT- is not encrypted" {
+@test "doctor swap: device-mapper swap without CRYPT- is encryption unknown" {
   dm_entry dm-2 vg-swap LVM-abc
   swaps /dev/dm-2
   run "$SCRIPT" doctor
-  [[ "$output" == *"swap: not encrypted"* ]]
+  [[ "$output" == *"swap: encryption unknown"* ]]
   swaps /dev/mapper/vg-swap
   run "$SCRIPT" doctor
-  [[ "$output" == *"swap: not encrypted"* ]]
+  [[ "$output" == *"swap: encryption unknown"* ]]
+}
+
+@test "doctor swap: mixed swaps list each state once, in order of first use" {
+  dm_entry dm-1 cryptswap CRYPT-LUKS2-abc-cryptswap
+  swaps /dev/zram0 /dev/dm-1 /dev/zram1 /dev/dm-1
+  run "$SCRIPT" doctor
+  [[ "$output" == *"swap: zram (in memory), encrypted" ]]
 }
 
 @test "doctor swap: never fails, even when /proc/swaps is unreadable" {

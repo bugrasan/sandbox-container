@@ -49,15 +49,15 @@ setup() {
   broker_fixture
   write_conf 'SBXCTR_GH_CLIENT_ID=Iv1.abc' 'SBXCTR_GH_INSTALLATION_ID=12345' \
     'SBXCTR_GH_REFRESH=1000'
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   grep -q 'REFRESH=1000' <(env_of_compose)
   printf 'SBXCTR_GH_REFRESH=1500\n' >>"$DEMO/.sbxctr"
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
-  SBXCTR_GH_REFRESH=2000 run "$SCRIPT" pm ps
+  SBXCTR_GH_REFRESH=2000 run "$SCRIPT" pm start
   grep -q 'REFRESH=2000' <(env_of_compose)
-  SBXCTR_GH_REFRESH= run "$SCRIPT" pm ps
+  SBXCTR_GH_REFRESH= run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
 }
 
@@ -70,23 +70,23 @@ env_of_compose() {
 }
 
 @test "broker off: COMPOSE_FILE and the environment stay as in version 5" {
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" ]
-  ! grep -q 'SBXCTR_GH_' "$STUB_LOG.env"
+  run ! grep -q 'SBXCTR_GH_' "$STUB_LOG.env"
   log_lacks age
 }
 
 @test "broker on: COMPOSE_FILE adds cfg-02-broker.yaml before the mounts file" {
   broker_fixture
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/cfg-02-broker.yaml:$SBX/local/compose.mounts.yaml" ]
 }
 
 @test "broker on: exports the variables of CFG-20 with the defaults" {
   broker_fixture
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   local e
   e=$(env_of_compose; echo x)
@@ -105,7 +105,7 @@ env_of_compose() {
   broker_fixture
   export SBXCTR_GH_REPOS=a,b.c SBXCTR_GH_PERMS=contents:read,workflows:write \
     SBXCTR_GH_REFRESH=300 SBXCTR_GH_MAX_RUNTIME=90m SBXCTR_GH_KEY_TIMEOUT=600
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   local e
   e=$(env_of_compose; echo x)
@@ -119,7 +119,7 @@ env_of_compose() {
 @test "broker on: SBXCTR_GIT_AUTHOR=app uses the app name and email" {
   broker_fixture
   export SBXCTR_GIT_AUTHOR=app SBXCTR_GIT_APP_NAME='bot[bot]' SBXCTR_GIT_APP_EMAIL=bot@example.com
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   local e
   e=$(env_of_compose; echo x)
@@ -129,9 +129,9 @@ env_of_compose() {
 
 # --- validation (CFG-10 to CFG-12) ---
 
-# Runs pm ps with the broker fixture and one changed variable $1=$2
+# Runs pm start with the broker fixture and one changed variable $1=$2
 expect_config_error() {
-  run env "$1=$2" "$SCRIPT" pm ps
+  run env "$1=$2" "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *"$1"* ]] || { echo "no $1 in: $output" >&2; return 1; }
   no_compose_call
@@ -142,6 +142,10 @@ expect_config_error() {
   expect_config_error SBXCTR_GH_BROKER maybe
   expect_config_error SBXCTR_GH_REPOS 'a b'
   expect_config_error SBXCTR_GH_REPOS 'a,,b'
+  expect_config_error SBXCTR_GH_REPOS '.'
+  expect_config_error SBXCTR_GH_REPOS 'a,..'
+  expect_config_error SBXCTR_GH_REFRESH 18446744073709551916
+  expect_config_error SBXCTR_GH_KEY_TIMEOUT 18446744073709551626
   expect_config_error SBXCTR_GH_REFRESH 299
   expect_config_error SBXCTR_GH_REFRESH 3301
   expect_config_error SBXCTR_GH_REFRESH x
@@ -167,11 +171,11 @@ expect_config_error() {
 @test "broker config: a missing client ID or installation ID dies" {
   broker_fixture
   write_conf 'SBXCTR_GH_INSTALLATION_ID=12345'
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GH_CLIENT_ID* ]]
   write_conf 'SBXCTR_GH_CLIENT_ID=x'
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GH_INSTALLATION_ID* ]]
   no_compose_call
@@ -183,7 +187,7 @@ expect_config_error() {
   for url in https://github.com/acme/Widgets.git/ git@github.com:acme/Widgets.git \
     https://github.com/acme/Widgets ssh://git@github.com/acme/Widgets.git/; do
     git -C "$DEMO/demo" remote set-url origin "$url"
-    run "$SCRIPT" pm ps
+    run "$SCRIPT" pm start
     [ "$status" -eq 0 ]
     [[ $(env_of_compose) == *$'\nSBXCTR_GH_REPOS=Widgets\n'* ]] || { echo "$url" >&2; return 1; }
   done
@@ -192,12 +196,12 @@ expect_config_error() {
 @test "broker config: no origin dies with a hint to set SBXCTR_GH_REPOS" {
   broker_fixture
   git -C "$DEMO/demo" remote remove origin
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GH_REPOS* ]]
   no_compose_call
   git -C "$DEMO/demo" remote add origin ///
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GH_REPOS* ]]
 }
@@ -205,14 +209,14 @@ expect_config_error() {
 @test "broker config: an explicit repo needs no origin" {
   broker_fixture
   git -C "$DEMO/demo" remote remove origin
-  SBXCTR_GH_REPOS=x run "$SCRIPT" pm ps
+  SBXCTR_GH_REPOS=x run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
 }
 
 @test "broker config: host identity needs user.name and user.email (CFG-12)" {
   broker_fixture
   git -C "$DEMO/demo" config --unset user.email
-  HOME=$TMP/nohome GIT_CONFIG_NOSYSTEM=1 run "$SCRIPT" pm ps
+  HOME=$TMP/nohome GIT_CONFIG_NOSYSTEM=1 run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *user.email* ]]
   no_compose_call
@@ -221,10 +225,10 @@ expect_config_error() {
 @test "broker config: app identity needs a name and an email" {
   broker_fixture
   export SBXCTR_GIT_AUTHOR=app
-  run "$SCRIPT" pm ps
+  run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GIT_APP_NAME* ]]
-  SBXCTR_GIT_APP_NAME=bot run "$SCRIPT" pm ps
+  SBXCTR_GIT_APP_NAME=bot run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *SBXCTR_GIT_APP_EMAIL* ]]
   no_compose_call
@@ -291,6 +295,45 @@ expect_config_error() {
   done
 }
 
+@test "broker on: stop, down, ps, build, and proxy-restart ignore invalid settings (CMD-04)" {
+  broker_fixture
+  write_conf 'SBXCTR_GH_INSTALLATION_ID=bad'
+  git -C "$DEMO/demo" config --unset user.name
+  local c
+  for c in stop down ps build proxy-restart; do
+    run "$SCRIPT" pm "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $output" >&2; return 1; }
+    [[ "$(compose_var COMPOSE_FILE)" == *cfg-02-broker.yaml* ]]
+  done
+}
+
+@test "broker on: an invalid SBXCTR_GH_BROKER dies for ps, but stop and down treat it as on" {
+  broker_fixture
+  SBXCTR_GH_BROKER=maybe run "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"use on or off"* ]]
+  no_compose_call
+  SBXCTR_GH_BROKER=maybe run "$SCRIPT" pm stop
+  [ "$status" -eq 0 ]
+  [[ "$(compose_var COMPOSE_FILE)" == *cfg-02-broker.yaml* ]]
+  SBXCTR_GH_BROKER=maybe run "$SCRIPT" pm down
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "down -v" ]
+}
+
+@test "broker on: an age identity for a YubiKey needs age-plugin-yubikey on PATH" {
+  broker_fixture
+  printf '# AGE-PLUGIN-YUBIKEY-1ABC\n' >"$TMP/id.txt"
+  SBXCTR_GH_AGE_IDENTITY=$TMP/id.txt run "$SCRIPT" pm up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *age-plugin-yubikey* ]]
+  no_compose_call
+  printf '#!/usr/bin/env bash\n' >"$TMP/stubs/age-plugin-yubikey"
+  chmod +x "$TMP/stubs/age-plugin-yubikey"
+  SBXCTR_GH_AGE_IDENTITY=$TMP/id.txt run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+}
+
 # --- command sequences (CMD-01 to CMD-04) ---
 
 @test "broker on: pm up starts the broker, loads the key, then starts all" {
@@ -324,7 +367,7 @@ expect_config_error() {
   [[ "$output" == *"key load failed; the agent was not started"* ]]
   run call_log
   [ "${lines[-1]}" = "docker-compose stop token-broker" ]
-  ! grep -qx 'docker-compose up -d' <(call_log)
+  run ! grep -qx 'docker-compose up -d' <(call_log)
 }
 
 @test "broker on: a failing age stops the broker and never starts the agent" {
@@ -364,6 +407,15 @@ expect_config_error() {
   [ "${lines[2]}" = "age -d $HOME/.config/sbxctr/gh-app.pem.age" ]
   [ "${lines[3]}" = "docker-compose exec -T token-broker broker-load-key" ]
   [ ${#lines[@]} -eq 5 ]
+}
+
+@test "broker on: a key-load failure of broker-restart stops the broker" {
+  broker_fixture
+  export STUB_BROKER_RC=1
+  run "$SCRIPT" pm broker-restart
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"key load failed; the broker was stopped"* ]]
+  [ "$(compose_args)" = "stop token-broker" ]
 }
 
 @test "broker on: the top-level broker-restart forwards to pm" {
@@ -524,6 +576,6 @@ expect_config_error() {
 }
 
 @test "mac: script_version reads the version without the GNU sed command T (MAC-04)" {
-  ! grep -q ';T;' "$SCRIPT"
+  run ! grep -q ';T;' "$SCRIPT"
   sed -n '/^readonly VERSION=[0-9][0-9]*$/{s/^readonly VERSION=//p;q;}' "$SCRIPT" | grep -qx 5
 }
