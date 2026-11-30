@@ -9,6 +9,10 @@ case $runtime in
   *) echo "usage: gh-test-install.sh <podman|docker|none>" >&2; exit 2 ;;
 esac
 
+# The token reaches only the gh api call, not Homebrew or apt hooks
+api_token=${GH_TEST_API_TOKEN:-}
+unset GH_TOKEN GITHUB_TOKEN GH_TEST_API_TOKEN
+
 os=$(uname -s)
 arch=$(uname -m)
 versions=${RUNNER_TEMP:-/tmp}/gh-test-versions.txt
@@ -44,7 +48,7 @@ install_docker_compose() {
   esac
   dir=$(mktemp -d)
   for name in "$asset" checksums.txt; do
-    url=$(gh api repos/docker/compose/releases/latest \
+    url=$(GH_TOKEN=$api_token gh api repos/docker/compose/releases/latest \
       --jq ".assets[] | select(.name == \"$name\") | .browser_download_url")
     [[ -n $url ]] || { echo "asset $name not found" >&2; return 1; }
     curl -fsSL -o "$dir/$name" "$url"
@@ -190,13 +194,22 @@ install_docker_linux() {
   sudo docker info >/dev/null
 }
 
+# The bash the tests use: the Homebrew one on macOS, where this runs in 3.2
+bash_version() {
+  if [[ $os == Darwin && -x $brew_bin/bash ]]; then
+    "$brew_bin/bash" --version | awk 'NR == 1 {print $4}'
+  else
+    echo "$BASH_VERSION"
+  fi
+}
+
 # One "name: version" line per tool; unknown when a tool is missing
 write_versions() {
   local v
   {
     echo "os: $(uname -sr)"
     echo "arch: $arch"
-    echo "bash: $BASH_VERSION"
+    echo "bash: $(bash_version)"
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
     echo "bats: ${v:-unknown}"
@@ -240,8 +253,9 @@ if [[ ${2:-} == --do ]]; then
   exit 0
 fi
 rc=0
-"$BASH" "$0" "$runtime" --do || rc=$?
-find_brew || true
+GH_TEST_API_TOKEN=$api_token "$BASH" "$0" "$runtime" --do || rc=$?
+# Homebrew is on PATH only for macOS and podman cells
+if [[ $os == Darwin || $runtime == podman ]]; then find_brew || true; fi
 write_versions || true
 cat "$versions"
 exit "$rc"

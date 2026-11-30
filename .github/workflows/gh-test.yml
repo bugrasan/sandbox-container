@@ -7,7 +7,7 @@ on:
       pr:
         description: PR number
         required: true
-        type: string
+        type: number
       cells:
         description: Cell selection (default, all, linux, a platform, a runtime, or cell ids)
         required: false
@@ -29,7 +29,8 @@ concurrency:
           && (github.event.comment.body == '/gh-test'
               || startsWith(github.event.comment.body, '/gh-test ')
               || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\n"')))
-              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\r"'))))
+              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\r"')))
+              || startsWith(github.event.comment.body, format('/gh-test{0}', fromJSON('"\t"'))))
           && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && format('gh-test-{0}', github.event.issue.number))
       || format('gh-test-ignore-{0}', github.run_id)
@@ -81,6 +82,18 @@ jobs:
             case $ASSOC in
               OWNER | MEMBER | COLLABORATOR) ;;
               *) echo "run=false" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+            # An association is not write access: check the repo permission
+            perm=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" \
+              --jq .permission 2>/dev/null || echo none)
+            case $perm in
+              admin | maintain | write) ;;
+              *)
+                echo "run=false" >>"$GITHUB_OUTPUT"
+                echo "gh-test refused: @$ACTOR has no write access ($perm)." |
+                  tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
             esac
             pr=$ISSUE_NUMBER
             trigger="comment by @$ACTOR"
@@ -187,7 +200,7 @@ jobs:
         id: install
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TEST_API_TOKEN: ${{ github.token }}
           RUNTIME: ${{ matrix.runtime }}
         run: ci/.github/scripts/gh-test-install.sh "$RUNTIME"
 
@@ -211,7 +224,7 @@ jobs:
 
   report:
     needs: [setup, test]
-    if: always() && needs.setup.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.setup.outputs.run == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

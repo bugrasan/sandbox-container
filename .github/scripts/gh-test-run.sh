@@ -73,12 +73,16 @@ run_bats() {
 # Runs one sbxctr group command; sets e2e_status on failure
 # Returns 0 on success, 1 on failure (status already set)
 e2e_step() {
-  local log=$out/e2e.log res rc=0
+  local log=$out/e2e.log res rc=0 last
   echo "+ $*" >>"$log"
   res=$("$@" 2>&1) || rc=$?
   printf '%s\n' "$res" >>"$log"
   if [[ $rc -eq 0 ]]; then return 0; fi
-  if [[ $rc -eq 1 && $res == *"not implemented"* ]]; then
+  # Only the stub message of build or up counts; never a test log
+  last=$(printf '%s\n' "$res" | awk 'NF { l = $0 } END { print l }')
+  if [[ $rc -eq 1 && ( ${3:-} == build || ${3:-} == up ) &&
+    ( $last == *"not implemented yet; see INSTRUCTIONS.md" ||
+      $last == *"is not implemented" ) ]]; then
     e2e_status=not-implemented
   else
     e2e_status=fail

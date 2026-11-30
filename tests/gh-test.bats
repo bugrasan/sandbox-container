@@ -119,9 +119,28 @@ state() {
   [[ "$output" == *"unknown cell"* ]]
 }
 
+@test "cells: none is an unknown word" {
+  run bash "$CELLS" none
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown cell 'none'"* ]]
+}
+
+@test "cells: the error echoes only [a-z0-9:-]" {
+  run bash "$CELLS" 'Bo_g.us'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown cell 'ogus'"* ]]
+}
+
 @test "cells: more than 10 words is an error" {
-  run bash "$CELLS" a b c d e f g h i j k
-  [ "$status" -ne 0 ]
+  run bash "$CELLS" "linux linux linux linux linux linux linux linux linux linux linux"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"too many words"* ]]
+}
+
+@test "cells: exactly 10 words are accepted" {
+  run bash "$CELLS" "linux linux linux linux linux linux linux linux linux linux"
+  [ "$status" -eq 0 ]
+  [ "$(out_val cells)" = "$L4" ]
 }
 
 @test "cells: --comment selects from the first line" {
@@ -246,6 +265,15 @@ state() {
   [[ "$output" == *"first bad"* ]]
   [[ "$output" == *"second bad"* ]]
   ! grep -q 'ok 1\|good' <<<"$output"
+}
+
+@test "report: untrusted names and versions are code spans" {
+  make_cell linux-amd64-podman fail $'1..1\nnot ok 1 [x](http://e.test) @bob `t`'
+  echo 'version.git=[y](http://e.test) @amy `v`' >>"$BATS_TEST_TMPDIR/res/linux-amd64-podman/meta"
+  run_report "linux-amd64:podman"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"- \`[x](http://e.test) @bob 't'\`"* ]]
+  [[ "$output" == *": \`[y](http://e.test) @amy 'v'\`"* ]]
 }
 
 @test "report: an error cell with TAP failures lists the names" {

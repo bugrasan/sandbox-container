@@ -62,12 +62,13 @@ for word in "${words[@]}"; do
       "") ;;
       default | linux) [[ "$platform" == linux-* ]] && matched=1 && selected[i]=1 ;;
       all) matched=1 selected[i]=1 ;;
-      "$id" | "$platform" | "$runtime") matched=1 selected[i]=1 ;;
+      "$id" | "$platform") matched=1 selected[i]=1 ;;
+      podman | docker) [[ "$word" == "$runtime" ]] && matched=1 && selected[i]=1 ;;
     esac
   done
   if [[ $matched -eq 0 ]]; then
     # Echo a sanitized, shortened word so logs stay safe
-    shown=$(printf '%s' "$raw" | tr -cd 'A-Za-z0-9:._-' | cut -c1-32)
+    shown=$(printf '%s' "$raw" | tr -cd 'a-z0-9:-' | cut -c1-32)
     die "unknown cell '$shown'; use default, all, linux, linux-amd64, linux-arm64, macos, podman, docker, or a cell id"
   fi
 done

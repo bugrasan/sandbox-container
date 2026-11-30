@@ -22,12 +22,12 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 ## G2 – triggers
 
 - `workflow_dispatch` with inputs
-  - `pr`: PR number, required
+  - `pr`: PR number, required (type number)
   - `cells`: cell selection (G3), default `default`
 - `issue_comment` with type `created`
   - only on a PR (`github.event.issue.pull_request` is set)
   - the first line of the comment, split on whitespace, must start with the word `/gh-test` exactly (`/gh-testing` does not match); the remaining words are the cell selection
-  - only when `github.event.comment.author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR`
+  - only when `github.event.comment.author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR`, and the actor's repository permission (`gh api repos/<repo>/collaborators/<actor>/permission --jq .permission`) is `admin`, `maintain`, or `write`; otherwise `run=false` with a note in the job summary
   - any other comment starts no test job
 - There is no label trigger and no `pull_request` trigger
 - Both triggers require the workflow file on the default branch (GitHub rule)
@@ -49,11 +49,11 @@ Selection words, combined as a union, in table order, without duplicates:
 - `all` → all five cells
 - a cell id → that cell
 - a platform (`linux-amd64`, `linux-arm64`, `macos`) → its cells
-- a runtime (`podman`, `docker`) → its cells
+- a runtime (`podman`, `docker`) → its cells; the macOS runtime `none` is not a selection word
 - `linux` → the four Linux cells
 - any other word → error `gh-test-cells.sh: unknown cell 'x'; use default, all, linux, linux-amd64, linux-arm64, macos, podman, docker, or a cell id`, exit 2
 - a word that does not match `^[a-z0-9:-]{1,32}$` is an unknown cell; at most 10 words are accepted, more is an error
-- the error echoes the word with characters outside `[a-z0-9:-]` removed
+- the error echoes the word with characters outside `[a-z0-9:-]` removed, cut to 32 characters
 
 Interface:
 - `gh-test-cells.sh [--comment] <text>`
@@ -72,11 +72,12 @@ Every run installs the latest versions, never the image or distro defaults.
 Linux (all cells):
 - apt: `bats`, `squid`, `uidmap`, `age`, `zsh`, `nftables` (macOS ships zsh)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
+- the token reaches only the `gh api` call of `docker-compose` (passed as `GH_TEST_API_TOKEN`, not `GH_TOKEN`), never Homebrew or apt
 - `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
 
 Linux podman cells:
 - Homebrew on Linux: installed when `brew` is missing; then `brew install podman` (latest; Ubuntu ships an older one)
-- the Homebrew `bin` folder is put first on `PATH` for later steps (`$GITHUB_PATH`)
+- the Homebrew `bin` folder is put first on `PATH` for later steps (`$GITHUB_PATH`); this happens only on podman and macOS cells
 - rootless setup:
   - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` when the key exists (Ubuntu limits user namespaces for binaries without a profile)
   - subordinate IDs for the runner user in `/etc/subuid` and `/etc/subgid` when missing
@@ -95,7 +96,7 @@ Linux docker cells:
 
 macOS (`none`):
 - `brew install bash coreutils findutils gnu-sed bats-core squid docker-compose age`
-- the Homebrew `bin` folder first on `PATH`; the GNU `gnubin` folders are NOT added, because `sbxctr.sh` adds them itself where it supports macOS
+- the Homebrew `bin` folder first on `PATH`; the recorded bash version is the Homebrew bash; the GNU `gnubin` folders are NOT added, because `sbxctr.sh` adds them itself where it supports macOS
 
 Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, squid, docker-compose, and, where installed, podman and docker.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
@@ -111,7 +112,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - `<src>/sbxctr.sh init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --sandbox-url <src>`
      - in `$RUNNER_TEMP/e2e/code/_demo/sandbox`: `./sbxctr.sh <group> build`, `up`, `test`, then always `down`
      - all output → `<out>/e2e.log`
-     - a `<group>` command that exits 1 with `not implemented` in its output ends the e2e as `not-implemented`
+     - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
   - `cell`, `runner`, `status`, `bats` (`pass`, `fail`, or `error`), `e2e` (`pass`, `fail`, `not-implemented`, `skipped`, or `error`), `tests`, `failed`, `skipped`
   - `versions` lines copied from `gh-test-versions.txt`, each prefixed `version.`
@@ -136,6 +137,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - per cell whose `bats.tap` has failing tests, whatever its status, a `<details>` block with up to 20 failing test names from `bats.tap` (`not ok <n> <name>` lines, the name only), then `and <k> more` when there are more
   - a `<details>` block "tool versions" with one sub-list per cell
   - `|` in names is escaped as `\|`; names are cut to 200 characters
+  - test names and version values are shown in code spans (a backtick inside becomes `'`), so links, images, and mentions stay inert
 - Overall state: `success` when every expected cell is `pass` or `not-implemented`; `failure` otherwise
 
 ## G7 – workflow jobs
@@ -155,8 +157,9 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - runs `ci/.github/scripts/gh-test-install.sh <runtime>` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
-- Job `report` (`needs: [setup, test]`, `if: always() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
+- Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
   - downloads all `gh-test-*` artifacts, each into its own folder named after the slug
+  - `!cancelled()` instead of `always()`, so a cancelled run never overwrites the newer run's comment and status
   - runs `gh-test-report.sh`, updates the sticky comment (found by the marker among comments of `github-actions[bot]`), sets commit status `success` or `failure` with the run link, and writes the body to the job summary
 - All actions pinned to full commit SHAs with the version in a comment:
   - `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`

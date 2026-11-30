@@ -389,6 +389,7 @@ Context:
 Decision:
 - G2: the workflow `gh-test.yml` starts only on request
   - a `/gh-test <cells>` comment by an owner, member, or collaborator on a PR
+  - the actor must also have admin, maintain, or write permission, because an association such as `MEMBER` or `COLLABORATOR` does not imply write access
   - or `workflow_dispatch` with the inputs `pr` and `cells`
   - there is no label trigger and no `pull_request` trigger
 - G3: a cell is a platform plus a runtime; the default selection is the four Linux cells, and `all` adds macOS
@@ -396,7 +397,7 @@ Decision:
 - G7: scripts come from the default branch; only the tests run code from the PR head
   - jobs have minimal permissions, actions are pinned to commit SHAs, and user text passes through `env:`
   - the result is one sticky PR comment and a commit status `gh-test`
-  - `setup` and `report` need `pull-requests: write`, because `GITHUB_TOKEN` cannot comment on a PR with `issues: write` alone
+  - `setup` and `report` need `pull-requests: write`, because run 46464075635 failed with HTTP 403 "Resource not accessible by integration" on `POST issues/<pr>/comments` with `issues: write`
   - the running comment in `setup` is best effort (`continue-on-error: true`), so a reporting failure never blocks the tests; the `report` step fails on error
 
 Consequences:

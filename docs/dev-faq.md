@@ -239,13 +239,15 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How do I start a test run for a pull request?**
 - Comment `/gh-test` on the PR to run the four Linux cells
-- Comment `/gh-test linux-arm64 podman` to run only the cells that match (here: `linux-arm64:podman`)
+- Comment `/gh-test linux-arm64:podman` to run that single cell
+- Words combine as a union: `/gh-test linux-arm64 podman` runs `linux-amd64:podman`, `linux-arm64:podman`, and `linux-arm64:docker`
 - Or open the Actions tab, pick `gh-test`, choose "Run workflow", and fill in `pr` (the PR number) and `cells`
 - The comment must start with `/gh-test` as its first word; `/gh-testing` does nothing
 - Selection words are in `INSTRUCTIONS.md`, "Testing a pull request on GitHub"
 
 **Who may start a run?**
 - A comment starts a run only when its author is the owner, a member, or a collaborator; other comments are ignored
+- The author must also have admin, maintain, or write permission on the repository; otherwise the job summary notes the refusal and no test runs
 - `workflow_dispatch` needs write access to the repository
 - The PR must be open and come from a branch of this repository; fork PRs are refused
 - The workflow file must exist on the default branch

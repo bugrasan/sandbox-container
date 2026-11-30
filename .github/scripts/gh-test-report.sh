@@ -51,6 +51,13 @@ clean() {
   printf '%s' "$s"
 }
 
+# Untrusted text in a code span, so links, images, and mentions stay inert
+code() {
+  local s bt='`' sq="'"
+  s=$(clean "$1")
+  printf '%s%s%s' "$bt" "${s//"$bt"/"$sq"}" "$bt"
+}
+
 echo "<!-- gh-test-report -->"
 
 if $running; then
@@ -121,7 +128,7 @@ for id in "${ids[@]}"; do
       if [[ "$line" =~ ^not\ ok\ [0-9]+\ (.*)$ ]]; then
         count=$((count + 1))
         if [[ $count -le 20 ]]; then
-          block+="- $(clean "${BASH_REMATCH[1]}")"$'\n'
+          block+="- $(code "${BASH_REMATCH[1]}")"$'\n'
         fi
       fi
     done <"$dir/bats.tap"
@@ -140,7 +147,7 @@ for id in "${ids[@]}"; do
     while IFS= read -r line || [[ -n "$line" ]]; do
       if [[ "$line" == version.*=* ]]; then
         key=${line%%=*}
-        vblock+="  - $(clean "${key#version.}"): $(clean "${line#*=}")"$'\n'
+        vblock+="  - $(code "${key#version.}"): $(code "${line#*=}")"$'\n'
       fi
     done <"$meta"
     versions+="- $(clean "$id")"$'\n'"$vblock"
