@@ -19,7 +19,7 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=5
+readonly VERSION=5-toml
 readonly PROG=sbxctr.sh
 readonly CMD=${0##*/}
 # How a user runs this script in hints: the project copy needs './'
@@ -55,8 +55,8 @@ Usage: $PROG <group> <command> [options]   version $VERSION
   build | up [--build] | ps | stop | start | down | proxy-restart | test
        run the command of the runtime group; SBXCTR_RUNTIME=podman|docker, default podman
   mark [<dir>] [--force]
-       write the .sbxctr project root marker and config into <dir> (default: current folder; needs <dir>/sandbox/)
-       commands that need a project use the first folder with .sbxctr at or above the current folder
+       write the sbxctr.conf project root marker and config into <dir> (default: current folder; needs <dir>/sandbox/)
+       commands that need a project use the first folder with sbxctr.conf at or above the current folder
   install [--install-dir <dir>] [--force]
        copy this script to <dir>/sbxctr; default: SBXCTR_INSTALL_DIR or ~/.local/bin
   user-config (uc) gen [--force] | keys   (config file ~/.config/sbxctr/sbxctr.conf)
@@ -85,30 +85,35 @@ reject_reserved() {
   ! is_reserved "$1" || die "'$1' is reserved"
 }
 
-# Prints the number in the 'readonly VERSION=<n>' line of file $1 (never sourced)
+# Prints <n> or <n>-<tag> of the 'readonly VERSION=' line of file $1 (never sourced)
 script_version() {
-  sed -n 's/^readonly VERSION=\([0-9][0-9]*\)$/\1/p;T;q' "$1"
+  sed -n 's/^readonly VERSION=\([0-9][0-9]*\(-[a-z0-9][a-z0-9]*\)\{0,1\}\)$/\1/p;T;q' "$1"
 }
 
-# Sets PROJECT_DIR to the first folder at or above $PWD that holds a file .sbxctr
-find_root() {
+# Sets PROJECT_DIR to the first folder at or above $PWD that holds a file sbxctr.conf
+find_root_quiet() {
   local dir
   dir=$(pwd -P)
-  until [ -f "$dir/.sbxctr" ]; do
-    [ "$dir" != / ] ||
-      die "no project root found: no .sbxctr in $(pwd -P) or above; run '$RUN mark' in the project folder, or create a project with 'init'"
+  until [ -f "$dir/sbxctr.conf" ]; do
+    [ "$dir" != / ] || return 1
     dir=$(dirname "$dir")
   done
   PROJECT_DIR=$dir
 }
 
+# Like find_root_quiet, but dies: for commands that need a project
+find_root() {
+  find_root_quiet ||
+    die "no project root found: no sbxctr.conf in $(pwd -P) or above; run '$RUN mark' in the project folder, or create a project with 'init'"
+}
+
 PCONF_LOADED=0
-# Finds the project root and loads its .sbxctr settings once
+# Finds the project root and loads its sbxctr.conf settings once
 load_project_config() {
   find_root
   ((!PCONF_LOADED)) || return 0
   PCONF_LOADED=1
-  parse_config_file "$PROJECT_DIR/.sbxctr" PCONF project
+  parse_config_file "$PROJECT_DIR/sbxctr.conf" PCONF
 }
 
 load_context() {
@@ -120,10 +125,10 @@ load_context() {
     die "invalid project name '$NAME' from $PROJECT_DIR: use lowercase letters, digits, and '-'; start with a letter; max 40"
   reject_reserved "$NAME"
   SBX_DIR=$PROJECT_DIR/sandbox
-  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has a .sbxctr but no sandbox/ folder"
+  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has an sbxctr.conf but no sandbox/ folder"
   [ -f "$SBX_DIR/sbxctr.sh" ] || die "$SBX_DIR/sbxctr.sh missing"
   theirs=$(script_version "$SBX_DIR/sbxctr.sh")
-  if [[ $theirs =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
+  if [[ $theirs =~ ^[0-9]+$ && $VERSION =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
     warn "installed sbxctr.sh version $VERSION is older than the project copy version $theirs in $SBX_DIR/sbxctr.sh; run '$SBX_DIR/sbxctr.sh install --force'"
   fi
   [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local/ missing; it is part of the repo: git -C $SBX_DIR checkout -- local"
@@ -337,6 +342,7 @@ cf_show() {
   local i
   show_line name: "$NAME"
   show_line project: "$PROJECT_DIR"
+  show_line config: "$PROJECT_DIR/sbxctr.conf"
   show_folder repo: "$PROJECT_DIR/$NAME" "/workspaces/$NAME"
   show_folder worktrees: "$PROJECT_DIR/worktrees" /workspaces/worktrees
   show_line squid.conf: "local/squid.conf$(local_mark squid.conf)"
@@ -545,7 +551,7 @@ require_project_dirs() {
 export_compose_env() {
   [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set"
   unset COMPOSE_PROJECT_NAME
-  export SBXCTR_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
+  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
   export COMPOSE_FILE=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml:$SBX_DIR/$MOUNTS_YAML
   systemctl --user start podman.socket
   export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
@@ -557,17 +563,17 @@ proxy_restart() {
     --network=none --http-proxy=false \
     -v "$SBX_DIR/local/squid.conf":/c.conf:ro "${SQUID_IMAGE:-localhost/squid:1}" \
     squid -k parse -f /c.conf || die "local/squid.conf check failed; proxy not restarted"
-  exec docker-compose restart egress-proxy
+  exec docker-compose restart proxy
 }
 
 run_acceptance() {
   local target
-  SBXCTR_MOUNT_TARGETS=
+  SBXI_MOUNT_TARGETS=
   parse_mounts_file "$MOUNTS_YAML" 2>/dev/null
   for target in "${ENTRY_TGT[@]}"; do
-    SBXCTR_MOUNT_TARGETS+=/home/vscode/$target$'\n'
+    SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
-  export SBXCTR_MOUNT_TARGETS COMPOSE=docker-compose
+  export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
   exec "$SBX_DIR/tests/acceptance.sh"
 }
 
@@ -617,66 +623,156 @@ pm_main() {
 
 # --- config ---
 
-# Config keys: name|default shown to users|explanation
+readonly SECTIONS=(general project container container.agent container.proxy container.broker)
+
+# The key table: name|allowed sections (comma-separated)|default|explanation
 CONF_KEYS=(
-  "SBXCTR_CODE_DIR|~/code|folder that holds the project folders"
-  "SBXCTR_SANDBOX_URL|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
-  "SBXCTR_COMPLETE_NAMES||extra command names for shell completion, separated by spaces"
-  "SBXCTR_RUNTIME|podman|container runtime for top-level commands: podman or docker"
-  "SBXCTR_INSTALL_DIR|~/.local/bin|folder that 'install' copies sbxctr to"
+  "code_dir|general|~/code|folder that holds the project folders"
+  "sandbox_url|general|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
+  "complete_names|general||extra command names for shell completion, separated by spaces"
+  "install_dir|general|~/.local/bin|folder that 'install' copies sbxctr to"
+  "runtime|general,project|podman|container runtime for top-level commands: podman or docker"
 )
+# Keys whose value starts with ~ or ~/ for $HOME
+readonly PATH_KEYS=" code_dir install_dir "
 
-# Keys that .sbxctr may set; all other keys belong in the user config file
-PROJECT_KEYS=(SBXCTR_RUNTIME)
-
+# Values per file, keyed by <section>.<key>
+# shellcheck disable=SC2034 # read through namerefs
 declare -A CONF=() PCONF=()
-is_conf_key() {
-  local row
-  for row in "${CONF_KEYS[@]}"; do
-    [ "${row%%|*}" = "$1" ] && return 0
+
+is_section() {
+  local s
+  for s in "${SECTIONS[@]}"; do
+    [ "$s" = "$1" ] && return 0
   done
   return 1
 }
 
-is_project_key() {
-  local key
-  for key in "${PROJECT_KEYS[@]}"; do
-    [ "$key" = "$1" ] && return 0
+# Sets KEY_SECTIONS (comma-separated) of key $1; fails for an unknown key
+key_sections() {
+  local row name rest
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r name rest _ <<<"$row"
+    [ "$name" = "$1" ] || continue
+    KEY_SECTIONS=$rest
+    return 0
   done
   return 1
 }
 
 user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf"; }
 
-# Parses file $1 (never sourced) into the associative array named $2; scope
-# $3 (user or project) selects the allowed keys
+# Sets VAL from the text after '=' in $1; sets REASON and fails if the text is
+# not in the TOML subset. A later version adds arrays here: parse '[' ... ']'
+# into a list value, and let keys that need a list read it
+# shellcheck disable=SC1003 # backslash in quotes is intended
+parse_value() {
+  local s=$1 c out='' i rest
+  VAL='' REASON=''
+  s=${s##+([[:space:]])}
+  case $s in
+    '"""'* | "'''"*) REASON='multiline strings are not supported'; return 1 ;;
+    '['*) REASON='arrays are not supported yet'; return 1 ;;
+    '{'*) REASON='inline tables are not supported'; return 1 ;;
+    '"'*)
+      for ((i = 1; i < ${#s}; i++)); do
+        c=${s:i:1}
+        if [ "$c" = '\' ]; then
+          i=$((i + 1))
+          case ${s:i:1} in
+            '\') out+='\' ;;
+            '"') out+='"' ;;
+            t) out+=$'\t' ;;
+            n) out+=$'\n' ;;
+            r) out+=$'\r' ;;
+            *) REASON='invalid escape in string'; return 1 ;;
+          esac
+        elif [ "$c" = '"' ]; then
+          rest=${s:i+1}
+          if [[ $rest =~ ^[[:space:]]*(#.*)?$ ]]; then VAL=$out; return 0; fi
+          REASON='unexpected text after the string'
+          return 1
+        else
+          out+=$c
+        fi
+      done
+      REASON='unterminated string'
+      return 1 ;;
+    "'"*)
+      rest=${s:1}
+      if [[ $rest =~ ^([^\']*)\'[[:space:]]*(#.*)?$ ]]; then
+        VAL=${BASH_REMATCH[1]}
+        return 0
+      fi
+      if [[ $rest == *\'* ]]; then REASON='unexpected text after the string'
+      else REASON='unterminated string'
+      fi
+      return 1 ;;
+  esac
+  s=${s%%#*}
+  s=${s%%+([[:space:]])}
+  if [[ $s =~ ^([+-]?[0-9]+|true|false)$ ]]; then VAL=$s; return 0; fi
+  if [ -z "$s" ]; then REASON='missing value'; else REASON='value must be quoted'; fi
+  return 1
+}
+
+# Parses file $1 (never sourced) into the associative array named $2
 parse_config_file() {
-  local file=$1 scope=$3 line n=0 key val
+  local file=$1 line n=0 key sec='' rest
+  local -A hdrs=()
   local -n out=$2
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
-    if [[ ! $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]]; then
-      warn "$file:$n: malformed line"
+    line=${line##+([[:space:]])}
+    [[ $line =~ ^(#.*)?$ ]] && continue
+    if [[ $line == '['* ]]; then
+      if [[ $line =~ ^\[[[:space:]]*([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)[[:space:]]*\][[:space:]]*(#.*)?$ ]] &&
+        is_section "${BASH_REMATCH[1]}"; then
+        sec=${BASH_REMATCH[1]}
+        if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
+        hdrs[$sec]=1
+      else
+        warn "$file:$n: unknown or invalid section header; skipping its keys"
+        sec=SKIP
+      fi
       continue
     fi
-    key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
-    is_conf_key "$key" || { warn "$file:$n: unknown key '$key'"; continue; }
-    if [[ $scope == project ]] && ! is_project_key "$key"; then
-      warn "$file:$n: '$key' is a user setting; put it in $(user_config_path)"
+    if [[ ! $line =~ ^([^=]*[^=[:space:]])[[:space:]]*=(.*)$ ]]; then
+      warn "$file:$n: expected 'key = value' or a section header"
       continue
     fi
-    val=${val##+([[:space:]])}
-    val=${val%%+([[:space:]])}
-    if [[ ${#val} -ge 2 && ( ($val == \"*\" ) || ($val == \'*\') ) ]]; then
-      val=${val:1:${#val}-2}
+    key=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+    if [[ ! $key =~ ^[a-z][a-z0-9_]*$ ]]; then
+      if [[ $key == *[.\"\']* ]]; then warn "$file:$n: dotted or quoted keys are not supported"
+      else warn "$file:$n: invalid key '$key'"
+      fi
+      continue
     fi
-    if [[ $val == '~' ]]; then val=$HOME
-    elif [[ $val == \~/* ]]; then val=$HOME/${val#\~/}
+    [ "$sec" != SKIP ] || continue
+    if [ -z "$sec" ]; then
+      warn "$file:$n: key '$key' before the first section header"
+      continue
     fi
-    # shellcheck disable=SC2004
-    out[$key]=$val
+    if ! key_sections "$key"; then
+      warn "$file:$n: unknown key '$key'"
+      continue
+    fi
+    if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
+      warn "$file:$n: key '$key' is not allowed in [$sec]; allowed: ${KEY_SECTIONS//,/, }"
+      continue
+    fi
+    if [ -n "${out[$sec.$key]+x}" ]; then
+      warn "$file:$n: duplicate key '$key' in [$sec]; the first value stays"
+      continue
+    fi
+    parse_value "$rest" || { warn "$file:$n: $REASON"; continue; }
+    if [[ $PATH_KEYS == *" $key "* ]]; then
+      if [[ $VAL == '~' ]]; then VAL=$HOME
+      elif [[ $VAL == \~/* ]]; then VAL=$HOME/${VAL#\~/}
+      fi
+    fi
+    out[$sec.$key]=$VAL
   done <"$file"
 }
 
@@ -684,38 +780,60 @@ CONF_LOADED=0
 load_config() {
   ((!CONF_LOADED)) || return 0
   CONF_LOADED=1
-  parse_config_file "$(user_config_path)" CONF user
-}
-
-# Environment > .sbxctr > user config file > default; empty values count as unset
-setting() {
-  local key=$1 default=$2
-  if [ -n "${!key:-}" ]; then echo "${!key}"
-  elif [ -n "${PCONF[$key]:-}" ]; then echo "${PCONF[$key]}"
-  elif [ -n "${CONF[$key]:-}" ]; then echo "${CONF[$key]}"
-  else echo "$default"
+  parse_config_file "$(user_config_path)" CONF
+  # Settings outside a project still honor a project file above the cwd
+  if ((!PCONF_LOADED)) && find_root_quiet; then
+    PCONF_LOADED=1
+    parse_config_file "$PROJECT_DIR/sbxctr.conf" PCONF
   fi
 }
 
-# Prints the .sbxctr text; the explanation of each key comes from CONF_KEYS
-marker_template() {
-  local key row def help
-  echo "# sbxctr project root marker and project config; parsed, never sourced"
-  echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
-  echo "# Precedence: command-line option > environment variable > this file > user config file > default"
-  for key in "${PROJECT_KEYS[@]}"; do
+# Prints the value of key $1 for container $3 (optional); $2 is the default.
+# Order: env SBXCTR_<KEY> > project file > user file, each by section
+# [container.<c>], [container], [project], [general] > default; empty = unset
+setting() {
+  local key=$1 default=$2 c=${3:-} env sec file v
+  local -a secs=()
+  env=SBXCTR_${key^^}
+  if [ -n "${!env:-}" ]; then echo "${!env}"; return; fi
+  [ -z "$c" ] || secs+=("container.$c" container)
+  secs+=(project general)
+  for file in PCONF CONF; do
+    local -n map=$file
+    for sec in "${secs[@]}"; do
+      v=${map[$sec.$key]:-}
+      if [ -n "$v" ]; then echo "$v"; return; fi
+    done
+    unset -n map
+  done
+  echo "$default"
+}
+
+# Prints the commented-out keys of every section; the key table is the source
+conf_body() {
+  local sec row name secs def help
+  for sec in "${SECTIONS[@]}"; do
+    printf '\n[%s]\n' "$sec"
     for row in "${CONF_KEYS[@]}"; do
-      [ "${row%%|*}" = "$key" ] || continue
-      IFS='|' read -r _ def help <<<"$row"
-      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
+      IFS='|' read -r name secs def help <<<"$row"
+      [[ ",$secs," == *",$sec,"* ]] || continue
+      printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
     done
   done
+}
+
+# Prints the project file: the project header and the shared body
+marker_template() {
+  echo "# sbxctr.sh project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
+  echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
+  echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user sbxctr.conf > default"
+  conf_body
 }
 
 # --- user-config ---
 
 uc_gen() {
-  local file force=0 row key def help
+  local file force=0
   file=$(user_config_path)
   while (($#)); do
     case $1 in
@@ -730,26 +848,27 @@ uc_gen() {
   fi
   mkdir -p -- "$(dirname "$file")"
   {
-    echo "# $PROG config file; every line is optional"
-    echo "# The file is parsed, not sourced: no shell syntax, one KEY=value per line"
-    echo "# Precedence: command-line option > environment variable > this file > default"
-    for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r key def help <<<"$row"
-      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
-    done
+    echo "# $PROG config file; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
+    echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.conf > this file > default"
+    conf_body
   } >"$file"
   echo "$PROG: wrote $file"
 }
 
 uc_main() {
-  local cmd=${1:-} row
+  local cmd=${1:-} row name secs sec
+  local -a sl
   [ $# -eq 0 ] || shift
   case $cmd in
     -h | --help) usage ;;
     gen) uc_gen "$@" ;;
     keys)
       [ $# -eq 0 ] || usage_error "uc keys: unexpected argument '$1'"
-      for row in "${CONF_KEYS[@]}"; do echo "${row%%|*}"; done ;;
+      for row in "${CONF_KEYS[@]}"; do
+        IFS='|' read -r name secs _ <<<"$row"
+        IFS=, read -ra sl <<<"$secs"
+        for sec in "${sl[@]}"; do echo "$sec.$name"; done
+      done ;;
     '') usage_error "uc: command required" ;;
     *) usage_error "uc: unknown command '$cmd'" ;;
   esac
@@ -829,9 +948,9 @@ init_main() {
   load_config
   local code_dir sandbox_url
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
-  else code_dir=$(setting SBXCTR_CODE_DIR "$HOME/code")
+  else code_dir=$(setting code_dir "$HOME/code")
   fi
-  sandbox_url=${sburl:-$(setting SBXCTR_SANDBOX_URL "$DEFAULT_SANDBOX_URL")}
+  sandbox_url=${sburl:-$(setting sandbox_url "$DEFAULT_SANDBOX_URL")}
   [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
   [ -n "$repo" ] || die "no repository given"
   if [ -n "$dir" ]; then
@@ -859,7 +978,7 @@ init_main() {
   echo "Project folder: $dir"
   echo "  git clone -- $repo $dir/$name"
   echo "  git clone -- $sandbox_url $dir/sandbox"
-  echo "  creates mounts/, worktrees/, .hidden, .sbxctr, local/ files, sandbox-local"
+  echo "  creates mounts/, worktrees/, .hidden, sbxctr.conf, local/ files, sandbox-local"
   ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
   version=$(git --version)
   echo "Git on this machine: $version"
@@ -873,7 +992,7 @@ init_main() {
   [ -n "${base-}" ] || mkdir -p "$code_dir"
   mkdir -p "$dir/mounts" "$dir/worktrees"
   printf 'mounts\n' >"$dir/.hidden"
-  marker_template >"$dir/.sbxctr"
+  marker_template >"$dir/sbxctr.conf"
   git clone -- "$repo" "$dir/$name" ||
     red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
   if ((!norel)) && [ -d "$dir/$name" ]; then
@@ -927,16 +1046,16 @@ mark_main() {
   name=${name#_}
   check_name "$name"
   [ -d "$dir/sandbox" ] || die "$dir/sandbox missing; clone the sandbox repo there first"
-  [[ ! -e $dir/.sbxctr && ! -L $dir/.sbxctr ]] || die "$dir/.sbxctr exists; it is never overwritten"
+  [[ ! -e $dir/sbxctr.conf && ! -L $dir/sbxctr.conf ]] || die "$dir/sbxctr.conf exists; it is never overwritten"
   echo "root: $dir"
   echo "name: $name"
   if ((!force)); then
     [ -t 0 ] || die "stdin is not a terminal; use --force"
-    ask answer "Create $dir/.sbxctr? [y/N] "
+    ask answer "Create $dir/sbxctr.conf? [y/N] "
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
-  marker_template >"$dir/.sbxctr"
-  echo "$PROG: wrote $dir/.sbxctr"
+  marker_template >"$dir/sbxctr.conf"
+  echo "$PROG: wrote $dir/sbxctr.conf"
 }
 
 # --- completion ---
@@ -946,7 +1065,7 @@ complete_names() {
   local n
   local -a extra
   load_config
-  read -r -d '' -a extra <<<"$(setting SBXCTR_COMPLETE_NAMES '')" || true
+  read -r -d '' -a extra <<<"$(setting complete_names '')" || true
   NAMES=(sbxctr.sh sbxctr)
   for n in "${extra[@]}"; do
     if [[ ! $n =~ ^[A-Za-z0-9_+][A-Za-z0-9._+-]*$ ]]; then
@@ -1193,11 +1312,11 @@ run_runtime() {
   local runtime
   load_config
   load_project_config
-  runtime=$(setting SBXCTR_RUNTIME podman)
+  runtime=$(setting runtime podman)
   case $runtime in
     podman) pm_main "$@" ;;
     docker) dk_main ;;
-    *) die "SBXCTR_RUNTIME is '$runtime'; use podman or docker" ;;
+    *) die "runtime is '$runtime'; use podman or docker (key runtime in sbxctr.conf, or env SBXCTR_RUNTIME)" ;;
   esac
 }
 
@@ -1218,8 +1337,10 @@ install_main() {
     esac
     shift
   done
+  [[ $VERSION =~ ^[0-9]+$ ]] ||
+    die "install: version $VERSION is a tagged build; tagged builds are not installable"
   load_config
-  [ -n "$dir" ] || dir=$(setting SBXCTR_INSTALL_DIR "$HOME/.local/bin")
+  [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
   if [[ $dir == '~' ]]; then dir=$HOME
   elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
   fi
