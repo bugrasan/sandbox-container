@@ -174,7 +174,7 @@ check_line() {
 
 @test "completion: word 1" {
   gen_completion
-  check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test broker-restart doctor sh zsh sh-file zsh-file -h --help -v --version
 }
 
 @test "completion: word 1 with a prefix" {
@@ -253,7 +253,7 @@ check_line() {
   gen_completion
   local g
   for g in pm podman; do
-    check_line "$g " build up ps stop start down proxy-restart test
+    check_line "$g " build up ps stop start down proxy-restart test broker-restart
     check_line "$g up " --build
     check_line "$g up --build "
     check_line "$g ps "
@@ -364,7 +364,7 @@ check_line() {
   gen_completion
   CMD=./sbxctr.sh check_line "cf " check show local mounts
   CMD=$SBX/sbxctr.sh check_line "pm up " --build
-  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test broker-restart doctor sh zsh sh-file zsh-file -h --help -v --version
 }
 
 # Types $1 and a Tab into an interactive zsh (zsh/zpty) with compinit and

@@ -21,7 +21,12 @@ setup_fixture() {
     SBX_MOUNT_TARGETS SBXCTR_NAME SBXCTR_MOUNT_TARGETS SBXCTR_CODE_DIR \
     SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
     AGENT_UID AGENT_GID DOCKER_HOST PODMAN_RC SQUID_IMAGE STUB_EXEC_OUT \
-    STUB_EXEC_RC
+    STUB_EXEC_RC SBXCTR_GH_BROKER SBXCTR_GH_REPOS SBXCTR_GH_PERMS \
+    SBXCTR_GH_REFRESH SBXCTR_GH_MAX_RUNTIME SBXCTR_GIT_AUTHOR \
+    SBXCTR_GH_CLIENT_ID SBXCTR_GH_INSTALLATION_ID SBXCTR_GH_KEY_FILE \
+    SBXCTR_GH_AGE_IDENTITY SBXCTR_GH_KEY_TIMEOUT SBXCTR_GIT_APP_NAME \
+    SBXCTR_GIT_APP_EMAIL STUB_UNAME STUB_MACHINE_STATE STUB_MACHINE_SOCK \
+    STUB_BROKER_RC STUB_AGE_RC SBXCTR_ROOT
 
   DEMO=$TMP/_demo
   SBX=$DEMO/sandbox
@@ -54,11 +59,24 @@ seed_local() {
 }
 
 # docker-compose logs its arguments and the exported variables; `exec`
-# prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC
+# prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC;
+# `exec ... token-broker` logs its stdin and exits $STUB_BROKER_RC; age logs
+# its arguments and prints a fake key; uname prints $STUB_UNAME (default
+# Linux); `podman machine inspect` prints $STUB_MACHINE_STATE (default
+# running) or $STUB_MACHINE_SOCK, by its --format; brew and sysctl are
+# stubbed on demand by the tests
 write_stubs() {
   cat >"$1/docker-compose" <<'STUB'
 #!/usr/bin/env bash
+# the key arrives first, so the log shows age before this call
+if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then key=$(cat); fi
 echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXCTR_NAME=${SBXCTR_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+echo "$PATH" >"$STUB_LOG.path"
+{ echo; env | grep '^SBXCTR_G'; } >"$STUB_LOG.env"
+if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then
+  echo "key-stdin: $key" >>"$STUB_LOG"
+  exit "${STUB_BROKER_RC:-0}"
+fi
 if [ "${1-}" = exec ]; then
   printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
   exit "${STUB_EXEC_RC:-0}"
@@ -71,9 +89,28 @@ STUB
   cat >"$1/podman" <<'STUB'
 #!/usr/bin/env bash
 echo "podman $*" >>"$STUB_LOG"
+[ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
+if [ "${1-} ${2-}" = "machine inspect" ]; then
+  case $* in
+    *State*) printf '%s\n' "${STUB_MACHINE_STATE-running}" ;;
+    *PodmanSocket*) printf '%s\n' "${STUB_MACHINE_SOCK-/tmp/podman-machine.sock}" ;;
+  esac
+  exit 0
+fi
 exit "${PODMAN_RC:-0}"
 STUB
-  chmod +x "$1/docker-compose" "$1/systemctl" "$1/podman"
+  cat >"$1/age" <<'STUB'
+#!/usr/bin/env bash
+echo "age $*" >>"$STUB_LOG"
+[ "${1-}" != --version ] || { echo v1.2.1; exit 0; }
+echo FAKE-KEY
+exit "${STUB_AGE_RC:-0}"
+STUB
+  cat >"$1/uname" <<'STUB'
+#!/usr/bin/env bash
+echo "${STUB_UNAME:-Linux}"
+STUB
+  chmod +x "$1/docker-compose" "$1/systemctl" "$1/podman" "$1/age" "$1/uname"
 }
 
 # Last docker-compose call in the stub log, except the image Git check (exec)
@@ -264,4 +301,29 @@ hide_command() {
     done
   done
   export PATH=$farm
+}
+
+# Turns the broker on for the fixture: user keys in the config file, a key
+# file, a git origin and identity in the repo folder, and a squid.conf with
+# the broker listener
+broker_fixture() {
+  mkdir -p "$HOME/.config/sbxctr"
+  printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
+  write_conf 'SBXCTR_GH_CLIENT_ID=Iv1.abc' 'SBXCTR_GH_INSTALLATION_ID=12345'
+  printf 'SBXCTR_GH_BROKER=on\n' >>"$DEMO/.sbxctr"
+  git init -q -b main "$DEMO/demo"
+  git -C "$DEMO/demo" remote add origin https://github.com/acme/widgets.git
+  git -C "$DEMO/demo" config user.name 'Test User'
+  git -C "$DEMO/demo" config user.email test@example.com
+  add_broker_listener
+}
+
+# Adds the PRX-07 line to local/squid.conf
+add_broker_listener() {
+  printf 'http_port 127.0.0.1:3129 name=broker\n' >>"$SQUID_FILE"
+}
+
+# Prints the stub log lines for docker-compose, age, without the Git check
+call_log() {
+  grep -v '^docker-compose exec -T agent ' "$STUB_LOG" | sed 's/ | COMPOSE_FILE=.*//'
 }

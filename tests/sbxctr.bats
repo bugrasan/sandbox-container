@@ -33,13 +33,13 @@ setup() {
   [ "$output" = "$short" ]
 }
 
-@test "cli: -v and --version print version 5" {
+@test "cli: -v and --version print the version label" {
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 5" ]
+  [ "$output" = "sbxctr.sh version 5-broker" ]
   run "$SCRIPT" --version
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 5" ]
+  [ "$output" = "sbxctr.sh version 5-broker" ]
 }
 
 @test "cli: -v with an extra argument exits 2" {
@@ -663,7 +663,7 @@ EOF
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart test broker-restart; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]
@@ -1018,7 +1018,7 @@ run_mark_tty() {
 @test "templates: both start with the version and copy lines" {
   local f v
   for f in squid.conf compose.mounts.yaml; do
-    v=1; [ "$f" = squid.conf ] && v=2
+    v=1; [ "$f" = squid.conf ] && v=3
     [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
     [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh cf local'; edit the copy in local/, not this file" ]
   done
@@ -1040,8 +1040,8 @@ run_mark_tty() {
 
 @test "templates: squid.conf keeps project and lan as commented examples" {
   local t=$TEMPLATES/squid.conf
-  file_has_line "$t" 'acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$t" '# acl allowlist any-of vscode claude copilot harness project lan'
+  file_has_line "$t" 'acl allowlist any-of vscode claude copilot github harness'
+  file_has_line "$t" '# acl allowlist any-of vscode claude copilot github harness project lan'
   file_has_line "$t" '# acl project   dstdomain -n .example.org'
   file_has_line "$t" '# acl lan       dst -n 192.168.1.10'
   file_has_line "$t" '# http_access allow lan'
@@ -1057,7 +1057,7 @@ run_mark_tty() {
   [ -n "$REAL_SQUID" ] || skip "squid not installed"
   run "$REAL_SQUID" -k parse -f "$TEMPLATES/squid.conf"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness"* ]]
+  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot github harness"* ]]
   [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
@@ -1066,10 +1066,10 @@ run_mark_tty() {
   local conf=$TMP/squid-examples.conf
   sed -E -e 's/^# (acl (project|lan|allowlist) .*)$/\1/' \
     -e 's/^# (http_access allow lan)$/\1/' \
-    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
+    -e 's/^(acl allowlist any-of vscode claude copilot github harness)$/# \1/' \
     "$TEMPLATES/squid.conf" >"$conf"
-  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project lan'
-  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
+  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot github harness project lan'
+  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot github harness'
   file_has_line "$conf" 'http_access allow lan'
   run "$REAL_SQUID" -k parse -f "$conf"
   [ "$status" -eq 0 ]
@@ -1099,17 +1099,17 @@ run_mark_tty() {
   [ -n "$REAL_SQUID" ] || skip "squid not installed"
   local conf=$TMP/squid-project.conf
   sed -E -e 's/^# (acl project .*)$/\1/' \
-    -e 's/^(acl allowlist any-of vscode claude copilot harness)$/# \1/' \
+    -e 's/^(acl allowlist any-of vscode claude copilot github harness)$/# \1/' \
     -e 's/^# (acl allowlist any-of .* project) lan$/\1/' \
     "$TEMPLATES/squid.conf" >"$conf"
   file_has_line "$conf" 'acl project   dstdomain -n .example.org'
-  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot harness project'
+  file_has_line "$conf" '# acl allowlist any-of vscode claude copilot github harness'
+  file_has_line "$conf" 'acl allowlist any-of vscode claude copilot github harness project'
   file_has_line "$conf" '# acl lan       dst -n 192.168.1.10'
   file_has_line "$conf" '# http_access allow lan'
   run "$REAL_SQUID" -k parse -f "$conf"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot harness project"* ]]
+  [[ "$output" == *"Processing: acl allowlist any-of vscode claude copilot github harness project"* ]]
   [[ "$output" != *FATAL* && "$output" != *ERROR* ]]
 }
 
@@ -1185,7 +1185,11 @@ compose_config() {
   run "$SCRIPT" uc keys
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' SBXCTR_CODE_DIR SBXCTR_SANDBOX_URL \
-    SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR)" ]
+    SBXCTR_COMPLETE_NAMES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR \
+    SBXCTR_GH_BROKER SBXCTR_GH_REPOS SBXCTR_GH_PERMS SBXCTR_GH_REFRESH \
+    SBXCTR_GH_MAX_RUNTIME SBXCTR_GIT_AUTHOR SBXCTR_GH_CLIENT_ID \
+    SBXCTR_GH_INSTALLATION_ID SBXCTR_GH_KEY_FILE SBXCTR_GH_AGE_IDENTITY \
+    SBXCTR_GH_KEY_TIMEOUT SBXCTR_GIT_APP_NAME SBXCTR_GIT_APP_EMAIL)" ]
   run "$SCRIPT" user-config keys
   [ "$status" -eq 0 ]
 }
