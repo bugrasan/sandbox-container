@@ -72,7 +72,7 @@ install_podman_linux() {
 
 # Rootless podman: user namespaces, subuid/subgid, config, systemd units
 setup_podman_rootless() {
-  local user uid cfg unit
+  local user uid cfg unit conf sock
   user=$(id -un)
   uid=$(id -u)
   cfg=$HOME/.config/containers
@@ -103,21 +103,26 @@ setup_podman_rootless() {
       >"$cfg/registries.conf"
 
   # Homebrew podman defaults to rootful storage paths; force rootless ones
-  [[ -e $cfg/storage.conf ]] ||
-    printf '%s\n' '[storage]' 'driver = "overlay"' \
-      "graphroot = \"$HOME/.local/share/containers/storage\"" \
-      "runroot = \"$XDG_RUNTIME_DIR/containers\"" >"$cfg/storage.conf"
-  [[ -e $cfg/containers.conf ]] ||
-    printf '%s\n' '[engine]' \
-      "static_dir = \"$HOME/.local/share/containers/storage/libpod\"" \
-      "tmp_dir = \"$XDG_RUNTIME_DIR/libpod/tmp\"" '' '[network]' \
-      'firewall_driver = "nftables"' >"$cfg/containers.conf"
+  printf '%s\n' '[storage]' 'driver = "overlay"' \
+    "graphroot = \"$HOME/.local/share/containers/storage\"" \
+    "runroot = \"$XDG_RUNTIME_DIR/containers\"" >"$cfg/storage.conf"
+  # A dedicated override file always wins over any existing containers.conf
+  conf=$cfg/gh-test.conf
+  printf '%s\n' '[engine]' \
+    "static_dir = \"$HOME/.local/share/containers/storage/libpod\"" \
+    "tmp_dir = \"$XDG_RUNTIME_DIR/libpod/tmp\"" '' '[network]' \
+    'firewall_driver = "nftables"' >"$conf"
+  export CONTAINERS_CONF_OVERRIDE=$conf
+  if [[ -n ${GITHUB_ENV:-} ]]; then
+    echo "CONTAINERS_CONF_OVERRIDE=$conf" >>"$GITHUB_ENV"
+  fi
 
   printf '%s\n' '[Socket]' 'ListenStream=%t/podman/podman.sock' \
     'SocketMode=0600' '' '[Install]' 'WantedBy=sockets.target' \
     >"$unit/podman.socket"
   printf '%s\n' '[Unit]' 'Description=Podman API service' '' '[Service]' \
     'Type=exec' "Environment=PATH=$brew_bin:/usr/local/bin:/usr/bin:/bin" \
+    "Environment=CONTAINERS_CONF_OVERRIDE=$conf" \
     "ExecStart=$brew_bin/podman system service --time=0" \
     >"$unit/podman.service"
 
@@ -132,11 +137,29 @@ setup_podman_rootless() {
   fi
   podman --version
   podman info >/dev/null
-  # Smoke check: a rootless container on the default network must start
-  if ! podman run --rm docker.io/library/busybox true; then
-    echo "podman cannot start a rootless container (default network)" >&2
+  # Diagnostics only; errors are ignored
+  podman info --format \
+    '{{.Host.NetworkBackend}} {{.Host.NetworkBackendInfo.Version}}' || true
+  podman info --format '{{.Host.NetworkBackendInfo.Driver}}' || true
+  grep -H firewall_driver "$conf" || true
+
+  # Smoke check: a bridge network through the API socket (netavark path)
+  sock=unix://$XDG_RUNTIME_DIR/podman/podman.sock
+  if ! systemctl --user start podman.socket; then
+    echo "cannot start the podman.socket user unit" >&2
     return 1
   fi
+  if ! podman --url "$sock" network create gh-test-smoke; then
+    echo "podman cannot create a network through the API socket" >&2
+    return 1
+  fi
+  if ! podman --url "$sock" run --rm --network gh-test-smoke \
+    docker.io/library/busybox true; then
+    podman --url "$sock" network rm -f gh-test-smoke || true
+    echo "podman cannot run a container on a bridge network (API socket)" >&2
+    return 1
+  fi
+  podman --url "$sock" network rm -f gh-test-smoke
 }
 
 # Docker CE from Docker's apt repository
