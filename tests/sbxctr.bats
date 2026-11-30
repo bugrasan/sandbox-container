@@ -835,19 +835,26 @@ unmarked_project() {
 # Runs `sbxctr.sh mark` on a pseudo terminal; $1 is the answer
 run_mark_tty() {
   command -v script >/dev/null || skip "script not installed"
-  run run_in_tty "'$SCRIPT' mark" <<<"$1"
+  # Keep stdin open so BSD script does not hit EOF before mark reads
+  run run_in_tty "'$SCRIPT' mark" < <(printf '%s\n' "$1"; sleep 2)
+}
+
+# Prints $output to stderr and fails; shows the cause in CI logs
+mark_fail() {
+  printf '%s\n' "$output" >&2
+  return 1
 }
 
 @test "mark: asks on a terminal; y writes and anything else aborts" {
   unmarked_project "$TMP/_proj"
   cd "$TMP/_proj"
   run_mark_tty n
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Create $TMP/_proj/.sbxctr? [y/N]"* ]]
+  [ "$status" -ne 0 ] || mark_fail
+  [[ "$output" == *"Create $TMP/_proj/.sbxctr? [y/N]"* ]] || mark_fail
   [ ! -e "$TMP/_proj/.sbxctr" ]
   run_mark_tty y
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"wrote $TMP/_proj/.sbxctr"* ]]
+  [ "$status" -eq 0 ] || mark_fail
+  [[ "$output" == *"wrote $TMP/_proj/.sbxctr"* ]] || mark_fail
   [ -f "$TMP/_proj/.sbxctr" ]
 }
 
