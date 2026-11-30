@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v5 completion (spec v2 section 8) and the sourcing
+# Tests of sbxctr.sh v5-toml completion (spec v2 section 8) and the sourcing
 # guard (section 7); bash 5.2 and zsh 5.9, no bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
@@ -621,7 +621,7 @@ EOF
 }
 
 @test "names: the config file sets extra names; the environment wins" {
-  write_conf 'SBXCTR_COMPLETE_NAMES=fromconf'
+  write_conf '[general]' 'complete_names = "fromconf"'
   gen_completion
   run bash --norc --noprofile -c 'source "$1"; complete -p fromconf' \
     _ "$BASH_COMP"
@@ -636,6 +636,33 @@ EOF
   [[ "$output" != *"complete -F _sbxctr fromconf"* ]]
 }
 
+# Writes the project file (the fixture marker) from the lines given
+write_project_conf() {
+  printf '%s\n' "$@" >"$DEMO/sbxctr.conf"
+}
+
+@test "names: complete_names in [project] warns and is ignored" {
+  write_project_conf '[project]' 'complete_names = "projname"'
+  cd "$DEMO/demo"
+  run --separate-stderr "$SCRIPT" sh
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"sbxctr.conf:2:"* ]]
+  [[ "$stderr" == *warning* ]]
+  [[ "$output" != *projname* ]]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
+}
+
+@test "names: complete_names in the project [general] overrides the user file" {
+  write_conf '[general]' 'complete_names = "userone"'
+  write_project_conf '[general]' 'complete_names = "projone"'
+  cd "$DEMO/demo"
+  run "$SCRIPT" sh
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 <<<"$output")" = \
+    "complete -F _sbxctr sbxctr.sh sbxctr projone" ]
+  [[ "$output" != *userone* ]]
+}
+
 # --- sourcing guard ---
 
 @test "guard: sourcing in bash prints the eval hint and returns 2" {
@@ -643,7 +670,7 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *'eval "$(sbxctr.sh sh)"'* ]]
   output_has_line "returned 2"
-  [[ "$output" != *"version 5"* ]]
+  [[ "$output" != *"5-toml"* ]]
 }
 
 @test "guard: sourcing in zsh prints the eval hint and returns 2" {
@@ -651,5 +678,5 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *'eval "$(sbxctr.sh zsh)"'* ]]
   output_has_line "returned 2"
-  [[ "$output" != *"version 5"* ]]
+  [[ "$output" != *"5-toml"* ]]
 }
