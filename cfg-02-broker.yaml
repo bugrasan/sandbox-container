@@ -13,7 +13,7 @@ services:
     command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]
 
   # Squid gets the broker socket folder; its presence turns on the broker bridge (PRX-06)
-  egress-proxy:
+  proxy:
     volumes:
       - egress-broker:/run/egress-broker
 

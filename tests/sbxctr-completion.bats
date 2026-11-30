@@ -46,8 +46,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 (dk and docker stay offered)
-  WORD1="init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart test"
+  WORD1="init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart test dk docker -h --help -v --version"
+  PM_WORDS="build up ps stop start down proxy-restart broker-restart test"
   CONFIG_WORDS="show path gen keys validate policy mounts"
 }
 
@@ -704,7 +704,7 @@ bash_names() {
 
 @test "CO-07 help offers group and command topics" {
   gen_completion
-  check_line "help " init update exec completion install help dk docker \
+  check_line "help " init update exec completion install doctor help dk docker \
     config cf pm podman $PM_WORDS
   check_line "help c" completion config cf
   check_line "help config " $CONFIG_WORDS

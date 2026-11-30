@@ -656,7 +656,7 @@ EOF
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart test broker-restart; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]
@@ -1369,7 +1369,7 @@ add this line to ~/.zshrc before compinit:
 @test "templates: both start with the version and copy lines" {
   local f v
   for f in squid.conf compose.mounts.yaml; do
-    v=1; [ "$f" = squid.conf ] && v=2
+    v=1; [ "$f" = squid.conf ] && v=3
     [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
     [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file" ]
   done
@@ -1391,8 +1391,8 @@ add this line to ~/.zshrc before compinit:
 
 @test "templates: squid.conf keeps project and lan as commented examples" {
   local t=$TEMPLATES/squid.conf
-  file_has_line "$t" 'acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$t" '# acl allowlist any-of vscode claude copilot harness project lan'
+  file_has_line "$t" 'acl allowlist any-of vscode claude copilot github harness'
+  file_has_line "$t" '# acl allowlist any-of vscode claude copilot github harness project lan'
   file_has_line "$t" '# acl project   dstdomain -n .example.org'
   file_has_line "$t" '# acl lan       dst -n 192.168.1.10'
   file_has_line "$t" '# http_access allow lan'

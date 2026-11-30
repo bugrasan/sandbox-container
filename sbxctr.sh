@@ -17,6 +17,15 @@ elif (return 0 2>/dev/null); then
     'load bash completion with:  eval "$(sbxctr completion bash)"' >&2
   return 2
 fi
+# Namerefs and other features of later bash versions need 4.3; macOS ships 3.2.
+# This check runs before any later syntax is parsed (MAC-01)
+readonly BASH_MIN=4.3
+if ((BASH_VERSINFO[0] < ${BASH_MIN%.*} ||
+  (BASH_VERSINFO[0] == ${BASH_MIN%.*} && BASH_VERSINFO[1] < ${BASH_MIN#*.}))); then
+  printf '%s\n' "sbxctr.sh: bash $BASH_MIN or later is needed; this is bash $BASH_VERSION" \
+    'install a newer bash with Homebrew: brew install bash' >&2
+  exit 2
+fi
 set -euo pipefail
 shopt -s extglob
 
@@ -76,6 +85,7 @@ Project:
   init           create a project folder (--here: use the current folder)
   update         pull the sandbox repo and show template changes
   exec           run a command in a container (default: bash in agent)
+  doctor         check the tools and settings on this host
 
 Sandbox (see '$PROG help pm'):
   pm             sandbox commands with podman (alias podman)
@@ -87,6 +97,7 @@ Sandbox (see '$PROG help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs SBXCTR_GH_BROKER=on)
   test           run the acceptance tests
 
 Config (see '$PROG help config'):
@@ -123,6 +134,7 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs SBXCTR_GH_BROKER=on)
   test           run the acceptance tests
 
 Options:
@@ -216,6 +228,9 @@ cmd_info() {
     help)
       CI_USAGE='help [<group> | <command>]'
       CI_DESC='Show the short help, or help for a group or command.' ;;
+    doctor)
+      CI_USAGE=doctor
+      CI_DESC='Check the tools and settings on this host; starts nothing. Exit 1 if a required check fails.' ;;
     dk)
       CI_USAGE=dk
       CI_DESC='Docker runtime; not implemented yet.' ;;
@@ -259,6 +274,8 @@ cmd_info() {
     down | 'pm down') CI_USAGE=$1 CI_DESC='Remove the containers and their volumes.' ;;
     proxy-restart | 'pm proxy-restart')
       CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
+    broker-restart | 'pm broker-restart')
+      CI_USAGE=$1 CI_DESC='Restart the token broker and load the GitHub App key (needs SBXCTR_GH_BROKER=on).' ;;
     test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
     *) die "internal error: no help for '$1'" ;;
   esac
@@ -380,7 +397,7 @@ excl() {
 group_cmds() {
   case $1 in
     config) echo 'show path gen keys validate policy mounts' ;;
-    pm) echo 'build up ps stop start down proxy-restart test' ;;
+    pm) echo 'build up ps stop start down proxy-restart broker-restart test' ;;
   esac
 }
 
@@ -401,8 +418,8 @@ help_main() {
       else
         uerr "unknown topic '$b'"
       fi ;;
-    init | update | exec | completion | install | help | dk | docker | build | up | ps | \
-      stop | start | down | proxy-restart | test)
+    init | update | exec | completion | install | doctor | help | dk | docker | build | up | ps | \
+      stop | start | down | proxy-restart | broker-restart | test)
       [ -z "$b" ] || uerr "unknown topic '$b'"
       print_cmd_help "${a/docker/dk}" ;;
     *) uerr "unknown topic '$a'" ;;
@@ -665,6 +682,20 @@ require_local_files() {
   done
 }
 
+# With the broker on, a mount of the user's gh settings would give the agent
+# personal credentials that bypass the broker (CMD-20)
+warn_broker_mounts() {
+  local i t
+  broker_is_on || return 0
+  for i in "${!ENTRY_TGT[@]}"; do
+    t=${ENTRY_TGT[i]%%+(/)}
+    case $t in
+      .config | .config/gh | .config/gh/*)
+        warn "mount target $t can expose personal gh credentials, which bypass the broker" ;;
+    esac
+  done
+}
+
 cf_check_logic() {
   local f
   require_local_files
@@ -672,6 +703,7 @@ cf_check_logic() {
     if is_outdated "$f"; then warn_outdated_one "$f"; fi
   done
   check_mounts_file "$MOUNTS_YAML"
+  warn_broker_mounts
   echo "$PROG: local files OK (${#ENTRY_SRC[@]} mounts)"
 }
 
@@ -1069,13 +1101,158 @@ require_project_dirs() {
   [ -d "$PROJECT_DIR/worktrees" ] || die "$PROJECT_DIR/worktrees missing; mkdir it"
 }
 
+# Sets DOCKER_HOST from the running Podman machine (macOS)
+machine_socket() {
+  local state sock
+  command -v podman >/dev/null || die "podman not found"
+  state=$(podman machine inspect --format '{{.State}}' 2>/dev/null) || state=
+  sock=$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null) || sock=
+  [[ $state == running && -n $sock ]] ||
+    die "podman machine is not running; run: podman machine start"
+  export DOCKER_HOST=unix://$sock
+}
+
 export_compose_env() {
-  [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set"
+  local files
   unset COMPOSE_PROJECT_NAME
   export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
-  export COMPOSE_FILE=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml:$SBX_DIR/$MOUNTS_YAML
-  systemctl --user start podman.socket
-  export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
+  files=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml
+  if [ "$BROKER" = on ]; then
+    files+=:$SBX_DIR/cfg-02-broker.yaml
+    export SBXCTR_GH_CLIENT_ID=$BR_CLIENT_ID SBXCTR_GH_INSTALLATION_ID=$BR_INSTALL_ID \
+      SBXCTR_GH_REPOS=$BR_REPOS SBXCTR_GH_PERMS_JSON=$BR_PERMS_JSON \
+      SBXCTR_GH_REFRESH=$BR_REFRESH SBXCTR_GH_MAX_RUNTIME=$BR_MAX_RUNTIME \
+      SBXCTR_GH_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXCTR_GIT_NAME=$BR_GIT_NAME \
+      SBXCTR_GIT_EMAIL=$BR_GIT_EMAIL
+  fi
+  export COMPOSE_FILE=$files:$SBX_DIR/$MOUNTS_YAML
+  if [ "$OS" = Darwin ]; then
+    machine_socket
+  else
+    [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set"
+    systemctl --user start podman.socket
+    export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
+  fi
+}
+
+# --- broker settings (CFG-10 to CFG-12, CFG-21) ---
+
+BROKER=off
+DEFAULT_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read
+
+broker_is_on() {
+  local v
+  v=$(setting SBXCTR_GH_BROKER off)
+  case $v in
+    on) return 0 ;;
+    off) return 1 ;;
+    *) die "SBXCTR_GH_BROKER is '$v'; use on or off" ;;
+  esac
+}
+
+# Prints the repo name of origin: the part after the last '/' or ':', without
+# a trailing '/' and '.git'
+default_broker_repo() {
+  local url
+  url=$(git -C "$PROJECT_DIR/$NAME" remote get-url origin 2>/dev/null) || url=
+  url=${url%%+(/)}
+  url=${url%.git}
+  url=${url%%+(/)}
+  url=${url##*/}
+  url=${url##*:}
+  [ -n "$url" ] ||
+    die "cannot read the repo name from the origin of $PROJECT_DIR/$NAME; set SBXCTR_GH_REPOS"
+  echo "$url"
+}
+
+# Sets BR_PERMS_JSON from the list $1 of name:level pairs
+parse_perms() {
+  local list=$1 item seen=,
+  local -a items
+  if [[ $list == ,* || $list == *, || $list == *,,* ]]; then
+    die "SBXCTR_GH_PERMS '$list' has an empty entry; use name:level pairs separated by ','"
+  fi
+  IFS=, read -ra items <<<"$list"
+  for item in "${items[@]}"; do
+    [[ $item =~ ^([a-z_]+):(read|write|admin)$ ]] ||
+      die "SBXCTR_GH_PERMS entry '$item' is invalid; use name:level with level read, write, or admin"
+    [[ $seen != *",${BASH_REMATCH[1]},"* ]] ||
+      die "SBXCTR_GH_PERMS lists '${BASH_REMATCH[1]}' twice"
+    seen+=${BASH_REMATCH[1]},
+  done
+  command -v jq >/dev/null || die "jq not found"
+  BR_PERMS_JSON=$(jq -nc '$ARGS.positional | map(split(":") | {(.[0]): .[1]}) | add' \
+    --args "${items[@]}")
+}
+
+# Sets the BR_* variables from the settings; dies on the first invalid value
+load_broker_settings() {
+  local v
+  BR_CLIENT_ID=$(setting SBXCTR_GH_CLIENT_ID '')
+  [ -n "$BR_CLIENT_ID" ] ||
+    die "SBXCTR_GH_CLIENT_ID is not set; set it in $(user_config_path)"
+  BR_INSTALL_ID=$(setting SBXCTR_GH_INSTALLATION_ID '')
+  [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
+    die "SBXCTR_GH_INSTALLATION_ID '$BR_INSTALL_ID' is not a number; set it in $(user_config_path)"
+  BR_REPOS=$(setting SBXCTR_GH_REPOS '')
+  [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo)
+  [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] ||
+    die "SBXCTR_GH_REPOS '$BR_REPOS' is invalid; use repo names separated by ','"
+  parse_perms "$(setting SBXCTR_GH_PERMS "$DEFAULT_GH_PERMS")"
+  v=$(setting SBXCTR_GH_REFRESH 2700)
+  if [[ ! $v =~ ^[0-9]+$ ]] || ((10#$v < 300 || 10#$v > 3300)); then
+    die "SBXCTR_GH_REFRESH '$v' is invalid; use a number of seconds from 300 to 3300"
+  fi
+  BR_REFRESH=$((10#$v))
+  BR_MAX_RUNTIME=$(setting SBXCTR_GH_MAX_RUNTIME 4h)
+  [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
+    die "SBXCTR_GH_MAX_RUNTIME '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
+  v=$(setting SBXCTR_GH_KEY_TIMEOUT 120)
+  if [[ ! $v =~ ^[0-9]+$ ]] || ((10#$v < 10 || 10#$v > 600)); then
+    die "SBXCTR_GH_KEY_TIMEOUT '$v' is invalid; use a number of seconds from 10 to 600"
+  fi
+  BR_KEY_TIMEOUT=$((10#$v))
+  BR_KEY_FILE=$(setting SBXCTR_GH_KEY_FILE "$HOME/.config/sbxctr/gh-app.pem.age")
+  BR_IDENTITY=$(setting SBXCTR_GH_AGE_IDENTITY '')
+  v=$(setting SBXCTR_GIT_AUTHOR host)
+  case $v in
+    host)
+      BR_GIT_NAME=$(git -C "$PROJECT_DIR/$NAME" config user.name || true)
+      [ -n "$BR_GIT_NAME" ] ||
+        die "git user.name is not set in $PROJECT_DIR/$NAME; set it, or use SBXCTR_GIT_AUTHOR=app"
+      BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$NAME" config user.email || true)
+      [ -n "$BR_GIT_EMAIL" ] ||
+        die "git user.email is not set in $PROJECT_DIR/$NAME; set it, or use SBXCTR_GIT_AUTHOR=app" ;;
+    app)
+      BR_GIT_NAME=$(setting SBXCTR_GIT_APP_NAME '')
+      [ -n "$BR_GIT_NAME" ] || die "SBXCTR_GIT_APP_NAME is not set; SBXCTR_GIT_AUTHOR=app needs it"
+      BR_GIT_EMAIL=$(setting SBXCTR_GIT_APP_EMAIL '')
+      [ -n "$BR_GIT_EMAIL" ] || die "SBXCTR_GIT_APP_EMAIL is not set; SBXCTR_GIT_AUTHOR=app needs it" ;;
+    *) die "SBXCTR_GIT_AUTHOR is '$v'; use host or app" ;;
+  esac
+}
+
+# Checks before up, start, and broker-restart (CFG-21, PRX-07)
+broker_preflight() {
+  grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
+    die "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN cf local --diff'"
+  if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
+    die "key file $BR_KEY_FILE is not a readable file; set SBXCTR_GH_KEY_FILE (see docs/github-app-setup.md)"
+  fi
+  [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
+    die "age identity $BR_IDENTITY is not a readable file; check SBXCTR_GH_AGE_IDENTITY"
+  command -v age >/dev/null || die "age not found; install it to decrypt the GitHub App key"
+}
+
+# Decrypts the key on the host and pipes it into the broker (KEY-03); on
+# failure stops the broker and dies with $1, so no agent runs without it
+load_broker_key() {
+  local -a age=(age -d)
+  [ -z "$BR_IDENTITY" ] || age+=(-i "$BR_IDENTITY")
+  if ! "${age[@]}" "$BR_KEY_FILE" | docker-compose exec -T token-broker broker-load-key; then
+    docker-compose stop token-broker || true
+    die "$1"
+  fi
 }
 
 proxy_restart() {
@@ -1095,6 +1272,7 @@ run_acceptance() {
     SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
   export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
+  [ "$BROKER" != on ] || export SBXCTR_GH_BROKER=on
   exec "$SBX_DIR/tests/acceptance.sh"
 }
 
@@ -1118,19 +1296,41 @@ pm_exec() {
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
   require_local_files
+  BROKER=off
+  ! broker_is_on || BROKER=on
+  [[ $cmd != broker-restart || $BROKER == on ]] ||
+    die "broker-restart needs SBXCTR_GH_BROKER=on"
   if [ "$cmd" = up ]; then
     cf_check_logic
     require_project_dirs
+  fi
+  if [ "$BROKER" = on ]; then
+    load_broker_settings
+    case $cmd in up | start | broker-restart) broker_preflight ;; esac
   fi
   export_compose_env
   case $cmd in
     build) exec docker-compose build ;;
     up)
+      if [ "$BROKER" = on ]; then
+        docker-compose up -d token-broker
+        load_broker_key "key load failed; the agent was not started"
+      fi
       if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
       check_agent_git ;;
     ps) exec docker-compose ps -a ;;
     stop) exec docker-compose stop ;;
-    start) exec docker-compose start ;;
+    start)
+      if [ "$BROKER" = on ]; then
+        docker-compose start proxy token-broker
+        load_broker_key "key load failed; the agent was not started"
+        docker-compose start
+      else
+        exec docker-compose start
+      fi ;;
+    broker-restart)
+      docker-compose up -d --no-deps --force-recreate token-broker
+      load_broker_key "key load failed; the broker was stopped" ;;
     down) exec docker-compose down -v ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
@@ -1146,7 +1346,7 @@ pm_main() {
   fi
   shift
   case $cmd in
-    build | up | ps | stop | start | down | proxy-restart | test)
+    build | up | ps | stop | start | down | proxy-restart | broker-restart | test)
       parse_opts "pm $cmd" pm "$@"
       pm_exec "$cmd" ;;
     *) uerr "unknown command '$cmd'" ;;
@@ -1641,7 +1841,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
+    _sbxctr_R='init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -1689,15 +1889,16 @@ _sbxctr_pick() {
       _sbxctr_opt --force
       _sbxctr_opt --help ;;
     up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --help ;;
-    build|ps|stop|start|down|proxy-restart|test)
+    doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
+    build|ps|stop|start|down|proxy-restart|broker-restart|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
         up) _sbxctr_opt --build; _sbxctr_opt --help ;;
-        build|ps|stop|start|down|proxy-restart|test) _sbxctr_opt --help ;;
+        build|ps|stop|start|down|proxy-restart|broker-restart|test) _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='build up ps stop start down proxy-restart test --help'
+             _sbxctr_R='build up ps stop start down proxy-restart broker-restart test --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cf|config)
@@ -1724,11 +1925,11 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update exec completion install help dk docker config cf pm podman build up ps stop start down proxy-restart test'
+        _sbxctr_R='init update exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate policy mounts' ;;
-          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
+          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart test' ;;
         esac
       fi ;;
   esac
@@ -1900,6 +2101,148 @@ run_plan() {
     fi
   done
   trap - EXIT
+}
+
+# --- doctor ---
+
+# One doctor line: ok when $1 is 0, else failed, then text $2; color only on a
+# terminal without NO_COLOR; returns $1
+doctor_check() {
+  local word=ok color=32
+  (($1 == 0)) || { word=failed color=31; }
+  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
+    printf '\e[%sm%-6s\e[0m %s\n' "$color" "$word" "$2"
+  else
+    printf '%-6s %s\n' "$word" "$2"
+  fi
+  return "$1"
+}
+
+# True when version $1 is $2 or later, compared number by number
+version_ge() {
+  local -a a b
+  local i x y
+  IFS=. read -r -a a <<<"$1"
+  IFS=. read -r -a b <<<"$2"
+  for ((i = 0; i < ${#a[@]} || i < ${#b[@]}; i++)); do
+    x=$((10#${a[i]:-0})) y=$((10#${b[i]:-0}))
+    ((x == y)) || return $((x < y))
+  done
+  return 0
+}
+
+# Prints the first version number in the first line of `$1 --version`
+tool_version() {
+  local line='' re='[0-9]+(\.[0-9]+)*'
+  IFS= read -r line < <("$1" --version 2>/dev/null) || true
+  if [[ $line =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[0]}"; fi
+}
+
+# Checks that tool $1 exists; with floor $2, also its version
+doctor_tool() {
+  local name=$1 floor=${2:-} v rc=0
+  if ! command -v "$name" >/dev/null 2>&1; then
+    doctor_check 1 "$name not found${floor:+ (needs $floor or later)}"
+    return
+  fi
+  v=$(tool_version "$name")
+  if [ -n "$floor" ]; then
+    version_ge "$v" "$floor" || rc=1
+    doctor_check "$rc" "$name ${v:-of unknown version} (needs $floor or later)"
+  else
+    doctor_check 0 "$name ${v:-of unknown version}"
+  fi
+}
+
+# Prints the encryption state of the swap (CMD-11); never fails. SBXCTR_ROOT
+# moves /proc and /sys for tests
+swap_info() {
+  local root=${SBXCTR_ROOT:-} dev res d uuid name sw='' r
+  local -a results=()
+  case $OS in
+    Linux)
+      [ -r "$root/proc/swaps" ] || { echo unknown; return 0; }
+      {
+        read -r _ || true
+        while read -r dev _; do
+          uuid=
+          case $dev in
+            /dev/zram*) res='zram (in memory)' ;;
+            /dev/dm-* | /dev/mapper/*)
+              if [[ $dev == /dev/dm-* ]]; then
+                d=$root/sys/block/${dev#/dev/}
+                [ -r "$d/dm/uuid" ] || d=
+              else
+                name=${dev#/dev/mapper/} d=
+                for r in "$root"/sys/block/dm-*; do
+                  if [ -r "$r/dm/name" ] && [ "$(<"$r/dm/name")" = "$name" ]; then d=$r; break; fi
+                done
+              fi
+              [ -z "$d" ] || [ ! -r "$d/dm/uuid" ] || uuid=$(<"$d/dm/uuid")
+              if [ -z "$d" ]; then res='encryption unknown'
+              elif [[ $uuid == CRYPT-* ]]; then res=encrypted
+              else res='not encrypted'
+              fi ;;
+            *) res='encryption unknown' ;;
+          esac
+          results+=("$res")
+        done
+      } <"$root/proc/swaps"
+      ((${#results[@]})) || { echo 'no swap'; return 0; }
+      for res in "${results[@]}"; do
+        [[ $sw == *"$res"* ]] || sw+=${sw:+, }$res
+      done
+      echo "$sw" ;;
+    Darwin)
+      if sw=$(sysctl -n vm.swapusage 2>/dev/null); then
+        if [[ $sw == *'(encrypted)'* ]]; then echo encrypted; else echo 'not encrypted'; fi
+      else
+        echo unknown
+      fi ;;
+    *) echo unknown ;;
+  esac
+}
+
+# Checks the tools and settings of this host; starts nothing (CMD-10)
+doctor_main() {
+  local rc=0 have
+  parse_opts doctor doctor "$@"
+  echo "$PROG version $VERSION"
+  echo required
+  have=${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}
+  version_ge "$have" "$BASH_MIN" || rc=1
+  doctor_check "$rc" "bash $have (needs $BASH_MIN or later)" || true
+  doctor_tool podman || rc=1
+  doctor_tool docker-compose || rc=1
+  doctor_tool git 2.48 || rc=1
+  doctor_tool jq || rc=1
+  doctor_tool age || rc=1
+  if [ "$OS" = Darwin ]; then
+    if realpath -m / >/dev/null 2>&1 && readlink -f / >/dev/null 2>&1 &&
+      find / -maxdepth 0 -printf '' >/dev/null 2>&1; then
+      doctor_check 0 'GNU tools on PATH (realpath -m, readlink -f, find -printf)'
+    else
+      doctor_check 1 'GNU tools on PATH (realpath -m, readlink -f, find -printf); install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
+    fi
+    if command -v podman >/dev/null 2>&1 &&
+      [ "$(podman machine inspect --format '{{.State}}' 2>/dev/null)" = running ]; then
+      doctor_check 0 'podman machine running'
+    else
+      doctor_check 1 'podman machine not running; run: podman machine start' || rc=1
+    fi
+  else
+    if command -v systemctl >/dev/null 2>&1; then doctor_check 0 'systemctl found'
+    else doctor_check 1 'systemctl not found' || rc=1; fi
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then doctor_check 0 'XDG_RUNTIME_DIR set'
+    else doctor_check 1 'XDG_RUNTIME_DIR not set' || rc=1; fi
+  fi
+  echo optional
+  doctor_tool age-plugin-yubikey || true
+  doctor_tool shellcheck || true
+  doctor_tool bats || true
+  echo info
+  printf '%-6s %s\n' info "swap: $(swap_info)"
+  return "$rc"
 }
 
 # --- runtime dispatch and install ---
@@ -2094,9 +2437,29 @@ completion_main() {
   if [ "$shell" = bash ]; then emit_bash; else emit_zsh_eval; fi
 }
 
+# On macOS, the Homebrew GNU tools come first on PATH (MAC-02): the script
+# uses realpath -m, readlink -f, and find -printf
+use_gnu_tools() {
+  local prefix tool dir bp=''
+  local -a prefixes=()
+  if command -v brew >/dev/null 2>&1; then
+    bp=$(brew --prefix 2>/dev/null) || bp=
+    [ -z "$bp" ] || prefixes+=("$bp")
+  fi
+  ((${#prefixes[@]})) || prefixes=(/opt/homebrew /usr/local)
+  for prefix in "${prefixes[@]}"; do
+    for tool in coreutils findutils gnu-sed; do
+      dir=$prefix/opt/$tool/libexec/gnubin
+      [ ! -d "$dir" ] || PATH=$dir:$PATH
+    done
+  done
+}
+
 main() {
   local group=${1:-}
   CMD_NAME='' SEE=''
+  OS=$(uname 2>/dev/null) || OS=unknown
+  [ "$OS" != Darwin ] || use_gnu_tools
   if [ $# -eq 0 ]; then short_help; return; fi
   shift
   case $group in
@@ -2111,7 +2474,8 @@ main() {
     pm | podman) pm_main "$@" ;;
     dk | docker) dk_main "$@" ;;
     cf | config) cf_main "$@" ;;
-    build | up | ps | stop | start | down | proxy-restart | test) run_runtime "$group" "$@" ;;
+    doctor) doctor_main "$@" ;;
+    build | up | ps | stop | start | down | proxy-restart | broker-restart | test) run_runtime "$group" "$@" ;;
     install) install_main "$@" ;;
     exec) exec_main "$@" ;;
     update) update_main "$@" ;;
