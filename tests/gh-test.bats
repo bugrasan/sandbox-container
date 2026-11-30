@@ -248,6 +248,14 @@ state() {
   ! grep -q 'ok 1\|good' <<<"$output"
 }
 
+@test "report: an error cell with TAP failures lists the names" {
+  make_cell linux-amd64-podman error $'1..2\nok 1 good\nnot ok 2 broken one'
+  run_report "linux-amd64:podman"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"<details>"* ]]
+  [[ "$output" == *"broken one"* ]]
+}
+
 @test "report: at most 20 names, then 'and <k> more'" {
   tap="1..25"
   for i in $(seq 1 25); do

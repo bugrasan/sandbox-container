@@ -114,8 +114,8 @@ for id in "${ids[@]}"; do
   esac
   echo "| $(clean "$id") | $status | $tests | $failed | $skipped | $e2e |"
 
-  # Failing test names from the TAP file
-  if [[ "$status" == "fail" && -n "$dir" && -f "$dir/bats.tap" ]]; then
+  # Failing test names from the TAP file, whatever the cell status
+  if [[ -n "$dir" && -f "$dir/bats.tap" ]]; then
     count=0 block=""
     while IFS= read -r line || [[ -n "$line" ]]; do
       if [[ "$line" =~ ^not\ ok\ [0-9]+\ (.*)$ ]]; then

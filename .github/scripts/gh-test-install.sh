@@ -86,6 +86,14 @@ setup_podman_rootless() {
   grep -q "^$user:" /etc/subgid ||
     echo "$user:100000:65536" | sudo tee -a /etc/subgid >/dev/null
 
+  if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+    XDG_RUNTIME_DIR=/run/user/$uid
+    export XDG_RUNTIME_DIR
+    if [[ -n ${GITHUB_ENV:-} ]]; then
+      echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
+    fi
+  fi
+
   mkdir -p "$cfg" "$unit"
   [[ -e $cfg/policy.json ]] ||
     printf '%s\n' '{"default":[{"type":"insecureAcceptAnything"}]}' \
@@ -93,6 +101,16 @@ setup_podman_rootless() {
   [[ -e $cfg/registries.conf ]] ||
     printf '%s\n' 'unqualified-search-registries = ["docker.io"]' \
       >"$cfg/registries.conf"
+
+  # Homebrew podman defaults to rootful storage paths; force rootless ones
+  [[ -e $cfg/storage.conf ]] ||
+    printf '%s\n' '[storage]' 'driver = "overlay"' \
+      "graphroot = \"$HOME/.local/share/containers/storage\"" \
+      "runroot = \"$XDG_RUNTIME_DIR/containers\"" >"$cfg/storage.conf"
+  [[ -e $cfg/containers.conf ]] ||
+    printf '%s\n' '[engine]' \
+      "static_dir = \"$HOME/.local/share/containers/storage/libpod\"" \
+      "tmp_dir = \"$XDG_RUNTIME_DIR/libpod/tmp\"" >"$cfg/containers.conf"
 
   printf '%s\n' '[Socket]' 'ListenStream=%t/podman/podman.sock' \
     'SocketMode=0600' '' '[Install]' 'WantedBy=sockets.target' \
@@ -104,13 +122,6 @@ setup_podman_rootless() {
 
   # Lingering gives the runner user a systemd user manager and /run/user
   sudo loginctl enable-linger "$user"
-  if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
-    XDG_RUNTIME_DIR=/run/user/$uid
-    export XDG_RUNTIME_DIR
-    if [[ -n ${GITHUB_ENV:-} ]]; then
-      echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
-    fi
-  fi
   systemctl --user daemon-reload || true
 
   # The Homebrew podman must win over any distro podman
@@ -125,8 +136,9 @@ setup_podman_rootless() {
 # Docker CE from Docker's apt repository
 install_docker_linux() {
   local codename pkgs
+  # dpkg-query exits 1 when no moby package exists; that is fine
   pkgs=$(dpkg-query -W -f '${Package} ${Status}\n' 'moby-*' 2>/dev/null |
-    awk '$NF == "installed" {print $1}')
+    awk '$NF == "installed" {print $1}' || true)
   if [[ -n $pkgs ]]; then
     # shellcheck disable=SC2086
     sudo apt-get remove -y $pkgs
@@ -182,7 +194,7 @@ install_all() {
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats squid uidmap age
+  sudo apt-get install -y bats squid uidmap age zsh
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
@@ -193,6 +205,8 @@ install_all() {
 
 # Runs in a child so that set -e stays active inside install_all
 if [[ ${2:-} == --do ]]; then
+  set -E
+  trap 'echo "gh-test-install: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
   install_all
   exit 0
 fi
