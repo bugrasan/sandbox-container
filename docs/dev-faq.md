@@ -263,6 +263,7 @@ Statements marked "unverified" or "untested" have not been run.
 **Why does macOS have no Podman or Docker?**
 - arm64 macOS runners have no nested virtualization, so no container engine can start a VM
 - The macOS cell runs bats only
+- The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
 - `sbxctr.sh` has no macOS support yet (out of scope of the spec)
 
 ## Origin
