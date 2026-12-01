@@ -535,7 +535,7 @@ Decision:
   - the checks run in this order, and only the first failed one warns: unknown key, file scope, section
 - The environment variable `SBXCTR_<KEY>` still overrides every key; the scope limits only the files
 - Precedence step 3 (project file) applies only to keys whose scope includes the project file
-- `config keys` and `config show` show the file scope; `config show --project` lists only keys that the project file may hold
+- `config keys` shows the file scope (`files:`); in `config show`, a user-only key never has the origin `project`; `config show --project` lists only keys that the project file may hold
 - `config gen --user` writes every key; `config gen --project` and `init` write only the keys whose scope includes the project file
 - Supersedes the parts of AD-20 that let both files hold every key and write one shared body
 

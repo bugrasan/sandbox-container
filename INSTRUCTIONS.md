@@ -488,7 +488,7 @@ add this line to ~/.zshrc before compinit:
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 - It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
 - A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
-- To test `install` from a tagged build, patch `VERSION` in a copy of the script (`docs/dev-faq.md`, "How do I test an install or a guard that a tagged build refuses?")
+- To test `install` from a tagged build, patch `VERSION` in a copy of the script (`docs/dev-faq.md`, "How do I test `install` or another guard that a tagged build refuses?")
 
 Every copy of the script finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
@@ -600,7 +600,7 @@ Completed words:
   - an existing target, also a dangling symlink or a link that already points to `sbxctr.sh`, needs `--force`
   - a folder target is refused, also with `--force`
   - `--force` without `--write` is a usage error
-- Rerun the command after you change `aliases`
+- After you change `aliases`, rerun the command with `--force`, because the targets already exist
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`, `init --code-dir`, and `install --install-dir`
 - A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
 
