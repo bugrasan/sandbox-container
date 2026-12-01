@@ -674,7 +674,8 @@ Exit codes: 0 ok, 1 error, 2 usage"
   setup_update
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: sandbox is up to date" ]
+  # pm up prints its own lines after the update message
+  [ "$(head -n 1 <<<"$output")" = "sbxctr.sh: sandbox is up to date" ]
   [ "$stderr" = "$WARNING" ]
   local d u
   d=$(grep -n '^docker-compose down -v ' "$STUB_LOG" | head -n 1 | cut -d: -f1)

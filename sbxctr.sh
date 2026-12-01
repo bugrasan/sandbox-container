@@ -288,6 +288,8 @@ parse_opts() {
   args=("$@")
   [ "$display" != exec ] || stop=1
   cmd_info "$display"
+  # hidden option (UP-09): parsed, but absent from help and completion
+  [ "$display" != update ] || CI_OPTS+=('--rebuild|hidden')
   for o in ${CI_OPTS[@]+"${CI_OPTS[@]}"}; do
     [ "${o%%|*}" != -- ] || continue
     name=${o%%[ |]*}
@@ -1372,15 +1374,15 @@ check_name() {
 }
 
 init_main() {
-  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 answer version
+  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 here=0 answer version
   parse_opts init init "$@"
   excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
   name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
   sburl=${OPTS[--sandbox-url]-} cdir=${OPTS[--code-dir]-}
   ! opt_set --no-relative-worktrees || norel=1
   ! opt_set --interactive || inter=1
-  ! opt_set --here || die "init --here: not implemented yet"
-  if ((!inter)); then
+  ! opt_set --here || here=1
+  if ((!inter && !here)); then
     [ -n "$repo" ] || uerr "--repo required, not empty"
     if [[ -z $name && -z $dir ]]; then
       name=$(derive_name "$repo")
@@ -1393,35 +1395,70 @@ init_main() {
   else code_dir=$(setting code_dir "$HOME/code")
   fi
   sandbox_url=${sburl:-$(setting sandbox_url "$DEFAULT_SANDBOX_URL")}
-  [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
-  [ -n "$repo" ] || die "no repository given"
-  if [ -n "$dir" ]; then
-    dir=$(realpath -m -- "$dir")
-    local base=${dir##*/}
-    name=${base#_}
+  if ((here)); then
+    dir=$(pwd -P)
+    name=${dir##*/}
+    name=${name#_}
     check_name "$name"
-    [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
+    [[ ! -e $dir/sbxctr.toml && ! -L $dir/sbxctr.toml ]] ||
+      die "$dir/sbxctr.toml exists; init --here never overwrites it"
   else
-    if [ -z "$name" ]; then
-      local derived
-      derived=$(derive_name "$repo")
-      if [ -t 0 ]; then
-        read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
-      else
-        ask name "Sandbox name [$derived]: "
-        name=${name:-$derived}
+    [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
+    [ -n "$repo" ] || die "no repository given"
+    if [ -n "$dir" ]; then
+      dir=$(realpath -m -- "$dir")
+      local base=${dir##*/}
+      name=${base#_}
+      check_name "$name"
+      [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
+    else
+      if [ -z "$name" ]; then
+        local derived
+        derived=$(derive_name "$repo")
+        if [ -t 0 ]; then
+          read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
+        else
+          ask name "Sandbox name [$derived]: "
+          name=${name:-$derived}
+        fi
       fi
+      check_name "$name"
+      dir=$code_dir/_$name
     fi
-    check_name "$name"
-    dir=$code_dir/_$name
+    [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
   fi
-  [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
 
   echo "Project folder: $dir"
-  echo "  git clone -- $repo $dir/$name"
-  echo "  git clone -- $sandbox_url $dir/sandbox"
-  echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
-  echo "  writes $dir/sbxctr.toml (project root marker and config)"
+  if ((here)); then
+    local item
+    echo "Project name: $name"
+    for item in mounts worktrees; do
+      if [ -d "$dir/$item" ]; then echo "  keep $item/"; else echo "  create $item/"; fi
+    done
+    if [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
+    echo "  create sbxctr.toml (project root marker and config)"
+    if [ -d "$dir/$name" ]; then echo "  keep $name/"
+    elif [ -n "$repo" ]; then echo "  clone $name/ from $repo"
+    else echo "  skip $name/ (no --repo; see the commands below)"
+    fi
+    if [ -d "$dir/sandbox" ]; then echo "  keep sandbox/"
+    else echo "  clone sandbox/ from $sandbox_url"
+    fi
+    if [ -e "$dir/sandbox/local/squid.conf" ] &&
+      [ -e "$dir/sandbox/local/compose.mounts.yaml" ]; then
+      echo "  keep sandbox/local/ files"
+    else echo "  create sandbox/local/ files (missing ones)"
+    fi
+    if [ -e "$dir/sandbox-local" ] || [ -L "$dir/sandbox-local" ]; then
+      echo "  keep sandbox-local symlink"
+    else echo "  create sandbox-local symlink"
+    fi
+  else
+    echo "  git clone -- $repo $dir/$name"
+    echo "  git clone -- $sandbox_url $dir/sandbox"
+    echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
+    echo "  writes $dir/sbxctr.toml (project root marker and config)"
+  fi
   ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
   version=$(git --version)
   echo "Git on this machine: $version"
@@ -1432,25 +1469,41 @@ init_main() {
     ask answer 'Proceed? [y/N] '
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
-  [ -n "${base-}" ] || mkdir -p "$code_dir"
-  mkdir -p "$dir/mounts" "$dir/worktrees"
-  printf 'mounts\n' >"$dir/.hidden"
-  marker_template >"$dir/sbxctr.toml" -- "$repo" "$dir/$name" ||
-    red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
-  if ((!norel)) && [ -d "$dir/$name" ]; then
-    git -C "$dir/$name" config worktree.useRelativePaths true ||
-      red_error "error: run: git -C $dir/$name config worktree.useRelativePaths true"
+  ((here)) || [ -n "${base-}" ] || mkdir -p "$code_dir"
+  local d
+  for d in mounts worktrees; do [ -d "$dir/$d" ] || mkdir -p "$dir/$d"; done
+  [ -e "$dir/.hidden" ] || printf 'mounts\n' >"$dir/.hidden"
+  marker_template >"$dir/sbxctr.toml"
+  if [ -n "$repo" ] && [ ! -d "$dir/$name" ]; then
+    if git clone -- "$repo" "$dir/$name"; then
+      if ((!norel)); then
+        git -C "$dir/$name" config worktree.useRelativePaths true ||
+          red_error "error: run: git -C $dir/$name config worktree.useRelativePaths true"
+      fi
+    else
+      red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
+    fi
   fi
-  git clone -- "$sandbox_url" "$dir/sandbox" ||
-    red_error "error: cloning $sandbox_url failed; clone it manually: git clone -- $sandbox_url $dir/sandbox"
+  if [ ! -d "$dir/sandbox" ]; then
+    git clone -- "$sandbox_url" "$dir/sandbox" ||
+      red_error "error: cloning $sandbox_url failed; clone it manually: git clone -- $sandbox_url $dir/sandbox"
+  fi
   if [ -d "$dir/sandbox/local" ] && [ -d "$dir/sandbox/templates" ]; then
     local f
     for f in "${LOCAL_FILES[@]}"; do
       [ -e "$dir/sandbox/local/$f" ] || cp "$dir/sandbox/templates/$f" "$dir/sandbox/local/$f"
     done
-    ln -s sandbox/local/ "$dir/sandbox-local"
+    if [ ! -e "$dir/sandbox-local" ] && [ ! -L "$dir/sandbox-local" ]; then
+      ln -s sandbox/local/ "$dir/sandbox-local"
+    fi
   else
     red_error "error: $dir/sandbox has no local/ or templates/; then run: cd $dir/sandbox && ./sbxctr.sh config policy; cd $dir && ln -s sandbox/local/ sandbox-local"
+  fi
+  if ((here)) && [ -z "$repo" ] && [ ! -d "$dir/$name" ]; then
+    echo "Clone the repo later:"
+    echo "  git clone -- <repo-url> $dir/$name"
+    ((norel)) ||
+      echo "  git -C $dir/$name config worktree.useRelativePaths true"
   fi
   cat <<NEXT
 Next steps:
@@ -1783,8 +1836,76 @@ exec_main() {
 }
 
 update_main() {
+  local self dry=0 rebuild=0 sbx up old new n f t line printed=0 shown any=0
+  local tmp
   parse_opts update update "$@"
-  die "update: not implemented yet"
+  excl '--rebuild --dry-run'
+  ! opt_set --dry-run || dry=1
+  ! opt_set --rebuild || rebuild=1
+  self=$(realpath -- "$0")
+  load_config
+  load_context
+  sbx=$SBX_DIR
+  [ "$(git -C "$sbx" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -- "$sbx")" ] ||
+    die "$sbx is not a git repository"
+  [ -z "$(git -C "$sbx" status --porcelain)" ] ||
+    die "$sbx has uncommitted changes; commit or stash them first"
+  git -C "$sbx" fetch >/dev/null 2>&1 || die "git fetch failed in $sbx"
+  up=$(git -C "$sbx" rev-parse --verify -q '@{upstream}' 2>/dev/null) ||
+    die "$sbx has no upstream branch; set one with git branch --set-upstream-to"
+  old=$(git -C "$sbx" rev-parse HEAD)
+  if [ "$old" = "$up" ]; then
+    echo "$PROG: sandbox is up to date"
+  else
+    git -C "$sbx" merge-base --is-ancestor "$old" "$up" ||
+      die "$sbx cannot fast-forward; merge or rebase it by hand"
+    n=$(git -C "$sbx" rev-list --count "$old..$up")
+    old=$(git -C "$sbx" rev-parse --short=7 "$old")
+    new=$(git -C "$sbx" rev-parse --short=7 "$up")
+    if ((dry)); then
+      echo "$PROG: would pull $old..$new ($n commits)"
+    else
+      git -C "$sbx" pull --ff-only >/dev/null 2>&1 ||
+        die "git pull failed in $sbx"
+      echo "$PROG: pulled $old..$new ($n commits)"
+    fi
+    mapfile -t t < <(git -C "$sbx" diff --name-only "$old" "$new" -- templates)
+    if ((${#t[@]} == 0)); then
+      echo "$PROG: no template changes"
+    else
+      echo "changed templates:"
+      tmp=$(mktemp)
+      for f in "${t[@]}"; do
+        if [ -e "$sbx/local/${f#templates/}" ]; then echo "  $f"
+        else echo "  $f   [no local copy]"
+        fi
+      done
+      for f in "${t[@]}"; do
+        [ -e "$sbx/local/${f#templates/}" ] || continue
+        if ((dry)); then
+          git -C "$sbx" show "$new:$f" >"$tmp" 2>/dev/null || continue
+          shown=$tmp
+        else
+          [ -e "$sbx/$f" ] || continue
+          shown=$sbx/$f
+        fi
+        line=$(cd "$sbx" && diff -u --label "a/local/${f#templates/}" \
+          --label "b/$f" "local/${f#templates/}" "$shown") || true
+        [ -z "$line" ] || { echo "$line"; any=1; }
+      done
+      rm -f "$tmp"
+      ((!any)) || echo "$PROG: update never edits local/; merge the changes by hand"
+    fi
+  fi
+  ((rebuild)) || return 0
+  line='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
+  else
+    printf '%s\n' "$line" >&2
+  fi
+  "$self" pm down || exit 1
+  "$self" pm up --build
 }
 
 completion_main() {

@@ -19,7 +19,7 @@ setup() {
 # (ER-01): "sbxctr.sh: <message>" and "see 'sbxctr.sh help <topic>'"
 assert_usage_error() {
   local want
-  want=$(printf 'sbxctr.sh: %s\nsee '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
+  want=$(printf 'sbxctr.sh: %s\nsee '"'"'sbxctr.sh help%s'"'"'' "$1" "${2:+ $2}")
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
@@ -181,8 +181,8 @@ opt_line() {
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' ]
-  [ -z "${lines[1]}" ]
-  [ "${lines[2]}" = 'Create a project folder with the repo and the sandbox clones.' ]
+  [ -z "$(sed -n 2p <<<"$output")" ]
+  [ "$(sed -n 3p <<<"$output")" = 'Create a project folder with the repo and the sandbox clones.' ]
   output_has_line "Options:"
   output_has_line "$(opt_line '--here' 'use the current folder as the project folder')"
   output_has_line "$(opt_line '--name <name>' 'project name; folder is <code-dir>/_<name>')"
@@ -193,9 +193,9 @@ opt_line() {
   output_has_line "$(opt_line '--no-relative-worktrees' 'skip git worktree.useRelativePaths')"
   output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the plan')"
   output_has_line "$(opt_line '-h, --help' 'show this help')"
-  [ "${lines[-2]}" = '' ]
-  [ "${lines[-1]}" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
-  [ "${lines[-3]}" = "$(opt_line '-h, --help' 'show this help')" ]
+  [ -z "$(tail -n 2 <<<"$output" | head -n 1)" ]
+  [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
+  [ "$(tail -n 3 <<<"$output" | head -n 1)" = "$(opt_line '-h, --help' 'show this help')" ]
 }
 
 @test "OP-06 UP-11 init -h wins over every other error and needs no project" {
@@ -879,7 +879,7 @@ Project name: proj
   clone sandbox/ from $SBXCTR_SANDBOX_URL
   create sandbox/local/ files (missing ones)
   create sandbox-local symlink"
-  [ "$(head -n 9 <<<"$output")" = "$want" ]
+  [ "$(head -n 10 <<<"$output")" = "$want" ]
   output_has_line "relative worktrees: git -C $HERE/proj config worktree.useRelativePaths true"
   grep -q '^Git on this machine: ' <<<"$output"
 }
@@ -929,17 +929,17 @@ Project name: proj
 @test "IN-02 OP-11 --here excludes --name, --dir, and --code-dir" {
   run_here --name demo
   [ "$status" -eq 2 ]
-  assert_usage_error 'init: --here and --name exclude each other' init
+  output=$stderr assert_usage_error 'init: --here and --name exclude each other' init
   cd "$HERE"
   run "$SCRIPT" init --name demo --here </dev/null
   [ "$status" -eq 2 ]
   assert_usage_error 'init: --name and --here exclude each other' init
   run_here --dir "$TMP/_x"
   [ "$status" -eq 2 ]
-  assert_usage_error 'init: --here and --dir exclude each other' init
+  output=$stderr assert_usage_error 'init: --here and --dir exclude each other' init
   run_here --code-dir "$TMP/c"
   [ "$status" -eq 2 ]
-  assert_usage_error 'init: --here and --code-dir exclude each other' init
+  output=$stderr assert_usage_error 'init: --here and --code-dir exclude each other' init
   [ -z "$(ls -A "$HERE")" ]
 }
 
