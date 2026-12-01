@@ -306,6 +306,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
 @test "EX-02 --service broker selects <name>.token-broker" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
+  printf '[general]\ngh_broker = "on"\n' >sbxctr.toml
   run "$SCRIPT" exec --service broker </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.token-broker|bash'

@@ -15,6 +15,7 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 - The app key stays `age`-encrypted on the host and travels over stdin into the broker's memory at `pm up`, `pm start`, and `pm broker-restart`
 - `pm broker-restart` and the top-level `broker-restart`, like `proxy-restart`
 - `exec --service broker` runs a command in the broker container (needs `gh_broker = "on"`)
+- `pm up` and `pm start` do not load the key again (no prompt) when the broker already runs; `pm stop` and `pm down` also stop or remove a broker container after `gh_broker` was switched off
 - `doctor`: checks host tools and prints swap encryption; no project needed
 - Config keys, all with the files `user,project`: `gh_broker` (`[general]`); `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, `gh_key_timeout` (`[container.broker]`); `git_author`, `git_app_name`, `git_app_email` (`[general]`, `[container]`, `[container.agent]`); environment names `SBXCTR_<KEY>`
 - A relative `gh_key_file` or `gh_age_identity` resolves against `~/` in the user file and against the project root in the project file; `gh_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
@@ -31,6 +32,7 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 
 ### Changed
 
+- `config show` reads a key from the most specific section first (`[container.<c>]`, `[container]`, `[general]`); without a flag it reads the project file, then the user file, then the default
 - Built on `5-toml_conf`: the broker keys are TOML keys with sections and file scope (AD-35), compose receives `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`, and the broker depends on the service `proxy`
 - `templates/squid.conf` is version 3: a `github` group in the agent allowlist, a second listener on port 3129 with its own rules for the broker; with the broker on, `pm up` stops when `local/squid.conf` lacks the listener (`config policy --diff` shows the change)
 - `cfg-01-compose.yaml`: `proxy` forwards a second socket for the broker when its folder is mounted

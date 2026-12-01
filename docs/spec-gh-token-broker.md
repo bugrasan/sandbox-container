@@ -175,7 +175,9 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **CMD-03** New `pm broker-restart`: needs the broker on; `docker-compose up -d --no-deps --force-recreate token-broker`, then key load; the agent keeps running and reconnects per request; the old broker revokes its token on stop
 - **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior; they skip the settings checks of CFG-21 and export placeholder values, so `cfg-02-broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `gh_broker` as `on`; with the broker on, `pm test` exports `SBXI_GH_BROKER=on` for `tests/acceptance.sh`
 - **CMD-05** Top-level `broker-restart` forwards to the runtime group, like `up`; completion (bash and zsh) and `usage` list it
-- **CMD-06** With the broker off, all commands behave exactly as in version 5
+- **CMD-06** With the broker off, all commands behave exactly as in version 5, except the cleanup of CMD-08
+- **CMD-07** `pm up` and `pm start` with a broker that already runs and holds its key do not load the key again and do not prompt; only a broker that is not running gets the key load (CMD-01 step 3, CMD-02)
+- **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `token-broker` container after `gh_broker` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
   - required: `bash` 4.3 or later (the bash running the script), `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
   - required on Linux: `systemctl` present, `XDG_RUNTIME_DIR` set
@@ -189,8 +191,9 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   - macOS: `sysctl -n vm.swapusage` contains `(encrypted)`: `encrypted`, else `not encrypted`
   - else `unknown`
   - `SBXCTR_ROOT` prefixes the `/proc` and `/sys` paths; it is a test-only hook
-- **CMD-12** `exec --service broker [--] [<command>...]` runs a command in the broker container, like `--service agent|proxy`; it needs the broker on and stops with a hint when it is off; the help line reads `exec [--service agent|proxy|broker]`
-- **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker
+- **CMD-12** `exec --service broker [--] [<command>...]` runs a command in the broker container, like `--service agent|proxy`; it needs the broker on and stops with a hint when it is off; the help line reads `exec [--service agent|proxy|broker]` and the option text `service: agent (default), proxy, or broker`
+- **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker; the warning appears once per run
+- **CMD-21** `config validate` loads `gh_broker` with the other keys; with `--project` it also considers `gh_broker` from the user file, so a broker turned on there still triggers the CMD-20 warning
 - **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
 
 ## 10. macOS (Podman machine)
