@@ -316,6 +316,12 @@ expected_gen() {
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
+@test "CF-12 show keeps a value that contains a pipe in the VALUE column" {
+  SBXCTR_RUNTIME='a|b' run "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^runtime +a\|b +env$' <<<"$output"
+}
+
 @test "CF-11 show marks a missing user file with three spaces" {
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]

@@ -428,6 +428,14 @@ plain_installed() {
   assert_usage_error "completion: unexpected argument 'zsh'" completion sbxctr
 }
 
+@test "OP-05 POSIXLY_CORRECT and GETOPT_COMPATIBLE do not change option parsing" {
+  POSIXLY_CORRECT=1 run "$INSTALLED" completion bash --write --force
+  [ "$status" -eq 0 ]
+  GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"getopt not found"* ]]
+}
+
 @test "OP-05 options end at --, so the rest is an operand" {
   run --separate-stderr "$INSTALLED" completion -- bash
   [ "$status" -eq 0 ]

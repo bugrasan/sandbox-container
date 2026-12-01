@@ -150,6 +150,13 @@ completion_help() {
   [ -z "$output" ]
 }
 
+@test "CO-02 completion bash code works in a shell with set -u" {
+  gen_completion
+  run bash --norc --noprofile -c 'set -u; source "$1"; COMP_WORDS=(sbxctr.sh update ""); COMP_CWORD=2; COMP_LINE="sbxctr.sh update "; COMP_POINT=${#COMP_LINE}; _sbxctr; printf "%s\n" "${COMPREPLY[@]}"' _ "$BASH_COMP"
+  [ "$status" -eq 0 ]
+  output_has_line --dry-run
+}
+
 @test "CO-02 completion bash binds _sbxctr to sbxctr.sh and sbxctr" {
   gen_completion
   run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr.sh sbxctr' \

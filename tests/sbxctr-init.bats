@@ -1024,6 +1024,23 @@ Project name: proj
   [ "$(cat "$HERE/sbxctr.conf")" = '# old conf' ]
 }
 
+@test "IN-06 --here dies before any change when mounts is a file" {
+  : >"$HERE/mounts"
+  run_here
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$HERE/mounts exists and is not a folder"* ]]
+  [ ! -e "$HERE/sbxctr.toml" ]
+  [ ! -e "$HERE/worktrees" ]
+}
+
+@test "IN-06 --here dies when .hidden is a folder" {
+  mkdir "$HERE/.hidden"
+  run_here
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$HERE/.hidden exists and is a folder"* ]]
+  [ ! -e "$HERE/sbxctr.toml" ]
+}
+
 @test "IN-06 --here keeps every existing item untouched" {
   mkdir -p "$HERE/mounts" "$HERE/worktrees"
   : >"$HERE/mounts/data.txt"

@@ -26,6 +26,8 @@ readonly PROG=${0##*/}
 RUN=$PROG
 [ "$PROG" != sbxctr.sh ] || RUN=./sbxctr.sh
 
+# Both variables change getopt parsing (operand order, exit codes of -T)
+unset POSIXLY_CORRECT GETOPT_COMPATIBLE
 # util-linux getopt parses every command line; BSD getopt exits 0 on -T
 getopt_rc=0
 getopt -T >/dev/null 2>&1 || getopt_rc=$?
@@ -896,7 +898,7 @@ cf_show() {
       show_line project: '(none)'
     fi
   fi
-  rows=("KEY|VALUE|SCOPE")
+  rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
   for row in "${CONF_KEYS[@]}"; do
     IFS='|' read -r key secs def help <<<"$row"
     env=SBXCTR_${key^^}
@@ -912,16 +914,16 @@ cf_show() {
         fi ;;
     esac
     [ -n "$val" ] || val='""'
-    rows+=("$key|$val|$origin")
+    rows+=("$key"$'\x1f'"$val"$'\x1f'"$origin")
   done
   for row in "${rows[@]}"; do
-    IFS='|' read -r key val origin <<<"$row"
+    IFS=$'\x1f' read -r key val origin <<<"$row"
     ((${#key} + 2 <= w1)) || w1=$((${#key} + 2))
     ((${#val} + 2 <= w2)) || w2=$((${#val} + 2))
   done
   echo
   for row in "${rows[@]}"; do
-    IFS='|' read -r key val origin <<<"$row"
+    IFS=$'\x1f' read -r key val origin <<<"$row"
     printf '%-*s%-*s%s\n' "$w1" "$key" "$w2" "$val" "$origin"
   done
 }
@@ -1433,9 +1435,14 @@ init_main() {
     local item
     echo "Project name: $name"
     for item in mounts worktrees; do
-      if [ -d "$dir/$item" ]; then echo "  keep $item/"; else echo "  create $item/"; fi
+      if [ -d "$dir/$item" ]; then echo "  keep $item/"
+      elif [ -e "$dir/$item" ] || [ -L "$dir/$item" ]; then
+        die "$dir/$item exists and is not a folder"
+      else echo "  create $item/"
+      fi
     done
-    if [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
+    if [ -d "$dir/.hidden" ]; then die "$dir/.hidden exists and is a folder"
+    elif [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
     echo "  create sbxctr.toml (project root marker and config)"
     if [ -d "$dir/$name" ]; then echo "  keep $name/"
     elif [ -n "$repo" ]; then echo "  clone $name/ from $repo"
@@ -1547,7 +1554,7 @@ _sbxctr_opt() {
   return 0
 }
 _sbxctr_pick() {
-  local n=$# sub=${1-} prev f verb
+  local n=$# sub=${1-} prev= f= verb=
   _sbxctr_K=none _sbxctr_R= _sbxctr_used=" "
   prev=$sub
   if (( n == 1 )); then
@@ -1846,8 +1853,8 @@ exec_main() {
 }
 
 update_main() {
-  local self dry=0 rebuild=0 sbx up old new n f t line printed=0 shown any=0
-  local tmp
+  local self dry=0 rebuild=0 sbx up old new n f t line shown any=0
+  local tmp='' st err
   parse_opts update update "$@"
   excl '--rebuild --dry-run'
   ! opt_set --dry-run || dry=1
@@ -1858,9 +1865,11 @@ update_main() {
   sbx=$SBX_DIR
   [ "$(git -C "$sbx" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -- "$sbx")" ] ||
     die "$sbx is not a git repository"
-  [ -z "$(git -C "$sbx" status --porcelain)" ] ||
+  st=$(git -C "$sbx" status --porcelain) || die "git status failed in $sbx"
+  [ -z "$st" ] ||
     die "$sbx has uncommitted changes; commit or stash them first"
-  git -C "$sbx" fetch >/dev/null 2>&1 || die "git fetch failed in $sbx"
+  err=$(git -C "$sbx" fetch 2>&1 >/dev/null) ||
+    { printf '%s\n' "$err" >&2; die "git fetch failed in $sbx"; }
   up=$(git -C "$sbx" rev-parse --verify -q '@{upstream}' 2>/dev/null) ||
     die "$sbx has no upstream branch; set one with git branch --set-upstream-to"
   old=$(git -C "$sbx" rev-parse HEAD)
@@ -1875,16 +1884,21 @@ update_main() {
     if ((dry)); then
       echo "$PROG: would pull $old..$new ($n commits)"
     else
-      git -C "$sbx" pull --ff-only >/dev/null 2>&1 ||
-        die "git pull failed in $sbx"
+      err=$(git -C "$sbx" pull --ff-only 2>&1 >/dev/null) ||
+        { printf '%s\n' "$err" >&2; die "git pull failed in $sbx"; }
       echo "$PROG: pulled $old..$new ($n commits)"
     fi
-    mapfile -t t < <(git -C "$sbx" diff --name-only "$old" "$new" -- templates)
+    t=()
+    while IFS= read -r -d '' f; do t+=("$f"); done < <(
+      git -C "$sbx" -c core.quotepath=off diff --name-only -z "$old" "$new" -- templates)
     if ((${#t[@]} == 0)); then
       echo "$PROG: no template changes"
     else
       echo "changed templates:"
-      tmp=$(mktemp)
+      if ((dry)); then
+        tmp=$(mktemp)
+        trap 'rm -f "$tmp"' EXIT
+      fi
       for f in "${t[@]}"; do
         if [ -e "$sbx/local/${f#templates/}" ]; then echo "  $f"
         else echo "  $f   [no local copy]"
@@ -1903,7 +1917,7 @@ update_main() {
           --label "b/$f" "local/${f#templates/}" "$shown") || true
         [ -z "$line" ] || { echo "$line"; any=1; }
       done
-      rm -f "$tmp"
+      if [ -n "$tmp" ]; then rm -f "$tmp"; trap - EXIT; fi
       ((!any)) || echo "$PROG: update never edits local/; merge the changes by hand"
     fi
   fi
@@ -1929,7 +1943,7 @@ completion_main() {
   ! opt_set --write || write=1
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"
-  [ "$shell" = bash ] && shell=sh
+  if [ "$shell" = bash ]; then shell="sh"; fi
   if ((write)); then
     if ((force)); then write_completion "$shell" --force; else write_completion "$shell"; fi
     return

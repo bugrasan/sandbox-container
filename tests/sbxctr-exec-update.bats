@@ -486,6 +486,33 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [[ "$stderr" == *"sbxctr.sh: git fetch failed in $SBX"* ]]
 }
 
+@test "UP-04 a failing fetch shows git's own error on stderr" {
+  setup_update
+  git -C "$SBX" remote set-url origin "$TMP/repos/nope.git"
+  run --separate-stderr "$SCRIPT" update
+  [[ "$stderr" == *"nope.git"* ]]
+}
+
+@test "UP-08 update lists a template whose name has special characters" {
+  setup_update
+  push_change 'templates/café x.conf' one
+  run "$SCRIPT" update --dry-run
+  [ "$status" -eq 0 ]
+  output_has_line '  templates/café x.conf   [no local copy]'
+}
+
+@test "UP-08 update leaves no temp file behind" {
+  setup_update
+  push_change templates/squid.conf extra
+  mkdir -p "$TMP/tmpd"
+  TMPDIR=$TMP/tmpd run "$SCRIPT" update --dry-run
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$TMP/tmpd")" ]
+  TMPDIR=$TMP/tmpd run "$SCRIPT" update
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$TMP/tmpd")" ]
+}
+
 @test "UP-05 a branch without upstream dies" {
   setup_update
   git -C "$SBX" branch --unset-upstream

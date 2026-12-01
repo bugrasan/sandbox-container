@@ -49,6 +49,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - implementation hint: before calling getopt, compare each `--word` token (up to `--` and up to `=`) with the allowed list of the command
 - OP-05 Options end at `--`, except for the first operand rule of `exec` (EX-03)
   - for all other commands options and operands may mix, and every operand count is checked after parsing
+  - the script unsets `POSIXLY_CORRECT` and `GETOPT_COMPATIBLE` at start; neither changes option parsing
 - OP-06 `-h` or `--help` anywhere before `--` makes the command print its help to stdout and exit 0
   - the check runs before any other validation, before any config or project lookup, and before any file access
   - it wins over every other error, including unknown options and missing values
@@ -449,6 +450,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - IN-05 `--here` refuses an existing project file: `<dir>/sbxctr.toml exists; init --here never overwrites it`, exit 1, nothing else is changed
   - a leftover `.sbxctr` or `sbxctr.conf` does not count
 - IN-06 `--here` creates only what is missing; an existing item is kept untouched
+  - `mounts` or `worktrees` that exists but is not a folder, or a `.hidden` that is a folder, dies `<dir>/<item> exists and is not a folder` (`.hidden`: `... exists and is a folder`), exit 1, before the plan lists it and before any change
 - IN-07 Plan, printed to stdout before any change (also with `--interactive`):
 
   ```text
@@ -554,7 +556,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - UP-02 Needs a project with `sandbox/` (`load_context` checks, ER-07); `sandbox/` must be a Git work tree, else `<dir>/sandbox is not a git repository`, exit 1
 - UP-03 Refuses uncommitted changes: when `git -C <dir>/sandbox status --porcelain` prints anything, die `<dir>/sandbox has uncommitted changes; commit or stash them first`, exit 1
   - `local/` is ignored by Git and never counts
-- UP-04 Runs `git -C <dir>/sandbox fetch`; fetch errors die `git fetch failed in <dir>/sandbox`, exit 1
+- UP-04 Runs `git -C <dir>/sandbox fetch`; fetch errors die `git fetch failed in <dir>/sandbox`, exit 1; git's own error text stays on stderr (same for `pull`); a failing `git status` dies `git status failed in <dir>/sandbox`
   - `--dry-run` also fetches (it changes only remote-tracking refs)
 - UP-05 Without an upstream branch: `<dir>/sandbox has no upstream branch; set one with git branch --set-upstream-to`, exit 1
 - UP-06 Cannot fast-forward (`HEAD` is not an ancestor of the upstream): `<dir>/sandbox cannot fast-forward; merge or rebase it by hand`, exit 1; nothing is changed
