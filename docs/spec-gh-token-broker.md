@@ -195,7 +195,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **MAC-01** The script needs bash 4.3 or later; at start, if `BASH_VERSINFO` is older, exit 2 with a hint to install bash with Homebrew
 - **MAC-02** On Darwin, prepend the Homebrew GNU folders to `PATH` when they exist: `<prefix>/opt/coreutils/libexec/gnubin`, `<prefix>/opt/findutils/libexec/gnubin`, `<prefix>/opt/gnu-sed/libexec/gnubin`; `<prefix>` is `brew --prefix` when `brew` exists, else `/opt/homebrew`, then `/usr/local`; the script uses `realpath -m`, `readlink -f`, and `find -printf`
 - **MAC-03** `export_compose_env`: on Linux unchanged (`XDG_RUNTIME_DIR`, `systemctl --user start podman.socket`, `$XDG_RUNTIME_DIR/podman/podman.sock`); on Darwin: `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'`, die with `podman machine is not running; run: podman machine start` if the state is not `running` or the path is empty
-- **MAC-04** `script_version` drops the GNU-only sed command `T`: `sed -n '/^readonly VERSION=[0-9][0-9]*$/{s/^readonly VERSION=//p;q;}'`
+- **MAC-04** `script_version` drops the GNU-only sed command `T`: `sed -n '/^readonly VERSION=[0-9][0-9]*\(-[a-z0-9][a-z0-9]*\)\{0,1\}$/{s/^readonly VERSION=//p;q;}'`; it matches `<n>` and `<n>-<tag>`
 - **MAC-05** Bind mounts work only for folders shared into the machine; the default share is `$HOME`, so `~/code` works (Podman documents `$HOME:$HOME` as the default)
 - **MAC-06** All macOS behavior is untested; bats stubs `uname`, `brew`, and `podman`
 

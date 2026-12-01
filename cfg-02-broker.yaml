@@ -1,6 +1,6 @@
 # CFG-02-broker: override for cfg-01-compose.yaml – GitHub token broker sidecar (BR-60 to BR-68)
 # UNTESTED on a container engine: validated as YAML only
-# sbxctr.sh adds it to COMPOSE_FILE only when SBXCTR_GH_BROKER=on, after the Podman file and before the mounts file
+# sbxctr.sh adds it to COMPOSE_FILE only when gh_broker is "on", after the Podman file and before the mounts file
 # Merge rules: maps, volumes, and environment merge with cfg-01; a command replaces the one in cfg-01
 # The broker has no network: it reaches api.github.com through its own socket and Squid port (3129)
 # The private key never enters the agent; the agent mounts only the token socket volume, read-only
@@ -21,7 +21,7 @@ services:
   token-broker:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    container_name: ${SBXCTR_NAME}.token-broker
+    container_name: ${SBXI_NAME}.token-broker
     image: ${BROKER_IMAGE:-localhost/token-broker:1}
     build:
       context: .
@@ -34,13 +34,13 @@ services:
     stop_grace_period: 60s
     network_mode: none
     environment:
-      GH_APP_CLIENT_ID: ${SBXCTR_GH_CLIENT_ID:?set SBXCTR_GH_CLIENT_ID (see docs/github-app-setup.md)}
-      GH_APP_INSTALLATION_ID: ${SBXCTR_GH_INSTALLATION_ID:?set SBXCTR_GH_INSTALLATION_ID (see docs/github-app-setup.md)}
-      BROKER_REPOS: ${SBXCTR_GH_REPOS:?set SBXCTR_GH_REPOS (see docs/github-app-setup.md)}
-      BROKER_PERMS: ${SBXCTR_GH_PERMS_JSON:?set SBXCTR_GH_PERMS_JSON (see docs/github-app-setup.md)}
-      BROKER_REFRESH: ${SBXCTR_GH_REFRESH:-2700}
-      BROKER_MAX_RUNTIME: ${SBXCTR_GH_MAX_RUNTIME:-4h}
-      GH_APP_KEY_TIMEOUT: ${SBXCTR_GH_KEY_TIMEOUT:-120}
+      GH_APP_CLIENT_ID: ${SBXI_GH_CLIENT_ID:?set SBXI_GH_CLIENT_ID (see docs/github-app-setup.md)}
+      GH_APP_INSTALLATION_ID: ${SBXI_GH_INSTALLATION_ID:?set SBXI_GH_INSTALLATION_ID (see docs/github-app-setup.md)}
+      BROKER_REPOS: ${SBXI_GH_REPOS:?set SBXI_GH_REPOS (see docs/github-app-setup.md)}
+      BROKER_PERMS: ${SBXI_GH_PERMS_JSON:?set SBXI_GH_PERMS_JSON (see docs/github-app-setup.md)}
+      BROKER_REFRESH: ${SBXI_GH_REFRESH:-2700}
+      BROKER_MAX_RUNTIME: ${SBXI_GH_MAX_RUNTIME:-4h}
+      GH_APP_KEY_TIMEOUT: ${SBXI_GH_KEY_TIMEOUT:-120}
       HTTPS_PROXY: http://127.0.0.1:3128
       https_proxy: http://127.0.0.1:3128
       NO_PROXY: localhost,127.0.0.1,::1
@@ -55,16 +55,16 @@ services:
       retries: 15
     restart: "no"
     depends_on:
-      egress-proxy:
+      proxy:
         condition: service_started
 
   # Agent: reads the token socket; git identity is required because the token is not a user
   agent:
     environment:
-      GIT_AUTHOR_NAME: ${SBXCTR_GIT_NAME:?set SBXCTR_GIT_NAME (see docs/github-app-setup.md)}
-      GIT_AUTHOR_EMAIL: ${SBXCTR_GIT_EMAIL:?set SBXCTR_GIT_EMAIL (see docs/github-app-setup.md)}
-      GIT_COMMITTER_NAME: ${SBXCTR_GIT_NAME:?set SBXCTR_GIT_NAME (see docs/github-app-setup.md)}
-      GIT_COMMITTER_EMAIL: ${SBXCTR_GIT_EMAIL:?set SBXCTR_GIT_EMAIL (see docs/github-app-setup.md)}
+      GIT_AUTHOR_NAME: ${SBXI_GIT_NAME:?set SBXI_GIT_NAME (see docs/github-app-setup.md)}
+      GIT_AUTHOR_EMAIL: ${SBXI_GIT_EMAIL:?set SBXI_GIT_EMAIL (see docs/github-app-setup.md)}
+      GIT_COMMITTER_NAME: ${SBXI_GIT_NAME:?set SBXI_GIT_NAME (see docs/github-app-setup.md)}
+      GIT_COMMITTER_EMAIL: ${SBXI_GIT_EMAIL:?set SBXI_GIT_EMAIL (see docs/github-app-setup.md)}
     volumes:
       - broker-sock:/run/broker:ro
     depends_on:

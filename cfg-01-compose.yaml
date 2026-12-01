@@ -3,7 +3,7 @@
 # Relative paths start at this sandbox folder; ../ is the project folder _<name>
 # The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
 # Containers are named <name>.<service>; the network and volume keep compose names
-# Optional override: cfg-02-broker.yaml adds the GitHub token broker (SBXCTR_GH_BROKER=on)
+# Optional override: cfg-02-broker.yaml adds the GitHub token broker (gh_broker = "on")
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
 name: ${SBXI_NAME:?run through sbxctr.sh or set SBXI_NAME}
 
