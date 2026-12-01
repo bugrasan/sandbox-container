@@ -45,7 +45,7 @@ dm_entry() {
 @test "doctor: all tools present exits 0 with ok lines and the label" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == *"version 5-broker"* ]]
+  [[ "${lines[0]}" == *"version 5-toml_conf"* ]]
   [[ "$output" == *"ok"*"bash"*"4.3"* ]]
   [[ "$output" == *"ok"*"git 2.53.0"*"2.48"* ]]
   [[ "$output" == *"ok"*"jq 1.7.1"* ]]
@@ -160,7 +160,7 @@ dm_entry() {
   [ "$status" -eq 2 ]
   run "$SCRIPT" doctor -h
   [ "$status" -eq 0 ]
-  assert_usage
+  [[ "$output" == "Usage: sbxctr.sh doctor"* ]]
 }
 
 # --- swap info (CMD-11) ---

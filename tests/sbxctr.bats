@@ -243,7 +243,8 @@ installed_copy() {
 
 @test "context: an installed copy newer than the project copy does not warn" {
   installed_copy
-  sed -i 's/^readonly VERSION=5$/readonly VERSION=4/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=4/' "$SBX/sbxctr.sh"
   cd "$DEMO/mounts"
   run "$INSTALLED" pm ps
   [ "$status" -eq 0 ]
@@ -696,11 +697,6 @@ EOF
 
 # --- TOML config: sections, keys, values, and precedence ---
 
-# Writes the project file from the lines given as arguments
-write_proj() {
-  printf '%s\n' "$@" >"$PROJFILE"
-}
-
 # Loads both config files through config show; warnings land in $stderr
 run_load() {
   run --separate-stderr "$SCRIPT" config show
@@ -733,6 +729,19 @@ plain_version() {
   run_load
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
+}
+
+@test "S2 config: a relative gh_key_file resolves against ~ in the user file and the project root in the project file" {
+  write_conf '[container.broker]' 'gh_key_file = "keys/u.age"' 'gh_age_identity = "/abs/id"'
+  write_proj '[container.broker]' 'gh_key_file = "keys/p.age"' 'gh_client_id = "Iv1.x"'
+  run --separate-stderr "$SCRIPT" config show --user
+  [ "$status" -eq 0 ] && [ -z "$stderr" ]
+  [[ "$output" == *"gh_key_file"*"$HOME/keys/u.age"* ]]
+  [[ "$output" == *"gh_age_identity"*"/abs/id"* ]]
+  run --separate-stderr "$SCRIPT" config show --project
+  [ "$status" -eq 0 ] && [ -z "$stderr" ]
+  [[ "$output" == *"gh_key_file"*"$DEMO/keys/p.age"* ]]
+  [[ "$output" == *"gh_client_id"*"Iv1.x"* ]]
 }
 
 @test "S2 config: a [project] header is an unknown section and its keys are skipped" {

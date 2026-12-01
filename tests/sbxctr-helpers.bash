@@ -61,7 +61,7 @@ seed_local() {
   cp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
-# docker-compose logs its arguments and the exported variables; `exec`
+# docker-compose logs its arguments and the exported SBXI_G* variables; `exec`
 # prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC;
 # `exec ... token-broker` logs its stdin and exits $STUB_BROKER_RC; age logs
 # its arguments and prints a fake key; uname prints $STUB_UNAME (default
@@ -75,7 +75,7 @@ write_stubs() {
 if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then key=$(cat); fi
 echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
 echo "$PATH" >"$STUB_LOG.path"
-{ echo; env | grep '^SBXCTR_G'; } >"$STUB_LOG.env"
+{ echo; env | grep '^SBXI_G'; } >"$STUB_LOG.env"
 if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then
   echo "key-stdin: $key" >>"$STUB_LOG"
   exit "${STUB_BROKER_RC:-0}"
@@ -306,6 +306,11 @@ write_conf() {
   printf '%s\n' "$@" >"$CONF"
 }
 
+# Writes the project file from the lines given as arguments
+write_proj() {
+  printf '%s\n' "$@" >"$PROJFILE"
+}
+
 # Fails if the stub log has a line starting with $1
 log_lacks() {
   if grep -q "^$1" "$STUB_LOG"; then
@@ -344,14 +349,15 @@ run_in_tty() {
   fi
 }
 
-# Turns the broker on for the fixture: user keys in the config file, a key
-# file, a git origin and identity in the repo folder, and a squid.conf with
-# the broker listener
+# Turns the broker on for the fixture: app keys in [container.broker] of the
+# user file, gh_broker in [general] of the project file, a key file, a git origin and
+# identity in the repo folder, and a squid.conf with the broker listener
 broker_fixture() {
   mkdir -p "$HOME/.config/sbxctr"
   printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
-  write_conf 'SBXCTR_GH_CLIENT_ID=Iv1.abc' 'SBXCTR_GH_INSTALLATION_ID=12345'
-  printf 'SBXCTR_GH_BROKER=on\n' >>"$DEMO/.sbxctr"
+  write_conf '[container.broker]' 'gh_client_id = "Iv1.abc"' \
+    'gh_installation_id = "12345"'
+  write_proj '[general]' 'gh_broker = "on"'
   git init -q -b main "$DEMO/demo"
   git -C "$DEMO/demo" remote add origin https://github.com/acme/widgets.git
   git -C "$DEMO/demo" config user.name 'Test User'
