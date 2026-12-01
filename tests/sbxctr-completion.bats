@@ -1,10 +1,11 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v5-toml completion (spec v2 section 8) and the sourcing
-# guard (section 7); bash 5.2 and zsh 5.9, no bash-completion package needed
+# Tests of sbxctr.sh v5-toml_conf `completion` (spec-cli CO-01 to CO-07), the
+# completed words of the new command set, and the sourcing guard (PR-01,
+# PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
 #
-# bash (`sbxctr.sh sh`, the sh-file):
+# bash (`sbxctr.sh completion bash`):
 #   _sbxctr             completion function, bound with
 #                       `complete -F _sbxctr sbxctr.sh sbxctr <extra names>`;
 #                       reads COMP_WORDS, COMP_CWORD, COMP_LINE, and
@@ -17,15 +18,15 @@
 #                       _sbxctr_kind (words, dirs, or none) and the array
 #                       _sbxctr_reply (unfiltered words)
 #
-# zsh (`sbxctr.sh zsh`, the zsh-file `_sbxctr`):
+# zsh (`sbxctr.sh completion zsh`, and the file of `completion zsh --write`):
 #   _sbxctr             completion function; adds words with
 #                       `compadd -a reply`, directories with `_path_files -/`
 #   _sbxctr_candidates  reads words and CURRENT (words[1] is the command
 #                       name, words[CURRENT] the word being completed); sets
 #                       REPLY to the kind (words, dirs, or none) and the
 #                       array reply to the unfiltered words
-#   `sbxctr.sh zsh` ends with `compdef _sbxctr <names>` when compdef exists,
-#   else prints a compinit hint to stderr; the zsh-file starts with
+#   the eval output ends with `compdef _sbxctr <names>` when compdef exists,
+#   else prints a compinit hint to stderr; the written file starts with
 #   `#compdef <names>` and ends with `_sbxctr "$@"`
 #
 # Neither may run an external command: the helpers below clear PATH (bash)
@@ -41,12 +42,16 @@ setup() {
   setup_fixture
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
+  # CO-07 word 1 (dk and docker stay offered)
+  WORD1="init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
+  PM_WORDS="build up ps stop start down proxy-restart test"
+  CONFIG_WORDS="show path gen keys validate policy mounts"
 }
 
 # Writes the bash and zsh completion code of the fixture script
 gen_completion() {
-  "$SCRIPT" sh >"$BASH_COMP"
-  "$SCRIPT" zsh >"$ZSH_COMP"
+  "$SCRIPT" completion bash >"$BASH_COMP"
+  "$SCRIPT" completion zsh >"$ZSH_COMP"
 }
 
 # Prints the sorted COMPREPLY of _sbxctr for the words $@ (the command name
@@ -113,12 +118,31 @@ check_line() {
   fi
 }
 
-# --- generated code ---
+# Writes the project file (the fixture marker) from the lines given
+write_project_conf() {
+  printf '%s\n' "$@" >"$PROJFILE"
+}
 
-@test "completion: sh output passes bash -n and sources without output" {
-  run "$SCRIPT" sh
+# Prints the help text of `completion` (H-08, H-09, H-10) for PROG sbxctr.sh
+completion_help() {
+  printf '%s\n' \
+    'Usage: sbxctr.sh completion bash|zsh [--write [--force]]' '' \
+    'Print the shell completion script, or install it with --write.' '' \
+    'Options:'
+  printf '  %-26s%s\n' \
+    '--write' 'install into the user completion folder' \
+    '--force' 'replace an existing target' \
+    '-h, --help' 'show this help'
+  printf '\n%s\n' 'Exit codes: 0 ok, 1 error, 2 usage'
+}
+
+# --- generated code (CO-02) ---
+
+@test "CO-02 completion bash output passes bash -n and sources silently" {
+  run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *'eval "$(sbxctr.sh sh)"'* ]]
+  [ -z "$stderr" ]
+  [[ "$output" == *'eval "$(sbxctr.sh completion bash)"'* ]]
   gen_completion
   bash -n "$BASH_COMP"
   run bash --norc --noprofile -c 'source "$1"' _ "$BASH_COMP"
@@ -126,7 +150,7 @@ check_line() {
   [ -z "$output" ]
 }
 
-@test "completion: sh binds _sbxctr to sbxctr.sh and sbxctr" {
+@test "CO-02 completion bash binds _sbxctr to sbxctr.sh and sbxctr" {
   gen_completion
   run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr.sh sbxctr' \
     _ "$BASH_COMP"
@@ -135,24 +159,26 @@ check_line() {
   output_has_line "complete -F _sbxctr sbxctr"
 }
 
-@test "completion: zsh output passes zsh -n and registers with compdef" {
+@test "CO-02 completion zsh output passes zsh -n and registers with compdef" {
+  run --separate-stderr "$SCRIPT" completion zsh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'eval "$(sbxctr.sh completion zsh)"'* ]]
   gen_completion
   zsh -n "$ZSH_COMP"
-  [[ "$(cat "$ZSH_COMP")" == *'eval "$(sbxctr.sh zsh)"'* ]]
   run zsh -f -c 'compdef() { print -r -- "compdef $*" }; source "$1"' \
     _ "$ZSH_COMP"
   [ "$status" -eq 0 ]
   [ "$output" = "compdef _sbxctr sbxctr.sh sbxctr" ]
 }
 
-@test "completion: zsh output without compinit prints the hint" {
+@test "CO-02 completion zsh output without compinit prints the hint" {
   gen_completion
   run --separate-stderr zsh -f -c 'source "$1"' _ "$ZSH_COMP"
   [[ "$stderr" == *compinit* ]]
   [ -z "$output" ]
 }
 
-@test "completion: zsh output works after a real compinit" {
+@test "CO-02 completion zsh output works after a real compinit" {
   gen_completion
   run zsh -f -c 'autoload -Uz compinit && compinit -u -D
     source "$1"
@@ -161,71 +187,215 @@ check_line() {
   [ "$output" = "_sbxctr _sbxctr" ]
 }
 
-@test "completion: sh and zsh reject extra arguments with exit 2" {
-  run "$SCRIPT" sh extra
-  [ "$status" -eq 2 ]
-  [[ "$output" == *sh* && "$output" != *"complete -F"* ]]
-  run "$SCRIPT" zsh extra
-  [ "$status" -eq 2 ]
-  [[ "$output" == *zsh* && "$output" != *compdef* ]]
+@test "CO-02 completion needs no project and writes nothing" {
+  cd "$TMP"
+  run --separate-stderr "$SCRIPT" completion bash
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"complete -F _sbxctr"* ]]
+  [ ! -e "$XDG_DATA_HOME" ]
 }
 
-# --- candidates (bash and zsh return the same words) ---
-
-@test "completion: word 1" {
+@test "CO-02 generated code names no removed command and no --rebuild" {
+  local w
   gen_completion
-  check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  for w in "$BASH_COMP" "$ZSH_COMP"; do
+    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|rebuild|sbxctr\.sh (sh|zsh)\b' "$w"
+    [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
+  done
 }
 
-@test "completion: word 1 with a prefix" {
+@test "OP-09 removed names sh, zsh, sh-file, zsh-file, uc, mark are unknown" {
+  local w
+  for w in sh zsh sh-file zsh-file uc user-config mark; do
+    run --separate-stderr "$SCRIPT" "$w"
+    assert_usage_error "unknown command '$w'" ""
+  done
+}
+
+# --- completion syntax and errors (CO-01, CO-05, CO-06, ER-01) ---
+
+@test "CO-06 no shell word is a usage error" {
+  run --separate-stderr "$SCRIPT" completion
+  assert_usage_error "completion: shell required (bash or zsh)" completion
+  run --separate-stderr "$SCRIPT" completion --write
+  assert_usage_error "completion: shell required (bash or zsh)" completion
+  [ ! -e "$XDG_DATA_HOME" ]
+}
+
+@test "CO-06 an unknown shell is a usage error" {
+  run --separate-stderr "$SCRIPT" completion fish
+  assert_usage_error "completion: unknown shell 'fish' (use bash or zsh)" \
+    completion
+  run --separate-stderr "$SCRIPT" completion sh
+  assert_usage_error "completion: unknown shell 'sh' (use bash or zsh)" \
+    completion
+}
+
+@test "CO-06 a second operand is a usage error" {
+  run --separate-stderr "$SCRIPT" completion bash zsh
+  assert_usage_error "completion: unexpected argument 'zsh'" completion
+  run --separate-stderr "$SCRIPT" completion bash --write extra
+  assert_usage_error "completion: unexpected argument 'extra'" completion
+  [ ! -e "$XDG_DATA_HOME" ]
+}
+
+@test "CO-05 --force needs --write" {
+  run --separate-stderr "$SCRIPT" completion bash --force
+  assert_usage_error "completion: --force needs --write" completion
+  run --separate-stderr "$SCRIPT" completion --force zsh
+  assert_usage_error "completion: --force needs --write" completion
+}
+
+@test "OP-02 OP-04 unknown, short, and abbreviated options are rejected" {
+  local o
+  for o in --bogus -x -v --wri --forc; do
+    run --separate-stderr "$SCRIPT" completion bash $o
+    assert_usage_error "completion: unknown option '$o'" completion
+  done
+  [ ! -e "$XDG_DATA_HOME" ]
+}
+
+@test "OP-08 a repeated option is a usage error" {
+  run --separate-stderr "$SCRIPT" completion bash --write --write
+  assert_usage_error "completion: --write given twice" completion
+  run --separate-stderr "$SCRIPT" completion bash --write --force --force
+  assert_usage_error "completion: --force given twice" completion
+  [ ! -e "$XDG_DATA_HOME" ]
+}
+
+@test "OP-05 options and the shell word may mix" {
+  run "$SCRIPT" completion --write bash
+  [ "$status" -eq 0 ]
+  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
+}
+
+# --- help (OP-06, H-01, H-08 to H-10 for completion) ---
+
+@test "H-08 completion help is verbatim on stdout" {
+  local want
+  want=$(completion_help)
+  run --separate-stderr "$SCRIPT" completion -h
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "$want" ]
+  run "$SCRIPT" completion --help
+  [ "$output" = "$want" ]
+  run "$SCRIPT" help completion
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+}
+
+@test "OP-06 -h wins over other options and errors and touches no file" {
+  local want f=$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh
+  want=$(completion_help)
+  mkdir -p "${f%/*}"
+  echo old >"$f"
+  run --separate-stderr "$SCRIPT" completion bash --write --force -h
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  run --separate-stderr "$SCRIPT" completion --bogus fish extra -h
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ -z "$stderr" ]
+  [ "$(cat "$f")" = old ]
+  run "$SCRIPT" completion --force --help
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+}
+
+@test "H-03 completion help lines stay within 80 columns" {
+  run "$SCRIPT" completion -h
+  ! grep -qE '^.{81,}$' <<<"$output"
+}
+
+# --- candidates (bash and zsh return the same words) (CO-07) ---
+
+@test "CO-07 word 1" {
+  gen_completion
+  # shellcheck disable=SC2086
+  check_line "" $WORD1
+}
+
+@test "CO-07 word 1 with a prefix" {
   gen_completion
   check_line "--v" --version
-  check_line "sh" sh sh-file
+  check_line "-" -h --help -v --version
   check_line "st" stop start
   check_line "p" pm podman ps proxy-restart
+  check_line "c" completion config cf
+  check_line "u" update up
+  check_line "e" exec
+  check_line "i" init install
+  check_line "h" help
   check_line "x"
+  check_line "sh"
+  check_line "zsh"
+  check_line "uc"
+  check_line "mark"
 }
 
-@test "completion: init options" {
+@test "CO-07 every offered first word is a command that accepts -h" {
+  local w
+  for w in $WORD1; do
+    [[ $w == -* ]] && continue
+    run "$SCRIPT" "$w" -h
+    [ "$status" -eq 0 ] || { echo "$w -h: status $status: $output" >&2; return 1; }
+  done
+}
+
+@test "CO-07 every offered config and pm word is a command that accepts -h" {
+  local w
+  for w in $CONFIG_WORDS; do
+    run "$SCRIPT" config "$w" -h
+    [ "$status" -eq 0 ] || { echo "config $w -h: $status: $output" >&2; return 1; }
+  done
+  for w in $PM_WORDS; do
+    run "$SCRIPT" pm "$w" -h
+    [ "$status" -eq 0 ] || { echo "pm $w -h: $status: $output" >&2; return 1; }
+  done
+}
+
+@test "CO-07 init options" {
   gen_completion
-  check_line "init " --name --dir --code-dir --repo --sandbox-url \
+  check_line "init " --here --name --dir --code-dir --repo --sandbox-url \
     --no-relative-worktrees --interactive --help
 }
 
-@test "completion: init --name x hides --name and --dir" {
+@test "CO-07 init --here hides --name, --dir, and --code-dir" {
   gen_completion
-  check_line "init --name x " --code-dir --repo --sandbox-url --no-relative-worktrees \
+  check_line "init --here " --repo --sandbox-url --no-relative-worktrees \
+    --interactive --help
+  check_line "init --repo r --here " --sandbox-url --no-relative-worktrees \
     --interactive --help
 }
 
-@test "completion: init --code-dir d hides --code-dir and --dir" {
+@test "CO-07 init --name, --dir, and --code-dir hide --here" {
   gen_completion
+  check_line "init --name x " --code-dir --repo --sandbox-url \
+    --no-relative-worktrees --interactive --help
   check_line "init --code-dir d " --name --repo --sandbox-url \
     --no-relative-worktrees --interactive --help
   check_line "init --dir d " --repo --sandbox-url --no-relative-worktrees \
     --interactive --help
-}
-
-@test "completion: init --dir d hides --dir and --name" {
-  gen_completion
   check_line "init --dir d --repo r " --sandbox-url --no-relative-worktrees \
     --interactive --help
 }
 
-@test "completion: init hides used flags" {
+@test "CO-07 init hides used flags" {
   gen_completion
-  check_line "init --interactive --no-relative-worktrees " --name --dir \
-    --code-dir --repo --sandbox-url --help
+  check_line "init --interactive --no-relative-worktrees " --here --name \
+    --dir --code-dir --repo --sandbox-url --help
 }
 
-@test "completion: init offers nothing after --name, --repo, --sandbox-url" {
+@test "CO-07 init offers nothing after --name, --repo, --sandbox-url" {
   gen_completion
   check_line "init --name "
   check_line "init --repo "
   check_line "init --name x --sandbox-url "
+  check_line "init --here --repo "
 }
 
-@test "completion: init --code-dir completes directories" {
+@test "CO-07 init --code-dir completes directories" {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
@@ -237,7 +407,7 @@ check_line() {
   [ "$output" = kind=dirs ]
 }
 
-@test "completion: init --dir completes directories" {
+@test "CO-07 init --dir completes directories" {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
@@ -249,76 +419,126 @@ check_line() {
   [ "$output" = kind=dirs ]
 }
 
-@test "completion: pm and podman commands and up --build" {
+@test "CO-07 update offers --dry-run and --help, never --rebuild" {
+  gen_completion
+  check_line "update " --dry-run --help
+  check_line "update --dry-run " --help
+  check_line "update --" --dry-run --help
+  check_line "update --re"
+  check_line "update -" --dry-run --help
+}
+
+@test "CO-07 exec offers --service and --help; --service takes agent|proxy" {
+  gen_completion
+  check_line "exec " --service --help
+  check_line "exec --s" --service
+  check_line "exec --service " agent proxy
+  check_line "exec --service a" agent
+  check_line "exec --service p" proxy
+}
+
+@test "CO-07 completion offers bash zsh, then --write and --help" {
+  gen_completion
+  check_line "completion " bash zsh
+  check_line "completion b" bash
+  check_line "completion z" zsh
+  check_line "completion bash " --write --help
+  check_line "completion zsh " --write --help
+  check_line "completion bash -" --write --help
+}
+
+@test "CO-07 completion offers --force only after --write" {
+  gen_completion
+  check_line "completion bash --write " --force --help
+  check_line "completion zsh --write --f" --force
+  check_line "completion --write zsh " --force --help
+  check_line "completion bash --force " --write --help
+  check_line "completion bash --f"
+}
+
+@test "CO-07 pm and podman commands and up --build" {
   gen_completion
   local g
   for g in pm podman; do
-    check_line "$g " build up ps stop start down proxy-restart test
-    check_line "$g up " --build
-    check_line "$g up --build "
-    check_line "$g ps "
+    # shellcheck disable=SC2086
+    check_line "$g " $PM_WORDS --help
+    check_line "$g up " --build --help
+    check_line "$g up --build " --help
+    check_line "$g ps " --help
     check_line "$g p" ps proxy-restart
   done
 }
 
-@test "completion: top-level up offers --build, other commands nothing" {
+@test "CO-07 top-level up offers --build, other commands --help" {
   gen_completion
-  check_line "up " --build
-  check_line "up --build "
-  check_line "build "
-  check_line "ps "
-  check_line "test "
+  check_line "up " --build --help
+  check_line "up --build " --help
+  check_line "build " --help
+  check_line "ps " --help
+  check_line "test " --help
 }
 
-@test "completion: cf and config are the same" {
-  gen_completion
-  check_line "config " check show local mounts
-  check_line "config local " --force --diff
-  check_line "config mounts --force " --diff
-}
-
-@test "completion: uc and user-config commands and gen --force" {
+@test "CO-07 cf and config offer the same verbs" {
   gen_completion
   local g
-  for g in uc user-config; do
-    check_line "$g " gen keys
-    check_line "$g gen " --force
-    check_line "$g gen --force "
-    check_line "$g keys "
+  for g in config cf; do
+    # shellcheck disable=SC2086
+    check_line "$g " $CONFIG_WORDS --help
+    check_line "$g keys " --help
+  done
+  check_line "config m" mounts
+  check_line "cf p" path policy
+  check_line "cf s" show
+  check_line "cf -" --help
+}
+
+@test "CO-07 config show, path, validate: --user and --project hide each other" {
+  gen_completion
+  local v
+  for v in show path validate; do
+    check_line "config $v " --user --project --help
+    check_line "config $v --user " --help
+    check_line "cf $v --project " --help
   done
 }
 
-@test "completion: install offers --install-dir and --force once" {
+@test "CO-07 config gen: scope flags and mode flags" {
   gen_completion
-  check_line "install " --install-dir --force
-  check_line "install --force " --install-dir
-  check_line "install --install-dir d " --force
-  check_line "install --force --install-dir d "
+  check_line "config gen " --user --project --dry-run --diff --force --help
+  check_line "config gen --user " --dry-run --diff --force --help
+  check_line "config gen --project " --dry-run --diff --force --help
+  check_line "config gen --dry-run " --user --project --help
+  check_line "config gen --diff " --user --project --help
+  check_line "config gen --force " --user --project --help
+  check_line "config gen --user --force " --help
+  check_line "cf gen --project --diff " --help
 }
 
-@test "completion: mark offers folders and --force once" {
+@test "CO-07 config policy options" {
   gen_completion
-  mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
-  touch "$TMP/cwd/file"
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark ""
-  [ "$output" = $'--force\nalpha\nbeta' ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark a
-  [ "$output" = alpha ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark --force ""
-  [ "$output" = $'alpha\nbeta' ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh mark --f
-  [ "$output" = --force ]
-  run zsh_complete sbxctr.sh mark ""
-  [ "$output" = $'kind=dirs\n--force' ]
-  run zsh_complete sbxctr.sh mark alpha ""
-  [ "$output" = $'kind=dirs\n--force' ]
-  run zsh_complete sbxctr.sh mark --force ""
-  [ "$output" = kind=dirs ]
-  run zsh_complete sbxctr.sh mark --f
-  [ "$output" = $'kind=dirs\n--force' ]
+  check_line "config policy " --force --diff --help
+  check_line "config policy --force " --diff --help
+  check_line "cf policy --diff " --force --help
 }
 
-@test "completion: install --install-dir completes directories" {
+@test "CO-07 config mounts: --update and --force hide each other" {
+  gen_completion
+  check_line "config mounts " --update --force --diff --help
+  check_line "config mounts --update " --diff --help
+  check_line "config mounts --force " --diff --help
+  check_line "config mounts --diff " --update --force --help
+  check_line "cf mounts --update --diff " --help
+}
+
+@test "CO-07 install offers --install-dir, --force, and --help once" {
+  gen_completion
+  check_line "install " --install-dir --force --help
+  check_line "install --force " --install-dir --help
+  check_line "install --install-dir d " --force --help
+  check_line "install --force --install-dir d " --help
+}
+
+@test "CO-07 install --install-dir completes directories" {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
@@ -330,41 +550,38 @@ check_line() {
   [ "$output" = kind=dirs ]
 }
 
-@test "completion: cf commands" {
+@test "CO-07 help offers group and command topics" {
   gen_completion
-  check_line "cf " check show local mounts
-  check_line "cf mo" mounts
+  check_line "help " init update exec completion install help dk docker \
+    config cf pm podman $PM_WORDS
+  check_line "help c" completion config cf
+  check_line "help config " $CONFIG_WORDS
+  check_line "help cf " $CONFIG_WORDS
+  check_line "help pm " $PM_WORDS
+  check_line "help podman " $PM_WORDS
+  check_line "help init "
 }
 
-@test "completion: cf local and cf mounts options" {
-  gen_completion
-  check_line "cf local " --force --diff
-  check_line "cf mounts " --force --update --diff
-  check_line "cf mounts --force " --diff
-  check_line "cf mounts --update " --diff
-  check_line "cf mounts --diff " --force --update
-  check_line "cf mounts --update --diff "
+@test "CO-07 every offered help topic is a valid topic" {
+  local w
+  for w in init update exec completion install help dk docker config cf pm \
+    podman $PM_WORDS; do
+    run "$SCRIPT" help "$w"
+    [ "$status" -eq 0 ] || { echo "help $w: $status: $output" >&2; return 1; }
+  done
+  for w in $CONFIG_WORDS; do
+    run "$SCRIPT" help config "$w"
+    [ "$status" -eq 0 ] || { echo "help config $w: $status" >&2; return 1; }
+  done
 }
 
-@test "completion: sh-file and zsh-file offer --force" {
+@test "CO-07 the command typed as a path completes the same" {
   gen_completion
-  check_line "sh-file " --force
-  check_line "zsh-file " --force
-}
-
-@test "completion: dk, docker, sh, and zsh offer nothing" {
-  gen_completion
-  check_line "dk "
-  check_line "docker "
-  check_line "sh "
-  check_line "zsh "
-}
-
-@test "completion: the command typed as a path completes the same" {
-  gen_completion
-  CMD=./sbxctr.sh check_line "cf " check show local mounts
-  CMD=$SBX/sbxctr.sh check_line "pm up " --build
-  CMD=sbxctr check_line "" init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version
+  # shellcheck disable=SC2086
+  CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
+  CMD=$SBX/sbxctr.sh check_line "pm up " --build --help
+  # shellcheck disable=SC2086
+  CMD=sbxctr check_line "" $WORD1
 }
 
 # Types $1 and a Tab into an interactive zsh (zsh/zpty) with compinit and
@@ -383,16 +600,16 @@ EOF
   timeout 20 zsh -f "$TMP/drive.zsh" "$ZSH_COMP" "$1" | LC_ALL=C sort
 }
 
-@test "completion: zsh completes the command typed as a path" {
+@test "CO-07 zsh completes the command typed as a path" {
   zsh -f -c 'zmodload zsh/zpty' || skip "zsh/zpty not available"
   command -v timeout >/dev/null || skip "timeout not installed"
   gen_completion
   run zsh_interactive './sbxctr.sh cf '
-  [ "$output" = $'check\nlocal\nmounts\nshow' ]
+  [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = --build ]
+  [ "$output" = $'--build\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
-  [ "$output" = --diff ]
+  [ "$output" = $'--diff\n--help' ]
 }
 
 # Types $1 and two Tabs into an interactive bash (python3 pty) with the
@@ -422,22 +639,23 @@ os.write(fd, b"\x15exit\n")
 EOF
 }
 
-@test "completion: bash completes the command typed as a path" {
+@test "CO-07 bash completes the command typed as a path" {
   command -v python3 >/dev/null || skip "python3 not installed"
   gen_completion
   run bash_interactive './sbxctr.sh cf '
-  [[ $output == *check*local*mounts*show* ]]
+  [[ $output == *gen*keys*mounts*path*policy*show*validate* ]]
   run bash_interactive "$SBX/sbxctr.sh pm up --b"
   [[ $output == *"pm up --build"* ]]
 }
 
-# --- sh-file and zsh-file ---
+# --- completion bash --write (CO-03, CO-04) ---
 
-@test "sh-file: writes to XDG_DATA_HOME and links sbxctr" {
+@test "CO-03 bash --write: writes to XDG_DATA_HOME and links sbxctr" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
-  run "$SCRIPT" sh-file
+  run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$dir/sbxctr.sh"* ]]
+  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
+  output_has_line "sbxctr.sh: linked $dir/sbxctr"
   [ -f "$dir/sbxctr.sh" ]
   [ ! -L "$dir/sbxctr.sh" ]
   [ -L "$dir/sbxctr" ]
@@ -449,83 +667,105 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "sh-file: uses the first folder of BASH_COMPLETION_USER_DIR" {
+@test "CO-03 bash --write: the file equals the printed script" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions
+  "$SCRIPT" completion bash >"$BASH_COMP"
+  run "$SCRIPT" completion bash --write
+  [ "$status" -eq 0 ]
+  cmp "$BASH_COMP" "$dir/sbxctr.sh"
+}
+
+@test "CO-03 bash --write: uses the first folder of BASH_COMPLETION_USER_DIR" {
   export BASH_COMPLETION_USER_DIR=$TMP/bc1:$TMP/bc2
-  run "$SCRIPT" sh-file
+  run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
   [ -f "$TMP/bc1/completions/sbxctr.sh" ]
   [ ! -e "$TMP/bc2" ]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
 
-@test "sh-file: without XDG_DATA_HOME uses ~/.local/share" {
+@test "CO-03 bash --write: an empty BASH_COMPLETION_USER_DIR counts as unset" {
+  export BASH_COMPLETION_USER_DIR=
+  run "$SCRIPT" completion bash --write
+  [ "$status" -eq 0 ]
+  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
+}
+
+@test "CO-03 bash --write: without XDG_DATA_HOME uses ~/.local/share" {
   unset XDG_DATA_HOME
-  run "$SCRIPT" sh-file
+  run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
   [ -f "$HOME/.local/share/bash-completion/completions/sbxctr.sh" ]
 }
 
-@test "sh-file: an existing file without --force exits 1" {
+@test "CO-04 bash --write: an existing file without --force exits 1" {
   local f=$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh
   mkdir -p "${f%/*}"
   echo old >"$f"
-  run "$SCRIPT" sh-file
-  [ "$status" -eq 1 ]
-  [[ "$output" == *--force* ]]
+  run --separate-stderr "$SCRIPT" completion bash --write
+  assert_runtime_error "$f exists; use --force to overwrite"
   [ "$(cat "$f")" = old ]
-  run "$SCRIPT" sh-file --force
+  run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
   bash -n "$f"
   grep -q 'complete -F _sbxctr' "$f"
   [ "$(ls -A "${f%/*}" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh' ]
 }
 
-@test "sh-file: links each extra name" {
+@test "CO-03 bash --write: links each extra name" {
   export SBXCTR_COMPLETE_NAMES="sx sbx"
   local dir=$XDG_DATA_HOME/bash-completion/completions
-  run "$SCRIPT" sh-file
+  run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: linked $dir/sx"
+  output_has_line "sbxctr.sh: linked $dir/sbx"
   [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbx\nsbxctr\nsbxctr.sh\nsx' ]
   [ "$(readlink -f "$dir/sx")" = "$dir/sbxctr.sh" ]
   [ "$(readlink -f "$dir/sbx")" = "$dir/sbxctr.sh" ]
 }
 
-@test "sh-file: a regular file at a link path exits 1 without --force" {
+@test "CO-04 bash --write: a regular file at a link path exits 1 without --force" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
   mkdir -p "$dir"
   echo mine >"$dir/sbxctr"
-  run "$SCRIPT" sh-file
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$dir/sbxctr exists and is not a symlink"*--force* ]]
+  run --separate-stderr "$SCRIPT" completion bash --write
+  assert_runtime_error \
+    "$dir/sbxctr exists and is not a symlink; use --force to replace it"
   [ ! -L "$dir/sbxctr" ]
   [ "$(cat "$dir/sbxctr")" = mine ]
   [ ! -e "$dir/sbxctr.sh" ]
-  run "$SCRIPT" sh-file --force
+  run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
   [ -L "$dir/sbxctr" ]
   [ "$(readlink -f "$dir/sbxctr")" = "$dir/sbxctr.sh" ]
 }
 
-@test "sh-file: an unknown option exits 2 and writes nothing" {
-  run "$SCRIPT" sh-file --bogus
-  [ "$status" -eq 2 ]
-  [[ "$output" == *sh-file* ]]
-  [ ! -e "$XDG_DATA_HOME/bash-completion" ]
+@test "CO-04 bash --write: a folder at a link path exits 1 even with --force" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions
+  mkdir -p "$dir/sbxctr"
+  run --separate-stderr "$SCRIPT" completion bash --write --force
+  assert_runtime_error "$dir/sbxctr is a folder; remove it first"
+  [ ! -e "$dir/sbxctr.sh" ]
 }
 
-@test "zsh-file: writes _sbxctr with #compdef and prints the fpath hint" {
+# --- completion zsh --write (CO-03, CO-04) ---
+
+@test "CO-03 zsh --write: writes _sbxctr with #compdef and prints the fpath hint" {
   local dir=$XDG_DATA_HOME/zsh/site-functions
-  run "$SCRIPT" zsh-file
+  run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
-  [[ "$output" == *"fpath=("*"$dir"* ]]
+  output_has_line "sbxctr.sh: wrote $dir/_sbxctr"
+  output_has_line "add this line to ~/.zshrc before compinit:"
+  output_has_line "  fpath=($dir \$fpath)"
   [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr" ]
+  [ "$(tail -n 1 "$dir/_sbxctr")" = '_sbxctr "$@"' ]
   [ "$(ls -A "$dir")" = _sbxctr ]
   zsh -n "$dir/_sbxctr"
 }
 
-@test "zsh-file: compinit finds it through fpath" {
+@test "CO-03 zsh --write: compinit finds it through fpath" {
   local dir=$XDG_DATA_HOME/zsh/site-functions
-  run "$SCRIPT" zsh-file
+  run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   run zsh -f -c 'fpath=("$1" $fpath); autoload -Uz compinit && compinit -u -D
     print -r -- "$_comps[sbxctr.sh] $_comps[sbxctr]"' _ "$dir"
@@ -533,9 +773,9 @@ EOF
   [ "$output" = "_sbxctr _sbxctr" ]
 }
 
-@test "zsh-file: the file completes when run as the autoloaded function" {
+@test "CO-03 zsh --write: the file completes when run as the autoloaded function" {
   local f=$XDG_DATA_HOME/zsh/site-functions/_sbxctr
-  run "$SCRIPT" zsh-file
+  run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   run zsh -f -c '
     compadd() {
@@ -554,24 +794,31 @@ EOF
     path=()
     source "$1"' _ "$f"
   [ "$status" -eq 0 ]
-  [ "$(LC_ALL=C sort <<<"$output")" = $'check\nlocal\nmounts\nshow' ]
+  [ "$(LC_ALL=C sort <<<"$output")" = \
+    "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
 }
 
-@test "zsh-file: an existing file without --force exits 1" {
+@test "CO-04 zsh --write: an existing file without --force exits 1" {
   local f=$XDG_DATA_HOME/zsh/site-functions/_sbxctr
   mkdir -p "${f%/*}"
   echo old >"$f"
-  run "$SCRIPT" zsh-file
-  [ "$status" -eq 1 ]
-  [[ "$output" == *--force* ]]
+  run --separate-stderr "$SCRIPT" completion zsh --write
+  assert_runtime_error "$f exists; use --force to overwrite"
   [ "$(cat "$f")" = old ]
-  run "$SCRIPT" zsh-file --force
+  run "$SCRIPT" completion zsh --write --force
   [ "$status" -eq 0 ]
   [ "$(head -n 1 "$f")" = "#compdef sbxctr.sh sbxctr" ]
   [ "$(ls -A "${f%/*}")" = _sbxctr ]
 }
 
-# --- extra names ---
+@test "CO-03 zsh --write: without XDG_DATA_HOME uses ~/.local/share" {
+  unset XDG_DATA_HOME
+  run "$SCRIPT" completion zsh --write
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.local/share/zsh/site-functions/_sbxctr" ]
+}
+
+# --- extra names (CO-02) ---
 
 @test "names: SBXCTR_COMPLETE_NAMES binds a valid extra name" {
   export SBXCTR_COMPLETE_NAMES="sx"
@@ -579,7 +826,8 @@ EOF
   run bash --norc --noprofile -c 'source "$1"; complete -p sx' _ "$BASH_COMP"
   [ "$status" -eq 0 ]
   [ "$output" = "complete -F _sbxctr sx" ]
-  CMD=sx check_line "cf " check show local mounts
+  # shellcheck disable=SC2086
+  CMD=sx check_line "cf " $CONFIG_WORDS --help
   run zsh -f -c 'compdef() { print -r -- "compdef $*" }; source "$1"' \
     _ "$ZSH_COMP"
   [ "$output" = "compdef _sbxctr sbxctr.sh sbxctr sx" ]
@@ -587,7 +835,7 @@ EOF
 
 @test "names: an invalid extra name warns and is skipped" {
   export SBXCTR_COMPLETE_NAMES='bad/name ok.1 $(x)'
-  run --separate-stderr "$SCRIPT" sh
+  run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$stderr" == *warning*"bad/name"* ]]
   [[ "$stderr" == *warning*'$(x)'* ]]
@@ -602,7 +850,7 @@ EOF
   touch "$TMP/cwd/afile" "$TMP/cwd/bfile"
   cd "$TMP/cwd"
   export SBXCTR_COMPLETE_NAMES='* . .. -p ok'
-  run --separate-stderr "$SCRIPT" sh
+  run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   local n
   for n in '*' . .. -p; do
@@ -614,13 +862,13 @@ EOF
 
 @test "names: duplicates are removed" {
   export SBXCTR_COMPLETE_NAMES="sx sbxctr sx sbxctr.sh"
-  run "$SCRIPT" zsh-file
+  run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   [ "$(head -n 1 "$XDG_DATA_HOME/zsh/site-functions/_sbxctr")" = \
     "#compdef sbxctr.sh sbxctr sx" ]
 }
 
-@test "names: the config file sets extra names; the environment wins" {
+@test "names: config.toml sets extra names; the environment wins" {
   write_conf '[general]' 'complete_names = "fromconf"'
   gen_completion
   run bash --norc --noprofile -c 'source "$1"; complete -p fromconf' \
@@ -636,18 +884,20 @@ EOF
   [[ "$output" != *"complete -F _sbxctr fromconf"* ]]
 }
 
-# Writes the project file (the fixture marker) from the lines given
-write_project_conf() {
-  printf '%s\n' "$@" >"$DEMO/sbxctr.conf"
+@test "names: the old user file sbxctr.conf is not read" {
+  mkdir -p "${CONF%/*}"
+  printf '[general]\ncomplete_names = "oldname"\n' >"${CONF%/*}/sbxctr.conf"
+  run "$SCRIPT" completion bash
+  [ "$status" -eq 0 ]
+  [[ "$output" != *oldname* ]]
 }
 
-@test "names: complete_names in [project] warns and is ignored" {
+@test "names: a [project] section is unknown; its keys warn and are ignored" {
   write_project_conf '[project]' 'complete_names = "projname"'
   cd "$DEMO/demo"
-  run --separate-stderr "$SCRIPT" sh
+  run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.conf:2:"* ]]
-  [[ "$stderr" == *warning* ]]
+  [[ "$stderr" == *"warning: "*"sbxctr.toml:1:"* ]]
   [[ "$output" != *projname* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
 }
@@ -656,27 +906,29 @@ write_project_conf() {
   write_conf '[general]' 'complete_names = "userone"'
   write_project_conf '[general]' 'complete_names = "projone"'
   cd "$DEMO/demo"
-  run "$SCRIPT" sh
+  run "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [ "$(tail -n 1 <<<"$output")" = \
     "complete -F _sbxctr sbxctr.sh sbxctr projone" ]
   [[ "$output" != *userone* ]]
 }
 
-# --- sourcing guard ---
+# --- sourcing guard (PR-01, PR-05) ---
 
-@test "guard: sourcing in bash prints the eval hint and returns 2" {
+@test "PR-05 sourcing in bash prints the eval hint and returns 2" {
   run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'eval "$(sbxctr.sh sh)"'* ]]
+  output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
+  output_has_line 'load bash completion with:  eval "$(sbxctr.sh completion bash)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
 }
 
-@test "guard: sourcing in zsh prints the eval hint and returns 2" {
+@test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
   run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'eval "$(sbxctr.sh zsh)"'* ]]
+  output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
+  output_has_line 'load zsh completion with:  eval "$(sbxctr.sh completion zsh)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
 }

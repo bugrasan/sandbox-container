@@ -1,18 +1,19 @@
-# Spec – TOML config files (sbxctr.sh version `5-toml`)
+# Spec – TOML config files (sbxctr.sh version `5-toml_conf`)
 
 This spec is the single source of truth for the switch from `KEY=value` config files to TOML.
-It is a hard break: there is no migration and no support for the old format or the old file name.
+It is a hard break: there is no migration and no support for the old format or the old file names.
+The command line (verbs, options, help, messages) is specified in `docs/spec-cli.md`.
 
 ## S1 – files
 
-- User file: `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf`; an empty `XDG_CONFIG_HOME` counts as unset (unchanged path)
-- Project file: `<project root>/sbxctr.conf`
+- User file: `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml`; an empty `XDG_CONFIG_HOME` counts as unset
+- Project file: `<project root>/sbxctr.toml`
   - it replaces `.sbxctr` as the project root marker and the project config
-  - project discovery walks up from the current folder to the first folder that holds a regular file `sbxctr.conf`
-  - a leftover `.sbxctr` is ignored; nothing reads, warns about, or converts it
+  - project discovery walks up from the current folder to the first folder that holds a regular file `sbxctr.toml`
+  - a leftover `.sbxctr` or `sbxctr.conf` is ignored; nothing reads, warns about, or converts it
 - Both files are parsed by the same bash code and never sourced
-- `init` and `mark` write the project file; `uc gen` writes the user file
-- Every message, hint, usage line, and completion text that names `.sbxctr` names `sbxctr.conf` instead
+- `init` (also `init --here`) writes the project file; `config gen --user` and `config gen --project` write the user and project file
+- Every message, hint, usage line, and completion text that names `.sbxctr` or `sbxctr.conf` names `sbxctr.toml` (project) or `config.toml` (user) instead
 
 ## S2 – sections
 
@@ -21,13 +22,13 @@ The parser accepts exactly these sections:
 | section | meaning |
 |---|---|
 | `[general]` | settings for the whole tool |
-| `[project]` | settings for one project |
 | `[container]` | applies to every `[container.<name>]` |
 | `[container.agent]` | the `agent` container |
 | `[container.proxy]` | the `proxy` container |
 | `[container.broker]` | the token broker container (not on `main` yet) |
 
 - Sections organize keys; they do not change env names (S5)
+- There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
 - Both files may hold every section
 - Any other section name prints a warning and skips every key until the next valid header
 - A key before the first section header prints a warning and is skipped
@@ -48,19 +49,19 @@ Implemented on `main` now:
 | `sandbox_url` | general | `https://github.com/bugrasan/sandbox-container` | sandbox repository that init clones |
 | `complete_names` | general | empty | extra command names for shell completion, separated by spaces |
 | `install_dir` | general | `~/.local/bin` | folder that `install` copies sbxctr to |
-| `runtime` | general, project | `podman` | container runtime for top-level commands: podman or docker |
+| `runtime` | general | `podman` | container runtime for top-level commands: podman or docker |
 
 Target mapping for keys that live on `feat/gh-auth-token` only.
 `main` does not implement them; whoever merges that branch adds them with these sections:
 
 | key | sections |
 |---|---|
-| `gh_broker` | general, project |
+| `gh_broker` | general |
 | `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, `gh_key_timeout` | container.broker |
-| `git_author`, `git_app_name`, `git_app_email` | general, project, container, container.agent |
+| `git_author`, `git_app_name`, `git_app_email` | general, container, container.agent |
 
 - Key names are unique across all sections, because the env name drops the section (S5)
-- The key table in `sbxctr.sh` holds name, allowed sections, default, and explanation in one place; `uc gen`, `uc keys`, the project file template, and validation all read it
+- The key table in `sbxctr.sh` holds name, allowed sections, default, and explanation in one place; `config gen`, `config keys`, `config show`, `config validate`, the project file template, and the parser all read it
 - List-like values (`complete_names`) stay strings; a code comment at the value parser marks where TOML arrays go when a key needs them
 
 ## S4 – TOML subset
@@ -100,14 +101,14 @@ For a lookup of key `k` for container `c` (or no container):
 
 1. command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
 2. env `SBXCTR_<K>`
-3. project file: `[container.<c>]`, `[container]`, `[project]`, `[general]`
-4. user file: `[container.<c>]`, `[container]`, `[project]`, `[general]`
+3. project file: `[container.<c>]`, `[container]`, `[general]`
+4. user file: `[container.<c>]`, `[container]`, `[general]`
 5. default
 
 - The file decides first, then the section
 - Empty values count as unset at every level
 - A lookup without a container skips the two container sections
-- With the keys on `main`, only `runtime` uses more than one section; the lookup function still implements the full order so later keys work unchanged
+- With the keys on `main`, every key uses `[general]` only; the lookup function still implements the full order so later keys work unchanged
 - The container section order is untested until the first key allows a container section; that change adds the test
 
 ## S7 – internal compose variables
@@ -132,18 +133,31 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 
 ## S9 – generated files
 
-`uc gen` writes the user file with every section and every key commented out:
+`config gen --user` writes the user file `config.toml`; `config gen --project` and `init` write the project file `sbxctr.toml`.
+Both have a header, then the same body: every section, every key commented out.
+
+User file header (two lines):
 
 ```toml
-# sbxctr.sh config file; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
-# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.conf > this file > default
+# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
+# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default
+```
 
+Project file header (three lines):
+
+```toml
+# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
+# The folder that holds this file is the project root; its name without a leading '_' is the project name
+# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default
+```
+
+Body (after the header, each section preceded by a blank line):
+
+```toml
 [general]
 # folder that holds the project folders
 # code_dir = "~/code"
 ...
-
-[project]
 # container runtime for top-level commands: podman or docker
 # runtime = "podman"
 
@@ -158,17 +172,17 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 
 - Each key appears under every section that allows it, commented out, with its explanation and default
 - Empty sections are still written, so users see the structure
-- `uc gen --force` keeps the backup behavior of today
+- There is no `[project]` section
+- `config gen --force` keeps the backup behavior of today; `--dry-run` prints the file to stdout; `--diff` compares (see `docs/spec-cli.md`, CF-30 to CF-37)
+- `init` and `init --here` write the project file from the same function; the project file never gets overwritten by `init`
 
-`init` and `mark` write the project file with the same body as `uc gen`: every section, every key commented out.
-Only the header differs: it states that the file is the project root marker and project config, that the folder name without a leading `_` is the project name, and the precedence line.
-
-`uc keys` prints one line per key and section, as `<section>.<key>`, in table order, for example `general.code_dir`, `general.runtime`, `project.runtime`.
+`config keys` prints one block per key with env name, allowed sections, default, and explanation (`docs/spec-cli.md`, CF-40 to CF-43).
 
 ## S10 – version
 
-- `readonly VERSION=5-toml`
-- Version format: `<n>` or `<n>-<tag>`, with `<tag>` matching `[a-z0-9]+`
-- `-v` and usage print the full string
-- `install` refuses a tagged version: `install: version 5-toml is a tagged build; tagged builds are not installable`, exit 1
+- `readonly VERSION=5-toml_conf`
+- Version format: `<n>` or `<n>-<tag>`, with `<tag>` matching `[a-z0-9][a-z0-9_]*` (the underscore is new; a tag may not start with it)
+- The version reader accepts the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` (`docs/spec-cli.md`, VE-02)
+- `-v` and `--version` print the full string
+- `install` refuses a tagged version: `install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1
 - The project-copy check (installed copy older than the project copy) compares only when both versions are plain `<n>`; otherwise it is skipped silently

@@ -3,7 +3,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # Copies this sandbox folder to $TMP/_demo/sandbox with local/ seeded from
-# templates/ and the sbxctr.conf marker in $TMP/_demo; stubs docker-compose,
+# templates/ and the sbxctr.toml marker in $TMP/_demo; stubs docker-compose,
 # systemctl, and podman; HOME and XDG_* point into the test's temp dir; the
 # test starts in the project's sandbox/ folder, where detection finds the root
 setup_fixture() {
@@ -14,7 +14,7 @@ setup_fixture() {
   export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share
   # Block network clones: test URLs must fail fast, never prompt for credentials
   export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
-  CONF=$XDG_CONFIG_HOME/sbxctr/sbxctr.conf
+  CONF=$XDG_CONFIG_HOME/sbxctr/config.toml
   mkdir -p "$HOME"
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
     SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
@@ -30,7 +30,8 @@ setup_fixture() {
   rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
     "$BATS_TEST_DIRNAME/../" "$SBX/"
   mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
-  printf '# test marker\n' >"$DEMO/sbxctr.conf"
+  PROJFILE=$DEMO/sbxctr.toml
+  printf '# test marker\n' >"$PROJFILE"
   SCRIPT=$SBX/sbxctr.sh
   LOCAL=$SBX/local
   TEMPLATES=$SBX/templates
@@ -46,7 +47,7 @@ setup_fixture() {
   cd "$SBX" || return 1
 }
 
-# Copies both templates to local/, as 'cf local' does
+# Copies both templates to local/, as 'config policy' does
 seed_local() {
   cp "$TEMPLATES/squid.conf" "$SQUID_FILE"
   cp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
@@ -115,6 +116,31 @@ assert_usage() {
   done
 }
 
+# Asserts the usage error of spec-cli ER-01 after `run --separate-stderr`:
+# exit 2, empty stdout, and on stderr exactly the line "<PROG>: $1" and the
+# line "see '<PROG> help $2'" ($2 may be empty); $3 is PROG (default sbxctr.sh)
+assert_usage_error() {
+  local prog=${3:-sbxctr.sh} want
+  want="$prog: $1"$'\n'"see '$prog help${2:+ $2}'"
+  [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
+  [ "$stderr" = "$want" ] || {
+    printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2
+    return 1
+  }
+  [ -z "$output" ] || { echo "stdout not empty: $output" >&2; return 1; }
+}
+
+# Asserts a runtime error (ER-03) after `run --separate-stderr`: exit 1 and
+# exactly one stderr line "<PROG>: $1"; $2 is PROG (default sbxctr.sh)
+assert_runtime_error() {
+  local want="${2:-sbxctr.sh}: $1"
+  [ "$status" -eq 1 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
+  [ "$stderr" = "$want" ] || {
+    printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2
+    return 1
+  }
+}
+
 file_has_line() {
   grep -Fxq -- "$2" "$1"
 }
@@ -141,7 +167,7 @@ entry() {
   printf '      - "../mounts/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
 }
 
-# Commented entry line, as 'cf mounts --update' disables an entry
+# Commented entry line, as 'config mounts --update' disables an entry
 commented_entry() {
   printf '      # - "../mounts/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
 }
