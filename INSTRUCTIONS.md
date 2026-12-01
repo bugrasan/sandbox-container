@@ -390,12 +390,15 @@ Warnings:
 - warns about outdated local files
 - checks every mount entry and collects all errors
 - prints `sbxctr.sh: local files OK (<n> mounts)`, or exits with code 1 on errors
-- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no policy files
+- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no policy files; with `--project` it also reads `gh_broker` from the user file
+- warns once when the broker is on and a mount target is `.config`, `.config/gh`, or below it (personal `gh` credentials would bypass the broker)
 
 `pm up` runs the same checks and starts nothing on errors.
 
 `./sbxctr.sh config show` prints the paths of both TOML files, in a project the two local files with `[missing]` or `[outdated]`, and a table of every key with its effective value and origin (`env`, `project`, `user`, or `default`).
 `--user` or `--project` lists only the keys set in that file.
+For a key that allows container sections, `config show` reads the most specific section first: `[container.<c>]`, then `[container]`, then `[general]`.
+Without a flag it reads the project file first, then the user file, then the default; with a flag, only that file (then the default).
 It writes nothing.
 
 ## 7. Run on Podman (`pm`)
@@ -825,10 +828,12 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 3. Decrypts the key on the host and pipes it into the broker; **it prompts on the host terminal**: the passphrase, or the YubiKey PIN and touch
 4. Starts the agent after the broker is healthy
 
+- If the broker already runs, `pm up` and `pm start` do not load the key again and do not prompt
 - If the key load fails, the broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped`
 - The key never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store; it passes through the host `age`, `docker-compose`, and Podman service processes into the broker's memory (the stdin path is untested)
 - `pm start` starts the proxy and the broker, loads the key again, then starts the rest
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes its token), then the proxy
+- After you switch `gh_broker` off, `pm stop` and `pm down` still stop (`down`: remove) an existing broker container
 - Every broker start needs the key again; a stopped broker means no token (`restart: "no"`)
 - `./sbxctr.sh pm broker-restart` recreates only the broker and loads the key again; the agent keeps running and reconnects on the next request
   - Use it after a change of `gh_repos`, `gh_perms`, or the client or installation ID

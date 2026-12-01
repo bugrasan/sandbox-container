@@ -981,8 +981,8 @@ cf_show() {
     IFS='|' read -r key _ secs def help <<<"$row"
     env=SBXCTR_${key^^}
     case $scope in
-      user) val=$(file_value CONF "$key") || continue; origin=user ;;
-      project) val=$(file_value PCONF "$key") || continue; origin=project ;;
+      user) val=$(section_value CONF "$key" "$secs") || continue; origin=user ;;
+      project) val=$(section_value PCONF "$key" "$secs") || continue; origin=project ;;
       both)
         if [ -n "${!env:-}" ]; then val=${!env} origin=env
         else
@@ -1066,6 +1066,11 @@ cf_validate() {
   excl '--user --project'
   if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
   [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
+  if [ "$scope" = project ]; then
+    # Only for settings such as gh_broker; its problems belong to the user scope
+    CONF_LOADED=1
+    parse_config_file "$(user_config_path)" CONF 2>/dev/null
+  fi
   if [ "$scope" = project ] || { [ "$scope" = both ] && find_root_quiet; }; then
     find_root
     files+=("$PROJECT_DIR/sbxctr.toml")
@@ -1281,6 +1286,13 @@ broker_preflight() {
   fi
 }
 
+# Prints the ID of the running token-broker container; fails if it is not
+# running
+broker_running_id() {
+  docker-compose exec -T token-broker true </dev/null >/dev/null 2>&1 &&
+    docker-compose ps -q token-broker
+}
+
 # Decrypts the key on the host and pipes it into the broker (KEY-03); on
 # failure stops the broker and dies with $1, so no agent runs without it
 load_broker_key() {
@@ -1328,7 +1340,7 @@ check_agent_git() {
 # Runs pm command $1 with its parsed options in OPTS (load_config and the
 # project lookup come after option parsing, so -h never needs a project)
 pm_exec() {
-  local cmd=$1
+  local cmd=$1 before after
   load_config
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
@@ -1338,7 +1350,11 @@ pm_exec() {
     stop | down)
       # a broker must stay stoppable (it revokes its token), so an invalid
       # value counts as on
-      [ "$(setting gh_broker off)" = off ] || BROKER=on ;;
+      [ "$(setting gh_broker off)" = off ] || BROKER=on
+      # a broker started earlier keeps its key in memory until stopped
+      [ "$BROKER" = on ] || ! command -v podman >/dev/null ||
+        ! podman container exists "$NAME.token-broker" 2>/dev/null ||
+        BROKER=on ;;
     *) ! broker_is_on || BROKER=on ;;
   esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
@@ -1360,10 +1376,15 @@ pm_exec() {
     build) exec docker-compose build ;;
     up)
       if [ "$BROKER" = on ]; then
+        before=$(broker_running_id) || before=
         if opt_set --build; then docker-compose up -d --build token-broker
         else docker-compose up -d token-broker
         fi
-        load_broker_key "key load failed; the agent was not started"
+        after=$(broker_running_id) || after=
+        # an unchanged running broker already holds its key
+        if [ -z "$before" ] || [ "$before" != "$after" ]; then
+          load_broker_key "key load failed; the agent was not started"
+        fi
       fi
       if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
       check_agent_git ;;
@@ -1371,8 +1392,10 @@ pm_exec() {
     stop) exec docker-compose stop ;;
     start)
       if [ "$BROKER" = on ]; then
+        before=$(broker_running_id) || before=
         docker-compose start proxy token-broker
-        load_broker_key "key load failed; the agent was not started"
+        [ -n "$before" ] ||
+          load_broker_key "key load failed; the agent was not started"
         docker-compose start
       else
         exec docker-compose start
@@ -2404,6 +2427,10 @@ exec_main() {
   # The broker service is named token-broker in cfg-02-broker.yaml
   [ "$svc" != broker ] || svc=token-broker
   find_root
+  if [ "$svc" = token-broker ]; then
+    load_config
+    broker_is_on || die "the broker is off; set gh_broker = \"on\" in sbxctr.toml or config.toml"
+  fi
   project_name
   command -v podman >/dev/null || die "podman not found"
   if [ -t 0 ] && [ -t 1 ]; then flags+=(-t); fi

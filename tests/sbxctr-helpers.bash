@@ -28,7 +28,8 @@ setup_fixture() {
     SBXCTR_GH_CLIENT_ID SBXCTR_GH_INSTALLATION_ID SBXCTR_GH_KEY_FILE \
     SBXCTR_GH_AGE_IDENTITY SBXCTR_GH_KEY_TIMEOUT SBXCTR_GIT_APP_NAME \
     SBXCTR_GIT_APP_EMAIL STUB_UNAME STUB_MACHINE_STATE STUB_MACHINE_SOCK \
-    STUB_BROKER_RC STUB_AGE_RC SBXCTR_ROOT
+    STUB_BROKER_RC STUB_AGE_RC SBXCTR_ROOT STUB_BROKER_RUNNING \
+    STUB_BROKER_IDS STUB_BROKER_EXISTS
 
   DEMO=$TMP/_demo
   SBX=$DEMO/sandbox
@@ -72,6 +73,18 @@ write_stubs() {
   cat >"$1/docker-compose" <<'STUB'
 #!/usr/bin/env bash
 # the key arrives first, so the log shows age before this call
+if [ "${1-}" = exec ] && [[ " $* " == *" token-broker true "* ]]; then
+  echo "docker-compose $*" >>"$STUB_LOG"
+  [ "${STUB_BROKER_RUNNING:-0}" = 1 ]
+  exit
+fi
+if [ "${1-}" = ps ] && [ "${2-}" = -q ]; then
+  echo "docker-compose $*" >>"$STUB_LOG"
+  n=$(grep -c '^docker-compose ps -q' "$STUB_LOG")
+  read -ra ids <<<"${STUB_BROKER_IDS:-id1}"
+  echo "${ids[n - 1]:-${ids[-1]}}"
+  exit 0
+fi
 if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then key=$(cat); fi
 echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
 echo "$PATH" >"$STUB_LOG.path"
@@ -93,6 +106,7 @@ STUB
 #!/usr/bin/env bash
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
+[ "${1-} ${2-}" != "container exists" ] || [ "${STUB_BROKER_EXISTS:-0}" = 1 ] || exit 1
 if [ "${1-} ${2-}" = "machine inspect" ]; then
   case $* in
     *State*) printf '%s\n' "${STUB_MACHINE_STATE-running}" ;;
@@ -372,5 +386,6 @@ add_broker_listener() {
 
 # Prints the stub log lines for docker-compose, age, without the Git check
 call_log() {
-  grep -v '^docker-compose exec -T agent ' "$STUB_LOG" | sed 's/ | COMPOSE_FILE=.*//'
+  grep -Ev '^docker-compose (exec -T agent |exec -T token-broker true|ps -q)' "$STUB_LOG" |
+    sed 's/ | COMPOSE_FILE=.*//'
 }

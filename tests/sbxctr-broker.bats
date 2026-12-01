@@ -420,6 +420,40 @@ expect_config_error() {
   [ "$(compose_args)" = "stop token-broker" ]
 }
 
+@test "broker on: pm up with a running, unchanged broker skips the key load (F1)" {
+  broker_fixture
+  export STUB_BROKER_RUNNING=1
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  run call_log
+  [ "${lines[1]}" = "docker-compose up -d token-broker" ]
+  [ "${lines[2]}" = "docker-compose up -d" ]
+  [ ${#lines[@]} -eq 3 ]
+  log_lacks age
+  log_lacks key-stdin
+}
+
+@test "broker on: pm up loads the key when the broker container was recreated" {
+  broker_fixture
+  export STUB_BROKER_RUNNING=1 STUB_BROKER_IDS="id1 id2"
+  run "$SCRIPT" pm up
+  [ "$status" -eq 0 ]
+  grep -q '^age -d ' "$STUB_LOG"
+  grep -q '^key-stdin: FAKE-KEY' "$STUB_LOG"
+}
+
+@test "broker on: pm start with a running broker skips the key load (F1)" {
+  broker_fixture
+  export STUB_BROKER_RUNNING=1
+  run "$SCRIPT" pm start
+  [ "$status" -eq 0 ]
+  run call_log
+  [ "${lines[1]}" = "docker-compose start proxy token-broker" ]
+  [ "${lines[2]}" = "docker-compose start" ]
+  [ ${#lines[@]} -eq 3 ]
+  log_lacks age
+}
+
 @test "broker on: pm broker-restart recreates the broker and loads the key" {
   broker_fixture
   run "$SCRIPT" pm broker-restart
@@ -492,6 +526,74 @@ expect_config_error() {
   write_proj '[general]' 'gh_broker = "off"'
   run "$SCRIPT" pm test
   output_has_line "broker="
+}
+
+@test "broker off: stop and down still remove an existing broker container (F5)" {
+  export STUB_BROKER_EXISTS=1
+  run "$SCRIPT" pm stop
+  [ "$status" -eq 0 ]
+  [[ $(compose_call) == *"COMPOSE_FILE="*":$SBX/cfg-02-broker.yaml:"* ]]
+  [ "$(compose_args)" = stop ]
+  run "$SCRIPT" pm down
+  [[ $(compose_call) == *":$SBX/cfg-02-broker.yaml:"* ]]
+  [ "$(compose_args)" = "down -v" ]
+}
+
+@test "broker off: stop and down keep the version 5 files without a broker container (F5)" {
+  run "$SCRIPT" pm stop
+  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+  run "$SCRIPT" pm down
+  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+}
+
+@test "broker off: up and ps ignore an existing broker container (F5)" {
+  export STUB_BROKER_EXISTS=1
+  run "$SCRIPT" pm ps
+  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+}
+
+# --- exec --service broker (CMD-12) ---
+
+@test "exec: --service broker with the broker off dies with a gh_broker hint (F4)" {
+  run "$SCRIPT" exec --service broker true </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'gh_broker = "on"'* ]]
+  log_lacks podman
+}
+
+@test "exec: --service broker with the broker on runs in <name>.token-broker (F4)" {
+  broker_fixture
+  run "$SCRIPT" exec --service broker true </dev/null
+  [ "$status" -eq 0 ]
+  grep -q '^podman exec -i demo.token-broker true$' "$STUB_LOG"
+}
+
+# --- config show scope and validate (F2, F3) ---
+
+@test "config show --user and --project read the most specific section (F2)" {
+  write_conf '[general]' 'git_author = "host"' '[container.agent]' 'git_author = "app"'
+  run "$SCRIPT" config show --user
+  [ "$status" -eq 0 ]
+  grep -Eq '^git_author +app +user$' <<<"$output"
+  write_proj '[general]' 'git_author = "host"' '[container.agent]' 'git_author = "app"'
+  run "$SCRIPT" config show --project
+  grep -Eq '^git_author +app +project$' <<<"$output"
+}
+
+@test "config validate --project sees gh_broker from the user file (F3)" {
+  write_conf '[general]' 'gh_broker = "on"'
+  mkdir -p "$DEMO/mounts/.config/gh"
+  write_mounts_file .config/gh
+  run "$SCRIPT" config validate --project
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning"*".config/gh"*"broker"* ]]
+}
+
+@test "config validate --project does not count or print user file problems (F3)" {
+  write_conf '[general]' 'gh_broker = "on"' 'bogus_key = "x"'
+  run "$SCRIPT" config validate --project
+  [ "$status" -eq 0 ]
+  [[ "$output" != *bogus_key* ]]
 }
 
 # --- config validate warning (CMD-20) ---

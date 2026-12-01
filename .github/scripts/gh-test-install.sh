@@ -258,7 +258,9 @@ install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
     brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
-      docker-compose age socat jq
+      docker-compose age socat jq openssl@3 python@3.14
+    # openssl@3 is keg-only; python@3.14 links python3 into the brew bin
+    path_first "$(brew --prefix openssl@3)/bin"
     path_first "$brew_bin"
     use_gnu_tools
     return 0
