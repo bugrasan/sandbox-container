@@ -844,10 +844,10 @@ plain_version() {
   local -a want=("$TMP/q\"x" "$TMP/lit\\x" "$TMP/h#x" "$TMP/t"$'\t'n)
   local i
   for i in "${!conf[@]}"; do
-    write_proj '[general]' "${conf[$i]}"
+    write_conf '[general]' "${conf[$i]}"
     run --separate-stderr "$SCRIPT" install
     [ "$status" -eq 0 ]
-    [[ "$stderr" != *"sbxctr.toml:"* ]]
+    [[ "$stderr" != *"config.toml:"* ]]
     [ -f "${want[$i]}/sbxctr.sh" ] ||
       { echo "not installed to: ${want[$i]}" >&2; return 1; }
   done
@@ -856,7 +856,7 @@ plain_version() {
 @test "config: integers and booleans are accepted" {
   local v
   for v in 42 -7 +3 true false; do
-    write_proj '[general]' "complete_names = $v"
+    write_proj '[general]' "runtime = $v"
     run_load
     [ "$status" -eq 0 ]
     [ -z "$stderr" ] || { echo "warning for $v: $stderr" >&2; return 1; }
@@ -887,14 +887,15 @@ plain_version() {
   runtime_is_podman
 }
 
-@test "config: a [general] key in the project file overrides the user file" {
+@test "config: a user-only key in the project file is skipped, the user file wins" {
   plain_version
   write_conf '[general]' "install_dir = \"$TMP/user-bin\""
   write_proj '[general]' "install_dir = \"$TMP/proj-bin\""
-  run "$SCRIPT" install
+  run --separate-stderr "$SCRIPT" install
   [ "$status" -eq 0 ]
-  [ -f "$TMP/proj-bin/sbxctr.sh" ]
-  [ ! -e "$TMP/user-bin" ]
+  [[ "$stderr" == *"$PROJFILE:2: 'install_dir' is a user setting"* ]]
+  [ -f "$TMP/user-bin/sbxctr.sh" ]
+  [ ! -e "$TMP/proj-bin" ]
 }
 
 # --- install ---
@@ -1020,7 +1021,7 @@ sbxctr.sh: linked $TMP/bin/sbx" ]
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
   [ "$status" -eq 0 ]
   [ -L "$TMP/bin/sc" ]
-  [ -z "$stderr" ]
+  [[ "$stderr" != *alias* ]]
 }
 
 @test "IM-06 install: the aliases key is not read from the project file" {

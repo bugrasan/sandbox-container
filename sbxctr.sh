@@ -198,14 +198,18 @@ cmd_info() {
       CI_OPTS=('--service <name>|container service: agent (default) or proxy'
         '--|end of options; the rest is the command') ;;
     completion)
-      CI_USAGE='completion bash|zsh [--write [--force]]'
+      CI_USAGE='completion bash|zsh [--aliases <list>] [--write [--force]]'
       CI_DESC='Print the shell completion script, or install it with --write.'
-      CI_OPTS=('--write|install into the user completion folder'
+      CI_OPTS=('--aliases <list>|extra command names, comma-separated (key aliases)'
+        '--write|install into the user completion folder'
         '--force|replace an existing target') ;;
     install)
-      CI_USAGE='install [--install-dir <dir>] [--force]'
-      CI_DESC="Copy this script to <dir>/sbxctr."
+      CI_USAGE='install [--install-dir <dir>] [--aliases <list>] [options]'
+      CI_DESC='Install sbxctr.sh, the sbxctr and alias links, and shell completion.'
       CI_OPTS=('--install-dir <dir>|target folder (default: install_dir key)'
+        '--aliases <list>|extra command names, comma-separated (key aliases)'
+        '--completion <list>|shells for completion, comma-separated: bash, zsh'
+        '--no-completion|install no shell completion'
         '--force|replace an existing target') ;;
     help)
       CI_USAGE='help [<group> | <command>]'
@@ -900,7 +904,7 @@ cf_show() {
   fi
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key secs def help <<<"$row"
+    IFS='|' read -r key _ secs def help <<<"$row"
     env=SBXCTR_${key^^}
     case $scope in
       user) val=$(file_value CONF "$key") || continue; origin=user ;;
@@ -932,7 +936,7 @@ cf_keys() {
   local row key secs def help first=1
   parse_opts 'config keys' config "$@"
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key secs def help <<<"$row"
+    IFS='|' read -r key _ secs def help <<<"$row"
     ((first)) || echo
     first=0
     [ -n "$def" ] || def='""'
@@ -1123,13 +1127,14 @@ pm_main() {
 
 readonly SECTIONS=(general container container.agent container.proxy container.broker)
 
-# The key table: name|allowed sections (comma-separated)|default|explanation
+# The key table: name|files (user or user,project)|allowed sections
+# (comma-separated)|default|explanation
 CONF_KEYS=(
-  "code_dir|general|~/code|folder that holds the project folders"
-  "sandbox_url|general|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
-  "complete_names|general||extra command names for shell completion, separated by spaces"
-  "install_dir|general|~/.local/bin|folder that 'install' copies sbxctr to"
-  "runtime|general|podman|container runtime for top-level commands: podman or docker"
+  "code_dir|user|general|~/code|folder that holds the project folders"
+  "sandbox_url|user|general|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
+  "aliases|user|general||extra command names for install and completion, comma-separated"
+  "install_dir|user|general|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  "runtime|user,project|general|podman|container runtime for top-level commands: podman or docker"
 )
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir "
@@ -1146,13 +1151,13 @@ is_section() {
   return 1
 }
 
-# Sets KEY_SECTIONS (comma-separated) of key $1; fails for an unknown key
+# Sets KEY_FILES and KEY_SECTIONS (both comma-separated) of key $1; fails for
+# an unknown key
 key_sections() {
-  local row name rest
+  local row name
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r name rest _ <<<"$row"
+    IFS='|' read -r name KEY_FILES KEY_SECTIONS _ <<<"$row"
     [ "$name" = "$1" ] || continue
-    KEY_SECTIONS=$rest
     return 0
   done
   return 1
@@ -1219,6 +1224,8 @@ parse_config_file() {
   local file=$1 line n=0 key sec='' rest
   local -A hdrs=()
   local -n out=$2
+  local scope=user
+  [ "$2" != PCONF ] || scope=project
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -1254,6 +1261,10 @@ parse_config_file() {
     fi
     if ! key_sections "$key"; then
       warn "$file:$n: unknown key '$key'"
+      continue
+    fi
+    if [ "$scope" = project ] && [[ ",$KEY_FILES," != *,project,* ]]; then
+      warn "$file:$n: '$key' is a user setting; put it in $(readlink -f "$(user_config_path)")"
       continue
     fi
     if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
@@ -1314,7 +1325,7 @@ conf_body() {
   for sec in "${SECTIONS[@]}"; do
     printf '\n[%s]\n' "$sec"
     for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r name secs def help <<<"$row"
+      IFS='|' read -r name _ secs def help <<<"$row"
       [[ ",$secs," == *",$sec,"* ]] || continue
       printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
     done
@@ -1523,20 +1534,58 @@ NEXT
 
 # --- completion ---
 
-NAMES=()
-complete_names() {
-  local n
-  local -a extra
-  load_config
-  read -r -d '' -a extra <<<"$(setting complete_names '')" || true
-  NAMES=(sbxctr.sh sbxctr)
-  for n in "${extra[@]}"; do
-    if [[ ! $n =~ ^[A-Za-z0-9_+][A-Za-z0-9._+-]*$ ]]; then
-      warn "skipping completion name '$n': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
-      continue
-    fi
-    [[ " ${NAMES[*]} " == *" $n "* ]] || NAMES+=("$n")
+NAMES=() ALIASES=() LIST_ITEMS=()
+readonly ALIAS_RE='^[A-Za-z0-9_+][A-Za-z0-9._+-]*$'
+readonly ALIAS_HINT="use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
+
+# Sets LIST_ITEMS from the comma list $1: items trimmed, empty ones dropped (OP-12)
+split_list() {
+  local item
+  local -a parts
+  LIST_ITEMS=()
+  IFS=, read -r -a parts <<<"$1" || true
+  for item in ${parts[@]+"${parts[@]}"}; do
+    item=${item##+([[:blank:]])}
+    item=${item%%+([[:blank:]])}
+    [ -z "$item" ] || LIST_ITEMS+=("$item")
   done
+}
+
+# Sets ALIASES from the comma list $2 (IM-06): with strict=1 ($1) a bad item
+# is a usage error, else it is skipped with a warning
+alias_list() {
+  local strict=$1 item
+  ALIASES=()
+  split_list "$2"
+  for item in ${LIST_ITEMS[@]+"${LIST_ITEMS[@]}"}; do
+    if [[ ! $item =~ $ALIAS_RE ]]; then
+      if ((strict)); then uerr "invalid alias '$item': $ALIAS_HINT"; fi
+      warn "skipping alias '$item': $ALIAS_HINT"
+    elif [[ $item == sbxctr.sh || $item == sbxctr ]]; then
+      if ((strict)); then uerr "alias '$item' is reserved"; fi
+      warn "skipping alias '$item': the name is reserved"
+    elif [[ " ${ALIASES[*]-} " == *" $item "* ]]; then
+      if ((strict)); then uerr "--aliases lists '$item' twice"; fi
+      warn "skipping alias '$item': listed twice"
+    else
+      ALIASES+=("$item")
+    fi
+  done
+}
+
+# Usage-error phase of --aliases; the key and env are read later by
+# aliases_from_setting, once config may be loaded
+aliases_from_opt() {
+  ! opt_set --aliases || alias_list 1 "${OPTS[--aliases]}"
+}
+
+aliases_from_setting() {
+  opt_set --aliases || alias_list 0 "$(setting aliases '')"
+}
+
+# Sets NAMES, the names the completion code registers (CO-09)
+set_names() {
+  NAMES=(sbxctr.sh sbxctr ${ALIASES[@]+"${ALIASES[@]}"})
 }
 
 # Shell-neutral candidate logic shared by the bash and zsh code (CO-07):
@@ -1586,18 +1635,26 @@ _sbxctr_pick() {
       _sbxctr_opt --service; _sbxctr_opt --help ;;
     completion)
       _sbxctr_K=words
+      [[ $prev == --aliases ]] && { _sbxctr_K=none; return 0; }
       if [[ $_sbxctr_used != *" bash "* && $_sbxctr_used != *" zsh "* ]]; then
         _sbxctr_R='bash zsh'
-        [[ $1 == -* ]] && _sbxctr_R+=' --write --help'
-        return 0
+        [[ $1 == -* ]] || return 0
       fi
+      _sbxctr_opt --aliases
       _sbxctr_opt --write
       [[ $_sbxctr_used == *" --write "* ]] && _sbxctr_opt --force
       _sbxctr_opt --help ;;
     install)
       [[ $prev == --install-dir ]] && { _sbxctr_K=dirs; return 0; }
+      [[ $prev == --aliases ]] && return 0
       _sbxctr_K=words
-      for f in --install-dir --force --help; do _sbxctr_opt $f; done ;;
+      [[ $prev == --completion ]] && { _sbxctr_R='bash zsh'; return 0; }
+      _sbxctr_opt --install-dir
+      _sbxctr_opt --aliases
+      _sbxctr_opt --completion --no-completion
+      _sbxctr_opt --no-completion --completion
+      _sbxctr_opt --force
+      _sbxctr_opt --help ;;
     up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --help ;;
     build|ps|stop|start|down|proxy-restart|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
@@ -1736,43 +1793,80 @@ emit_zsh_file() {
   printf '%s\n' '_sbxctr "$@"'
 }
 
-write_completion() {
-  local shell=$1 force=0 target dir tmp n link
-  shift
-  ! [ "${1:-}" = --force ] || force=1
-  complete_names
-  if [ "$shell" = sh ]; then
+# --- install helper (IM-09), shared by install and completion --write ---
+
+PLAN_KIND=() PLAN_PATH=() PLAN_ARG=() PLAN_TMP=''
+
+# Adds a target: kind copy (arg is the source), link (arg is the link value),
+# or bash/zsh (arg is the function that prints the completion file)
+plan_add() {
+  PLAN_KIND+=("$1")
+  PLAN_PATH+=("$2")
+  PLAN_ARG+=("$3")
+}
+
+# Dies for a tagged build; command $1 names the message (before config is read)
+check_tagged() {
+  [[ $VERSION =~ ^[0-9]+$ ]] ||
+    die "$1: version $VERSION is a tagged build; tagged builds are not installable"
+}
+
+# Adds the targets of the completion of shell $1 (CO-10); needs ALIASES
+plan_completion() {
+  local dir n
+  set_names
+  if [ "$1" = bash ]; then
     dir=${BASH_COMPLETION_USER_DIR:-}
     dir=${dir%%:*}
     [ -n "$dir" ] || dir=${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion
-    target=$dir/completions/sbxctr.sh
+    dir+=/completions
+    plan_add bash "$dir/sbxctr.sh" emit_bash
+    for n in "${NAMES[@]:1}"; do plan_add link "$dir/$n" sbxctr.sh; done
   else
-    target=${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr
+    plan_add zsh "${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr" emit_zsh_file
   fi
-  if [ -e "$target" ] && ((!force)); then die "$target exists; use --force to overwrite"; fi
-  dir=${target%/*}
-  if [ "$shell" = sh ]; then
-    for n in "${NAMES[@]}"; do
-      link=$dir/$n
-      [[ $n != sbxctr.sh && ! -L $link && -e $link ]] || continue
-      [ ! -d "$link" ] || die "$link is a folder; remove it first"
-      ((force)) || die "$link exists and is not a symlink; use --force to replace it"
+}
+
+# Checks every target, then writes them in order; $1 is 1 for --force
+run_plan() {
+  local force=$1 i t dir
+  for t in "${PLAN_PATH[@]}"; do
+    [ ! -d "$t" ] || die "$t is a folder; remove it first"
+  done
+  for i in "${!PLAN_PATH[@]}"; do
+    t=${PLAN_PATH[i]}
+    [ "${PLAN_KIND[i]}" = copy ] || continue
+    [ -e "$t" ] || continue
+    [ "$(readlink -f "$t")" != "${PLAN_ARG[i]}" ] ||
+      die "$t and ${PLAN_ARG[i]} are the same file"
+  done
+  if ((!force)); then
+    for t in "${PLAN_PATH[@]}"; do
+      if [ -e "$t" ] || [ -L "$t" ]; then die "$t exists; use --force to replace it"; fi
     done
   fi
-  mkdir -p "$dir"
-  tmp=$dir/.${target##*/}.$$
-  if [ "$shell" = sh ]; then emit_bash >"$tmp"; else emit_zsh_file >"$tmp"; fi
-  mv -f "$tmp" "$target"
-  echo "$PROG: wrote $target"
-  if [ "$shell" = sh ]; then
-    for n in "${NAMES[@]}"; do
-      [ "$n" = sbxctr.sh ] && continue
-      ln -sfn sbxctr.sh "$dir/$n"
-      echo "$PROG: linked $dir/$n"
-    done
-  else
-    printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
-  fi
+  trap '[ -z "$PLAN_TMP" ] || rm -f "$PLAN_TMP"' EXIT
+  for i in "${!PLAN_PATH[@]}"; do
+    t=${PLAN_PATH[i]} dir=${t%/*}
+    mkdir -p "$dir"
+    PLAN_TMP=$(mktemp "$dir/.${t##*/}.XXXXXX")
+    case ${PLAN_KIND[i]} in
+      copy) cp "${PLAN_ARG[i]}" "$PLAN_TMP"; chmod 755 "$PLAN_TMP" ;;
+      link) rm -f "$PLAN_TMP"; ln -s "${PLAN_ARG[i]}" "$PLAN_TMP" ;;
+      *) "${PLAN_ARG[i]}" >"$PLAN_TMP"; chmod 644 "$PLAN_TMP" ;;
+    esac
+    mv -f "$PLAN_TMP" "$t"
+    PLAN_TMP=''
+    case ${PLAN_KIND[i]} in
+      copy) echo "$PROG: installed $t" ;;
+      link) echo "$PROG: linked $t" ;;
+      *) echo "$PROG: wrote $t" ;;
+    esac
+    if [ "${PLAN_KIND[i]}" = zsh ]; then
+      printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
+    fi
+  done
+  trap - EXIT
 }
 
 # --- runtime dispatch and install ---
@@ -1801,34 +1895,44 @@ dk_main() {
 }
 
 install_main() {
-  local dir='' force=0 src target tmp abs p
-  local -a path_dirs
+  local dir force=0 src p abs sh item
+  local -a path_dirs shells=()
   parse_opts install install "$@"
-  dir=${OPTS[--install-dir]-}
+  excl '--completion --no-completion'
   ! opt_set --force || force=1
-  [[ $VERSION =~ ^[0-9]+$ ]] ||
-    die "install: version $VERSION is a tagged build; tagged builds are not installable"
+  if opt_set --completion; then
+    split_list "${OPTS[--completion]}"
+    ((${#LIST_ITEMS[@]})) || uerr "--completion needs a value"
+    for item in "${LIST_ITEMS[@]}"; do
+      [[ $item == bash || $item == zsh ]] ||
+        uerr "unknown shell '$item' in --completion (use bash or zsh)"
+      [[ " ${shells[*]-} " != *" $item "* ]] || uerr "--completion lists '$item' twice"
+      shells+=("$item")
+    done
+  fi
+  aliases_from_opt
+  check_tagged install
   load_config
+  dir=${OPTS[--install-dir]-}
   [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
   if [[ $dir == '~' ]]; then dir=$HOME
   elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
   fi
-  src=$(readlink -f "${BASH_SOURCE[0]}")
-  target=$dir/sbxctr
-  [ ! -d "$target" ] || die "$target is a folder; remove it first"
-  [ ! -e "$target" ] || [ "$src" != "$(readlink -f "$target")" ] ||
-    die "$target and $src are the same file"
-  if [ -e "$target" ] || [ -L "$target" ]; then
-    ((force)) || die "$target exists; use --force to replace it"
+  aliases_from_setting
+  if ! opt_set --completion && ! opt_set --no-completion; then
+    # bash sets an unset SHELL itself; the environment shows the caller's value
+    sh=$(printenv SHELL || true)
+    case ${sh##*/} in
+      bash | zsh) shells=("${sh##*/}") ;;
+      *) warn "SHELL is '$sh', not bash or zsh; no completion installed (use --completion)" ;;
+    esac
   fi
-  mkdir -p "$dir"
-  tmp=$(mktemp "$dir/.sbxctr.XXXXXX")
-  trap 'rm -f "$tmp"' EXIT
-  cp "$src" "$tmp"
-  chmod 755 "$tmp"
-  mv -f "$tmp" "$target"
-  trap - EXIT
-  echo "$PROG: installed $target"
+  src=$(readlink -f "${BASH_SOURCE[0]}")
+  plan_add copy "$dir/sbxctr.sh" "$src"
+  plan_add link "$dir/sbxctr" sbxctr.sh
+  for item in ${ALIASES[@]+"${ALIASES[@]}"}; do plan_add link "$dir/$item" sbxctr.sh; done
+  for item in ${shells[@]+"${shells[@]}"}; do plan_completion "$item"; done
+  run_plan "$force"
   abs=$(cd "$dir" && pwd -P)
   IFS=: read -ra path_dirs <<<"$PATH"
   for p in "${path_dirs[@]}"; do
@@ -1943,13 +2047,17 @@ completion_main() {
   ! opt_set --write || write=1
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"
-  if [ "$shell" = bash ]; then shell="sh"; fi
+  aliases_from_opt
+  ((!write)) || check_tagged completion
+  load_config
+  aliases_from_setting
   if ((write)); then
-    if ((force)); then write_completion "$shell" --force; else write_completion "$shell"; fi
+    plan_completion "$shell"
+    run_plan "$force"
     return
   fi
-  complete_names
-  if [ "$shell" = sh ]; then emit_bash; else emit_zsh_eval; fi
+  set_names
+  if [ "$shell" = bash ]; then emit_bash; else emit_zsh_eval; fi
 }
 
 main() {

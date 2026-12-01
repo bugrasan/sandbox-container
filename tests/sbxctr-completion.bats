@@ -41,6 +41,8 @@ load sbxctr-helpers
 
 setup() {
   setup_fixture
+  # --write refuses a tagged build; the fixture copy is a plain release
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 (dk and docker stay offered)
@@ -302,7 +304,7 @@ bash_names() {
   [ "$(bash_names --aliases sc,sbx)" = "$want" ]
   run "$SCRIPT" completion --aliases=sc,sbx zsh
   [ "$status" -eq 0 ]
-  [ "$(head -n 1 <<<"$output")" = "#compdef sbxctr.sh sbxctr sc sbx" ]
+  output_has_line "  compdef _sbxctr sbxctr.sh sbxctr sc sbx"
 }
 
 @test "OP-12 --aliases trims spaces and tabs and ignores empty items" {
