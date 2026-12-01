@@ -789,3 +789,120 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$status" -eq 0 ]
   [[ "$output" != *--rebuild* ]]
 }
+
+# --- diff direction and color (UP-12, CF-08, CF-09) ---
+
+# Sandbox with one pending upstream change that differs from a local edit:
+# the update diff has one '-' line (local) and one '+' line (template)
+setup_color_diff() {
+  setup_update
+  printf '# my own rule\n' >>"$LOCAL/squid.conf"
+  push_change templates/squid.conf '# upstream rule'
+}
+
+# $output of a run_in_tty call without the carriage returns of the pty
+tty_output() {
+  output=${output//$'\r'/}
+}
+
+@test "UP-12 CF-08 the update diff goes from local/ to the template" {
+  setup_color_diff
+  run "$SCRIPT" update
+  [ "$status" -eq 0 ]
+  output_has_line '--- a/local/squid.conf'
+  output_has_line '+++ b/templates/squid.conf'
+  output_has_line '-# my own rule'
+  output_has_line '+# upstream rule'
+}
+
+@test "UP-12 CF-09 a captured run prints no escape code even without NO_COLOR" {
+  setup_color_diff
+  unset NO_COLOR
+  run "$SCRIPT" update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *$'\e'* ]]
+  local want
+  want=$(diff -u --label a/local/squid.conf --label b/templates/squid.conf \
+    "$LOCAL/squid.conf" "$TEMPLATES/squid.conf" || true)
+  [[ "$output" == *"$want"* ]]
+}
+
+@test "UP-12 CF-09 on a terminal without NO_COLOR the diff is colored" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  unset NO_COLOR
+  run run_in_tty "'$SCRIPT' update </dev/null"
+  tty_output
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\e[1m--- a/local/squid.conf\e[0m'* ]]
+  [[ "$output" == *$'\e[1m+++ b/templates/squid.conf\e[0m'* ]]
+  [[ "$output" == *$'\e[36m@@ '* ]]
+  [[ "$output" == *$'\e[31m-# my own rule\e[0m'* ]]
+  [[ "$output" == *$'\e[32m+# upstream rule\e[0m'* ]]
+}
+
+@test "UP-12 CF-09 --dry-run on a terminal colors the diff too" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  unset NO_COLOR
+  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
+  tty_output
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\e[31m-# my own rule\e[0m'* ]]
+  [[ "$output" == *$'\e[32m+# upstream rule\e[0m'* ]]
+}
+
+@test "UP-12 CF-09 only diff lines get color" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  unset NO_COLOR
+  run run_in_tty "'$SCRIPT' update </dev/null"
+  tty_output
+  [ "$status" -eq 0 ]
+  local line
+  while IFS= read -r line; do
+    case $line in
+      'sbxctr.sh: '* | 'changed templates:' | '  templates/'*)
+        [[ "$line" != *$'\e'* ]] || { echo "colored: $line" >&2; return 1; }
+        ;;
+    esac
+  done <<<"$output"
+  output_has_line 'sbxctr.sh: update never edits local/; merge the changes by hand'
+}
+
+@test "UP-12 CF-09 NO_COLOR set or empty keeps the terminal diff plain" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  export NO_COLOR=1
+  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
+  tty_output
+  [ "$status" -eq 0 ]
+  [[ "$output" != *$'\e'* ]]
+  output_has_line '-# my own rule'
+  export NO_COLOR=
+  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
+  tty_output
+  [ "$status" -eq 0 ]
+  [[ "$output" != *$'\e'* ]]
+  output_has_line '+# upstream rule'
+}
+
+@test "UP-12 CF-09 a pipe to cat on a terminal is not colored" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  unset NO_COLOR
+  run run_in_tty "'$SCRIPT' update --dry-run </dev/null | cat"
+  tty_output
+  [ "$status" -eq 0 ]
+  [[ "$output" != *$'\e'* ]]
+  output_has_line '-# my own rule'
+}
+
+@test "UP-12 CF-09 a colored diff keeps the exit status 0 of update" {
+  command -v script >/dev/null || skip "script not installed"
+  setup_color_diff
+  unset NO_COLOR
+  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\e[31m'* ]]
+}

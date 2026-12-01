@@ -34,7 +34,7 @@ run_help() {
   [ -z "$stderr" ] || { echo "sbxctr $*: stderr: $stderr" >&2; return 1; }
 }
 
-# Short help of H-05 for the program name $1
+# Short help of H-12 for the program name $1
 short_help() {
   local p=$1
   cat <<EOF
@@ -45,7 +45,9 @@ Project:
   update         pull the sandbox repo and show template changes
   exec           run a command in a container (default: bash in agent)
 
-Sandbox (podman; see '$p help pm'):
+Sandbox (see '$p help pm'):
+  pm             sandbox commands with podman (alias podman)
+  dk             sandbox commands with docker (alias docker; not implemented)
   build          build the images
   up             start the sandbox (--build: build first)
   ps             list the containers
@@ -60,7 +62,7 @@ Config (see '$p help config'):
 
 Other:
   completion     print or install shell completion for bash or zsh
-  install        copy this script to the install folder as sbxctr
+  install        install sbxctr.sh, the sbxctr link, aliases, and completion
   help           show this text, or help for a group or command
 
 Options:
@@ -198,7 +200,7 @@ assert_getopt_failure() {
   short_help sbxctr | assert_output_is
 }
 
-@test "TL-01 H-05 help, -h, and --help print the same verbatim short help" {
+@test "TL-01 H-12 help, -h, and --help print the same verbatim short help" {
   local a
   for a in help -h --help; do
     run_help "$a"
@@ -206,15 +208,16 @@ assert_getopt_failure() {
   done
 }
 
-@test "H-05 with PROG sbxctr.sh the short help names sbxctr.sh" {
+@test "H-12 with PROG sbxctr.sh the short help names sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -h
   [ "$status" -eq 0 ]
   short_help sbxctr.sh | assert_output_is
 }
 
-@test "H-05 dk and --rebuild are not listed in the short help" {
+@test "H-12 pm and dk are command rows with their aliases; --rebuild is not listed" {
   run_help -h
-  ! output_has_word dk
+  output_has_line "  pm             sandbox commands with podman (alias podman)"
+  output_has_line "  dk             sandbox commands with docker (alias docker; not implemented)"
   [[ "$output" != *--rebuild* ]]
 }
 
@@ -727,18 +730,62 @@ Exit codes: 0 ok, 1 error, 2 usage
 EOF
 }
 
-@test "H-08 H-09 H-10 help of completion, install, help, and dk" {
-  check_cmd_help completion 'completion bash|zsh [--write [--force]]' \
-    'Print the shell completion script, or install it with --write.' \
-    '--write|install into the user completion folder' \
-    '--force|replace an existing target'
-  check_cmd_help install 'install [--install-dir <dir>] [--force]' \
-    'Copy this script to <dir>/sbxctr.' \
-    '--install-dir <dir>|target folder (default: install_dir key)' \
-    '--force|replace an existing target'
+@test "H-08 H-09 H-10 help of help and dk" {
   check_cmd_help help 'help [<group> | <command>]' \
     'Show the short help, or help for a group or command.'
   check_cmd_help dk dk 'Docker runtime; not implemented yet.'
+}
+
+@test "H-13 H-14 help of completion, verbatim, options in the given order" {
+  local form
+  for form in "completion -h" "completion --help" "help completion"; do
+    run_help $form
+    assert_output_is <<'EOF'
+Usage: sbxctr completion bash|zsh [--aliases <list>] [--write [--force]]
+
+Print the shell completion script, or install it with --write.
+
+Options:
+  --aliases <list>          extra command names, comma-separated (key aliases)
+  --write                   install into the user completion folder
+  --force                   replace an existing target
+  -h, --help                show this help
+
+Exit codes: 0 ok, 1 error, 2 usage
+EOF
+  done
+}
+
+@test "H-13 H-14 help of install, verbatim, options in the given order" {
+  local form
+  for form in "install -h" "install --help" "help install"; do
+    run_help $form
+    assert_output_is <<'EOF'
+Usage: sbxctr install [--install-dir <dir>] [--aliases <list>] [options]
+
+Install sbxctr.sh, the sbxctr and alias links, and shell completion.
+
+Options:
+  --install-dir <dir>       target folder (default: install_dir key)
+  --aliases <list>          extra command names, comma-separated (key aliases)
+  --completion <list>       shells for completion, comma-separated: bash, zsh
+  --no-completion           install no shell completion
+  --force                   replace an existing target
+  -h, --help                show this help
+
+Exit codes: 0 ok, 1 error, 2 usage
+EOF
+  done
+}
+
+@test "H-13 with PROG sbxctr.sh the completion and install usage lines have 75 columns" {
+  local c line
+  for c in completion install; do
+    run --separate-stderr "$SCRIPT" "$c" -h
+    [ "$status" -eq 0 ]
+    line=$(sed -n 1p <<<"$output")
+    [ "${#line}" -eq 75 ] || { echo "$line: ${#line}" >&2; return 1; }
+  done
 }
 
 @test "H-08 H-09 H-10 help of the config commands" {
