@@ -44,6 +44,7 @@ Project:
   init           create a project folder (--here: use the current folder)
   update         pull the sandbox repo and show template changes
   exec           run a command in a container (default: bash in agent)
+  doctor         check the tools and settings on this host
 
 Sandbox (see '$p help pm'):
   pm             sandbox commands with podman (alias podman)
@@ -55,6 +56,7 @@ Sandbox (see '$p help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs gh_broker = "on")
   test           run the acceptance tests
 
 Config (see '$p help config'):
@@ -79,7 +81,7 @@ EOF
 
 @test "PR-02 the installed copy reports sbxctr in help, version, and errors" {
   run_help -v
-  [ "$output" = "sbxctr version 5-toml_conf" ]
+  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$INSTALLED" bogus
@@ -88,7 +90,7 @@ EOF
 
 @test "PR-02 the project copy reports sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf" ]
+  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
   run --separate-stderr "$SCRIPT" -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
@@ -98,7 +100,7 @@ EOF
 @test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
   ln -s "$SCRIPT" "$TMP/bin/sbx"
   run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 5-toml_conf" ]
+  [ "$output" = "sbx version 5-toml_conf_broker" ]
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
@@ -223,15 +225,15 @@ assert_getopt_failure() {
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
   run_help -v
-  [ "$output" = "sbxctr version 5-toml_conf" ]
+  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
   run_help --version
-  [ "$output" = "sbxctr version 5-toml_conf" ]
+  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
 }
 
-@test "VE-01 VE-03 the script holds VERSION=5-toml_conf" {
-  grep -qx 'readonly VERSION=5-toml_conf' "$SCRIPT"
+@test "VE-01 VE-03 the script holds VERSION=5-toml_conf_broker" {
+  grep -qx 'readonly VERSION=5-toml_conf_broker' "$SCRIPT"
   run "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf" ]
+  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
 }
 
 @test "H-02 -h, --help, -v, and --version with a word fail with unexpected argument" {
@@ -277,8 +279,8 @@ assert_getopt_failure() {
 
 @test "TL-01 every dispatch word is accepted" {
   local w
-  for w in help init update exec completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart test; do
+  for w in help init update exec doctor completion install config cf pm podman dk docker \
+    build up ps stop start down proxy-restart broker-restart test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -288,7 +290,7 @@ assert_getopt_failure() {
   write_conf '[general]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart broker-restart test; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -540,7 +542,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" \
+  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" doctor \
     "config keys" "config show" "config path" "config validate" "config policy" \
     "config mounts" "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -597,6 +599,7 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs gh_broker = "on")
   test           run the acceptance tests
 
 Options:
@@ -710,21 +713,21 @@ check_cmd_help() {
   check_cmd_help update 'update [--dry-run]' \
     'Pull the sandbox repo and compare changed templates with local/.' \
     '--dry-run|update: change nothing; gen: print to stdout'
-  check_cmd_help exec 'exec [--service agent|proxy] [--] [<command>...]' \
+  check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
-    '--service <name>|container service: agent (default) or proxy' \
+    '--service <name>|service: agent (default), proxy, or broker' \
     '--|end of options; the rest is the command'
 }
 
 @test "H-08 the exec help matches the spec example word for word" {
   run_help exec -h
   assert_output_is <<'EOF'
-Usage: sbxctr exec [--service agent|proxy] [--] [<command>...]
+Usage: sbxctr exec [--service agent|proxy|broker] [--] [<command>...]
 
 Run a command in a running container of this project (default: bash).
 
 Options:
-  --service <name>          container service: agent (default) or proxy
+  --service <name>          service: agent (default), proxy, or broker
   --                        end of options; the rest is the command
   -h, --help                show this help
 
@@ -828,6 +831,8 @@ EOF
   check_cmd_help 'pm down' 'pm down' 'Remove the containers and their volumes.'
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check local/squid.conf with squid and restart the proxy.'
+  check_cmd_help 'pm broker-restart' 'pm broker-restart' \
+    'Restart the token broker and load the GitHub App key (needs gh_broker = "on").'
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
 
@@ -841,6 +846,8 @@ EOF
   check_cmd_help down down 'Remove the containers and their volumes.'
   check_cmd_help proxy-restart proxy-restart \
     'Check local/squid.conf with squid and restart the proxy.'
+  check_cmd_help broker-restart broker-restart \
+    'Restart the token broker and load the GitHub App key (needs gh_broker = "on").'
   check_cmd_help test test 'Run the acceptance tests.'
 }
 
@@ -863,10 +870,10 @@ EOF
 all_help_calls() {
   local c
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
-    'help init' 'help update' 'help exec' 'help completion' 'help install' \
+    'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help config' 'help cf' pm podman config cf \
-    'init -h' 'update -h' 'exec -h' 'completion -h' 'install -h' 'dk -h'
-  for c in build up ps stop start down proxy-restart test; do
+    'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
+  for c in build up ps stop start down proxy-restart broker-restart test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate policy mounts; do
@@ -947,9 +954,9 @@ all_help_calls() {
 @test "H-11 help accepts every valid topic and pair" {
   local t
   for t in init update exec completion install help dk docker config cf pm podman \
-    build up ps stop start down proxy-restart test "config show" "config path" \
+    build up ps stop start down proxy-restart broker-restart test "config show" "config path" \
     "config gen" "config keys" "config validate" "config policy" "config mounts" \
-    "cf show" "pm up" "podman ps" "pm proxy-restart"; do
+    "cf show" "pm up" "podman ps" "pm proxy-restart" "pm broker-restart" doctor; do
     run_help help $t
   done
 }

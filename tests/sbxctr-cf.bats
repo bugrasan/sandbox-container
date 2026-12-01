@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 5-toml_conf:
+# Tests of the sbxctr.sh `config` group (alias cf), version 5-toml_conf_broker:
 # docs/spec-cli.md (PR, OP, ER, H, CF rules) and docs/spec-toml-config.md
 # (S1, S4, S9); the group covers show, path, gen, keys, validate, policy, and
 # mounts, plus the mount entry validation; no container engine needed
@@ -58,7 +58,47 @@ default_rows() {
     'sandbox_url|https://github.com/bugrasan/sandbox-container|default'
     'aliases|""|default'
     "install_dir|$HOME/.local/bin|default"
-    'runtime|podman|default')
+    'runtime|podman|default'
+    'gh_broker|off|default'
+    'git_author|host|default'
+    'git_app_name|""|default'
+    'git_app_email|""|default'
+    'gh_repos|""|default'
+    'gh_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
+    'gh_refresh|2700|default'
+    'gh_max_runtime|4h|default'
+    'gh_client_id|""|default'
+    'gh_installation_id|""|default'
+    "gh_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
+    'gh_age_identity|""|default'
+    'gh_key_timeout|120|default')
+}
+
+# The broker keys of the key table: name|files|sections|default|help
+BROKER_KEYS=(
+  'gh_broker|user,project|general|off|GitHub token broker: on or off'
+  'git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app'
+  'git_app_name|user,project|general,container,container.agent||git author name when git_author is app'
+  'git_app_email|user,project|general,container,container.agent||git author email when git_author is app'
+  "gh_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  'gh_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
+  'gh_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
+  'gh_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d'
+  'gh_client_id|user,project|container.broker||client ID of the GitHub App'
+  'gh_installation_id|user,project|container.broker||installation ID of the GitHub App'
+  'gh_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'gh_age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
+  'gh_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
+)
+
+# Prints the broker keys that belong to section $1 as commented-out lines
+broker_body() {
+  local row name files secs def help
+  for row in "${BROKER_KEYS[@]}"; do
+    IFS='|' read -r name files secs def help <<<"$row"
+    [[ ",$secs," == *",$1,"* ]] || continue
+    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+  done
 }
 
 # The three header lines of the policy files of a project (CF-11)
@@ -96,7 +136,12 @@ expected_gen() {
   fi
   printf '%s\n' '# container runtime for top-level commands: podman or docker' \
     '# runtime = "podman"'
-  printf '\n[container]\n\n[container.agent]\n\n[container.proxy]\n\n[container.broker]\n'
+  broker_body general
+  local sec
+  for sec in container container.agent container.proxy container.broker; do
+    printf '\n[%s]\n' "$sec"
+    broker_body "$sec"
+  done
 }
 
 # --- CF-01, CF-02: group, alias, verbs ---
@@ -626,7 +671,14 @@ expected_gen() {
   mapfile -t lines <<<"$output"
   local -a want=(code_dir sandbox_url aliases install_dir runtime)
   local -a files=(user user user user 'user, project')
+  local -a secs=(general general general general general)
   local -a defs=('~/code' 'https://github.com/bugrasan/sandbox-container' '""' '~/.local/bin' podman)
+  local -a helps=('' '' '' '' 'container runtime for top-level commands: podman or docker')
+  local row n f s d h
+  for row in "${BROKER_KEYS[@]}"; do
+    IFS='|' read -r n f s d h <<<"$row"
+    want+=("$n") files+=("${f/,/, }") secs+=("${s//,/, }") defs+=("${d:-\"\"}") helps+=("$h")
+  done
   local i k up
   [ "${#lines[@]}" -eq $((${#want[@]} * 7 - 1)) ]
   for i in "${!want[@]}"; do
@@ -635,12 +687,11 @@ expected_gen() {
     [ "${lines[i * 7]}" = "$k" ]
     [ "${lines[i * 7 + 1]}" = "  env:       SBXCTR_$up" ]
     [ "${lines[i * 7 + 2]}" = "  files:     ${files[i]}" ]
-    [ "${lines[i * 7 + 3]}" = "  sections:  general" ]
+    [ "${lines[i * 7 + 3]}" = "  sections:  ${secs[i]}" ]
     [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]}" ]
-    [[ "${lines[i * 7 + 5]}" == "  "[a-z]* ]]
+    if [ -n "${helps[i]}" ]; then [ "${lines[i * 7 + 5]}" = "  ${helps[i]}" ]; else [[ "${lines[i * 7 + 5]}" == "  "[a-z]* ]]; fi
     if ((i < ${#want[@]} - 1)); then [ -z "${lines[i * 7 + 6]}" ]; fi
   done
-  [ "${lines[-1]}" = "  container runtime for top-level commands: podman or docker" ]
 }
 
 @test "CF-43 keys no longer prints section.key lines" {
@@ -721,8 +772,8 @@ expected_gen() {
     file_lacks "$PROJ_CFG" "# $k = "
   done
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 5 ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 1 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 24 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 20 ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {

@@ -29,7 +29,7 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=5-toml_conf
+readonly VERSION=5-toml_conf_broker
 readonly PROG=${0##*/}
 # How a user runs this script in hints: the project copy needs './'
 RUN=$PROG
@@ -207,9 +207,9 @@ cmd_info() {
       CI_DESC='Pull the sandbox repo and compare changed templates with local/.'
       CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout') ;;
     exec)
-      CI_USAGE='exec [--service agent|proxy] [--] [<command>...]'
+      CI_USAGE='exec [--service agent|proxy|broker] [--] [<command>...]'
       CI_DESC='Run a command in a running container of this project (default: bash).'
-      CI_OPTS=('--service <name>|container service: agent (default) or proxy'
+      CI_OPTS=('--service <name>|service: agent (default), proxy, or broker'
         '--|end of options; the rest is the command') ;;
     completion)
       CI_USAGE='completion bash|zsh [--aliases <list>] [--write [--force]]'
@@ -230,7 +230,8 @@ cmd_info() {
       CI_DESC='Show the short help, or help for a group or command.' ;;
     doctor)
       CI_USAGE=doctor
-      CI_DESC='Check the tools and settings on this host; starts nothing. Exit 1 if a required check fails.' ;;
+      CI_DESC='Check the tools and settings on this host; starts nothing.
+Exit 1 if a required check fails.' ;;
     dk)
       CI_USAGE=dk
       CI_DESC='Docker runtime; not implemented yet.' ;;
@@ -931,6 +932,20 @@ expand_home() {
   fi
 }
 
+# Prints the value of key $2 in map $1 and succeeds if set; $3 lists the
+# allowed sections (comma-separated), tried from the last, most specific one
+section_value() {
+  local -n map=$1
+  local -a names
+  local i v
+  IFS=, read -ra names <<<"$3"
+  for ((i = ${#names[@]} - 1; i >= 0; i--)); do
+    v=${map[${names[i]}.$2]:-}
+    [ -z "$v" ] || { echo "$v"; return 0; }
+  done
+  return 1
+}
+
 cf_show() {
   local scope=both row key secs def help val origin env w1=3 w2=5 mark
   local -a rows=()
@@ -970,10 +985,13 @@ cf_show() {
       project) val=$(file_value PCONF "$key") || continue; origin=project ;;
       both)
         if [ -n "${!env:-}" ]; then val=${!env} origin=env
-        elif [ -n "${PCONF[general.$key]:-}" ]; then val=${PCONF[general.$key]} origin=project
-        elif [ -n "${CONF[general.$key]:-}" ]; then val=${CONF[general.$key]} origin=user
-        else val=$def origin=default
-          [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+        else
+          # Project file before user file (as setting does)
+          if val=$(section_value PCONF "$key" "$secs"); then origin=project
+          elif val=$(section_value CONF "$key" "$secs"); then origin=user
+          else val=$def origin=default
+            [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+          fi
         fi ;;
     esac
     [ -n "$val" ] || val='""'
@@ -1042,8 +1060,7 @@ cf_gen() {
 }
 
 cf_validate() {
-  local scope=both f rc=0 before i
-  local -A scratch=()
+  local scope=both f rc=0 before i map
   local -a files=() scopes=()
   parse_opts 'config validate' config "$@"
   excl '--user --project'
@@ -1059,9 +1076,9 @@ cf_validate() {
     f=${files[i]}
     if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
     before=$WARN_COUNT
-    # shellcheck disable=SC2034 # filled through a nameref
-    scratch=()
-    parse_config_file "$f" scratch "${scopes[i]}"
+    # The values stay loaded, so the checks below see settings such as gh_broker
+    if [ "${scopes[i]}" = user ]; then map=CONF CONF_LOADED=1; else map=PCONF PCONF_LOADED=1; fi
+    parse_config_file "$f" "$map" "${scopes[i]}"
     if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
   done
   WARN_AS=warning
@@ -1251,7 +1268,7 @@ broker_placeholders() {
 # Checks before up, start, and broker-restart (CFG-21, PRX-07)
 broker_preflight() {
   grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
-    die "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN cf local --diff'"
+    die "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN config policy --diff'"
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
     die "key file $BR_KEY_FILE is not a readable file; set gh_key_file in [container.broker] (see docs/github-app-setup.md)"
   fi
@@ -1918,7 +1935,7 @@ _sbxctr_pick() {
     update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --help ;;
     exec)
       _sbxctr_K=words
-      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy'; return 0; fi
+      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
       _sbxctr_opt --service; _sbxctr_opt --help ;;
     completion)
       _sbxctr_K=words
@@ -2382,8 +2399,10 @@ exec_main() {
   local -a flags=(-i)
   parse_opts exec exec "$@"
   ! opt_set --service || svc=${OPTS[--service]}
-  [[ $svc == agent || $svc == proxy ]] ||
-    uerr "--service must be agent or proxy, got '$svc'"
+  [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
+    uerr "--service must be agent, proxy, or broker, got '$svc'"
+  # The broker service is named token-broker in cfg-02-broker.yaml
+  [ "$svc" != broker ] || svc=token-broker
   find_root
   project_name
   command -v podman >/dev/null || die "podman not found"

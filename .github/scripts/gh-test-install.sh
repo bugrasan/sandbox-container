@@ -258,13 +258,13 @@ install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
     brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
-      docker-compose age
+      docker-compose age socat jq
     path_first "$brew_bin"
     use_gnu_tools
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats uidmap age zsh nftables
+  sudo apt-get install -y bats uidmap age zsh nftables socat jq openssl python3
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v5-toml_conf `completion` (spec-cli CO-02, CO-05, CO-06,
+# Tests of sbxctr.sh v5-toml_conf_broker `completion` (spec-cli CO-02, CO-05, CO-06,
 # CO-08 to CO-12, with OP-12 and IM-06 for --aliases), the
 # completed words of the new command set, and the sourcing guard (PR-01,
 # PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
@@ -554,11 +554,12 @@ bash_names() {
   check_line "update -" --dry-run --help
 }
 
-@test "CO-07 exec offers --service and --help; --service takes agent|proxy" {
+@test "CO-07 exec offers --service and --help; --service takes agent|proxy|broker" {
   gen_completion
   check_line "exec " --service --help
   check_line "exec --s" --service
-  check_line "exec --service " agent proxy
+  check_line "exec --service " agent proxy broker
+  check_line "exec --service b" broker
   check_line "exec --service a" agent
   check_line "exec --service p" proxy
 }
