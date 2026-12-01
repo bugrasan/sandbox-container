@@ -1,6 +1,6 @@
 # Spec: GitHub token broker sidecar (phase A)
 
-- Status: v3, 2026-12-01 (rebased onto `feat/toml-config`: TOML keys, `SBXI_` compose variables, service `proxy`), branch `feat/gh-auth-token`, version `5-broker`
+- Status: v3, 2026-12-01 (rebased onto `5-toml_conf`: TOML keys, `config` and `pm` command groups, `SBXI_` compose variables, service `proxy`), branch `feat/gh-auth-token`, version `5-toml_conf_broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`
 - Base: an earlier handover (not in this repo) with scripts SCR-01 to SCR-03; this file replaces it and is the only spec for the implementation
 - Evidence rule: "tested" names a test in this repo or an observed run; everything else says "unverified"
@@ -116,7 +116,7 @@ http_access allow from_broker
 
 - **PRX-05** The agent rules stay as in v2, so `private`, open-up examples, and `lan` keep working
 - **PRX-06** `cfg-01-compose.yaml`, service `proxy`, command: after the existing agent bridge, add `if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi` (a `||` list in the background would end at once and trip `wait -n`); the folder exists only when `cfg-02-broker.yaml` mounts it
-- **PRX-07** When the broker is on, `sbxctr.sh` refuses to start if `local/squid.conf` has no line matching `^http_port 127\.0\.0\.1:3129 name=broker` and prints how to update (`cf local --diff`)
+- **PRX-07** When the broker is on, `sbxctr.sh` refuses to start if `local/squid.conf` has no line matching `^http_port 127\.0\.0\.1:3129 name=broker` and prints how to update (`config policy --diff`)
 
 ## 7. Compose override `cfg-02-broker.yaml`
 
@@ -135,26 +135,28 @@ http_access allow from_broker
 
 ## 8. Configuration (`sbxctr.sh`)
 
-TOML config files of `docs/spec-toml-config.md` (AD-20); sections and precedence follow its S3 and S6; empty counts as unset.
+TOML config files of `docs/spec-toml-config.md` (AD-20, AD-28): the user file `config.toml` and the project file `sbxctr.toml`; sections and precedence follow its S3 and S6; empty counts as unset.
+Every broker key is allowed in both files (`user,project`).
+The keys `gh_key_file` and `gh_age_identity` take a path: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file; an absolute path stays as is.
 Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_GH_BROKER`.
 
-| Key | Sections | Lookup container | Default | Check |
+| Key | Files | Sections | Lookup container | Default | Check |
 |---|---|---|---|---|
-| `gh_broker` | general, project | – | `off` | `on` or `off` |
-| `gh_repos` | container.broker | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
-| `gh_perms` | container.broker | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
-| `gh_refresh` | container.broker | broker | `2700` | integer 300 to 3300 |
-| `gh_max_runtime` | container.broker | broker | `4h` | `^[0-9]+[smhd]?$`, not 0 |
-| `gh_client_id` | container.broker | broker | – | non-empty when the broker is on |
-| `gh_installation_id` | container.broker | broker | – | digits |
-| `gh_key_file` | container.broker | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; a leading `~/` expands |
-| `gh_age_identity` | container.broker | broker | empty (passphrase) | readable file when set; a leading `~/` expands |
-| `gh_key_timeout` | container.broker | broker | `120` | integer 10 to 600 |
-| `git_author` | general, project, container, container.agent | agent | `host` | `host` or `app` |
-| `git_app_name` | general, project, container, container.agent | agent | – | required when `git_author = "app"` |
-| `git_app_email` | general, project, container, container.agent | agent | – | required when `git_author = "app"` |
+| `gh_broker` | user,project | general | – | `off` | `on` or `off` |
+| `gh_repos` | user,project | container.broker | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
+| `gh_perms` | user,project | container.broker | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
+| `gh_refresh` | user,project | container.broker | broker | `2700` | integer 300 to 3300 |
+| `gh_max_runtime` | user,project | container.broker | broker | `4h` | `^[0-9]+[smhd]?$`, not 0 |
+| `gh_client_id` | user,project | container.broker | broker | – | non-empty when the broker is on |
+| `gh_installation_id` | user,project | container.broker | broker | – | digits |
+| `gh_key_file` | user,project | container.broker | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; `~/` expands; relative path rule above |
+| `gh_age_identity` | user,project | container.broker | broker | empty (passphrase) | readable file when set; `~/` expands; relative path rule above |
+| `gh_key_timeout` | user,project | container.broker | broker | `120` | integer 10 to 600 |
+| `git_author` | user,project | general, container, container.agent | agent | `host` | `host` or `app` |
+| `git_app_name` | user,project | general, container, container.agent | agent | – | required when `git_author = "app"` |
+| `git_app_email` | user,project | general, container, container.agent | agent | – | required when `git_author = "app"` |
 
-- **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `uc gen`, `uc keys`, `init`, and `mark` list them
+- **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`
 - **CFG-10** Default repo: `git -C "$PROJECT_DIR/$NAME" remote get-url origin`; strip a trailing `/` and `.git`; take the part after the last `/` or `:`; keep its case; die with a hint to set `gh_repos` if nothing remains
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
 - **CFG-12** Git identity: `host` reads `user.name` and `user.email` with `git -C "$PROJECT_DIR/$NAME" config`; `app` uses `git_app_name` and `git_app_email`; empty values die with a hint
@@ -187,8 +189,9 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   - macOS: `sysctl -n vm.swapusage` contains `(encrypted)`: `encrypted`, else `not encrypted`
   - else `unknown`
   - `SBXCTR_ROOT` prefixes the `/proc` and `/sys` paths; it is a test-only hook
-- **CMD-20** `cf check` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker
-- **CMD-30** `readonly VERSION=5-broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
+- **CMD-12** `exec --service broker [--] [<command>...]` runs a command in the broker container, like `--service agent|proxy`; it needs the broker on and stops with a hint when it is off; the help line reads `exec [--service agent|proxy|broker]`
+- **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker
+- **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
 
 ## 10. macOS (Podman machine)
 
@@ -230,7 +233,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **DOC-04** `docs/arch-decisions.md`: AD-32 per-client proxy listeners (DEC-11), AD-33 broker without network, AD-34 key over stdin into memory (T1) and why not Podman secrets, tmpfs files, or a host signer, AD-35 broker keys in the TOML config files, AD-36 withdrawn version label, AD-37 macOS through Homebrew GNU tools
 - **DOC-05** `docs/dev-faq.md`: broker questions (where is the key, why a FIFO, why UID 10015, how to see broker logs, how tokens are revoked, why my `gh` credentials bypass the broker)
 - **DOC-06** `docs/tech-debt.md`: TD-07 swap exposure of the in-memory key, TD-08 git helpers in user-writable config, TD-09 macOS untested
-- **DOC-07** `CHANGELOG.md`: `## [Unreleased] – v5-broker` with Added, Changed
+- **DOC-07** `CHANGELOG.md`: `## [5-toml_conf_broker]` with Added, Changed
 
 ## 13. Limits
 

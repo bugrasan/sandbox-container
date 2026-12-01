@@ -104,7 +104,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A missing `local/` is restored with `git checkout -- local`
 
 **How do I update local files after a template change?**
-- Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
+- Line 1 of each template holds a version, for example `# sbxctr-template: 3` (`squid.conf` is at 3, `compose.mounts.yaml` at 1)
 - `config validate`, `pm up`, and `config policy` warn when a local file has a lower version or no version line
 - `./sbxctr.sh config policy --diff` shows `local/<file>` against `templates/<file>` and writes nothing (see "Why do diffs go from the local file to the template?")
 - `./sbxctr.sh update` pulls the sandbox repo and prints the same kind of diff for the templates that changed in the pull; it never edits `local/`
@@ -366,7 +366,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why do my own `gh` credentials bypass the broker?**
 - The broker only controls the token that `git` and `gh` get from the socket; it cannot block other credentials in the agent
-- A home mount of `.config/gh` or `.config` brings `~/.config/gh/hosts.yml` into the agent, and `gh` can use that login instead; `cf check` warns about these targets (CMD-20)
+- A home mount of `.config/gh` or `.config` brings `~/.config/gh/hosts.yml` into the agent, and `gh` can use that login instead; `config validate` warns about these targets (CMD-20)
 - `~/.gitconfig` and `.git/config` in the agent can add credential helpers after the system level (TD-08)
 - Harnesses with their own GitHub sign-in (Copilot, Claude) do not use the broker token (LIM-06)
 - Fix: do not mount `.config/gh`; the broker is the only GitHub credential the agent should have
@@ -377,7 +377,8 @@ Statements marked "unverified" or "untested" have not been run.
 **Why is the broker opt-in, and why does `pm up` ask for a passphrase?**
 - With `gh_broker = "off"` (default), nothing changes from version 5
 - With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
-- Every broker start repeats the prompt: `pm up`, `pm start`, and `pm broker-restart`
+- Every broker start repeats the prompt: `pm up`, `pm start`, and `pm broker-restart` (or the top-level `broker-restart`)
+- The broker keys live in `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_key_file` or `gh_age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
 - The broker becomes opt-out later (FUT-04)
 
 ## Origin

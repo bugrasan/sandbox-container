@@ -65,7 +65,7 @@ Add it only for a project that needs it:
 2. Open **Permissions & events** (exact tab name unverified), set **Workflows** to **Read and write**, and save
 3. Accept the new permission on each installation
    - GitHub prompts the owner of each account where the app is installed to approve it; until then the installation keeps the old permissions ([Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), "About changes to permissions")
-4. Add `workflows:write` to `gh_perms` in `[container.broker]` of that project's `sbxctr.conf` only, for example:
+4. Add `workflows:write` to `gh_perms` in `[container.broker]` of that project's `sbxctr.toml` only, for example:
 
    ```toml
    [container.broker]
@@ -143,7 +143,7 @@ rm ~/Downloads/<app-name>.<date>.private-key.pem
 
 ## 6. Config keys of the app
 
-Set these in `[container.broker]` of the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf`, since one app serves all projects:
+Set these in `[container.broker]` of the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`, since one app serves all projects:
 
 ```toml
 [container.broker]
@@ -156,8 +156,9 @@ gh_age_identity = "~/.config/sbxctr/yubikey-identity.txt"
 
 - `gh_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
 - `gh_key_timeout` (default 120 s) sets how long the broker waits for the key
-- A project file may set them too; it beats the user file (`INSTRUCTIONS.md`, section 1)
-- `gh_broker = "on"` and the per-project keys (`gh_repos`, `gh_perms`, and others) usually go into the project's `sbxctr.conf`; see `INSTRUCTIONS.md`, section 12
+- A project file may set them too (files `user,project`); it beats the user file (`INSTRUCTIONS.md`, section 1)
+- A relative `gh_key_file` or `gh_age_identity` resolves against `~/` in the user file and against the project root in the project file; use `~/` or an absolute path to be explicit
+- `gh_broker = "on"` and the per-project keys (`gh_repos`, `gh_perms`, and others) usually go into the project's `sbxctr.toml` (`gh_broker` in `[general]`, the others in `[container.broker]`); see `INSTRUCTIONS.md`, section 12
 
 ## Branch ruleset for agentic development (recommended)
 
