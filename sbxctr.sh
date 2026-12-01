@@ -933,15 +933,15 @@ cf_show() {
 }
 
 cf_keys() {
-  local row key secs def help first=1
+  local row key files secs def help first=1
   parse_opts 'config keys' config "$@"
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key _ secs def help <<<"$row"
+    IFS='|' read -r key files secs def help <<<"$row"
     ((first)) || echo
     first=0
     [ -n "$def" ] || def='""'
-    printf '%s\n  env:       SBXCTR_%s\n  sections:  %s\n  default:   %s\n  %s\n' \
-      "$key" "${key^^}" "${secs//,/, }" "$def" "$help"
+    printf '%s\n  env:       SBXCTR_%s\n  files:     %s\n  sections:  %s\n  default:   %s\n  %s\n' \
+      "$key" "${key^^}" "${files//,/, }" "${secs//,/, }" "$def" "$help"
   done
 }
 
@@ -982,24 +982,26 @@ cf_gen() {
 }
 
 cf_validate() {
-  local scope=both f rc=0 before
+  local scope=both f rc=0 before i
   local -A scratch=()
-  local -a files=()
+  local -a files=() scopes=()
   parse_opts 'config validate' config "$@"
   excl '--user --project'
   if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
-  [ "$scope" = project ] || files+=("$(user_config_path)")
+  [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
   if [ "$scope" = project ] || { [ "$scope" = both ] && find_root_quiet; }; then
     find_root
     files+=("$PROJECT_DIR/sbxctr.toml")
+    scopes+=(project)
   fi
   WARN_AS=error
-  for f in "${files[@]}"; do
+  for i in "${!files[@]}"; do
+    f=${files[i]}
     if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
     before=$WARN_COUNT
     # shellcheck disable=SC2034 # filled through a nameref
     scratch=()
-    parse_config_file "$f" scratch
+    parse_config_file "$f" scratch "${scopes[i]}"
     if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
   done
   WARN_AS=warning
@@ -1219,13 +1221,14 @@ parse_value() {
   return 1
 }
 
-# Parses file $1 (never sourced) into the associative array named $2
+# Parses file $1 (never sourced) into the associative array named $2;
+# $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
   local file=$1 line n=0 key sec='' rest
   local -A hdrs=()
   local -n out=$2
-  local scope=user
-  [ "$2" != PCONF ] || scope=project
+  local scope=${3:-user}
+  [ -n "${3:-}" ] || [ "$2" != PCONF ] || scope=project
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -1264,7 +1267,7 @@ parse_config_file() {
       continue
     fi
     if [ "$scope" = project ] && [[ ",$KEY_FILES," != *,project,* ]]; then
-      warn "$file:$n: '$key' is a user setting; put it in $(readlink -f "$(user_config_path)")"
+      warn "$file:$n: '$key' is a user setting; put it in $(readlink -m "$(user_config_path)")"
       continue
     fi
     if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
@@ -1319,32 +1322,34 @@ setting() {
   echo "$default"
 }
 
-# Prints the commented-out keys of every section; the key table is the source
+# Prints the commented-out keys of every section for file scope $1 (user
+# or project); the key table is the source
 conf_body() {
-  local sec row name secs def help
+  local sec row name files secs def help
   for sec in "${SECTIONS[@]}"; do
     printf '\n[%s]\n' "$sec"
     for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r name _ secs def help <<<"$row"
+      IFS='|' read -r name files secs def help <<<"$row"
       [[ ",$secs," == *",$sec,"* ]] || continue
+      [ "$1" = user ] || [[ ",$files," == *,project,* ]] || continue
       printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
     done
   done
 }
 
-# Prints the user file: the user header and the shared body
+# Prints the user file: the user header and the body with every key
 user_template() {
   echo "# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default"
-  conf_body
+  conf_body user
 }
 
-# Prints the project file: the project header and the shared body
+# Prints the project file: the project header and the project-scope keys
 marker_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
-  conf_body
+  conf_body project
 }
 
 # --- init ---

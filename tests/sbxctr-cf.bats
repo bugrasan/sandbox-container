@@ -472,11 +472,17 @@ expected_gen() {
   fmt_table 'runtime|docker|project' | assert_file_is <(printf '%s\n' "$output" | sed '1,/^$/d')
 }
 
-@test "S3 a section that does not allow the key warns, not the file scope" {
+@test "S3 checks run in order: file scope before section, section in the user file" {
+  mkdir -p "${USER_CFG%/*}"
   printf '[container]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  printf '[container]\ncode_dir = "/u"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$PROJ_CFG:2:"* ]]
+  [[ "$stderr" == *"$PROJ_CFG:2: 'code_dir' is a user setting"* ]]
+  [[ "$stderr" != *"not allowed"* ]]
+  run --separate-stderr "$SCRIPT" config show --user
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"$USER_CFG:2:"*"not allowed in [container]"* ]]
   [[ "$stderr" != *"is a user setting"* ]]
 }
 

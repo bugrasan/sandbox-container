@@ -81,7 +81,8 @@ opt_line() {
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
-  file_has_line "$PROJ/sbxctr.toml" '# code_dir = "~/code"'
+  file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
+  file_lacks "$PROJ/sbxctr.toml" '# code_dir = '
   file_lacks "$PROJ/sbxctr.toml" '[project]'
   cd "$PROJ/sandbox"
   run --separate-stderr "$PROJ/sandbox/sbxctr.sh" config show
