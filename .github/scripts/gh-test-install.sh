@@ -38,7 +38,7 @@ find_brew() {
   return 1
 }
 
-# Puts the GNU tools first on PATH on macOS; sbxctr.sh expects them there
+# Puts the GNU tools and openssl@3 first on PATH on macOS (sbxctr.sh, broker)
 use_gnu_tools() {
   local prefix tool dir
   prefix=$(brew --prefix)
@@ -46,6 +46,13 @@ use_gnu_tools() {
   dir=$(brew --prefix gnu-getopt)/bin
   if [[ ! -x $dir/getopt ]]; then
     echo "getopt missing: $dir/getopt (gnu-getopt not installed?)" >&2
+    return 1
+  fi
+  path_first "$dir"
+  # openssl@3 is keg-only; brew_bin may hold a different openssl
+  dir=$(brew --prefix openssl@3)/bin
+  if [[ ! -x $dir/openssl ]]; then
+    echo "openssl missing: $dir/openssl (openssl@3 not installed?)" >&2
     return 1
   fi
   path_first "$dir"
@@ -224,6 +231,18 @@ bash_version() {
   fi
 }
 
+# Fails when a tool the tests need is not on PATH
+check_tools() {
+  local tool rc=0
+  for tool in bats age socat jq openssl python3; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      echo "required tool missing: $tool" >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
 # One "name: version" line per tool; unknown when a tool is missing
 write_versions() {
   local v
@@ -258,13 +277,13 @@ install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
     brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
-      docker-compose age
+      docker-compose age socat jq openssl@3 python3
     path_first "$brew_bin"
     use_gnu_tools
     return 0
   fi
   sudo apt-get update
-  sudo apt-get install -y bats uidmap age zsh nftables
+  sudo apt-get install -y bats uidmap age zsh nftables socat jq openssl python3
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
@@ -285,6 +304,7 @@ GH_TEST_API_TOKEN=$api_token "$BASH" "$0" "$runtime" --do || rc=$?
 # Homebrew is on PATH only for macOS and podman cells
 if [[ $os == Darwin || $runtime == podman ]]; then find_brew || true; fi
 if [[ $os == Darwin && $rc -eq 0 ]]; then use_gnu_tools || true; fi
+if [[ $rc -eq 0 ]]; then check_tools || rc=1; fi
 write_versions || true
 cat "$versions"
 exit "$rc"

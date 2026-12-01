@@ -70,7 +70,7 @@ Runtime is `podman`, `docker`, or `none`.
 Every run installs the latest versions, never the image or distro defaults.
 
 Linux (all cells):
-- apt: `bats`, `uidmap`, `age`, `zsh`, `nftables` (macOS ships zsh)
+- apt: `bats`, `uidmap`, `age`, `zsh`, `nftables`, `socat`, `jq`, `openssl`, `python3` (macOS ships zsh)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
 - the token reaches only the `gh api` call of `docker-compose` (passed as `GH_TEST_API_TOKEN`, not `GH_TOKEN`), never Homebrew or apt
 - `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
@@ -95,14 +95,17 @@ Linux docker cells:
 - check: `sudo docker info` succeeds
 
 macOS (`none`):
-- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core docker-compose age`
-- the install puts the Homebrew `bin` folder and then the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, Homebrew `bin`, system folders
-- `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, ahead of the `gnubin` folders, so `getopt -T` exits 4 as `sbxctr.sh` requires (`docs/spec-cli.md`, PR-03)
+- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core docker-compose age socat jq openssl@3 python3`
+- the install puts the Homebrew `bin` folder, the `gnu-getopt` and `openssl@3` `bin` folders, and the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, `$(brew --prefix openssl@3)/bin`, `$(brew --prefix gnu-getopt)/bin`, Homebrew `bin`, system folders
+- `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` on `PATH`, ahead of the Homebrew `bin`, so `getopt -T` exits 4 as `sbxctr.sh` requires (`docs/spec-cli.md`, PR-03)
+- `openssl@3` is keg-only: the install also puts `$(brew --prefix openssl@3)/bin` on `PATH`, ahead of the Homebrew `bin`, so `openssl` is version 3 even when Homebrew links another version
+- `python3` is the Homebrew alias of the current `python@3.x`
 - the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools and util-linux `getopt`, and `sbxctr.sh` expects all required tools on `PATH`
-- the install fails with a clear message when a `gnubin` folder or the `getopt` binary is missing
+- the install fails with a clear message when a `gnubin` folder, the `getopt` binary, or the `openssl@3` binary is missing
 - the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`), and the output of `getopt --version`
 
 Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, and, where installed, podman and docker.
+On every cell (Linux and macOS), only when the install succeeded, the script then checks in the parent shell, after Homebrew and the GNU tools are back on `PATH`, that `bats`, `age`, `socat`, `jq`, `openssl`, and `python3` are on `PATH`; a missing tool fails the install with `required tool missing: <name>`.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
 
 ## G5 – run (`gh-test-run.sh <cell> <runtime> <src> <out>`)
