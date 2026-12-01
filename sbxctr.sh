@@ -682,6 +682,29 @@ local_mark() {
   fi
 }
 
+# CF-09: decide once, in the script's own shell, so $(...) cannot hide the tty
+DIFF_COLOR=0
+set_diff_color() {
+  DIFF_COLOR=0
+  if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then DIFF_COLOR=1; fi
+}
+
+# CF-08, CF-09: diff -u old new with two labels; returns the diff status
+run_diff() {
+  local rc
+  if ((!DIFF_COLOR)); then
+    diff -u --label "$1" --label "$2" "$3" "$4"
+    return
+  fi
+  diff -u --label "$1" --label "$2" "$3" "$4" |
+    awk 'NR <= 2 { printf "\033[1m%s\033[0m\n", $0; next }
+      /^@@/ { printf "\033[36m%s\033[0m\n", $0; next }
+      /^-/ { printf "\033[31m%s\033[0m\n", $0; next }
+      /^\+/ { printf "\033[32m%s\033[0m\n", $0; next }
+      { print }' && rc=${PIPESTATUS[0]} || rc=${PIPESTATUS[0]}
+  return "$rc"
+}
+
 cf_policy() {
   local force=0 diff=0 f
   parse_opts 'config policy' config "$@"
@@ -689,11 +712,12 @@ cf_policy() {
   ! opt_set --diff || diff=1
   load_config
   load_context
+  set_diff_color
   for f in "${LOCAL_FILES[@]}"; do
     if ((diff)); then
       local cur=/dev/null
       [ ! -f "local/$f" ] || cur=local/$f
-      diff -u --label "a/templates/$f" --label "b/local/$f" "templates/$f" "$cur" || [ $? -eq 1 ]
+      run_diff "a/local/$f" "b/templates/$f" "$cur" "templates/$f" || [ $? -eq 1 ]
     elif ((force)); then
       [ ! -e "local/$f" ] || backup_file "local/$f"
       cp "templates/$f" "local/$f"
@@ -813,7 +837,8 @@ enable_nested() {
 show_diff() {
   local current=/dev/null
   [ ! -f "$MOUNTS_YAML" ] || current=$MOUNTS_YAML
-  diff -u --label "a/$MOUNTS_YAML" --label "b/$MOUNTS_YAML" \
+  set_diff_color
+  run_diff "a/$MOUNTS_YAML" "b/$MOUNTS_YAML" \
     "$current" <(printf '%s\n' "${RESULT[@]}") || [ $? -eq 1 ]
 }
 
@@ -969,7 +994,8 @@ cf_gen() {
     if cmp -s "$cur" <("$tpl"); then
       echo "no differences"
     else
-      diff -u --label "$target" --label "$target (template)" \
+      set_diff_color
+      run_diff "$target" "$target (template)" \
         "$cur" <("$tpl") || [ $? -eq 1 ]
     fi
     return
@@ -2015,6 +2041,7 @@ update_main() {
         else echo "  $f   [no local copy]"
         fi
       done
+      set_diff_color
       for f in "${t[@]}"; do
         [ -e "$sbx/local/${f#templates/}" ] || continue
         if ((dry)); then
@@ -2024,8 +2051,8 @@ update_main() {
           [ -e "$sbx/$f" ] || continue
           shown=$sbx/$f
         fi
-        line=$(cd "$sbx" && diff -u --label "a/local/${f#templates/}" \
-          --label "b/$f" "local/${f#templates/}" "$shown") || true
+        line=$(cd "$sbx" && run_diff "a/local/${f#templates/}" "b/$f" \
+          "local/${f#templates/}" "$shown") || true
         [ -z "$line" ] || { echo "$line"; any=1; }
       done
       if [ -n "$tmp" ]; then rm -f "$tmp"; trap - EXIT; fi
