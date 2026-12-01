@@ -42,6 +42,13 @@ find_brew() {
 use_gnu_tools() {
   local prefix tool dir
   prefix=$(brew --prefix)
+  # gnu-getopt is keg-only: its bin folder holds the util-linux getopt
+  dir=$(brew --prefix gnu-getopt)/bin
+  if [[ ! -x $dir/getopt ]]; then
+    echo "getopt missing: $dir/getopt (gnu-getopt not installed?)" >&2
+    return 1
+  fi
+  path_first "$dir"
   for tool in coreutils findutils gnu-sed; do
     dir=$prefix/opt/$tool/libexec/gnubin
     if [[ ! -d $dir ]]; then
@@ -229,6 +236,7 @@ write_versions() {
       # shellcheck disable=SC2185
       echo "find: $(find --version | head -1)"
       echo "realpath: $(realpath --version | head -1)"
+      echo "getopt: $(getopt --version)"
     fi
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
@@ -249,7 +257,8 @@ write_versions() {
 install_all() {
   if [[ $os == Darwin ]]; then
     find_brew || { echo "Homebrew not found" >&2; return 1; }
-    brew install bash coreutils findutils gnu-sed bats-core docker-compose age
+    brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
+      docker-compose age
     path_first "$brew_bin"
     use_gnu_tools
     return 0

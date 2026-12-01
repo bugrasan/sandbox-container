@@ -22,6 +22,43 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 
 - Four bats tests that ran the host `squid -k parse`: `sbxctr.sh` parses `squid.conf` only inside the proxy image, and the Podman end-to-end cells cover that path
 
+## [5-toml_conf] - 2026-12-01
+
+Breaking: a hard break with no migration; removed commands and old file names are unknown or ignored.
+See `INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf".
+
+### Added
+
+- Prerequisite: util-linux `getopt` (`getopt -T` must exit 4); the script checks it before every command and stops with an install hint; on macOS run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH` (keg-only)
+- Command-line parsing with long options (`--opt value` or `--opt=value`); the only short options are `-h` (every command) and `-v` (top level); abbreviated long options are errors
+- Git-style help: `help`, `help <group>`, `help <command>`, `<group> -h`, and `<command> -h`; errors print one line and a `see 'sbxctr help <group>'` hint, with exit code 2 for usage errors
+- `config` (alias `cf`) group with `show` (effective values and their origin: env, project, user, or default), `path`, `gen --user|--project` (with `--dry-run`, `--diff`, and `--force`), `keys`, `validate`, `policy`, and `mounts`
+- `init --here`: use the current folder as the project folder; creates what is missing and refuses when `sbxctr.toml` exists; `--repo` is optional with it
+- `exec [--service agent|proxy] [--] [<command>...]` runs a command in a project container with `podman exec`; default service `agent`, default command `bash`
+- `update [--dry-run]` pulls the sandbox repo with `--ff-only`, lists the changed templates, and diffs them against `local/`; it never edits `local/`
+- `completion bash|zsh [--write [--force]]`
+- `gh-test` macOS cell: the install adds `gnu-getopt` and puts its `bin` folder first on `PATH`
+- `docs/spec-cli.md` and `docs/spec-toml-config.md`: specifications of the command line and the config files; `docs/arch-decisions.md`: AD-27
+
+### Changed
+
+- Breaking: the user config file is `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; the project file and root marker is `<project>/sbxctr.toml`; `sbxctr.conf` and `.sbxctr` are ignored
+- Breaking: the `[project]` section is gone; `runtime` is allowed in `[general]` only, and a `[project]` header is an unknown section
+- Breaking: `cf check` is `config validate`, and `cf local` is `config policy`
+- `config mounts` without a flag means `--update`; `--force` writes the file again from the template
+- `config show` replaces `cf show`; it prints the config file paths, the local files, and a table of every key; the name, repo, worktrees, and mount list are gone
+- `config keys` prints one block per key with env name, sections, default, and explanation instead of `<section>.<key>` lines
+- `init` writes `sbxctr.toml`; errors and hints name `config policy` and `init --here`
+- The program name in messages is the name the script runs as (`sbxctr.sh` or `sbxctr`)
+- Version `5-toml_conf`: a tag may hold `_`; `install` still refuses a tagged version
+
+### Removed
+
+- Breaking: `uc` and `user-config` (use `config gen --user` and `config keys`)
+- Breaking: `mark` (use `init --here` in the project folder)
+- Breaking: `sh`, `zsh`, `sh-file`, and `zsh-file` (use `completion bash|zsh [--write]`)
+- Breaking: `cf check` and `cf local` (see Changed)
+
 ## [5-toml] - 2026-11-30
 
 ### Changed

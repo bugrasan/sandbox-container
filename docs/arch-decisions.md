@@ -110,6 +110,7 @@ Decision:
   - Git cannot re-include a file whose parent directory is excluded, so `/local/` would hide `.gitkeep` ([gitignore.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/gitignore.adoc))
 - Compose and `pm` always use `local/squid.conf` and `local/compose.mounts.yaml`; `SBX_SQUID_CONF` is removed
 - `init` and `cf local` copy missing templates into `local/` and never overwrite; `cf local --force` keeps a timestamped backup `local/<file>.bak-<UTC time>` and never overwrites one
+  - superseded by AD-28: `cf local` is `config policy`, and `cf check` is `config validate`
 - Line 1 of each template is `# sbxctr-template: <n>`; a local file with a lower or missing version is reported as outdated
 - `sbxctr.sh` never creates `local/`; a missing `local/` is restored with `git checkout -- local`
 - Supersedes the copy logic of AD-03; its reasons for ignored per-project files stay valid
@@ -132,7 +133,9 @@ Decision:
 - `templates/compose.mounts.yaml` lists common entries as comments
 - `cf mounts` uncomments a matching commented entry or appends one per top-level entry of `mounts/`
 - `cf mounts --update` comments out entries whose source is gone and enables or adds new ones
+  - superseded by AD-28: the group verb is `config mounts`, and `--update` is its default
 - `cf check` replaces `cf gen` as the check that `pm up` runs
+  - superseded by AD-28: `config validate` is the check
 - Amends AD-02: the file format stays; the fallback is gone
 
 Consequences:
@@ -148,6 +151,7 @@ Context:
 
 Decision:
 - `init` and the completion commands read `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf`; an empty `XDG_CONFIG_HOME` counts as unset
+  - superseded by AD-20 and AD-28: the user file is `config.toml`
 - The file holds `KEY=value` lines; `sbxctr.sh` parses it line by line and never sources it
   - superseded by AD-20: the file is TOML with sections; it is still parsed and never sourced
   - comments and blank lines are skipped; spaces are trimmed; one pair of matching quotes is removed; a leading `~/` becomes `$HOME/`
@@ -226,6 +230,7 @@ Context:
 
 Decision:
 - `sbxctr.sh sh` and `sbxctr.sh zsh` print completion code; `sh-file` and `zsh-file` write it to the user completion folders
+  - superseded by AD-28: `completion bash|zsh [--write [--force]]` replaces the four commands
 - The structure, messages, and sourcing guard follow `pm.sh`
 - Names: `sbxctr.sh`, `sbxctr`, and the valid names in `SBXCTR_COMPLETE_NAMES`
   - amended by AD-13 to AD-16: it also completes the aliases, the top-level commands, `install`, `uc`, and `init --code-dir`; `sbxctr` is the name of the installed copy (AD-14)
@@ -244,6 +249,7 @@ Context:
 
 Decision:
 - Group aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`, `uc` = `user-config`
+  - superseded by AD-28: `uc` and `user-config` are removed
 - The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work at the top level; they run the same command in the group of the default runtime
 - The default runtime is the config key `SBXCTR_RUNTIME` (`podman` or `docker`), default `podman`; any other value is an error
 - `dk` and `SBXCTR_RUNTIME=docker` stop with `dk (Docker) is not implemented yet`; the `dk` group follows after `pm` is stable
@@ -294,7 +300,7 @@ Decision:
 - `pm`, `cf`, `init`, `install`, the top-level commands, and the completion commands read the file; the file is still parsed, never sourced (AD-08), and the precedence is unchanged
 - `uc gen [--force]` writes the config file with every key commented out, its default, and an explanation; it fails if the file exists, and `--force` keeps a backup `<file>.bak-<UTC time>`
 - `uc keys` prints the keys
-
+  - superseded by AD-28: `config gen --user` and `config keys` replace `uc`
   - superseded by AD-20: `uc gen` writes every section; `uc keys` prints `<section>.<key>` lines
 Consequences:
 - The names, defaults, and explanations of the keys cannot drift between `uc gen` and the parser
@@ -381,6 +387,7 @@ Decision:
   - precedence: command-line option, environment variable, `.sbxctr`, user config file, default
 - `init` writes `.sbxctr`; `init --dir` accepts a last component with or without `_`; `--name` still creates `<code dir>/_<name>`
 - `mark [<dir>] [--force]` writes the marker into an existing project folder; it never overwrites a marker and asks for confirmation on a terminal
+  - superseded by AD-28: `init --here` replaces `mark`
 - `init` and `mark` generate the file from one template function; the key explanations come from the config key table of AD-15
 
 Consequences:
@@ -411,6 +418,7 @@ Decision:
   - this may change in a future version
 - `uc gen`, `init`, and `mark` write every section and every key commented out; `uc keys` prints `<section>.<key>`
 - The version is `5-toml`; `install` refuses a tagged version, and the project-copy version check compares only plain `<n>` versions
+- AD-28 supersedes the file names (`config.toml`, `sbxctr.toml`), the `[project]` section, and the version `5-toml` (now `5-toml_conf`)
 
 Consequences:
 - Per-container settings fit the file without new key names
@@ -461,3 +469,47 @@ Consequences:
   - the install puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
 - `dk` reports `not implemented`, so Docker cells end as `not implemented` when bats passes
 - Latest tool versions mean a run can break when an upstream release changes; the report lists the versions to help find the cause
+
+## AD-27 – util-linux `getopt` for long options
+
+Context:
+- The command line moves to long options (`--user`, `--dry-run`, `--service`) with `--opt value` and `--opt=value`, and every command needs `-h`
+- The script is one Bash file; the project avoids dependencies beyond Bash 4, Git, and the container tools
+- Alternatives:
+  - `getopts` (Bash builtin): short options only, so `--dry-run` and `--service` do not work
+  - a hand-rolled loop: no extra dependency, but every command repeats the code for `--opt=value`, a missing value, `--`, and unknown options, and the code can drift between commands
+  - util-linux `getopt` (enhanced): long options, `--opt=value`, and clean handling of `--` and quoting in one call
+
+Decision:
+- Every command parses its arguments with util-linux `getopt`; short options exist only for `-h` and `-v`
+- The script runs `getopt -T` before it reads any argument; it continues only when the status is exactly 4, and stops with an install hint otherwise (`docs/spec-cli.md`, PR-03 and PR-04)
+  - a missing `getopt` gives status 127, and BSD `getopt` gives status 0
+- util-linux `getopt` accepts unambiguous prefixes of long options; the script rejects them (OP-04)
+
+Consequences:
+- `getopt` is a prerequisite: Linux distributions ship it in `util-linux`
+- macOS ships BSD `getopt`; the user runs `brew install gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and Homebrew does not link it ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
+- The `gh-test` macOS cell installs `gnu-getopt` and sets the `PATH` next to the GNU `gnubin` folders (`.github/scripts/gh-test-install.sh`)
+- Without the prerequisite even `-h` and `-v` fail, because the check runs first
+- One parser path gives the same error messages and exit codes in every command
+
+## AD-28 – one `config` group, new file names, and removed commands
+
+Context:
+- `cf`, `uc`, and `mark` split one concern over three groups, and the user and project file shared the name `sbxctr.conf`
+- `[project]` repeated what the file scope already says
+
+Decision:
+- `config` (alias `cf`) has the verbs `show`, `path`, `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
+  - `cf check` is `config validate`, `cf local` is `config policy`, and `cf mounts` is `config mounts` with `--update` as the default
+  - there is no `get`, `set`, `unset`, or `edit`
+- The user file is `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml`; the project file and root marker is `<root>/sbxctr.toml`
+- The `[project]` section is removed; `runtime` is allowed in `[general]` only
+- `uc` and `user-config`, `mark`, and `sh`, `zsh`, `sh-file`, and `zsh-file` are removed; `init --here` and `completion bash|zsh [--write [--force]]` take over
+- `exec` and `update` are new; the version is `5-toml_conf`
+- It is a hard break: removed names are unknown commands, and old files are ignored
+
+Consequences:
+- Existing users rewrite their config files and run `init --here` once per project (`INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf")
+- Version `5-toml` has no Git tag, so only users of an untagged build are affected
+- Supersedes the names and commands of AD-07, AD-12, AD-13, AD-15, AD-19, and AD-20

@@ -6,41 +6,49 @@ Statements marked "unverified" or "untested" have not been run.
 ## Layout
 
 **Why is the project folder usually named `_<name>`? Where does the name come from?**
-- The folder that holds the file `sbxctr.conf` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19 and AD-20 in `arch-decisions.md`)
+- The folder that holds the file `sbxctr.toml` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19, AD-20, and AD-28 in `arch-decisions.md`)
 - `<name>` is the root folder name without one leading `_`; `_foo` and `foo` both give `foo`; it must match `^[a-z][a-z0-9-]{0,39}$`
-- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`
+- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`; `init --here` uses the current folder
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
 - `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
 - The `_` keeps the project folder apart from the repo folder `<name>/` inside it
-- A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `mark`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere
+- A wrong project folder name stops `pm`, `config`, `exec`, `update`, and the top-level commands; `init`, `install`, `completion`, `help`, `-h`, and `-v` work anywhere (`config keys` needs no project either)
 
 **Where can I run `sbxctr` from? What does the version warning mean?**
-- From any folder at or below a folder that holds `sbxctr.conf`: the command walks up from the current folder (`pwd -P`) to the first such folder
+- From any folder at or below a folder that holds `sbxctr.toml`: the command walks up from the current folder (`pwd -P`) to the first such folder
 - It never uses the location of the script, so `./sbxctr.sh` in one project's `sandbox/` works on project B when the current folder is inside B
 - It then uses that project's compose files, templates, and tests; the code of the commands is its own
-- Without a marker: `no project root found: no sbxctr.conf in <folder> or above; run '<command> mark' ...`; run `mark` in the project folder of an existing project, or `cd` into a project
+- Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
 - It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
 - The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
-- Nested projects: the nearest `sbxctr.conf` above the current folder wins
+- Nested projects: the nearest `sbxctr.toml` above the current folder wins
 
-**What does `sbxctr.conf` in the project folder hold?**
-- It is the root marker and the project config file; `init` and `mark` write it from one template
+**What does `sbxctr.toml` in the project folder hold?**
+- It is the root marker and the project config file; `init` and `config gen --project` write it from one template
 - It is TOML, like the user config file, and the same parser reads both; neither is sourced (AD-20)
 - Both files may hold every section; the key table says which sections allow a key
-- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file `[container.<c>]`, `[container]`, `[project]`, `[general]`
+- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file `[container.<c>]`, `[container]`, `[general]`
+- The user file is `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; `sbxctr.conf` and `.sbxctr` are ignored (AD-28)
 
 **Which commands read the config files?**
-- Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need them
+- Every command that needs a setting: `init`, `pm`, `config`, `exec`, `update`, `install`, the top-level commands, and the completion commands; `config keys` and `config gen --user` do not need a project
 - v4 read the user file only in `init` and the completion commands; AD-15 changed that
 - The user file sets `code_dir`, `sandbox_url`, `complete_names`, `install_dir`, and `runtime`; it never sets the project name or the paths
-- `./sbxctr.sh uc gen` writes a file with every section and key commented out; `uc keys` lists `<section>.<key>`
+- `./sbxctr.sh config gen --user` writes a file with every section and key commented out; `config keys` lists each key with its sections and default; `config show` shows the effective values and their origin
 
 **Why can an environment variable not target one container?**
 - The env name is `SBXCTR_` plus the key in uppercase; the section is dropped (AD-20)
 - `SBXCTR_RUNTIME` therefore overrides `runtime` in every section and for every container
 - Use a file to set a key for one container, for example in `[container.agent]`
 - This limit may change in a future version
+
+**Why does `sbxctr.sh` stop with `util-linux getopt not found`?**
+- Every command parses its options with util-linux `getopt`, and the script checks `getopt -T` first; it must exit with status 4 (AD-27)
+- Linux: install the `util-linux` package; it is part of most distributions
+- macOS ships BSD `getopt`, which exits with 0: run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`
+- The formula is keg-only, so Homebrew does not link it into `$(brew --prefix)/bin` ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
+- The check runs before `-h` and `-v`, so even `./sbxctr.sh -h` fails without it
 
 **Why must the repo folder on the host have the same name as its mount in the container?**
 - With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
@@ -66,7 +74,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The host has no YAML parser that `sbxctr.sh` can rely on; it uses Bash and GNU tools only
 - It checks only one-line short-syntax entries such as `- "../mounts/.claude:/home/vscode/.claude"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
 - It warns about every other line except `services:`, `agent:`, `volumes:`, comments, and blank lines
-- In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `cf mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
+- In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `config mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
 - Compose still applies the unchecked lines, so long-syntax mounts work but skip the checks (AD-02, TD-02 in `tech-debt.md`)
 
 **Why are the files in `sandbox/local/` ignored by Git, and what is `sandbox-local`?**
@@ -86,11 +94,12 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How do I update local files after a template change?**
 - Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
-- `cf check`, `pm up`, and `cf local` warn when a local file has a lower version or no version line
-- `./sbxctr.sh cf local --diff` shows `templates/<file>` against `local/<file>` and writes nothing
+- `config validate`, `pm up`, and `config policy` warn when a local file has a lower version or no version line
+- `./sbxctr.sh config policy --diff` shows `templates/<file>` against `local/<file>` and writes nothing
+- `./sbxctr.sh update` pulls the sandbox repo and prints the same kind of diff for the templates that changed in the pull; it never edits `local/`
 - Merge the changes by hand and set line 1 to the template's version
-- Or run `./sbxctr.sh cf local --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
-- For the mounts file, `./sbxctr.sh cf mounts --force` also rebuilds it from the new template and the entries of `mounts/`, with the same kind of backup
+- Or run `./sbxctr.sh config policy --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
+- For the mounts file, `./sbxctr.sh config mounts --force` also rebuilds it from the new template and the entries of `mounts/`, with the same kind of backup
 - Run `./sbxctr.sh pm proxy-restart` after a change to `local/squid.conf`
 
 **How is the Git version checked?**
@@ -270,6 +279,7 @@ Statements marked "unverified" or "untested" have not been run.
 - arm64 macOS runners have no nested virtualization, so no container engine can start a VM
 - The macOS cell runs bats only
 - The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
+- The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
 - `sbxctr.sh` has no macOS support yet (out of scope of the spec)
 
 ## Origin

@@ -1,11 +1,14 @@
 # Run the agent sandbox: step by step
 
 Run all commands as your normal user, never with `sudo`.
-`sbxctr.sh` needs Bash, Git, and `docker-compose`; Podman runs through its user API socket.
-Run `./sbxctr.sh -h` for all commands and `./sbxctr.sh <group> -h` for one group.
+`sbxctr.sh` needs Bash 4 or newer, Git, util-linux `getopt`, and `docker-compose`; Podman runs through its user API socket.
+Linux has `getopt` in the `util-linux` package.
+On macOS, run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`; the formula is keg-only, so Homebrew does not link it (see `docs/arch-decisions.md`, AD-27).
+Without it, `sbxctr.sh` stops with `util-linux getopt not found`.
+Run `./sbxctr.sh help` for all commands, and `./sbxctr.sh help <group>` or `./sbxctr.sh <group> -h` for one group.
 Run `sbxctr.sh` as a command; it refuses to be sourced.
 Examples use `./sbxctr.sh` in the sandbox folder; a copy made by `install` (section 7) runs as `sbxctr` from any folder inside the project.
-Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.conf` (section 7).
+Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.toml` (section 7).
 
 ## Open up the proxy
 
@@ -16,8 +19,8 @@ Pick one of three ways, then restart the proxy:
 - Disable filtering: enable example (b), "Open up the proxy (b)"; use either (a) or (b), not both
 
 Steps:
-1. Run `./sbxctr.sh cf local --diff`.
-   A local `squid.conf` with template version 1 has no examples; merge them from `templates/squid.conf` (see "Upgrade a v4 project folder"), or run `./sbxctr.sh cf local --force`.
+1. Run `./sbxctr.sh config policy --diff`.
+   A local `squid.conf` with template version 1 has no examples; merge them from `templates/squid.conf` (see "Upgrade a v4 project folder"), or run `./sbxctr.sh config policy --force`.
 2. Open `local/squid.conf` and follow the comment above the example: comment out `http_access deny !allowlist` and `http_access allow allowlist`, then uncomment the lines of the example.
 3. Run `./sbxctr.sh pm proxy-restart`; it parses the file first and restarts nothing on an error.
 
@@ -29,20 +32,19 @@ Steps:
 ## 1. Set defaults (optional)
 
 Two TOML files hold settings:
-- User file: `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf`; an empty `XDG_CONFIG_HOME` counts as unset
-- Project file: `<project root>/sbxctr.conf`; it is also the project root marker (sections 2 and 7)
+- User file: `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; an empty `XDG_CONFIG_HOME` counts as unset
+- Project file: `<project root>/sbxctr.toml`; it is also the project root marker (sections 2 and 7)
 
-Every command that needs a setting reads both files: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands.
-`uc gen` writes the user file, and `uc keys` lists the keys.
+Every command that needs a setting reads both files: `init`, `pm`, `config`, `install`, the top-level commands, and the completion commands.
+`config gen --user` writes the user file, and `config keys` lists the keys.
 Without a file, every key has its default.
-A leftover `.sbxctr` is ignored; nothing reads, warns about, or converts it.
+A leftover `.sbxctr` or `sbxctr.conf` is ignored; nothing reads, warns about, or converts it.
 
 ### Sections
 
 | Section | Meaning |
 |---|---|
 | `[general]` | Settings for the whole tool |
-| `[project]` | Settings for one project |
 | `[container]` | Applies to every `[container.<name>]` |
 | `[container.agent]` | The `agent` container |
 | `[container.proxy]` | The `proxy` container |
@@ -65,7 +67,7 @@ A key in a section that does not allow it prints a warning and is skipped; so do
 | `sandbox_url` | `general` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
 | `complete_names` | `general` | empty | Extra command names for shell completion, separated by spaces |
 | `install_dir` | `general` | `~/.local/bin` | Folder that `install` copies `sbxctr` to |
-| `runtime` | `general`, `project` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
+| `runtime` | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
 
 Example user file:
 
@@ -76,14 +78,13 @@ sandbox_url = "/path/to/sandbox"
 complete_names = "sbx"
 install_dir = "~/.local/bin"
 
-[project]
 runtime = "podman"
 ```
 
 Example project file:
 
 ```toml
-[project]
+[general]
 runtime = "docker"
 ```
 
@@ -101,17 +102,27 @@ runtime = "docker"
 - `sbxctr.sh` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine
 
-### Write a user file
+### Show, write, and check the files (`config`)
+
+`config` (alias `cf`) manages both files.
+Read commands default to both scopes; `gen` needs `--user` or `--project`.
+Flags come after the command.
 
 | Command | Effect |
 |---|---|
-| `./sbxctr.sh uc gen` | Write the user file with every section and every key commented out, its default, and a one-line explanation; fails if the file exists |
-| `./sbxctr.sh uc gen --force` | Same, and replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
-| `./sbxctr.sh uc keys` | Print one line per key and section as `<section>.<key>`, for example `general.code_dir` |
+| `./sbxctr.sh config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); the header lists the file paths and, in a project, the policy files with `[missing]` or `[outdated]` |
+| `./sbxctr.sh config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
+| `./sbxctr.sh config keys` | Print every key once with its env name, allowed sections, default, and explanation |
+| `./sbxctr.sh config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; fails if the file exists |
+| `./sbxctr.sh config gen --project` | Same for the project file; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
+| `./sbxctr.sh config gen --user --dry-run` | Print the template to stdout; write nothing |
+| `./sbxctr.sh config gen --user --diff` | Show the file against the template as a diff; write nothing |
+| `./sbxctr.sh config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
+| `./sbxctr.sh config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the policy files and the mounts (section 6) |
 
-`uc gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
-`uc` is the short form of `user-config`.
-`init` and `mark` write the project file with the same body; only the header differs.
+`config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
+`init` writes the project file with the same body as `config gen --project`; only the header differs.
+`--dry-run`, `--diff`, and `--force` exclude each other.
 
 ### Environment variables
 
@@ -124,14 +135,14 @@ runtime = "docker"
 For a key `k` and a container `c` (or no container), the first value that is set wins:
 1. Command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
 2. Environment variable `SBXCTR_<K>`
-3. Project file: `[container.<c>]`, `[container]`, `[project]`, `[general]`
-4. User file: `[container.<c>]`, `[container]`, `[project]`, `[general]`
+3. Project file: `[container.<c>]`, `[container]`, `[general]`
+4. User file: `[container.<c>]`, `[container]`, `[general]`
 5. Default
 
 - The file decides first, then the section
 - An empty value counts as unset at every level
 - A lookup without a container skips the two container sections
-- Today only `runtime` is allowed in more than one section
+- Today every key is allowed in `[general]` only
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
@@ -141,6 +152,7 @@ Run `sbxctr.sh init` from any clone of the sandbox; it does not need a project f
 
 ```bash
 ./sbxctr.sh init --repo <git URL or path>
+./sbxctr.sh init --here [--repo <git URL or path>]
 ./sbxctr.sh init --name <name> --repo <git URL or path>
 ./sbxctr.sh init --dir ~/work/<name> --repo <git URL or path> --sandbox-url <URL or path>
 ./sbxctr.sh init --code-dir ~/work --repo <git URL or path>
@@ -149,16 +161,17 @@ Run `sbxctr.sh init` from any clone of the sandbox; it does not need a project f
 
 | Option | Effect |
 |---|---|
+| `--here` | Use the current folder as the project folder; the name is its folder name without a leading `_`; excludes `--name`, `--dir`, and `--code-dir`; see "Use the current folder" |
 | `--name <name>` | Project folder `<code dir>/_<name>`; creates `<code dir>` if it is missing; optional, see "Derived name" |
 | `--dir <path>` | Project folder at `<path>`; its last component is `_<name>` or `<name>`, and its parent folder must exist; ignores `code_dir` |
 | `--code-dir <path>` | `<code dir>` for this run; beats `SBXCTR_CODE_DIR` and `code_dir` in the files; excludes `--dir` |
-| `--repo <url>` | Git URL or path of the project repository; required without `--interactive` |
+| `--repo <url>` | Git URL or path of the project repository; required without `--here` and without `--interactive` |
 | `--sandbox-url <url>` | Sandbox repository to clone; beats `SBXCTR_SANDBOX_URL` and `sandbox_url` in the files |
 | `--no-relative-worktrees` | Do not set `worktree.useRelativePaths` in the repo clone |
 | `--interactive` | Ask for a missing repo and name, show the summary, and continue only on `y` or `yes` |
 
 - Pass each option at most once, in any order
-- `--name` and `--dir` exclude each other, and so do `--code-dir` and `--dir`
+- `--name` and `--dir` exclude each other, and so do `--code-dir` and `--dir`; `--here` excludes all three
 - Without `--interactive`, `init` asks nothing; a missing or empty repo is a usage error (exit code 2)
 - With `--interactive`, `init` asks for the repo first, then offers the derived name as an editable default
   - a name given with `--name` or `--dir` is not asked again
@@ -196,32 +209,32 @@ The project folder looks like this (the full tree is in `README.md`):
 
 ```text
 <project folder>/
-├── sbxctr.conf      # project root marker and project config
+├── sbxctr.toml      # project root marker and project config
 ├── <name>/
 ├── worktrees/
 ├── mounts/
 └── sandbox/         # holds sbxctr.sh
 ```
 
-`init` writes `<project folder>/sbxctr.conf`, the project root marker, and lists it in its summary.
+`init` writes `<project folder>/sbxctr.toml`, the project root marker, and lists it in its summary.
 A failed step prints a red error with the manual command; `init` continues and exits with code 1.
 It prints the next steps at the end.
 
-### Mark an existing project folder (`mark`)
+### Use the current folder (`init --here`)
 
-`mark` writes the `sbxctr.conf` marker into a folder that has none, for example a project made by v4:
+`init --here` turns the current folder into a project folder, for example one that already holds the repo clone:
 
 ```bash
-./sbxctr.sh mark                  # current folder
-./sbxctr.sh mark <dir>            # another folder
-./sbxctr.sh mark [<dir>] --force  # no question
+cd <project folder>
+./sbxctr.sh init --here [--repo <git URL or path>]
 ```
 
-- `<dir>` must exist and hold `sandbox/`; its name without one leading `_` must be a valid, not reserved project name (see `init`)
-- `mark` never overwrites an existing `sbxctr.conf`; it exits with code 1 instead
-- It prints `root: <dir>` and `name: <name>`, then asks `Create <dir>/sbxctr.conf? [y/N]`; only `y` or `yes` writes the file
-- `--force` skips the question; without a terminal on stdin and without `--force`, `mark` stops with `stdin is not a terminal; use --force`
-- The file holds a header comment and every section and key commented out, like `uc gen`; edit it to set a project default
+- The name is the folder name without one leading `_`; it must be valid and not reserved (see `init`)
+- `init --here` refuses when `sbxctr.toml` exists, and changes nothing; a leftover `.sbxctr` or `sbxctr.conf` does not count
+- It creates only what is missing and keeps the rest: `mounts/`, `worktrees/`, `.hidden`, `sbxctr.toml`, the clone `<name>/` (only with `--repo`), `sandbox/`, `sandbox/local/` files, and the symlink `sandbox-local`
+- It prints the plan first, with `create`, `keep`, or `skip` per item
+- Without `--repo` and without `<name>/`, it prints the `git clone` and `git config worktree.useRelativePaths true` commands to run later
+- `--sandbox-url`, `--no-relative-worktrees`, and `--interactive` work as for a new folder; `--interactive` asks `Proceed? [y/N]` after the plan
 
 ### Relative worktrees
 
@@ -246,7 +259,7 @@ Run all later commands from any folder inside the project (section 7); the sandb
 cd <project folder>/sandbox
 ```
 
-`sbxctr.sh` derives the name and all paths from the project folder, which holds the file `sbxctr.conf`; there is no `.env` file.
+`sbxctr.sh` derives the name and all paths from the project folder, which holds the file `sbxctr.toml`; there is no `.env` file.
 
 ## 3. Podman: one-time setup (rootless)
 
@@ -275,28 +288,28 @@ cd <project folder>/sandbox
 | `local/compose.mounts.yaml` | Home mounts of the agent container |
 
 Edit the files in `local/`, never in `templates/`.
-`pm` fails if a local file is missing and names `./sbxctr.sh cf local`.
+`pm` fails if a local file is missing and names `./sbxctr.sh config policy`.
 
 Line 1 of each template holds its version, for example `# sbxctr-template: 2`; `templates/squid.conf` is at version 2 and `templates/compose.mounts.yaml` at version 1.
 A local file is outdated when its version is lower than the template's, or when the line is missing.
-`cf check`, `pm up`, and `cf local` then warn:
+`config validate`, `pm up`, and `config policy` then warn:
 
 ```text
-local/<file> is older than templates/<file>; see 'sbxctr.sh cf local --diff'
+local/<file> is older than templates/<file>; see 'sbxctr.sh config policy --diff'
 ```
 
 | Command | Effect |
 |---|---|
-| `./sbxctr.sh cf local` | Copy each template whose local file is missing; keep existing files and warn if they are outdated |
-| `./sbxctr.sh cf local --force` | Overwrite every local file; save the old one first as `local/<file>.bak-<UTC time>` |
-| `./sbxctr.sh cf local --diff` | Show `templates/<file>` against `local/<file>` as a diff; write nothing |
+| `./sbxctr.sh config policy` | Copy each template whose local file is missing; keep existing files and warn if they are outdated |
+| `./sbxctr.sh config policy --force` | Overwrite every local file; save the old one first as `local/<file>.bak-<UTC time>` |
+| `./sbxctr.sh config policy --diff` | Show `templates/<file>` against `local/<file>` as a diff; write nothing |
 
 To update a local file after a template change:
-1. Run `./sbxctr.sh cf local --diff` and read the changes.
+1. Run `./sbxctr.sh config policy --diff` and read the changes, or run `./sbxctr.sh update` after a pull of the sandbox repo (see "Update the sandbox").
 2. Merge them into your file by hand, and set line 1 to the template's version.
-   Or run `./sbxctr.sh cf local --force` and copy your changes back from the backup it reports.
+   Or run `./sbxctr.sh config policy --force` and copy your changes back from the backup it reports.
    A backup is named `local/<file>.bak-<UTC time>`, for example `local/squid.conf.bak-20260101T120000Z`; a second backup in the same second gets `-1`, and no backup is overwritten.
-3. Run `./sbxctr.sh cf check`.
+3. Run `./sbxctr.sh config validate`.
 
 ## 5. Home mounts
 
@@ -318,18 +331,18 @@ services:
       - "../mounts/.cache/uv:/home/vscode/.cache/uv"
 ```
 
-Maintain the list with `cf mounts`.
+Maintain the list with `config mounts`.
 Its candidates are the top-level entries of `mounts/`, files and folders, dotfiles included.
 It skips symlinks and names with `:`, `"`, `\`, or a line break, with a warning.
 
 | Command | Effect |
 |---|---|
-| `./sbxctr.sh cf mounts` | Write the file from the template plus all candidates; fails if the file exists, which is the case after `init` |
-| `./sbxctr.sh cf mounts --force` | Same, and overwrite the file; save the old one as `local/compose.mounts.yaml.bak-<UTC time>` |
-| `./sbxctr.sh cf mounts --update` | Keep your lines, comments, and order; disable entries whose source is gone; enable or add new candidates |
-| `./sbxctr.sh cf mounts --diff` | Show the change as a diff; write nothing; combine with `--force` or `--update` |
+| `./sbxctr.sh config mounts` | Same as `--update` |
+| `./sbxctr.sh config mounts --update` | Keep your lines, comments, and order; disable entries whose source is gone; enable or add new candidates; fails if the file is missing |
+| `./sbxctr.sh config mounts --force` | Write the file again from the template plus all candidates; save the old one as `local/compose.mounts.yaml.bak-<UTC time>` |
+| `./sbxctr.sh config mounts --diff` | Show the change as a diff; write nothing; combine with `--force` or `--update` |
 
-For each candidate, `cf mounts` and `--force` uncomment a commented entry line with the same source, else they append a new line.
+For each candidate, `--force` uncomment a commented entry line with the same source, else they append a new line.
 If the commented lines list only deeper paths of a candidate, for example `.config/gh` for `.config`, they enable each such line whose source exists and add no line for the candidate.
 If none of these sources exists, they warn `skipping <candidate>` and add nothing; create one of them in `mounts/` or add a line by hand.
 `--update` works line by line:
@@ -354,17 +367,20 @@ Warnings:
 - Mounting `.local` or `.config` hides the files of the image in that folder, for example herdr and `hc` in `~/.local/bin` and `~/.config/herdr/config.toml` (see `.devcontainer/base/devcontainer.json` in `bugrasan/devcontainer-base-ai`); mount a deeper path instead
 - Entries may hold credentials or tokens; protecting them is your responsibility
 
-## 6. Check the configuration (`cf check`, `cf show`)
+## 6. Check the configuration (`config validate`, `config show`)
 
-`./sbxctr.sh cf check`:
+`./sbxctr.sh config validate`:
+- checks the TOML files (`config.toml` and, in a project, `sbxctr.toml`) and prints each problem with file and line
 - checks that both local files exist
 - warns about outdated local files
 - checks every mount entry and collects all errors
 - prints `sbxctr.sh: local files OK (<n> mounts)`, or exits with code 1 on errors
+- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no policy files
 
 `pm up` runs the same checks and starts nothing on errors.
 
-`./sbxctr.sh cf show` prints the name, the project, repo, and worktrees folders, both local files with `[missing]` or `[outdated]`, and the parsed mounts.
+`./sbxctr.sh config show` prints the paths of both TOML files, in a project the two local files with `[missing]` or `[outdated]`, and a table of every key with its effective value and origin (`env`, `project`, `user`, or `default`).
+`--user` or `--project` lists only the keys set in that file.
 It writes nothing.
 
 ## 7. Run on Podman (`pm`)
@@ -372,7 +388,7 @@ It writes nothing.
 | Command | Effect |
 |---|---|
 | `./sbxctr.sh pm build` | Build the images |
-| `./sbxctr.sh pm up` | Run the `cf check` checks, start all services, then check Git in the agent; builds missing images only |
+| `./sbxctr.sh pm up` | Run the `config validate` checks, start all services, then check Git in the agent; builds missing images only |
 | `./sbxctr.sh pm up --build` | Build the images, then start |
 | `./sbxctr.sh pm ps` | List all services; `socket-owner` exits with code 0 |
 | `./sbxctr.sh pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
@@ -406,12 +422,11 @@ Each group has a long and a short name; both run the same code:
 |---|---|---|
 | `podman` | `pm` | Compose on rootless Podman |
 | `docker` | `dk` | Compose on Docker; not implemented yet, planned after `pm` is stable |
-| `config` | `cf` | Check and seed local files, manage mounts |
-| `user-config` | `uc` | Write the config file, list its keys |
+| `config` | `cf` | Show, write, and check config and policy files; manage mounts |
 
 The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group.
-`./sbxctr.sh up --build` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, project file, user file; default `podman`).
-Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `SBXCTR_RUNTIME is '<value>'; use podman or docker`.
+`./sbxctr.sh up --build` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, `sbxctr.toml`, `config.toml`; default `podman`).
+Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `runtime is '<value>'; use podman or docker`.
 No `pm` command has the name of a group, so a name never means two things.
 
 ### Install a copy and run it from any folder
@@ -430,17 +445,17 @@ No `pm` command has the name of a group, so a name never means two things.
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 
 Every copy of the script finds its project from the current folder, never from its own location:
-1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.conf`; that folder is the project root
+1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
 2. The name is the folder name without one leading `_`; it must match the rules of `init` and not be reserved
 3. It works on `<root>/sandbox`, which must hold `sbxctr.sh` and `local/`; a missing `sandbox/` stops it with the path
-4. It stops with `no project root found: no sbxctr.conf in <folder> or above; run '<command> mark' in the project folder, or create a project with 'init'` when there is no marker; `init`, `mark`, `install`, `uc`, `sh`, `zsh`, `-h`, and `-v` need no project
-5. There is no fallback to the folder of the script, so any copy, newer or older, can work on any project; `mark` adds the marker to a project that has none
+4. It stops with `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' in the project folder, or create a project with 'init'` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
+5. There is no fallback to the folder of the script, so any copy, newer or older, can work on any project; `init --here` adds the marker to a project folder that has none
 
 - The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project; run `<project folder>/sandbox/sbxctr.sh install --force` to update it
 - The compose files, templates, and `tests/` come from the project's `sandbox/`; the logic of the commands comes from the installed copy
 - The warning checks the `VERSION` line of the project copy; it never runs that copy
-- Nested projects: the nearest `sbxctr.conf` above the current folder wins
-- `runtime` in `[project]` of `sbxctr.conf` sets the runtime of the top-level commands for that project (section 1)
+- Nested projects: the nearest `sbxctr.toml` above the current folder wins
+- `runtime` in `[general]` of `sbxctr.toml` sets the runtime of the top-level commands for that project (section 1)
 
 ## 8. Open a shell or an agent session
 
@@ -449,21 +464,32 @@ Their containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.ag
 The network and the volume keep the compose names `<name>_default` and `<name>_egress`.
 `podman exec -it <name>.agent claude` should therefore work as well (untested).
 
-`sbxctr.sh` has no `exec` command.
-Run from the sandbox folder; `exec` needs only the project name and the service:
+`exec` runs a command in a running container of the project, from any folder inside it:
 
 ```bash
-export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
-SBXI_NAME=<name> docker-compose -p <name> -f cfg-01-compose.yaml -f cfg-01-compose-podman.yaml exec agent claude
+./sbxctr.sh exec                              # bash in the agent
+./sbxctr.sh exec claude                       # an agent session
+./sbxctr.sh exec --service proxy              # bash in the proxy (read-only root, runs as UID 13)
+./sbxctr.sh exec --service agent -- ls -l     # -- ends the options
 ```
 
-Open a shell in the proxy (read-only root, runs as UID 13):
+- `--service` is `agent` (default) or `proxy`; the command defaults to `bash`
+- Options end at the first operand or at `--`, so `--service` after the command belongs to the command
+- `exec` runs `podman exec -i[t] <name>.<service> <command>`; it adds `-t` only when stdin and stdout are terminals
+- It always uses `podman`, whatever `runtime` says, and needs no compose file or mounts file
+- The exit status is the one of the command; a container that is not running gives the Podman error
 
-```bash
-SBXI_NAME=<name> docker-compose -p <name> -f cfg-01-compose.yaml -f cfg-01-compose-podman.yaml exec proxy bash
-```
+Read the proxy log with `podman logs <name>.proxy` (untested).
 
-Read the proxy log with `logs proxy` in place of `exec ...`.
+## Update the sandbox
+
+`./sbxctr.sh update [--dry-run]` pulls the sandbox repo and shows what changed in the templates:
+
+- It refuses when `sandbox/` has uncommitted changes (`local/` does not count), has no upstream branch, or cannot fast-forward
+- It runs `git fetch` and `git pull --ff-only` in `sandbox/`; `--dry-run` fetches but pulls nothing
+- It lists the changed files of `templates/` and prints a diff of each against its copy in `local/`
+- It never edits `local/`; merge the changes by hand, or use `config policy --diff` and `--force` (section 4)
+- Restart or rebuild yourself afterwards, for example `./sbxctr.sh pm up --build`
 
 ## 9. Change the allowlist (`local/squid.conf`)
 
@@ -503,31 +529,33 @@ A name may hold letters, digits, `.`, `_`, `+`, and `-`, and must not start with
 
 | Command | Effect |
 |---|---|
-| `./sbxctr.sh sh` | Print bash completion; load it with `eval "$(sbxctr.sh sh)"` |
-| `./sbxctr.sh zsh` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr.sh zsh)"` |
-| `./sbxctr.sh sh-file [--force]` | Write the bash completion file and a symlink for each other name |
-| `./sbxctr.sh zsh-file [--force]` | Write the zsh completion file `_sbxctr` and print the `fpath` line to add |
+| `./sbxctr.sh completion bash` | Print bash completion; load it with `eval "$(sbxctr.sh completion bash)"` |
+| `./sbxctr.sh completion zsh` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr.sh completion zsh)"` |
+| `./sbxctr.sh completion bash --write [--force]` | Write the bash completion file and a symlink for each other name |
+| `./sbxctr.sh completion zsh --write [--force]` | Write the zsh completion file `_sbxctr` and print the `fpath` line to add |
 
 Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `pm`, `podman`, `dk`, `docker`, `cf`, `config`, `uc`, `user-config`, `install`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `sh`, `zsh`, `sh-file`, `zsh-file` |
-| `init` | options including `--code-dir` (completes folders) |
+| Top level | `init`, `update`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `-h`, `--help`, `-v`, `--version` |
+| `init` | its options; `--code-dir` and `--dir` complete folders; `--here` hides `--name`, `--dir`, and `--code-dir` |
+| `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `policy`, `mounts`, then the options of each command |
+| `exec` | `--service` with the values `agent` and `proxy` |
+| `completion` | `bash`, `zsh`, then `--write`; `--force` only after `--write` |
 | `install` | `--install-dir` (completes folders), `--force` |
-| `uc` | `gen`, `keys`; `gen` takes `--force` |
 
-- `sh-file` writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr.sh`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr.sh`
+- `--write` for bash writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr.sh`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr.sh`
   - bash-completion loads these files by command name, so each other name gets a symlink in the same folder
-- `zsh-file` writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`
-- Both refuse to overwrite an existing file without `--force`
-- `sh-file` also refuses to replace a file at a symlink path that is not a symlink, unless you add `--force`
+- `--write` for zsh writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`
+- Both refuse to overwrite an existing file without `--force`; `--force` without `--write` is a usage error
+- For bash, `--write` also refuses to replace a file at a symlink path that is not a symlink, unless you add `--force`
 - Rerun the command after you change `complete_names`
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`, `init --code-dir`, and `install --install-dir`
 - A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
 
-`eval "$(sbxctr.sh sh)"` needs `sbxctr.sh` on your `PATH`.
-A link on `PATH`, like a copy made by `install`, runs `pm` and `cf` for the project of the current folder (section 7).
+`eval "$(sbxctr.sh completion bash)"` needs `sbxctr.sh` on your `PATH`.
+A link on `PATH`, like a copy made by `install`, runs `pm` and `config` for the project of the current folder (section 7).
 
 ## 11. Run without `sbxctr.sh` (Docker and rootless Podman)
 
@@ -546,9 +574,9 @@ Compose reads `name:` from `cfg-01-compose.yaml`, so you need no `-p` option.
    unset COMPOSE_PROJECT_NAME   # it would override the project name
    export SBXI_NAME=<name> AGENT_UID=$(id -u) AGENT_GID=$(id -g)
    ```
-2. Check the local files; `cf check` needs no container engine:
+2. Check the local files; `config validate` needs no container engine:
    ```bash
-   ./sbxctr.sh cf check
+   ./sbxctr.sh config validate
    ```
 3. Build and start; pass the files with `-f`, since `docker compose` looks only for `compose.yaml` or `docker-compose.yaml` by default ([How Compose works](https://docs.docker.com/compose/intro/compose-application-model/)):
    ```bash
@@ -605,7 +633,7 @@ Files outside `/home/vscode` in the image keep UID 1000 (see `docs/tech-debt.md`
    ```
 3. Check the local files:
    ```bash
-   ./sbxctr.sh cf check
+   ./sbxctr.sh config validate
    ```
 4. Build and start with the Podman override:
    ```bash
@@ -657,15 +685,23 @@ After you edit `local/squid.conf` (section 9):
    Squid is not PID 1 here, so `kill -HUP 1` does not reload it.
    Egress stops for a moment; the agent container keeps running.
 
-## Upgrade to version 5-toml
+## Upgrade to version 5-toml_conf
 
-Version `5-toml` is a hard break: there is no migration and no support for the old format or file name.
-- Config files are TOML now (section 1); `KEY=value` lines are not read, and a value without quotes is a warning
-- The project marker is `sbxctr.conf`; a leftover `.sbxctr` is ignored, so create the new file with `./sbxctr.sh mark` in the project folder
+Version `5-toml_conf` is a hard break: there is no migration, no alias for a removed command, and no support for the old formats or file names.
+Create a new project folder with `init`, or upgrade an existing one by hand:
+- Config files are TOML (section 1); `KEY=value` lines are not read, and a value without quotes is a warning
+- The user file is `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`, and the project file and root marker is `<project folder>/sbxctr.toml`; `sbxctr.conf` and `.sbxctr` are ignored
+  - run `./sbxctr.sh init --here` in the project folder to create `sbxctr.toml`; it keeps what exists and refuses when `sbxctr.toml` exists
+  - run `./sbxctr.sh config gen --user` to write a new user file, and copy your values from the old file by hand
+- The `[project]` section is gone: put `runtime` in `[general]`; a `[project]` header is an unknown section
 - Config keys have no `SBXCTR_` prefix in files; environment variables keep `SBXCTR_<KEY>`
+- Removed commands: `uc` and `user-config` (now `config gen --user` and `config keys`), `mark` (now `init --here`), `cf check` (now `config validate`), `cf local` (now `config policy`), and `sh`, `zsh`, `sh-file`, and `zsh-file` (now `completion bash|zsh [--write]`)
+- `cf show` is `config show`; it prints the effective value and the origin of every key
+- `cf mounts` is `config mounts`; without a flag it means `--update`, and `--force` writes the file again
+- Run `./sbxctr.sh completion bash --write --force` (or `zsh`) again to replace old completion files
+- The command line needs util-linux `getopt` (see the top of this file); only `-h` and `-v` have a short form, and abbreviated long options are errors
 - Compose variables moved from `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` to `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; change your own scripts
 - The service and container `egress-proxy` is `proxy` (`<name>.proxy`)
-- Write a new user file with `./sbxctr.sh uc gen --force`; it keeps a backup of the old one
 
 ## Testing a pull request on GitHub
 
@@ -693,10 +729,10 @@ Version 3 had no `templates/`, read `squid.conf` from the sandbox root when `loc
 Version 4 removes these fallbacks.
 
 1. Run `git pull` in `sandbox/`; it adds `templates/` and `local/.gitkeep` and keeps your ignored files.
-2. Without `local/compose.mounts.yaml`, run `./sbxctr.sh cf mounts` to list all entries of `mounts/`, as auto-mount did.
-3. Run `./sbxctr.sh cf local` to create the missing `local/squid.conf`.
+2. Run `./sbxctr.sh config policy` to create the missing `local/squid.conf` and `local/compose.mounts.yaml`.
+3. Run `./sbxctr.sh config mounts` to list all entries of `mounts/`, as auto-mount did.
 4. Delete `local/compose.automounts.yaml`; nothing reads it anymore.
-5. Kept files have no version line and count as outdated; compare them with `./sbxctr.sh cf local --diff`.
+5. Kept files have no version line and count as outdated; compare them with `./sbxctr.sh config policy --diff`.
 6. Rename `SBX_NAME` to `SBXCTR_NAME` in your own scripts and aliases; `SBX_SQUID_CONF` is gone.
 7. Set relative worktrees if you have not, and convert existing worktrees; `repair` updates links whose type does not match the setting ([git-worktree.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/git-worktree.adoc), checked with Git 2.56):
    ```bash
@@ -706,13 +742,13 @@ Version 4 removes these fallbacks.
 
 ## Upgrade a v4 project folder
 
-Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds the `.sbxctr` project marker, and adds commands and config keys.
+Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds a project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
-The steps below describe version 5; the marker and config names changed again in `5-toml` (see "Upgrade to version 5-toml").
+The steps below describe version 5; commands, marker, and config file names changed again in `5-toml_conf` (see "Upgrade to version 5-toml_conf").
 
 1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 2).
-2. Run `./sbxctr.sh cf local --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
-   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh cf local --force` and copy your hosts back from the backup.
+2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
+   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
    `compose.mounts.yaml` has no new template version.
 3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
    Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket-owner` and rebuilds the images):
@@ -723,21 +759,22 @@ The steps below describe version 5; the marker and config names changed again in
    `pm down` also deletes the `egress` volume, which `pm up` creates again.
    Scripts that use the old container names must use the new ones.
 4. Optional: run `./sbxctr.sh install` to get `sbxctr` on your `PATH` (section 7).
-5. Optional: run `./sbxctr.sh uc keys` to see the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR`.
-   `./sbxctr.sh uc gen` writes a config file with all keys if you have none; with `--force` it replaces yours and keeps a backup.
-6. Run `./sbxctr.sh mark` in each existing project folder (the one that holds `sandbox/`); it creates `sbxctr.conf`, and without that file the script stops with `no project root found`.
+5. Optional: run `./sbxctr.sh config keys` to see the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR`.
+   `./sbxctr.sh config gen --user` writes a config file with all keys if you have none; with `--force` it replaces yours and keeps a backup.
+6. Run `./sbxctr.sh init --here` in each existing project folder (the one that holds `sandbox/`); it creates `sbxctr.toml`, and without that file the script stops with `no project root found`.
 
 ## Troubleshooting
 
-- `no project root found: no sbxctr.conf in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `mark` in the project folder (existing projects), or create a project with `init`
-- `<root>/sandbox missing` or `<root>/sandbox/sbxctr.sh missing`: the folder with `sbxctr.conf` is not a project; remove a stray `sbxctr.conf` in a parent folder or clone the sandbox repo into `sandbox/`
-- `invalid project name '<name>' from <folder>`: the name of the folder with `sbxctr.conf`, without one leading `_`, breaks the name rules; rename the folder
-- `<dir>/sbxctr.conf exists; it is never overwritten`: `mark` keeps an existing marker; edit the file by hand
+- `util-linux getopt not found: 'getopt -T' must exit 4`: install util-linux (Linux) or `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH` (macOS); the check runs before every command, also `-h`
+- `no project root found: no sbxctr.toml in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `init --here` in the project folder (existing projects), or create a project with `init`
+- `<root>/sandbox missing` or `<root>/sandbox/sbxctr.sh missing`: the folder with `sbxctr.toml` is not a project; remove a stray `sbxctr.toml` in a parent folder or clone the sandbox repo into `sandbox/`
+- `invalid project name '<name>' from <folder>`: the name of the folder with `sbxctr.toml`, without one leading `_`, breaks the name rules; rename the folder
+- `<dir>/sbxctr.toml exists; init --here never overwrites it`: `init --here` keeps an existing marker; edit the file by hand
 - `installed sbxctr.sh version <n> is older than the project copy version <m> in <folder>/sandbox/sbxctr.sh`: the installed copy lags behind the project; run the `install --force` command that the warning prints
 - `<target> exists; use --force to replace it`: `install` keeps an existing copy; add `--force`
 - `<dir> is not on PATH`: `install` wrote the copy, but your shell does not search `<dir>`; add it to `PATH`
-- `<file> exists; use --force to replace it (a backup is kept)`: `uc gen` keeps an existing config file; add `--force`
-- `SBXCTR_RUNTIME is '<value>'; use podman or docker`: fix the value in the environment or a config file
+- `<file> exists; use --force to replace it (a backup is kept)`: `config gen` keeps an existing config file; add `--force`, or `--diff` to compare first
+- `runtime is '<value>'; use podman or docker`: fix `runtime` in `config.toml` or `sbxctr.toml`, or `SBXCTR_RUNTIME` in the environment
 - `dk (Docker) is not implemented yet`: `runtime = "docker"`, `dk`, or `docker` has no commands yet; use `pm` or the manual path in section 11
 - `no name can be derived from '<repo>'; give --name`: the last part of the repo URL holds no letters or is reserved; pass `--name`
 - Slow first `pm up`: it can take minutes
@@ -748,16 +785,16 @@ The steps below describe version 5; the marker and config names changed again in
 - `'<name>' is reserved`: choose another name; `sandbox`, `worktrees`, `mounts`, and `sandbox-local` collide with the layout
 - `<path> exists; choose another name or remove it`: `init` never reuses a project folder
 - `local/` missing: it is part of the sandbox repository; restore it with `git -C <project folder>/sandbox checkout -- local`
-- A local file is missing: run `./sbxctr.sh cf local`
+- A local file is missing: run `./sbxctr.sh config policy`
 - `local/<file> is older than templates/<file>`: see "Local files and templates"
-- `init` reports that the sandbox clone has no `local/` or `templates/`: the sandbox URL points to a version before v4, or to another repository without the sandbox files (see section 1); fix the URL, then run `cd <project folder>/sandbox && ./sbxctr.sh cf local` and `ln -s sandbox/local/ sandbox-local` in the project folder
+- `init` reports that the sandbox clone has no `local/` or `templates/`: the sandbox URL points to a version before v4, or to another repository without the sandbox files (see section 1); fix the URL, then run `cd <project folder>/sandbox && ./sbxctr.sh config policy` and `ln -s sandbox/local/ sandbox-local` in the project folder
 - `init` fails to clone the sandbox: check the URL and your access to it; pass `--sandbox-url` or set `sandbox_url` in a config file
 - `init` warns that worktrees will use absolute paths: Git on this machine is older than 2.48; update it, then set `worktree.useRelativePaths` as shown in "Relative worktrees"
 - `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; rebuild the image on a newer base
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `./sbxctr.sh pm ps`
-- `sbxctr.sh: warning: <file>:<n>: <reason>`: fix or remove that line of the config file; a key outside its allowed sections (`uc keys` lists them) or a value that is not quoted prints such a warning
-- Source missing in mounts: create the entry under `mounts/`, or disable its line in `local/compose.mounts.yaml` (`./sbxctr.sh cf mounts --update` does it)
+- `sbxctr.sh: warning: <file>:<n>: <reason>`: fix or remove that line of the config file; a key outside its allowed sections (`config keys` lists them) or a value that is not quoted prints such a warning
+- Source missing in mounts: create the entry under `mounts/`, or disable its line in `local/compose.mounts.yaml` (`./sbxctr.sh config mounts --update` does it)
 - `pm proxy-restart` fails with `ERROR: ACL not found: <acl>` and `FATAL: Bungled ...`: a line names an ACL whose `acl` line is commented out; see "Change the allowlist"
 - A site is blocked (403): add its hostname to `local/squid.conf` as described in "Change the allowlist"
 - Files in the repo have the wrong owner: on Podman start through `./sbxctr.sh pm`, which adds `cfg-01-compose-podman.yaml`; on Docker rebuild with `AGENT_UID` and `AGENT_GID` set
-- `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh sh)"`
+- `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh completion bash)"`
