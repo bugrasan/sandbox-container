@@ -77,7 +77,9 @@ Project:
   update         pull the sandbox repo and show template changes
   exec           run a command in a container (default: bash in agent)
 
-Sandbox (podman; see '$PROG help pm'):
+Sandbox (see '$PROG help pm'):
+  pm             sandbox commands with podman (alias podman)
+  dk             sandbox commands with docker (alias docker; not implemented)
   build          build the images
   up             start the sandbox (--build: build first)
   ps             list the containers
@@ -92,7 +94,7 @@ Config (see '$PROG help config'):
 
 Other:
   completion     print or install shell completion for bash or zsh
-  install        copy this script to the install folder as sbxctr
+  install        install sbxctr.sh, the sbxctr link, aliases, and completion
   help           show this text, or help for a group or command
 
 Options:

@@ -422,6 +422,7 @@ plain_installed() {
 }
 
 @test "OP-05 options and operands may mix; operands are counted after parsing" {
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
   run "$INSTALLED" completion --write bash
   [ "$status" -eq 0 ]
   [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
@@ -432,6 +433,7 @@ plain_installed() {
 }
 
 @test "OP-05 POSIXLY_CORRECT and GETOPT_COMPATIBLE do not change option parsing" {
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
   POSIXLY_CORRECT=1 run "$INSTALLED" completion bash --write --force
   [ "$status" -eq 0 ]
   GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write
