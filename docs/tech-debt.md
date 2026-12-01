@@ -64,7 +64,7 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 
 - The agent image sets the broker's credential helper at the system level: `credential.helper` is reset with an empty value, then set to `gh-token-client credential`
 - `~/.gitconfig` and `.git/config` in the agent are writable by the agent and can add helpers after the system level
-- A mount of `.config/gh` or `.config` can bring personal `gh` credentials into the agent; `cf check` only warns about it
+- A mount of `.config/gh` or `.config` can bring personal `gh` credentials into the agent; `config validate` only warns about it
 - The setup is a convenience, not a control: the real limits are the token's repos, permissions, and lifetime, and the proxy allowlist
 - The agent can also read the token from the socket and use it without any helper (LIM-02 in `spec-gh-token-broker.md`)
 - Fix: none planned

@@ -7,7 +7,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 5-toml_conf; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
+| `sbxctr.sh` | Sandbox control (version 5-toml_conf_broker; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container (`--service agent|proxy|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf_broker`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
 | `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
 | `cfg-02-broker.yaml` | Override for the token broker (`gh_broker = "on"`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
@@ -153,10 +153,12 @@ Open a shell or start an agent session in a running container from any folder of
 ./sbxctr.sh exec                    # bash in the agent
 ./sbxctr.sh exec claude             # an agent session
 ./sbxctr.sh exec --service proxy    # bash in the proxy
+./sbxctr.sh exec --service broker   # a command in the broker (gh_broker = "on")
 ```
 
 Upgrading from version 4: see `INSTRUCTIONS.md`, "Upgrade a v4 project folder".
 Version `5-toml_conf` has no migration: see "Upgrade to version 5-toml_conf".
+Version `5-toml_conf_broker` needs a merge of the new `squid.conf` template: see "Upgrade to version 5-toml_conf_broker".
 
 Shell completion for `sbxctr.sh`, `sbxctr`, and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
 
@@ -170,9 +172,10 @@ GitHub token broker (optional, off by default): short-lived GitHub App tokens fo
 ```bash
 ./sbxctr.sh doctor                # check the host tools
 ./sbxctr.sh pm up --build         # with gh_broker = "on": asks for the key on the host terminal
-./sbxctr.sh pm broker-restart     # recreate the broker and load the key again
+./sbxctr.sh pm broker-restart     # recreate the broker and load the key again (alias: broker-restart)
 ```
 
+- Broker keys (`gh_*`, `git_*`) go into `config.toml` or `sbxctr.toml`; `gh_key_file` and `gh_age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
 - One-time setup: [`docs/github-app-setup.md`](docs/github-app-setup.md); settings and troubleshooting: `INSTRUCTIONS.md`, section 12
 - Decisions: AD-32 to AD-37 in `docs/arch-decisions.md`; limits: TD-07 to TD-09 in `docs/tech-debt.md`
 - Phase A: rootless Podman on Linux and macOS; the key is decrypted on the host by `age` and sent over stdin into the broker's memory
@@ -188,7 +191,7 @@ The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
 Untested: the handover marks CFG-01-compose as untested (S-02), and this environment had no container engine.
 Run AT-01 to AT-26 (handover section 12) and AT-L1 to AT-L6 on Docker and on Podman before relying on it.
 Open points that affect this build: IPv6 (OPEN-08) and agent UID without an account (OPEN-15).
-The token broker (`5-broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
+The token broker (`5-toml_conf_broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
 Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-token-broker.md`).
 The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; add real hosts in `local/squid.conf`.
 

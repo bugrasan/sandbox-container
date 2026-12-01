@@ -4,43 +4,45 @@ All notable changes to `sbxctr.sh` and the sandbox files are listed in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
-Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" and "Upgrade a v4 project folder".
+Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
 
-## [Unreleased] – 5-broker
+## [5-toml_conf_broker] - 2026-12-01
 
 ### Added
 
 - GitHub token broker sidecar, opt-in with `gh_broker = "on"`: service `token-broker` (no network, UID 10015) built from `Dockerfile.broker`, compose override `cfg-02-broker.yaml`, scripts in `broker/`
 - Short-lived GitHub App installation tokens for `git` (HTTPS) and `gh` in the agent through `gh-token-client`; tokens refresh before expiry and are revoked on stop and at a maximum runtime
 - The app key stays `age`-encrypted on the host and travels over stdin into the broker's memory at `pm up`, `pm start`, and `pm broker-restart`
-- `pm broker-restart` and the top-level `broker-restart`
+- `pm broker-restart` and the top-level `broker-restart`, like `proxy-restart`
+- `exec --service broker` runs a command in the broker container (needs `gh_broker = "on"`)
 - `doctor`: checks host tools and prints swap encryption; no project needed
-- Config keys `gh_broker` (`[general]`, `[project]`); `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, `gh_key_timeout` (`[container.broker]`); `git_author`, `git_app_name`, `git_app_email` (`[general]`, `[project]`, `[container]`, `[container.agent]`); environment names `SBXCTR_<KEY>`
-- `cf check` warns when a mount target exposes personal `gh` credentials while the broker is on
-- Version `5-broker` (tagged; `install` refuses it)
+- Config keys, all with the files `user,project`: `gh_broker` (`[general]`); `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, `gh_key_timeout` (`[container.broker]`); `git_author`, `git_app_name`, `git_app_email` (`[general]`, `[container]`, `[container.agent]`); environment names `SBXCTR_<KEY>`
+- A relative `gh_key_file` or `gh_age_identity` resolves against `~/` in the user file and against the project root in the project file; `gh_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
+- `config validate` warns when a mount target exposes personal `gh` credentials while the broker is on
+- Version `5-toml_conf_broker` (tagged; `install` refuses it)
 - macOS support through Homebrew GNU tools and a Podman machine; untested
 - Tests: `tests/broker.bats`, `tests/mock-github-api.py`, `tests/sbxctr-*.bats`, and acceptance tests AT-B01 to AT-B07; `pm test` exports `SBXI_GH_BROKER=on`
-- Shell completion for `broker-restart` and `doctor`; `-v` and the usage text show `5-broker`
+- Shell completion for `broker-restart` and `doctor`; `-v` and the usage text show `5-toml_conf_broker`
 - `GH_BROKER_TIMEOUT` (default 10 s) sets how long `gh-token-client` waits for the broker
 - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt
-- `docs/github-app-setup.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-37, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
+- `docs/github-app-setup.md`, `docs/spec-gh-token-broker.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-37, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
 - Manual PR test matrix on GitHub-hosted runners: `/gh-test [<cells>]` in a PR comment or the `gh-test` workflow in the Actions tab runs bats and end-to-end tests on Linux (amd64, arm64; Podman, Docker) and macOS (bats only), and posts one report comment
 - `INSTRUCTIONS.md`: "Testing a pull request on GitHub"; `docs/arch-decisions.md`: AD-26
 
 ### Changed
 
-- Rebased onto `5-toml`: the broker keys are TOML keys with sections (AD-35), compose receives `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`, and the broker depends on the service `proxy`
-- `templates/squid.conf` is version 3: a `github` group in the agent allowlist, a second listener on port 3129 with its own rules for the broker; with the broker on, `pm up` stops when `local/squid.conf` lacks the listener (`cf local --diff` shows the change)
+- Built on `5-toml_conf`: the broker keys are TOML keys with sections and file scope (AD-35), compose receives `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`, and the broker depends on the service `proxy`
+- `templates/squid.conf` is version 3: a `github` group in the agent allowlist, a second listener on port 3129 with its own rules for the broker; with the broker on, `pm up` stops when `local/squid.conf` lacks the listener (`config policy --diff` shows the change)
 - `cfg-01-compose.yaml`: `proxy` forwards a second socket for the broker when its folder is mounted
 - `Dockerfile.agent`: adds `gh-token-client`, a `gh` shim, and a system-level Git credential helper; with the broker off they change nothing
-- `templates/squid.conf` version 3 makes `cf check`, `pm up`, and `cf local` warn about an outdated `local/squid.conf` for every user, broker on or off; with the broker off, merging is optional; merging adds the `github` group, which widens the agent allowlist for `github.com`, `api.github.com`, and `codeload.github.com` (see "Upgrade a v4 project folder")
+- `templates/squid.conf` version 3 makes `config validate`, `pm up`, and `config policy` warn about an outdated `local/squid.conf` for every user, broker on or off; with the broker off, merging is optional; merging adds the `github` group, which widens the agent allowlist for `github.com`, `api.github.com`, and `codeload.github.com` (see "Upgrade to version 5-toml_conf_broker")
 - `sbxctr.sh` prepends the Homebrew GNU tools to `PATH` on macOS
 - `sbxctr.sh` needs Bash 4.3 or later and exits with code 2 and a hint when it is older
 
 ### Fixed
 
 - `gh-test` macOS cell: the install puts the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, so tests no longer fail on BSD `sed` and `find`
-- Terminal tests (`init` error colors, `mark` prompt) run on macOS: the `run_in_tty` test helper uses BSD `script` syntax there
+- Terminal tests (`init` error colors and prompts) run on macOS: the `run_in_tty` test helper uses BSD `script` syntax there
 
 ### Removed
 

@@ -610,7 +610,7 @@ Decision:
 Consequences:
 - The broker can reach one host; a compromised broker cannot use the agent's allowlist
 - The agent's allowlist grows by three GitHub hosts, even though the broker token is the only credential it holds for them
-- Local copies of `squid.conf` with version 1 or 2 need a manual merge (TD-03); `cf local --diff` shows it
+- Local copies of `squid.conf` with version 1 or 2 need a manual merge (TD-03); `config policy --diff` shows it
 - Each client adds a socket, a volume, and a listener; this scales by hand, not by configuration
 
 ## AD-33 – the token broker runs without a network
@@ -661,26 +661,28 @@ Consequences:
 ## AD-35 – broker keys in the TOML config files
 
 Context:
-- The broker adds 13 keys; the first draft used flat `SBXCTR_GH_*` and `SBXCTR_GIT_*` lines in `KEY=value` files
+- The broker adds 13 keys; the first draft used flat `KEY=value` lines with a `GH_` and `GIT_` prefix
 - AD-20 replaced those files with TOML files that have sections, and `docs/spec-toml-config.md` S3 maps each broker key to its sections
 
 Decision:
-- Keys follow S3: `gh_broker` in `[general]` and `[project]`; `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, and `gh_key_timeout` in `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[project]`, `[container]`, and `[container.agent]`
+- Keys follow S3: `gh_broker` in `[general]`; `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, and `gh_key_timeout` in `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[container]`, and `[container.agent]`
+- Every broker key has the files `user,project` (AD-29): both files may set it
+- `gh_key_file` and `gh_age_identity` take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
 - The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
-- Both files may hold every section, so the GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
+- The GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
 - The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21): `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`
 - Every key has a check that runs before any compose command
 - The permissions are written as `name:level,...` and converted to JSON with `jq` for the broker
 
 Consequences:
-- The first draft's split into project keys (`.sbxctr`) and user keys (user config file) is gone
+- The first draft's split into project keys and user keys by file is gone: every broker key may sit in either file
 - An environment variable still overrides a key for every container (S5 limit)
 - Long lists of repos or permissions stay one string; TOML arrays are a later change (S3)
 
 ## AD-36 – withdrawn: version label next to the numeric `VERSION`
 
-- The first draft kept `VERSION=5` and added `VERSION_LABEL=5-broker`
-- Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-broker`
+- The first draft kept `VERSION=5` and added a separate label for the broker build
+- Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-toml_conf_broker`
 - `install` refuses a tagged build, and the project-copy check skips tagged versions (S10)
 
 ## AD-37 – macOS runs through Homebrew GNU tools and a Podman machine

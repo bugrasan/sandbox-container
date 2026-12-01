@@ -521,10 +521,11 @@ The network and the volume keep the compose names `<name>_default` and `<name>_e
 ./sbxctr.sh exec                              # bash in the agent
 ./sbxctr.sh exec claude                       # an agent session
 ./sbxctr.sh exec --service proxy              # bash in the proxy (read-only root, runs as UID 13)
+./sbxctr.sh exec --service broker             # a command in the broker (needs gh_broker = "on")
 ./sbxctr.sh exec --service agent -- ls -l     # -- ends the options
 ```
 
-- `--service` is `agent` (default) or `proxy`; the command defaults to `bash`
+- `--service` is `agent` (default), `proxy`, or `broker`; `broker` needs `gh_broker = "on"`; the command defaults to `bash`
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
 - `exec` runs `podman exec -i[t] <name>.<service> <command>`; it adds `-t` only when stdin and stdout are terminals
 - It always uses `podman`, whatever `runtime` says, and needs no compose file or mounts file
@@ -593,7 +594,7 @@ Completed words:
 | Top level | `init`, `update`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options; `--code-dir` and `--dir` complete folders; `--here` hides `--name`, `--dir`, and `--code-dir` |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `policy`, `mounts`, then the options of each command |
-| `exec` | `--service` with the values `agent` and `proxy` |
+| `exec` | `--service` with the values `agent`, `proxy`, and `broker` |
 | `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
@@ -764,25 +765,25 @@ With the broker off (the default), everything behaves as in version 5.
 
 ### Enable it for a project
 
-The keys live in the TOML files of section 1: the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf` and the project file `<project root>/sbxctr.conf`.
-Both files may hold every section; precedence is in section 1.
-`./sbxctr.sh uc keys` lists all keys with their sections.
+The keys live in the TOML files of section 1: the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml` and the project file `<project root>/sbxctr.toml`.
+Every key below is allowed in both files (files `user,project`); precedence is in section 1.
+`./sbxctr.sh config keys` lists all keys with their files and sections, and `config show` prints the effective values.
 
-| Key | Sections | Default | Use |
-|---|---|---|---|
-| `gh_broker` | `[general]`, `[project]` | `off` | `"on"` turns the broker on |
-| `gh_repos` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
-| `gh_perms` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
-| `gh_refresh` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
-| `gh_max_runtime` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
-| `gh_client_id` | `[container.broker]` | – | Client ID of the app |
-| `gh_installation_id` | `[container.broker]` | – | Installation ID (digits) |
-| `gh_key_file` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file |
-| `gh_age_identity` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase |
-| `gh_key_timeout` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
-| `git_author` | `[general]`, `[project]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
-| `git_app_name` | same as `git_author` | – | Commit name when `git_author = "app"` |
-| `git_app_email` | same as `git_author` | – | Commit email when `git_author = "app"` |
+| Key | Files | Sections | Default | Use |
+|---|---|---|---|---|
+| `gh_broker` | `user,project` | `[general]` | `off` | `"on"` turns the broker on |
+| `gh_repos` | `user,project` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
+| `gh_perms` | `user,project` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
+| `gh_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
+| `gh_max_runtime` | `user,project` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
+| `gh_client_id` | `user,project` | `[container.broker]` | – | Client ID of the app |
+| `gh_installation_id` | `user,project` | `[container.broker]` | – | Installation ID (digits) |
+| `gh_key_file` | `user,project` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
+| `gh_age_identity` | `user,project` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
+| `gh_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
+| `git_author` | `user,project` | `[general]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
+| `git_app_name` | `user,project` | same as `git_author` | – | Commit name when `git_author = "app"` |
+| `git_app_email` | `user,project` | same as `git_author` | – | Commit email when `git_author = "app"` |
 
 Example user file, with the app keys for all projects:
 
@@ -792,27 +793,28 @@ gh_client_id = "Iv1.xxxxxxxxxxxx"
 gh_installation_id = 12345678
 ```
 
-Example project file `sbxctr.conf`:
+Example project file `sbxctr.toml`:
 
 ```toml
-[project]
+[general]
 gh_broker = "on"
 
 [container.broker]
 gh_repos = "my-repo"
 ```
 
+- `gh_key_file` and `gh_age_identity` take a path: `~` or `~/` expands to your home folder, an absolute path stays as is, and a relative path resolves against `~/` when it comes from the user file and against the project root (the folder with `sbxctr.toml`) when it comes from the project file
 - The default repo is the last part of the `origin` URL of `<name>/`, without `.git`; set `gh_repos` when it differs
 - With the broker on, the agent needs a Git identity; `host` reads it from `git -C <name> config user.name` and `user.email`, and the command stops with a hint when one is empty
 - Permissions are per category (for example `contents`), not per API call
 - A key in a section that does not allow it prints `<file>:<n>: key '<key>' is not allowed in [<section>]; allowed: ...` and is skipped
-- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_GH_BROKER=on`; they override the key for every section
+- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_GH_BROKER=on`; they override the key in both files
 
 ### Update the proxy file once
 
 The broker needs the template version 3 of `templates/squid.conf`: the `github` agent group, and the listener `http_port 127.0.0.1:3129 name=broker` with its rules.
 With the broker on, `pm up` stops when `local/squid.conf` lacks the listener line.
-Run `./sbxctr.sh cf local --diff`, merge the change by hand, set line 1 to `# sbxctr-template: 3`, then run `pm proxy-restart`; or run `./sbxctr.sh cf local --force` and copy your hosts back from the backup.
+Run `./sbxctr.sh config policy --diff`, merge the change by hand, set line 1 to `# sbxctr-template: 3`, then run `pm proxy-restart`; or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
 The new `github` group in the allowlist lets the agent reach `github.com`, `api.github.com`, and `codeload.github.com`.
 
 ### Start, stop, and restart
@@ -871,7 +873,7 @@ All macOS behavior is untested.
 - The agent can read the current token; it is limited in repos, permissions, and lifetime
 - After a `SIGKILL`, or when the stop takes more than 60 s, tokens stay valid until their hour ends; a stop during a refresh still revokes the new token
 - The token can leave through any host that the agent's allowlist allows
-- `cf check` warns when a mount target is `.config`, `.config/gh`, or below it: personal `gh` credentials in the agent would bypass the broker
+- `config validate` warns when a mount target is `.config`, `.config/gh`, or below it: personal `gh` credentials in the agent would bypass the broker
 - Not tested on a container engine; the tests of the scripts run against a mock GitHub API
 - Phase B and later (Azure Key Vault, YubiKey signing, broker opt-out) are listed in the README todo
 
@@ -896,6 +898,21 @@ Create a new project folder with `init`, or upgrade an existing one by hand:
 - The command line needs util-linux `getopt` (see the top of this file); only `-h` and `-v` have a short form, and abbreviated long options are errors
 - Compose variables moved from `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` to `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; change your own scripts
 - The service and container `egress-proxy` is `proxy` (`<name>.proxy`)
+
+## Upgrade to version 5-toml_conf_broker
+
+Version `5-toml_conf_broker` adds the token broker (section 12) to `5-toml_conf`; with the broker off, the behavior stays the same, except for the new `squid.conf` template.
+Your local files, `mounts/`, and the repo stay.
+
+1. Run `git pull` in `sandbox/`; it brings the new script, the compose files, and `templates/squid.conf` (version 3).
+2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 3 adds a `github` group to the agent allowlist and the broker listener `http_port 127.0.0.1:3129 name=broker` with its rules.
+   Every user gets the outdated-file warning, with the broker on or off; with it off, merging is optional.
+   The merge also adds the `github` group to the agent allowlist: it widens the allowlist for `github.com`, `api.github.com`, and `codeload.github.com`; the `copilot` group already allows the first two, so `codeload.github.com` is the new host in a default setup.
+   With the broker on, the merge is required.
+   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 3`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
+3. Run `./sbxctr.sh pm proxy-restart` to load the merged file.
+4. Optional: to use the broker, follow section 12; `./sbxctr.sh config gen --user --force` writes a user file with the new broker keys as commented lines (it keeps a backup), or add them by hand.
+5. Run `./sbxctr.sh pm up --build` once; the agent image has new files (`gh-token-client`, a `gh` shim, and a Git credential helper), which change nothing with the broker off.
 
 ## Testing a pull request on GitHub
 
@@ -938,14 +955,11 @@ Version 4 removes these fallbacks.
 
 Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds a project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
-The steps below describe version 5; commands, marker, and config file names changed again in `5-toml_conf` (see "Upgrade to version 5-toml_conf").
+The steps below describe version 5; commands, marker, and config file names changed again in `5-toml_conf` (see "Upgrade to version 5-toml_conf"); the template `squid.conf` is at version 3 since `5-toml_conf_broker`.
 
-1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 3).
-2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 2 added a comment above every directive and the "Open up the proxy" examples; version 3 adds a `github` group and the broker listener.
-   Every user gets the outdated-file warning, with the broker on or off; with it off, merging is optional.
-   The merge also adds the `github` group to the agent allowlist: it widens the allowlist for `github.com`, `api.github.com`, and `codeload.github.com`; the `copilot` group already allows the first two, so `codeload.github.com` is the new host in a default setup.
-   With the broker on, the merge is required (section 12).
-   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 3`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
+1. Run `git pull` in `sandbox/`; it brings the new script, the compose file, and `templates/squid.conf` (version 2).
+2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
+   Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
    `compose.mounts.yaml` has no new template version.
 3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
    Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket-owner` and rebuilds the images):
@@ -996,15 +1010,15 @@ The steps below describe version 5; commands, marker, and config file names chan
 - Files in the repo have the wrong owner: on Podman start through `./sbxctr.sh pm`, which adds `cfg-01-compose-podman.yaml`; on Docker rebuild with `AGENT_UID` and `AGENT_GID` set
 - `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh completion bash)"`
 - A push fails when it changes `.github/workflows/`: the app lacks the Workflows permission; see [Workflows permission](docs/github-app-setup.md#workflows-permission), and add it only for a project that needs it
-- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `SBXCTR_GH_KEY_FILE`, and `./sbxctr.sh pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
+- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `gh_key_file`, and `./sbxctr.sh pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
 - `key load failed; the broker was stopped`: the same causes, from `pm broker-restart`; the agent keeps running without a token until you repeat `pm broker-restart`
-- `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`SBXCTR_GH_KEY_TIMEOUT`); run `pm broker-restart` and enter the key without delay
+- `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`gh_key_timeout`); run `pm broker-restart` and enter the key without delay
 - The broker exits right after the start with a key error (exit code 3): the key was missing, empty, invalid, or late; check the encrypted file with `age -d <file> | openssl pkey -noout`
 - `local/squid.conf` has no `http_port 127.0.0.1:3129 name=broker` line (the broker is on): the local file predates template version 3; follow "Update the proxy file once" in section 12
-- `invalid repo list` or an invalid permission in `SBXCTR_GH_PERMS`: repos are comma-separated names without owner or spaces; permissions are `name:level` with `read`, `write`, or `admin`
+- `invalid repo list` or an invalid permission in `gh_perms`: repos are comma-separated names without owner or spaces; permissions are `name:level` with `read`, `write`, or `admin`
 - `401` from `installations` or in the broker log: wrong client ID or key, or a clock more than 60 s off; sync the clock
 - `404` when minting: wrong installation ID
 - `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
-- A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`cf check` warns)
+- A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`config validate` warns)
 - The agent does not start after `pm up`: it waits for a healthy broker; read the broker log with `podman logs <name>.token-broker` (see `docs/dev-faq.md`)
 - `./sbxctr.sh doctor` shows `failed`: install the named tool; on macOS, also start the Podman machine
