@@ -31,6 +31,21 @@ setup() {
   [[ $(env_of_compose) == *$'\nSBXI_GH_CLIENT_ID=Iv1.proj\n'* ]]
 }
 
+@test "broker config: config show reads keys from container sections, project before user" {
+  write_conf '[container.broker]' 'gh_refresh = "900"' 'gh_client_id = "Iv1.user"' \
+    '[container.agent]' 'git_app_name = "bot"'
+  write_proj '[general]' 'gh_broker = "on"' '[container.broker]' 'gh_client_id = "Iv1.proj"' \
+    '[container]' 'git_author = "app"'
+  run "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^gh_client_id +Iv1\.proj +project$' <<<"$output"
+  grep -Eq '^gh_refresh +900 +user$' <<<"$output"
+  grep -Eq '^git_app_name +bot +user$' <<<"$output"
+  grep -Eq '^git_author +app +project$' <<<"$output"
+  grep -Eq '^gh_broker +on +project$' <<<"$output"
+  grep -Eq '^gh_max_runtime +4h +default$' <<<"$output"
+}
+
 @test "broker config: the marker template lists the broker keys commented out" {
   cd "$DEMO"
   run "$SCRIPT" config gen --project --dry-run
@@ -251,7 +266,7 @@ expect_config_error() {
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"http_port 127.0.0.1:3129 name=broker"* ]]
-    [[ "$output" == *"cf local --diff"* ]]
+    [[ "$output" == *"config policy --diff"* ]]
   done
   no_compose_call
   log_lacks age
@@ -479,12 +494,9 @@ expect_config_error() {
   output_has_line "broker="
 }
 
-# --- cf check warning (CMD-20) ---
+# --- config validate warning (CMD-20) ---
 
-@test "cf check: the broker on warns about a .config/gh mount" {
-  # TODO(integrate-cli): config validate parses the files into a scratch map, so
-  # warn_broker_mounts sees no gh_broker; load the settings there, then unskip
-  skip "config validate does not load the settings"
+@test "config validate: the broker on warns about a .config/gh mount" {
   broker_fixture
   local t
   for t in .config .config/gh .config/gh/hosts.yml; do
@@ -493,10 +505,11 @@ expect_config_error() {
     run "$SCRIPT" config validate
     [ "$status" -eq 0 ]
     [[ "$output" == *"warning"*"$t"*"broker"* ]] || { echo "$t: $output" >&2; return 1; }
+    [ "$(grep -c "warning" <<<"$output")" -eq 1 ] || { echo "$t: $output" >&2; return 1; }
   done
 }
 
-@test "cf check: no broker warning when the broker is off or the mount is elsewhere" {
+@test "config validate: no broker warning when the broker is off or the mount is elsewhere" {
   mkdir -p "$DEMO/mounts/.config/gh" "$DEMO/mounts/.claude" "$DEMO/mounts/.config/other"
   write_mounts_file .config/gh
   run "$SCRIPT" config validate
@@ -510,10 +523,10 @@ expect_config_error() {
 
 # --- version label (CMD-30) ---
 
-@test "version: -v, --version, and usage print the label 5-toml_conf" {
+@test "version: -v, --version, and usage print the label 5-toml_conf_broker" {
   run "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf" ]
-  grep -qx 'readonly VERSION=5-toml_conf' "$SCRIPT"
+  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
+  grep -qx 'readonly VERSION=5-toml_conf_broker' "$SCRIPT"
 }
 
 @test "usage: lists broker-restart and doctor" {
@@ -586,7 +599,7 @@ expect_config_error() {
   run ! grep -q ';T;' "$SCRIPT"
   # Load only the real function, then read a tagged and a plain version
   eval "$(sed -n '/^script_version() {$/,/^}$/p' "$SCRIPT")"
-  [ "$(script_version "$SCRIPT")" = 5-toml_conf ]
+  [ "$(script_version "$SCRIPT")" = 5-toml_conf_broker ]
   printf 'readonly VERSION=4\n' >"$TMP/plain.sh"
   [ "$(script_version "$TMP/plain.sh")" = 4 ]
 }

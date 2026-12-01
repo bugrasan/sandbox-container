@@ -294,13 +294,21 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
 }
 
-@test "EX-02 ER-02 a service other than agent or proxy exits 2" {
+@test "EX-02 ER-02 a service other than agent, proxy, or broker exits 2" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service bogus </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error "exec: --service must be agent or proxy, got 'bogus'" exec
+  assert_usage_error "exec: --service must be agent, proxy, or broker, got 'bogus'" exec
   no_podman_call
+}
+
+@test "EX-02 --service broker selects <name>.token-broker" {
+  make_project "$TMP/p/_proj"
+  cd "$TMP/p/_proj"
+  run "$SCRIPT" exec --service broker </dev/null
+  [ "$status" -eq 0 ]
+  assert_podman_call 'podman|exec|-i|proj.token-broker|bash'
 }
 
 @test "OP-07 ER-02 --service without a value exits 2" {
@@ -343,12 +351,12 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   local want
-  want="Usage: sbxctr.sh exec [--service agent|proxy] [--] [<command>...]
+  want="Usage: sbxctr.sh exec [--service agent|proxy|broker] [--] [<command>...]
 
 Run a command in a running container of this project (default: bash).
 
 Options:
-$(opt_line '--service <name>' 'container service: agent (default) or proxy')
+$(opt_line '--service <name>' 'service: agent (default), proxy, or broker')
 $(opt_line '--' 'end of options; the rest is the command')
 $(opt_line '-h, --help' 'show this help')
 

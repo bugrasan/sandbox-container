@@ -281,7 +281,7 @@ installed_copy() {
   [ -n "$fn" ]
   eval "$fn"
   local v
-  for v in 5 12 5-toml 5-toml_conf 5-a_b 5-a_ 5-0_1; do
+  for v in 5 12 5-toml 5-toml_conf 5-toml_conf_broker 5-a_b 5-a_ 5-0_1; do
     printf '# x\nreadonly VERSION=%s\n' "$v" >"$TMP/v"
     [ "$(script_version "$TMP/v")" = "$v" ] ||
       { echo "not read: $v" >&2; return 1; }
@@ -921,7 +921,7 @@ plain_version() {
 @test "IM-09 install: refuses a tagged version and writes nothing" {
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 5-toml_conf is a tagged build; tagged builds are not installable"* ]]
+  [[ "$output" == *"install: version 5-toml_conf_broker is a tagged build; tagged builds are not installable"* ]]
   [ ! -e "$HOME/.local/bin" ]
   run "$SCRIPT" install --install-dir "$TMP/opt" --force
   [ "$status" -eq 1 ]
