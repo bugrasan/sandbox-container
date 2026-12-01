@@ -237,7 +237,7 @@ installed_copy() {
   cd "$DEMO/mounts"
   run "$INSTALLED" pm ps
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: warning: installed sbxctr.sh version 5 is older than the project copy version 6 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
+  output_has_line "sbxctr: warning: installed sbxctr.sh version 5 is older than the project copy version 6 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
   [ "$(compose_args)" = "ps -a" ]
 }
 
@@ -1049,7 +1049,7 @@ plain_version() {
   for f in squid.conf compose.mounts.yaml; do
     v=1; [ "$f" = squid.conf ] && v=2
     [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
-    [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh cf local'; edit the copy in local/, not this file" ]
+    [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file" ]
   done
 }
 

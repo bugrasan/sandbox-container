@@ -1,5 +1,5 @@
 # sbxctr-template: 1
-# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh cf local'; edit the copy in local/, not this file
+# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file
 # Home mounts of the agent container: one line per mount, "../mounts/<source>:/home/vscode/<target>[:<mode>]"
 # Paths are relative to the sandbox folder; ../mounts is the project's mounts/ folder
 # Create the source in mounts/ first; a missing source fails 'sbxctr.sh cf check' and 'pm up'

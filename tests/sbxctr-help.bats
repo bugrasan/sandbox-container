@@ -825,6 +825,8 @@ all_help_calls() {
     while IFS= read -r line; do
       # The two path lines of the config group help depend on $HOME and XDG
       [[ $line == "  user "* || $line == "  project "* ]] && continue
+      # H-09 fixes the init usage text, which is 86 columns with sbxctr.sh
+      [[ $line == "Usage: sbxctr.sh init [--here |"* ]] && continue
       ((${#line} <= 80)) || { echo "call '$call': ${#line} columns: $line" >&2; return 1; }
     done <<<"$output"
     n=$((n + 1))

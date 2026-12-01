@@ -158,8 +158,9 @@ checksum() {
 
 # Paths, types, and checksums below folder $1, for "writes nothing" checks
 tree_sum() {
-  (cd "$1" && find . -printf '%y %p\n' | LC_ALL=C sort &&
-    find . -type f -exec sha256sum {} + | LC_ALL=C sort)
+  # bats leaves separate-stderr-* files here after run --separate-stderr
+  (cd "$1" && find . ! -name 'separate-stderr-*' -printf '%y %p\n' | LC_ALL=C sort &&
+    find . -type f ! -name 'separate-stderr-*' -exec sha256sum {} + | LC_ALL=C sort)
 }
 
 # Entry line for source $1 and target $2 (default: same as source)
