@@ -25,7 +25,7 @@ setup() {
 # the see line; $1 is the message, $2 the help topic; needs
 # `run --separate-stderr`
 usage_err_is() {
-  local want="sbxctr.sh: $1"$'\n'"see 'sbxctr.sh help $2'"
+  local want="sbxctr.sh: $1"$'\n'"see 'sbxctr.sh help${2:+ $2}'"
   [ "$status" -eq 2 ] || { echo "status $status" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -562,6 +562,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config keys
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
+  mapfile -t lines <<<"$output"
   printf '%s\n' "${lines[@]:0:5}" | assert_file_is <(printf '%s\n' \
     code_dir '  env:       SBXCTR_CODE_DIR' '  sections:  general' \
     '  default:   ~/code' '  folder that holds the project folders')
@@ -571,6 +572,7 @@ expected_gen() {
 @test "CF-40 CF-41 keys prints one block per key in table order" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
+  mapfile -t lines <<<"$output"
   local -a want=(code_dir sandbox_url complete_names install_dir runtime)
   local -a defs=('~/code' 'https://github.com/bugrasan/sandbox-container' '""' '~/.local/bin' podman)
   local i k up

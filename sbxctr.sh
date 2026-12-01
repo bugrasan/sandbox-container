@@ -176,7 +176,7 @@ cmd_info() {
   CI_OPTS=()
   case $1 in
     init)
-      CI_USAGE='init [--here | --name <name> | --dir <path>] [--repo <url>] [options]'
+      CI_USAGE='init [--here|--name <n>|--dir <p>] [--repo <url>] [options]'
       CI_DESC='Create a project folder with the repo and the sandbox clones.'
       CI_OPTS=('--here|use the current folder as the project folder'
         '--name <name>|project name; folder is <code-dir>/_<name>'
@@ -400,7 +400,13 @@ help_main() {
 }
 
 die() { echo "$PROG: $*" >&2; exit 1; }
-warn() { echo "$PROG: warning: $*" >&2; }
+
+# config validate sets WARN_AS=error to report TOML problems as errors
+WARN_AS=warning WARN_COUNT=0
+warn() {
+  WARN_COUNT=$((WARN_COUNT + 1))
+  echo "$PROG: $WARN_AS: $*" >&2
+}
 
 is_reserved() {
   case $1 in
@@ -839,25 +845,163 @@ cf_path() {
   fi
 }
 
-# Until the config stage lands: these verbs only check their options
-cf_pending() {
-  local verb=$1
-  shift
-  parse_opts "config $verb" config "$@"
-  case $verb in
-    show | validate) excl '--user --project' ;;
-    gen)
-      excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
-      opt_set --user || opt_set --project || uerr "--user or --project required" ;;
+# Prints the value of key $2 from the map named $1: the first non-empty value
+# in section order
+file_value() {
+  local -n map=$1
+  local sec
+  for sec in "${SECTIONS[@]}"; do
+    if [ -n "${map[$sec.$2]:-}" ]; then echo "${map[$sec.$2]}"; return 0; fi
+  done
+  return 1
+}
+
+# Expands a leading ~ of default $1 to $HOME
+expand_home() {
+  if [[ $1 == '~' ]]; then echo "$HOME"
+  elif [[ $1 == \~/* ]]; then echo "$HOME/${1#\~/}"
+  else echo "$1"
+  fi
+}
+
+cf_show() {
+  local scope=both row key secs def help val origin env w1=3 w2=5 mark
+  local -a rows=()
+  parse_opts 'config show' config "$@"
+  excl '--user --project'
+  if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
+  CONF_LOADED=1
+  case $scope in
+    user) parse_config_file "$(user_config_path)" CONF ;;
+    project) load_project_config ;;
+    both) CONF_LOADED=0; load_config ;;
   esac
-  ! opt_set --project || find_root
-  if [ "$verb" = validate ]; then
-    load_config
-    load_context
-    cf_check_logic
+  if [ "$scope" != project ]; then
+    mark=''
+    [ -f "$(user_config_path)" ] || mark='   [missing]'
+    show_line user: "$(user_config_path)$mark"
+  fi
+  if [ "$scope" != user ]; then
+    if find_root_quiet; then
+      show_line project: "$PROJECT_DIR/sbxctr.toml"
+      if [ -d "$PROJECT_DIR/sandbox/local" ]; then
+        for key in squid.conf compose.mounts.yaml; do
+          mark=$(cd "$PROJECT_DIR/sandbox" && local_mark "$key")
+          show_line "${key/compose.mounts.yaml/mounts file}:" "sandbox/local/$key$mark"
+        done
+      fi
+    else
+      show_line project: '(none)'
+    fi
+  fi
+  rows=("KEY|VALUE|SCOPE")
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r key secs def help <<<"$row"
+    env=SBXCTR_${key^^}
+    case $scope in
+      user) val=$(file_value CONF "$key") || continue; origin=user ;;
+      project) val=$(file_value PCONF "$key") || continue; origin=project ;;
+      both)
+        if [ -n "${!env:-}" ]; then val=${!env} origin=env
+        elif [ -n "${PCONF[general.$key]:-}" ]; then val=${PCONF[general.$key]} origin=project
+        elif [ -n "${CONF[general.$key]:-}" ]; then val=${CONF[general.$key]} origin=user
+        else val=$def origin=default
+          [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+        fi ;;
+    esac
+    [ -n "$val" ] || val='""'
+    rows+=("$key|$val|$origin")
+  done
+  for row in "${rows[@]}"; do
+    IFS='|' read -r key val origin <<<"$row"
+    ((${#key} + 2 <= w1)) || w1=$((${#key} + 2))
+    ((${#val} + 2 <= w2)) || w2=$((${#val} + 2))
+  done
+  echo
+  for row in "${rows[@]}"; do
+    IFS='|' read -r key val origin <<<"$row"
+    printf '%-*s%-*s%s\n' "$w1" "$key" "$w2" "$val" "$origin"
+  done
+}
+
+cf_keys() {
+  local row key secs def help first=1
+  parse_opts 'config keys' config "$@"
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r key secs def help <<<"$row"
+    ((first)) || echo
+    first=0
+    [ -n "$def" ] || def='""'
+    printf '%s\n  env:       SBXCTR_%s\n  sections:  %s\n  default:   %s\n  %s\n' \
+      "$key" "${key^^}" "${secs//,/, }" "$def" "$help"
+  done
+}
+
+cf_gen() {
+  local target tpl
+  parse_opts 'config gen' config "$@"
+  excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
+  opt_set --user || opt_set --project || uerr "--user or --project required"
+  if opt_set --user; then
+    tpl=user_template target=$(user_config_path)
+  else
+    tpl=marker_template
+    find_root
+    target=$PROJECT_DIR/sbxctr.toml
+  fi
+  if opt_set --dry-run; then
+    "$tpl"
     return
   fi
-  die "config $verb: not implemented yet"
+  if opt_set --diff; then
+    local cur=/dev/null
+    [ ! -f "$target" ] || cur=$target
+    if cmp -s "$cur" <("$tpl"); then
+      echo "no differences"
+    else
+      diff -u --label "$target" --label "$target (template)" \
+        "$cur" <("$tpl") || [ $? -eq 1 ]
+    fi
+    return
+  fi
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    opt_set --force || die "$target exists; use --force to replace it (a backup is kept)"
+    if [ -e "$target" ]; then backup_file "$target"; else rm -f -- "$target"; fi
+  fi
+  mkdir -p "$(dirname "$target")"
+  "$tpl" >"$target"
+  echo "$PROG: wrote $target"
+}
+
+cf_validate() {
+  local scope=both f rc=0 before
+  local -A scratch=()
+  local -a files=()
+  parse_opts 'config validate' config "$@"
+  excl '--user --project'
+  if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
+  [ "$scope" = project ] || files+=("$(user_config_path)")
+  if [ "$scope" = project ] || { [ "$scope" = both ] && find_root_quiet; }; then
+    find_root
+    files+=("$PROJECT_DIR/sbxctr.toml")
+  fi
+  WARN_AS=error
+  for f in "${files[@]}"; do
+    if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
+    before=$WARN_COUNT
+    # shellcheck disable=SC2034 # filled through a nameref
+    scratch=()
+    parse_config_file "$f" scratch
+    if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
+  done
+  WARN_AS=warning
+  if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
+    # Already parsed above; load_context must not report the file again
+    PCONF_LOADED=1
+    load_context
+    cf_check_logic
+  fi
+  exit "$rc"
 }
 
 cf_main() {
@@ -872,7 +1016,10 @@ cf_main() {
     path) cf_path "$@" ;;
     policy) cf_policy "$@" ;;
     mounts) cf_mounts "$@" ;;
-    show | gen | keys | validate) cf_pending "$verb" "$@" ;;
+    show) cf_show "$@" ;;
+    keys) cf_keys "$@" ;;
+    gen) cf_gen "$@" ;;
+    validate) cf_validate "$@" ;;
     *) uerr "unknown command '$verb'" ;;
   esac
 }
@@ -1168,6 +1315,13 @@ conf_body() {
       printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
     done
   done
+}
+
+# Prints the user file: the user header and the shared body
+user_template() {
+  echo "# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
+  echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default"
+  conf_body
 }
 
 # Prints the project file: the project header and the shared body

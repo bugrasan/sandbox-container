@@ -2,7 +2,7 @@
 # Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file
 # Home mounts of the agent container: one line per mount, "../mounts/<source>:/home/vscode/<target>[:<mode>]"
 # Paths are relative to the sandbox folder; ../mounts is the project's mounts/ folder
-# Create the source in mounts/ first; a missing source fails 'sbxctr.sh cf check' and 'pm up'
+# Create the source in mounts/ first; a missing source fails 'sbxctr.sh config validate' and 'pm up'
 # Mounting ~/.local or ~/.config hides files of the image (herdr and hc live in ~/.local/bin); mount deeper paths
 # Modes: ro, rw, z, Z (comma-separated); sources may hold credentials
 services:

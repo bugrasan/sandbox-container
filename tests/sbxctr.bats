@@ -310,8 +310,8 @@ installed_copy() {
   [[ "$output" == *"$CONF:2: unknown key"*bogus* ]]
   [ "$(compose_args)" = "ps -a" ]
   run "$SCRIPT" config validate
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"$CONF:2: unknown key"*bogus* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: $CONF:2: unknown key"*bogus* ]]
 }
 
 @test "CF-07 context: a config warning prints once for the dispatch and for config show" {

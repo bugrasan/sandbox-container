@@ -228,7 +228,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 
   | command | usage | description |
   |---|---|---|
-  | `init` | `init [--here \| --name <name> \| --dir <path>] [--repo <url>] [options]` | `Create a project folder with the repo and the sandbox clones.` |
+  | `init` | `init [--here\|--name <n>\|--dir <p>] [--repo <url>] [options]` | `Create a project folder with the repo and the sandbox clones.` |
   | `update` | `update [--dry-run]` | `Pull the sandbox repo and compare changed templates with local/.` |
   | `exec` | `exec [--service agent\|proxy] [--] [<command>...]` | `Run a command in a running container of this project (default: bash).` |
   | `completion` | `completion bash\|zsh [--write [--force]]` | `Print the shell completion script, or install it with --write.` |
@@ -251,6 +251,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `pm proxy-restart`, `proxy-restart` | `pm proxy-restart` | `Check local/squid.conf with squid and restart the proxy.` |
   | `pm test`, `test` | `pm test` | `Run the acceptance tests.` |
 
+  - the `init` synopsis uses the short placeholders `<n>` and `<p>` so the usage line stays within 80 columns with `PROG` `sbxctr.sh` (H-03)
   - the usage line shows the words as typed, with `cf` shown as `config` and `podman` shown as `pm`; the top-level shortcuts show `up`, `ps`, and so on without `pm`
 
 - H-10 Option descriptions (the description column; `-h, --help` is `show this help` everywhere)

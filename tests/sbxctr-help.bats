@@ -684,7 +684,7 @@ check_cmd_help() {
 
 @test "H-08 H-09 H-10 help of init, update, and exec" {
   check_cmd_help init \
-    'init [--here | --name <name> | --dir <path>] [--repo <url>] [options]' \
+    'init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' \
     'Create a project folder with the repo and the sandbox clones.' \
     '--here|use the current folder as the project folder' \
     '--name <name>|project name; folder is <code-dir>/_<name>' \
@@ -825,8 +825,6 @@ all_help_calls() {
     while IFS= read -r line; do
       # The two path lines of the config group help depend on $HOME and XDG
       [[ $line == "  user "* || $line == "  project "* ]] && continue
-      # H-09 fixes the init usage text, which is 86 columns with sbxctr.sh
-      [[ $line == "Usage: sbxctr.sh init [--here |"* ]] && continue
       ((${#line} <= 80)) || { echo "call '$call': ${#line} columns: $line" >&2; return 1; }
     done <<<"$output"
     n=$((n + 1))

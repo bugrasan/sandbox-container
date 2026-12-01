@@ -180,7 +180,7 @@ opt_line() {
   run --separate-stderr "$SCRIPT" init -h
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here | --name <name> | --dir <path>] [--repo <url>] [options]' ]
+  [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' ]
   [ -z "${lines[1]}" ]
   [ "${lines[2]}" = 'Create a project folder with the repo and the sandbox clones.' ]
   output_has_line "Options:"
