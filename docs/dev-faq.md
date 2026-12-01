@@ -351,7 +351,8 @@ Statements marked "unverified" or "untested" have not been run.
 - `socket-owner` sets the owner of `/run/broker` to 10015:10015
 
 **How do I see the broker logs?**
-- `docker-compose logs token-broker` with the same environment as `pm` (`DOCKER_HOST`, `SBXI_NAME`, `COMPOSE_FILE`; see `INSTRUCTIONS.md`, section 7), or `podman logs <name>.token-broker` (untested)
+- `podman logs <name>.token-broker` (untested)
+- `docker-compose logs token-broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_GH_*` and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
 - The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
 - The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
 
