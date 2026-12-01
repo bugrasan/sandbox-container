@@ -60,6 +60,12 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 - OP-10 A command that takes no operands fails on the first one: `<cmd>: unexpected argument '<arg>'`, exit 2
 - OP-11 Exclusive options fail together: `<cmd>: <a> and <b> exclude each other`, exit 2
   - with three or more exclusive options the message names the first two given (in command-line order) that clash
+- OP-12 A list option (`--aliases`, `--completion`) takes one comma-separated value: `--aliases=sc,sbx` or `--aliases sc,sbx`
+  - each item is trimmed of leading and trailing spaces and tabs
+  - empty items are ignored, so `--aliases=` is an empty list and `--aliases=sc,` is the list `sc`
+  - an item listed twice is `<cmd>: <opt> lists '<item>' twice`, exit 2
+  - the option itself is not repeatable (OP-08): `--aliases a --aliases b` is `<cmd>: --aliases given twice`
+  - the matching config key holds the same comma-separated string (spec-toml-config S3); for the key, the item rules of the option (IM-06) turn into warnings
 
 ## ER – messages and exit codes
 
@@ -92,7 +98,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 ## H – help
 
 - H-01 Help always goes to stdout and exits 0
-  - `sbxctr`, `sbxctr help`, `sbxctr -h`, `sbxctr --help` print the short help (H-05)
+  - `sbxctr`, `sbxctr help`, `sbxctr -h`, `sbxctr --help` print the short help (H-12)
   - `sbxctr help <group>`, `sbxctr <group> -h|--help`, and bare `sbxctr <group>` print the group help (H-06, H-07)
   - `sbxctr help <command>` and `sbxctr <command> -h|--help` print the command help (H-08)
   - `sbxctr help <group> <command>` and `sbxctr <group> <command> -h|--help` print the command help
@@ -103,44 +109,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 - H-04 Every command and every option has a one-line description in its help
   - exact descriptions are in the tables below; tests compare them verbatim
   - no help text mentions the hidden option `--rebuild` (UP-09)
-- H-05 Short help (`sbxctr -h`), verbatim; `sbxctr` is `PROG`:
-
-  ```text
-  Usage: sbxctr <command> [options]
-
-  Project:
-    init           create a project folder (--here: use the current folder)
-    update         pull the sandbox repo and show template changes
-    exec           run a command in a container (default: bash in agent)
-
-  Sandbox (podman; see 'sbxctr help pm'):
-    build          build the images
-    up             start the sandbox (--build: build first)
-    ps             list the containers
-    stop           stop the containers
-    start          start stopped containers
-    down           remove the containers and their volumes
-    proxy-restart  check squid.conf and restart the proxy
-    test           run the acceptance tests
-
-  Config (see 'sbxctr help config'):
-    config         show, generate, and validate config and policy files
-
-  Other:
-    completion     print or install shell completion for bash or zsh
-    install        copy this script to the install folder as sbxctr
-    help           show this text, or help for a group or command
-
-  Options:
-    -h, --help     show this help
-    -v, --version  show the version
-
-  Groups: config (alias cf), pm (alias podman)
-  Exit codes: 0 ok, 1 error, 2 usage
-  Run 'sbxctr help <group>' for the commands of a group.
-  ```
-
-  - `dk` is not listed; it keeps working as the stub (IM-03)
+- H-05 Short help: replaced by H-12
 - H-06 Group help of `pm` (`sbxctr help pm`, `sbxctr pm`, `sbxctr pm -h`, same for `podman`), verbatim:
 
   ```text
@@ -232,8 +201,8 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `init` | `init [--here\|--name <n>\|--dir <p>] [--repo <url>] [options]` | `Create a project folder with the repo and the sandbox clones.` |
   | `update` | `update [--dry-run]` | `Pull the sandbox repo and compare changed templates with local/.` |
   | `exec` | `exec [--service agent\|proxy] [--] [<command>...]` | `Run a command in a running container of this project (default: bash).` |
-  | `completion` | `completion bash\|zsh [--write [--force]]` | `Print the shell completion script, or install it with --write.` |
-  | `install` | `install [--install-dir <dir>] [--force]` | `Copy this script to <dir>/sbxctr.` |
+  | `completion` | replaced by H-13 | replaced by H-13 |
+  | `install` | replaced by H-13 | replaced by H-13 |
   | `help` | `help [<group> \| <command>]` | `Show the short help, or help for a group or command.` |
   | `dk` | `dk` | `Docker runtime; not implemented yet.` |
   | `config show` | `config show [--user\|--project]` | `Show effective values and where each one comes from.` |
@@ -284,6 +253,69 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 
 - H-11 `help` takes at most two topic words; an unknown topic is `help: unknown topic '<word>'`, exit 2, `see 'sbxctr help'`
   - valid topics: `init`, `update`, `exec`, `completion`, `install`, `help`, `dk`, `docker`, `config`, `cf`, `pm`, `podman`, the eight shortcut names, and `<group> <command>` pairs
+- H-12 Short help (`sbxctr -h`), verbatim:
+
+  ```text
+  Usage: sbxctr <command> [options]
+
+  Project:
+    init           create a project folder (--here: use the current folder)
+    update         pull the sandbox repo and show template changes
+    exec           run a command in a container (default: bash in agent)
+
+  Sandbox (see 'sbxctr help pm'):
+    pm             sandbox commands with podman (alias podman)
+    dk             sandbox commands with docker (alias docker; not implemented)
+    build          build the images
+    up             start the sandbox (--build: build first)
+    ps             list the containers
+    stop           stop the containers
+    start          start stopped containers
+    down           remove the containers and their volumes
+    proxy-restart  check squid.conf and restart the proxy
+    test           run the acceptance tests
+
+  Config (see 'sbxctr help config'):
+    config         show, generate, and validate config and policy files
+
+  Other:
+    completion     print or install shell completion for bash or zsh
+    install        install sbxctr.sh, the sbxctr link, aliases, and completion
+    help           show this text, or help for a group or command
+
+  Options:
+    -h, --help     show this help
+    -v, --version  show the version
+
+  Groups: config (alias cf), pm (alias podman)
+  Exit codes: 0 ok, 1 error, 2 usage
+  Run 'sbxctr help <group>' for the commands of a group.
+  ```
+
+  - `sbxctr` is `PROG`, except in the `install` row: there `sbxctr.sh` and `sbxctr` are the literal installed names (IM-08)
+  - `pm` and `dk` are command rows like `config`; `dk` and `docker` keep working as the stub (IM-03)
+  - the `Sandbox` heading no longer names `podman`; the top-level forms follow the `runtime` key (TL-02)
+  - with `PROG` `sbxctr.sh` the longest line has 77 columns (H-03)
+- H-13 Command help of `completion` and `install` (replaces their H-09 rows)
+
+  | command | usage | description |
+  |---|---|---|
+  | `completion` | `completion bash\|zsh [--aliases <list>] [--write [--force]]` | `Print the shell completion script, or install it with --write.` |
+  | `install` | `install [--install-dir <dir>] [--aliases <list>] [options]` | `Install sbxctr.sh, the sbxctr and alias links, and shell completion.` |
+
+  - `[options]` in the `install` usage stands for `--completion`, `--no-completion`, and `--force`; the full synopsis is in IM-04
+  - with `PROG` `sbxctr.sh` both usage lines have 75 columns (H-03)
+  - option lines of `completion`, in this order: `--aliases <list>`, `--write`, `--force`, `-h, --help`
+  - option lines of `install`, in this order: `--install-dir <dir>`, `--aliases <list>`, `--completion <list>`, `--no-completion`, `--force`, `-h, --help`
+- H-14 Descriptions of the new options (they extend the H-10 table)
+
+  | option | commands | description |
+  |---|---|---|
+  | `--aliases <list>` | completion, install | `extra command names, comma-separated (key aliases)` |
+  | `--completion <list>` | install | `shells for completion, comma-separated: bash, zsh` |
+  | `--no-completion` | install | `install no shell completion` |
+
+  - `--force` keeps the H-10 text `replace an existing target` for `completion` and `install`; it covers every target of the run (IM-09)
 
 ## Top level
 
@@ -314,6 +346,32 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - with `--project` and no project, the command dies with ER-07, exit 1
   - `policy` and `mounts` always need a project (ER-07) and the project checks of `load_context` (unchanged): valid name, `sandbox/`, `sandbox/sbxctr.sh`, `sandbox/local/`; they run with the working folder `sandbox/`
 - CF-07 TOML parse warnings (`<file>:<n>: <reason>`, spec-toml-config S4) print once per file to stderr as `<PROG>: warning: <file>:<n>: <reason>` before the command output (unchanged)
+- CF-08 Every diff goes from the current or local file (old side, `---`, `-` lines) to the template or new result (new side, `+++`, `+` lines)
+
+  | path | rule | old side: label, file | new side: label, file |
+  |---|---|---|---|
+  | `config policy --diff` | CF-63 | `a/local/<f>`, `local/<f>` | `b/templates/<f>`, `templates/<f>` |
+  | `config mounts --diff` | CF-74 | `a/local/compose.mounts.yaml`, the file | `b/local/compose.mounts.yaml`, the merge result |
+  | `config gen --diff` | CF-36 | `<target>`, the target | `<target> (template)`, the template |
+  | `update` | UP-08 | `a/local/<f>`, `local/<f>` | `b/templates/<f>`, the new template |
+
+  - a missing old file compares as `/dev/null` under the same label, so the whole new side shows as `+` lines
+  - so `-` lines are what the template removes from the local file and `+` lines what it adds; from `sandbox/`, `patch -p1` applies a policy or update diff to `local/<f>`
+  - only `config policy` changes direction (it was template to local); mounts, gen, and update keep theirs
+  - the exit-status handling of each path stays as today; the color filter of CF-09 must not hide a `diff` status above 1
+- CF-09 Diff color applies to all four paths of CF-08
+  - color only when the script's stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset (`[ -z "${NO_COLOR+set}" ]`, as UP-10); an empty `NO_COLOR=` also turns color off
+  - the test runs once in the script's own shell on its stdout, never inside a command substitution; when the output is captured (`$(...)`, a pipe, a file, a test harness), no escape code is printed
+  - the script runs plain `diff -u`, never `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
+  - each diff output (one per file pair) goes through one shared POSIX `awk` filter:
+    - its first two lines (the `--- ` and `+++ ` header): bold `\e[1m`
+    - every other line that starts with `@@`: cyan `\e[36m`
+    - every other line that starts with `-`: red `\e[31m`
+    - every other line that starts with `+`: green `\e[32m`
+    - each colored line ends with `\e[0m`; context lines and `\ No newline at end of file` stay plain
+  - the header rule is positional, so a removed line `-- x` (printed `--- x`) inside a hunk is red, not bold
+  - only diff lines get color; `no differences`, `added: ...`, `changed templates:`, list lines, and `<PROG>: ...` lines never do
+  - without color, the output is byte for byte the plain `diff -u` output
 
 ### `config show [--user|--project]`
 
@@ -331,7 +389,9 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - an empty value prints as `""`
   - path keys print with `~` already expanded to `$HOME`
   - env origin: the variable `SBXCTR_<KEY>` is set and not empty; its value is shown
-- CF-13 Example (both scopes, `HOME=/home/u`, project `/home/u/code/_demo`, `SBXCTR_RUNTIME=docker` in env, `install_dir` set in the user file):
+- CF-13 Example: replaced by CF-15
+- CF-14 `show` no longer prints name, repo, worktrees, or the mount list (replaced `cf show`); `validate` checks the mounts
+- CF-15 Example (both scopes, `HOME=/home/u`, project `/home/u/code/_demo`, `SBXCTR_RUNTIME=docker` in env, `install_dir` and `aliases` set in the user file):
 
   ```text
   user:        /home/u/.config/sbxctr/config.toml
@@ -339,15 +399,17 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   squid.conf:  sandbox/local/squid.conf
   mounts file: sandbox/local/compose.mounts.yaml
 
-  KEY             VALUE                                          SCOPE
-  code_dir        /home/u/code                                   default
-  sandbox_url     https://github.com/bugrasan/sandbox-container  default
-  complete_names  ""                                             default
-  install_dir     /home/u/bin                                    user
-  runtime         docker                                         env
+  KEY          VALUE                                          SCOPE
+  code_dir     /home/u/code                                   default
+  sandbox_url  https://github.com/bugrasan/sandbox-container  default
+  aliases      sc,sbx                                         user
+  install_dir  /home/u/bin                                    user
+  runtime      docker                                         env
   ```
 
-- CF-14 `show` no longer prints name, repo, worktrees, or the mount list (replaced `cf show`); `validate` checks the mounts
+- CF-16 File scope in `show` (spec-toml-config S3)
+  - a user-only key never has the `SCOPE` `project`; a value for it in `P` is skipped with the warning of CF-07 and spec-toml-config S3
+  - `show --project` lists only keys whose file scope includes the project file
 
 ### `config path [--user|--project]`
 
@@ -360,7 +422,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 - CF-30 One of `--user` or `--project` is required (CF-05)
 - CF-31 `--dry-run`, `--diff`, and `--force` exclude each other (OP-11)
 - CF-32 The target is `U` for `--user` and `P` for `--project`; `--project` outside a project dies with ER-07
-- CF-33 The content is the header of the scope plus the shared body (spec-toml-config S9)
+- CF-33 Content: replaced by CF-38
 - CF-34 Default (no mode flag)
   - the target exists (also as a symlink, even dangling): `<target> exists; use --force to replace it (a backup is kept)`, exit 1
   - otherwise `mkdir -p` the folder, write the file, print `<PROG>: wrote <target>`, exit 0
@@ -374,33 +436,41 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - an existing file is first saved as `<target>.bak-<UTC YYYYmmddTHHMMSSZ>` (`-<n>` appended on collision; never overwrites a backup) and `saved <bak>` is printed (unchanged `backup_file`)
   - a dangling symlink is removed without backup (unchanged)
   - then the file is written and `<PROG>: wrote <target>` is printed
+- CF-38 The content is the header of the scope plus the body of that file (spec-toml-config S9)
+  - `--user`: the user body, with every key
+  - `--project`: the project body, with only the keys whose file scope includes the project file
+  - `init` and `init --here` write the same project content
 
 ### `config keys`
 
 - CF-40 Prints every key once, in table order, to stdout; blocks are separated by one blank line; no scope flag; works outside a project
-- CF-41 One block per key:
+- CF-41 Block layout: replaced by CF-44
+- CF-42 Example: replaced by CF-45
+- CF-43 This replaces the old `uc keys` output (`<section>.<key>` lines)
+- CF-44 One block per key:
 
   ```text
   <key>
     env:       SBXCTR_<KEY>
+    files:     <file>[, <file>]
     sections:  <section>[, <section>...]
     default:   <default>
     <explanation>
   ```
 
+  - `files:` is the file scope of the key table (spec-toml-config S3): `user` or `user, project`
   - `default:` shows the default as in the key table; an empty default prints `""`
   - sections appear in the order of the key table, separated by `, `
-- CF-42 Example for the first key:
+- CF-45 Example for the first key:
 
   ```text
   code_dir
     env:       SBXCTR_CODE_DIR
+    files:     user
     sections:  general
     default:   ~/code
     folder that holds the project folders
   ```
-
-- CF-43 This replaces the old `uc keys` output (`<section>.<key>` lines)
 
 ### `config validate [--user|--project]`
 
@@ -417,12 +487,19 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - mount problems print as `<PROG>: error: <msg>` on stderr
   - success prints `<PROG>: local files OK (<n> mounts)` on stdout
 - CF-54 `--user` never reads the policy files and needs no project
+- CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
+  - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
 
 ### `config policy [--force|--diff]`
 
-- CF-60 Replaces `cf local` with the same behavior and output (unchanged): per file of `squid.conf` and `compose.mounts.yaml`, `created local/<f>`, `kept local/<f>` (plus the outdated warning), `wrote local/<f>` with `--force` after `saved <bak>`, or a unified diff with `--diff`
+- CF-60 Behavior and output: replaced by CF-63
 - CF-61 `--force` and `--diff` are accepted together; `--diff` wins and writes nothing (unchanged)
 - CF-62 Needs a project (CF-06)
+- CF-63 Replaces `cf local` with the same behavior and output, except for the direction of `--diff`
+  - per file of `squid.conf` and `compose.mounts.yaml`: `created local/<f>`, `kept local/<f>` (plus the outdated warning), `wrote local/<f>` with `--force` after `saved <bak>`, or a unified diff with `--diff` (unchanged)
+  - `--diff` runs `diff -u --label a/local/<f> --label b/templates/<f> <cur> templates/<f>`; `<cur>` is `local/<f>`, or `/dev/null` when it is missing (CF-08)
+  - equal files print nothing for that file (unchanged)
+  - the output is colored by CF-09
 
 ### `config mounts [--update|--force] [--diff]`
 
@@ -494,21 +571,13 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 
 ## CO – `completion`
 
-- CO-01 Syntax: `completion bash|zsh [--write [--force]]`
+- CO-01 Syntax: replaced by CO-08
 - CO-02 Without `--write`, the script prints the completion code to stdout
   - `bash` prints what `sbxctr sh` printed (`emit_bash`)
   - `zsh` prints what `sbxctr zsh` printed (`emit_zsh_eval`)
-  - extra names for the `complete_names` key are warned about as today
-- CO-03 `--write` installs the file instead of printing (the logic of `sh-file` and `zsh-file`, unchanged)
-  - bash target: `<dir>/completions/sbxctr.sh`
-    - `<dir>` is the first entry of `BASH_COMPLETION_USER_DIR` when set and not empty, else `${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion`
-    - for every other name in the completion names (`sbxctr` and each `complete_names` entry) a symlink `<dir>/completions/<name>` to `sbxctr.sh` is created with `ln -sfn`; each prints `<PROG>: linked <path>`
-  - zsh target: `${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr`
-    - after writing it prints `add this line to ~/.zshrc before compinit:` and `  fpath=(<dir> $fpath)` (`%q`-quoted)
-  - the file is written atomically (temp file in the same folder, then `mv -f`)
-  - success prints `<PROG>: wrote <target>`
-- CO-04 An existing target dies without `--force`: `<target> exists; use --force to overwrite`, exit 1 (unchanged)
-  - for bash, a name path that exists and is not a symlink dies with `<link> exists and is not a symlink; use --force to replace it`; a folder dies with `<link> is a folder; remove it first` (unchanged)
+  - the command names: replaced by CO-09
+- CO-03 `--write` targets and output: replaced by CO-10
+- CO-04 Existing targets: replaced by CO-11
 - CO-05 `--force` requires `--write`: `completion: --force needs --write`, exit 2
 - CO-06 The shell word is required and exactly one
   - none: `completion: shell required (bash or zsh)`, exit 2
@@ -519,8 +588,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - `init`: `--here --name --dir --repo --sandbox-url --code-dir --no-relative-worktrees --interactive --help`; options already used are not offered again; `--here` hides `--name`, `--dir`, `--code-dir`, and the reverse
   - `update`: `--dry-run --help`; never `--rebuild`
   - `exec`: `--service --help`; after `--service` the values `agent proxy`
-  - `completion`: `bash zsh`; then `--write --help`; `--force` only when `--write` is already on the line
-  - `install`: `--install-dir --force --help` (folders after `--install-dir`, unchanged)
+  - `completion`: replaced by CO-12
+  - `install`: replaced by CO-12
   - `config`, `cf`: `show path gen keys validate policy mounts --help`
     - `show`, `path`, `validate`: `--user --project --help`, one of the two hides the other
     - `gen`: `--user --project --dry-run --diff --force --help`; `--user` and `--project` hide each other; the three mode flags hide each other
@@ -530,6 +599,34 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - `pm`, `podman`: `build up ps stop start down proxy-restart test --help`; `up` (also top level): `--build --help`
   - `help`: group and command topics of H-11
   - `-h` is not offered; `--help` is
+- CO-08 Syntax: `completion bash|zsh [--aliases <list>] [--write [--force]]`
+  - `--aliases` works with and without `--write`; without it, only the printed code changes
+  - the list syntax follows OP-12
+- CO-09 The completion code registers the command names `sbxctr.sh`, `sbxctr`, and then each alias in list order
+  - the aliases come from `--aliases` when given, even when empty; else from the `aliases` setting: env `SBXCTR_ALIASES`, then the user file, never the project file (spec-toml-config S3)
+  - the option beats the key and env; with the option, the key is not read
+  - each alias is checked as in IM-06: a bad item in `--aliases` is a usage error (exit 2), a bad item in the key or env is skipped with a warning
+  - bash output ends with `complete -F _sbxctr sbxctr.sh sbxctr <alias>...`; the zsh file starts with `#compdef sbxctr.sh sbxctr <alias>...` (form unchanged)
+- CO-10 `--write` installs instead of printing, through the install helper of IM-09
+  - bash file: `<dir>/completions/sbxctr.sh`
+    - `<dir>` is the first entry of `BASH_COMPLETION_USER_DIR` when set and not empty, else `${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion` (unchanged)
+    - plus one symlink `<dir>/completions/<name>` with the value `sbxctr.sh` for `sbxctr` and for each alias, in name order of CO-09
+  - zsh file: `${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr` (unchanged)
+  - output on stdout, in this order:
+    - `<PROG>: wrote <file>`
+    - bash: one `<PROG>: linked <link>` per symlink
+    - zsh: `add this line to ~/.zshrc before compinit:` and `  fpath=(<dir> $fpath)` (`%q`-quoted, unchanged)
+- CO-11 `--write` runs every guard of IM-09 on the file and on each bash symlink, before it writes anything
+  - a tagged build is refused: `completion: version <VERSION> is a tagged build; tagged builds are not installable`, exit 1
+  - an existing target, also a dangling symlink or a symlink that already points to `sbxctr.sh`, needs `--force`: `<target> exists; use --force to replace it`, exit 1
+  - a folder target is refused also with `--force`: `<target> is a folder; remove it first`, exit 1
+  - `--force` replaces the file and every symlink; no backup is kept (unchanged)
+  - this fixes two defects of the v4 logic: `--force` moved the file into a folder of the target name, and a dangling symlink was replaced without `--force`
+- CO-12 Completion offers for `completion` and `install` (replace their CO-07 bullets)
+  - `completion`: `bash zsh`; then `--aliases --write --help`; `--force` only when `--write` is already on the line; no candidates after `--aliases`
+  - `install`: `--install-dir --aliases --completion --no-completion --force --help`
+    - folders after `--install-dir` (unchanged); no candidates after `--aliases`; `bash zsh` after `--completion`
+    - `--completion` and `--no-completion` hide each other
 
 ## EX – `exec`
 
@@ -580,15 +677,87 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - otherwise it prints without escape codes
   - it is not prefixed by `<PROG>: `
 - UP-11 `-h` works before the project lookup (OP-06)
+- UP-12 The diffs of UP-08 step 3 keep their direction (CF-08) and get color by CF-09
+  - the color test uses the script's stdout, not the `$(...)` that captures a diff; so `update` on a terminal is colored, and `update | cat` or a captured run is not
 
-## IM – `install`, `pm`, `dk` (unchanged)
+## IM – `install`, `pm`, `dk`
 
-- IM-01 `install` behaves as today (same messages, same checks); the options are parsed with getopt (OP-01) and `-h` works
-  - it refuses a tagged version: `install: version <VERSION> is a tagged build; tagged builds are not installable`, exit 1
+IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
+
+- IM-01 `install` behavior: replaced by IM-04 to IM-12
 - IM-02 The `pm` commands and the top-level shortcuts behave as today, including `pm ps`, `pm down` (runs `docker-compose down -v`), `pm up [--build]`, `pm proxy-restart`, and `pm test`
   - errors follow ER-01 and ER-02; `pm up --bad` is `pm up: unknown option '--bad'`
   - the policy hints name `config policy`
 - IM-03 `dk` and `docker` exit 1 with `dk (Docker) is not implemented yet; see INSTRUCTIONS.md`; `dk -h` prints the command help (H-09) first
+- IM-04 Syntax: `install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]`
+  - options are parsed with getopt (OP-01); `-h` works (OP-06); no operands (OP-10)
+  - `--completion` and `--no-completion` exclude each other (OP-11)
+  - `--completion` with no item left after OP-12: `install: --completion needs a value`, exit 2
+  - a `--completion` item other than `bash` or `zsh`: `install: unknown shell '<word>' in --completion (use bash or zsh)`, exit 2
+  - order: help, then usage errors (exit 2), then the tagged-build guard (IM-09), then config and the other guards
+- IM-05 The install folder `<dir>` is `--install-dir`, else the `install_dir` setting (env `SBXCTR_INSTALL_DIR`, then the user file, never the project file), else `~/.local/bin`; a leading `~` or `~/` expands to `$HOME` (unchanged)
+- IM-06 Aliases (the same rules serve `completion`, CO-09)
+  - the list comes from `--aliases` when given, even when empty; else from the `aliases` setting (env `SBXCTR_ALIASES`, then the user file, never the project file); default empty
+  - one list serves the command links of IM-08 and the completion names
+  - a valid alias matches `^[A-Za-z0-9_+][A-Za-z0-9._+-]*$`: letters, digits, `.`, `_`, `+`, and `-`, no leading `.` or `-`, so no `/` and no whitespace
+  - reserved names: `sbxctr.sh` and `sbxctr`
+  - in `--aliases`, a bad item is a usage error, exit 2:
+    - invalid: `<cmd>: invalid alias '<n>': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
+    - reserved: `<cmd>: alias '<n>' is reserved`
+    - duplicate: `<cmd>: --aliases lists '<n>' twice` (OP-12)
+  - in the key or env, a bad item is skipped with a warning (ER-04) and the other items are used:
+    - invalid: `skipping alias '<n>': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
+    - reserved: `skipping alias '<n>': the name is reserved`
+    - duplicate: `skipping alias '<n>': listed twice`
+  - `<cmd>` is `install` or `completion`
+- IM-07 Completion shells
+  - `--completion <list>`: the listed shells, in list order
+  - `--no-completion`: no completion
+  - neither: the basename of `$SHELL`; `bash` selects bash and `zsh` selects zsh, so `/bin/bash`, `/usr/bin/zsh`, and `/opt/homebrew/bin/bash` all match
+  - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`; `<value>` may be empty
+  - the detection reads only `$SHELL`, never `$BASH_VERSION` (the script always runs in bash) or the parent process
+- IM-08 Targets, in this order
+  1. `<dir>/sbxctr.sh`: a copy of `readlink -f "${BASH_SOURCE[0]}"`, mode 755
+  2. `<dir>/sbxctr`: a symlink with the relative value `sbxctr.sh`
+  3. `<dir>/<alias>` for each alias in list order: a symlink with the value `sbxctr.sh`
+  4. for each shell of IM-07, in order: the targets of CO-10, with the alias list of IM-06
+  - called through the `sbxctr` link, the installed copy reports `PROG` `sbxctr` (PR-02)
+- IM-09 Install helper, shared by `install` and `completion --write`
+  - it checks every target of the run before it writes any; the first failed check dies, exit 1, and nothing is written
+  - checks, in this order:
+    1. tagged build: `<cmd>: version <VERSION> is a tagged build; tagged builds are not installable`, before config is read
+    2. folder: a target that is a folder, or a symlink to a folder: `<target> is a folder; remove it first`, also with `--force`
+    3. same file (only the copy `<dir>/sbxctr.sh`): when `readlink -f <target>` is the source: `<target> and <src> are the same file`, also with `--force`
+    4. existing: a target that exists or is a symlink (also dangling, also one that already has the wanted value): without `--force`, `<target> exists; use --force to replace it`
+  - then it writes each target in order
+    - `mkdir -p` its folder
+    - write a temp entry in the same folder (`mktemp "<folder>/.<name>.XXXXXX"`, for a symlink a temp link), then `mv -f` it onto the target
+    - a trap removes a temp entry left by a failure
+  - `--force` keeps no backup (unchanged)
+  - output per target on stdout (ER-05): the copy prints `<PROG>: installed <target>`, a completion file `<PROG>: wrote <target>`, each symlink `<PROG>: linked <target>`
+- IM-10 Hints
+  - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` (unchanged)
+  - zsh completion: the two `fpath` lines of CO-10, right after its `wrote` line (unchanged)
+  - bash completion: no hint (unchanged)
+- IM-11 Example: `HOME=/home/u`, `XDG_DATA_HOME` and `BASH_COMPLETION_USER_DIR` unset, `PROG` `sbxctr`, run `sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh`; stdout:
+
+  ```text
+  sbxctr: installed /home/u/bin/sbxctr.sh
+  sbxctr: linked /home/u/bin/sbxctr
+  sbxctr: linked /home/u/bin/sc
+  sbxctr: wrote /home/u/.local/share/bash-completion/completions/sbxctr.sh
+  sbxctr: linked /home/u/.local/share/bash-completion/completions/sbxctr
+  sbxctr: linked /home/u/.local/share/bash-completion/completions/sc
+  sbxctr: wrote /home/u/.local/share/zsh/site-functions/_sbxctr
+  add this line to ~/.zshrc before compinit:
+    fpath=(/home/u/.local/share/zsh/site-functions $fpath)
+  ```
+
+  - when `/home/u/bin` is not on `PATH`, stderr gets `sbxctr: warning: /home/u/bin is not on PATH`
+- IM-12 `install` never removes or edits other files
+  - an alias dropped from the list keeps its old link
+  - a plain file `<dir>/sbxctr` from an older install counts as existing (IM-09) and is replaced by the symlink only with `--force`
+  - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
 
 ## VE – version
 
@@ -599,7 +768,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - the `sed` form changes from `\(-[a-z0-9][a-z0-9]*\)` to `\(-[a-z0-9][a-z0-9_]*\)`
 - VE-03 `-v` and the `--version` print `<PROG> version 5-toml_conf`
 - VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `5-toml_conf` is a tag, so no comparison runs
-- VE-05 `install` refuses the version `5-toml_conf` (IM-01)
+- VE-05 `install` and `completion --write` refuse the version `5-toml_conf` (IM-09)
 
 ## Not in scope
 

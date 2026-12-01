@@ -29,7 +29,7 @@ The parser accepts exactly these sections:
 
 - Sections organize keys; they do not change env names (S5)
 - There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
-- Both files may hold every section
+- Both files may hold every section; the file scope of a key (S3) decides which file may hold the key
 - Any other section name prints a warning and skips every key until the next valid header
 - A key before the first section header prints a warning and is skipped
 - A section that appears twice in one file prints a warning; keys in the repeated section are still read, and a key repeated in the same section and file is a duplicate (S4)
@@ -37,22 +37,31 @@ The parser accepts exactly these sections:
 ## S3 – keys
 
 Keys are lowercase, separated by `_`, and have no `SBXCTR_` prefix.
-Each key lists the sections that allow it.
+Each key lists the files and the sections that allow it.
 A key in a section that does not allow it prints a warning and is skipped.
 An unknown key prints a warning and is skipped.
 
 Implemented on `main` now:
 
-| key | sections | default | explanation |
-|---|---|---|---|
-| `code_dir` | general | `~/code` | folder that holds the project folders |
-| `sandbox_url` | general | `https://github.com/bugrasan/sandbox-container` | sandbox repository that init clones |
-| `complete_names` | general | empty | extra command names for shell completion, separated by spaces |
-| `install_dir` | general | `~/.local/bin` | folder that `install` copies sbxctr to |
-| `runtime` | general | `podman` | container runtime for top-level commands: podman or docker |
+| key | files | sections | default | explanation |
+|---|---|---|---|---|
+| `code_dir` | user | general | `~/code` | folder that holds the project folders |
+| `sandbox_url` | user | general | `https://github.com/bugrasan/sandbox-container` | sandbox repository that init clones |
+| `aliases` | user | general | empty | extra command names for install and completion, comma-separated |
+| `install_dir` | user | general | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
+| `runtime` | user, project | general | `podman` | container runtime for top-level commands: podman or docker |
+
+File scope (the `files` column):
+- `user`: the key is read only from the user file; `user, project`: from both files
+- A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `<user file>` is the real path of the user file
+  - example: `sbxctr: warning: /home/u/code/_demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
+  - `config validate` reports the same text as an error (`docs/spec-cli.md`, CF-55)
+- The checks run in this order, and only the first failed one warns: unknown key, file scope, section
+- The env variable (S5) still overrides every key; the file scope limits only the files
+- `aliases` replaces `complete_names`: `complete_names` is an unknown key (warning, skipped), and `SBXCTR_COMPLETE_NAMES` is no longer read
 
 Target mapping for keys that live on `feat/gh-auth-token` only.
-`main` does not implement them; whoever merges that branch adds them with these sections:
+`main` does not implement them; whoever merges that branch adds them with these sections and also sets their file scope:
 
 | key | sections |
 |---|---|
@@ -61,8 +70,8 @@ Target mapping for keys that live on `feat/gh-auth-token` only.
 | `git_author`, `git_app_name`, `git_app_email` | general, container, container.agent |
 
 - Key names are unique across all sections, because the env name drops the section (S5)
-- The key table in `sbxctr.sh` holds name, allowed sections, default, and explanation in one place; `config gen`, `config keys`, `config show`, `config validate`, the project file template, and the parser all read it
-- List-like values (`complete_names`) stay strings; a code comment at the value parser marks where TOML arrays go when a key needs them
+- The key table in `sbxctr.sh` holds name, file scope, allowed sections, default, and explanation in one place; `config gen`, `config keys`, `config show`, `config validate`, the project file template, and the parser all read it
+- List-like values (`aliases`) stay strings with comma-separated items (`aliases = "sc,sbx"`; item rules in `docs/spec-cli.md`, OP-12 and IM-06); a code comment at the value parser marks where TOML arrays go when a key needs them
 
 ## S4 – TOML subset
 
@@ -101,7 +110,7 @@ For a lookup of key `k` for container `c` (or no container):
 
 1. command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
 2. env `SBXCTR_<K>`
-3. project file: `[container.<c>]`, `[container]`, `[general]`
+3. project file: `[container.<c>]`, `[container]`, `[general]`; only for keys whose file scope includes the project file
 4. user file: `[container.<c>]`, `[container]`, `[general]`
 5. default
 
@@ -134,7 +143,7 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 ## S9 – generated files
 
 `config gen --user` writes the user file `config.toml`; `config gen --project` and `init` write the project file `sbxctr.toml`.
-Both have a header, then the same body: every section, every key commented out.
+Both have a header, then a body; the bodies differ by file scope (S3).
 
 User file header (two lines):
 
@@ -151,13 +160,18 @@ Project file header (three lines):
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default
 ```
 
-Body (after the header, each section preceded by a blank line):
+User body (after the header, each section preceded by a blank line); it holds every key:
 
 ```toml
 [general]
 # folder that holds the project folders
 # code_dir = "~/code"
-...
+# sandbox repository that init clones
+# sandbox_url = "https://github.com/bugrasan/sandbox-container"
+# extra command names for install and completion, comma-separated
+# aliases = ""
+# folder that 'install' copies sbxctr.sh to
+# install_dir = "~/.local/bin"
 # container runtime for top-level commands: podman or docker
 # runtime = "podman"
 
@@ -170,7 +184,23 @@ Body (after the header, each section preceded by a blank line):
 [container.broker]
 ```
 
-- Each key appears under every section that allows it, commented out, with its explanation and default
+Project body; it holds only the keys whose file scope includes the project file:
+
+```toml
+[general]
+# container runtime for top-level commands: podman or docker
+# runtime = "podman"
+
+[container]
+
+[container.agent]
+
+[container.proxy]
+
+[container.broker]
+```
+
+- Each key of the body appears under every section that allows it, commented out, with its explanation and default
 - Empty sections are still written, so users see the structure
 - There is no `[project]` section
 - `config gen --force` keeps the backup behavior of today; `--dry-run` prints the file to stdout; `--diff` compares (see `docs/spec-cli.md`, CF-30 to CF-37)
@@ -185,4 +215,5 @@ Body (after the header, each section preceded by a blank line):
 - The version reader accepts the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` (`docs/spec-cli.md`, VE-02)
 - `-v` and `--version` print the full string
 - `install` refuses a tagged version: `install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1
+- `completion --write` refuses it the same way: `completion: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1 (`docs/spec-cli.md`, IM-09)
 - The project-copy check (installed copy older than the project copy) compares only when both versions are plain `<n>`; otherwise it is skipped silently
