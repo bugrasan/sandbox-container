@@ -95,7 +95,7 @@ Rejected with a warning `<file>:<n>: <reason>`; the line is skipped:
 - unterminated strings and any other text that does not match
 - a key repeated in the same section of the same file (the first value stays)
 
-Path values (`code_dir`, `install_dir`) expand a leading `~` or `~/` to `$HOME`, as today.
+Path values (`code_dir`, `install_dir`, and the broker keys `gh_key_file` and `gh_age_identity`) expand a leading `~` or `~/` to `$HOME`, as today.
 
 ## S5 – environment variables
 
@@ -129,6 +129,7 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 |---|---|
 | `SBXCTR_NAME` | `SBXI_NAME` |
 | `SBXCTR_MOUNT_TARGETS` | `SBXI_MOUNT_TARGETS` |
+| broker values (`feat/gh-auth-token`) | `SBXI_GH_CLIENT_ID`, `SBXI_GH_INSTALLATION_ID`, `SBXI_GH_REPOS`, `SBXI_GH_PERMS_JSON`, `SBXI_GH_REFRESH`, `SBXI_GH_MAX_RUNTIME`, `SBXI_GH_KEY_TIMEOUT`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_GH_BROKER` |
 
 - `SBXCTR_` is reserved for config keys (S5); `SBXI_` is reserved for internal variables
 - Compose files, `tests/acceptance.sh`, and messages use the new names

@@ -67,7 +67,7 @@ A key in a section that does not allow it prints a warning and is skipped; so do
 | `sandbox_url` | user | `general` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
 | `aliases` | user | `general` | empty | Extra command names for `install` and `completion`, comma-separated |
 | `install_dir` | user | `general` | `~/.local/bin` | Folder that `install` copies `sbxctr.sh` to |
-| `runtime` | user, project | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
+| `runtime` | user, project | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test`: `podman` or `docker` |
 
 File scope:
 - A user-only key reads from the user file only; `runtime` reads from both files
@@ -106,7 +106,7 @@ runtime = "docker"
 - Integers and the booleans `true` and `false`; they are stored as their text
 - Not supported, with a warning `<file>:<n>: <reason>`: arrays (`arrays are not supported yet`), inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
 - A key repeated in the same section of the same file keeps the first value and prints a warning
-- A value of `code_dir` or `install_dir` that starts with `~/` (or is exactly `~`) starts at your home folder
+- A value of `code_dir`, `install_dir`, `gh_key_file`, or `gh_age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder
 - `sbxctr.sh` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine
 
@@ -137,7 +137,7 @@ The two bodies differ: the user body holds every key, and the project body holds
 
 - The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR`; the section is dropped
 - Note: an environment variable overrides its key for every section and every container; it cannot target one container; this may change in a future version
-- `SBXI_` is the prefix of internal compose variables (`SBXI_NAME`, `SBXI_MOUNT_TARGETS`); they are not config keys
+- `SBXI_` is the prefix of internal compose variables (`SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and with the broker on `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`); they are not config keys
 
 ### Precedence
 
@@ -151,7 +151,7 @@ For a key `k` and a container `c` (or no container), the first value that is set
 - The file decides first, then the section
 - An empty value counts as unset at every level
 - A lookup without a container skips the two container sections
-- Today every key is allowed in `[general]` only
+- `runtime`, `gh_broker`, `git_author`, `git_app_name`, and `git_app_email` are allowed in more than one section (section 12)
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
@@ -426,7 +426,8 @@ The first `pm up` can take minutes; see "Troubleshooting".
 
 `sbxctr.sh pm` exports these variables for compose:
 - `SBXI_NAME=<name>`
-- `COMPOSE_FILE`: `cfg-01-compose.yaml`, `cfg-01-compose-podman.yaml`, and `local/compose.mounts.yaml`, as absolute paths joined by `:`
+- `COMPOSE_FILE`: `cfg-01-compose.yaml`, `cfg-01-compose-podman.yaml`, and `local/compose.mounts.yaml`, as absolute paths joined by `:`; with the broker on, `cfg-02-broker.yaml` comes before the mounts file
+- With the broker on: `SBXI_GH_CLIENT_ID`, `SBXI_GH_INSTALLATION_ID`, `SBXI_GH_REPOS`, `SBXI_GH_PERMS_JSON`, `SBXI_GH_REFRESH`, `SBXI_GH_MAX_RUNTIME`, `SBXI_GH_KEY_TIMEOUT`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (section 12)
 - `AGENT_UID=1000` and `AGENT_GID=1000`
 - `DOCKER_HOST` for the Podman socket
 - `SBXI_MOUNT_TARGETS` for `pm test`: the container targets of the mount entries, one per line
@@ -1005,5 +1006,5 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `404` when minting: wrong installation ID
 - `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
 - A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`cf check` warns)
-- The agent does not start after `pm up`: it waits for a healthy broker; read the broker log with `docker-compose logs token-broker` (see `docs/dev-faq.md`)
+- The agent does not start after `pm up`: it waits for a healthy broker; read the broker log with `podman logs <name>.token-broker` (see `docs/dev-faq.md`)
 - `./sbxctr.sh doctor` shows `failed`: install the named tool; on macOS, also start the Podman machine

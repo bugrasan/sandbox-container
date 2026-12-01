@@ -584,6 +584,9 @@ expect_config_error() {
 
 @test "mac: script_version reads the version without the GNU sed command T (MAC-04)" {
   run ! grep -q ';T;' "$SCRIPT"
-  sed -n '/^readonly VERSION=[0-9][0-9]*\(-[a-z0-9][a-z0-9_]*\)\{0,1\}$/{s/^readonly VERSION=//p;q;}' \
-    "$SCRIPT" | grep -qx 5-toml_conf
+  # Load only the real function, then read a tagged and a plain version
+  eval "$(sed -n '/^script_version() {$/,/^}$/p' "$SCRIPT")"
+  [ "$(script_version "$SCRIPT")" = 5-toml_conf ]
+  printf 'readonly VERSION=4\n' >"$TMP/plain.sh"
+  [ "$(script_version "$TMP/plain.sh")" = 4 ]
 }
