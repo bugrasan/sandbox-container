@@ -6,35 +6,60 @@ Statements marked "unverified" or "untested" have not been run.
 ## Layout
 
 **Why is the project folder usually named `_<name>`? Where does the name come from?**
-- The folder that holds the file `.sbxctr` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19 in `arch-decisions.md`)
+- The folder that holds the file `sbxctr.toml` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19, AD-20, and AD-28 in `arch-decisions.md`)
 - `<name>` is the root folder name without one leading `_`; `_foo` and `foo` both give `foo`; it must match `^[a-z][a-z0-9-]{0,39}$`
-- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`
+- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`; `init --here` uses the current folder
 - `sandbox`, `worktrees`, `mounts`, and `sandbox-local` are reserved: the repo folder `<name>/` would collide with these folders, and with `_sandbox` the agent would get the sandbox folder as its writable repo
 - `<name>` is the compose project name, the repo folder name, and the repo path `/workspaces/<name>` in the container
 - The `_` keeps the project folder apart from the repo folder `<name>/` inside it
-- A wrong project folder name stops `pm`, `cf`, and the top-level commands; `init`, `mark`, `install`, `uc`, the completion commands, `-h`, and `-v` work anywhere
+- A wrong project folder name stops `pm`, `config`, `exec`, `update`, and the top-level commands; `init`, `install`, `completion`, `help`, `-h`, and `-v` work anywhere (`config keys` needs no project either)
 
 **Where can I run `sbxctr` from? What does the version warning mean?**
-- From any folder at or below a folder that holds `.sbxctr`: the command walks up from the current folder (`pwd -P`) to the first such folder
+- From any folder at or below a folder that holds `sbxctr.toml`: the command walks up from the current folder (`pwd -P`) to the first such folder
 - It never uses the location of the script, so `./sbxctr.sh` in one project's `sandbox/` works on project B when the current folder is inside B
 - It then uses that project's compose files, templates, and tests; the code of the commands is its own
-- Without a marker: `no project root found: no .sbxctr in <folder> or above; run '<command> mark' ...`; run `mark` in the project folder of an existing project, or `cd` into a project
+- Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
 - It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
-- The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
-- Nested projects: the nearest `.sbxctr` above the current folder wins
+- The installed copy `<dir>/sbxctr.sh` is a copy, not a link, so `git pull` in `sandbox/` does not update it; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
+- Nested projects: the nearest `sbxctr.toml` above the current folder wins
 
-**What does `.sbxctr` hold?**
-- It is the root marker and the project config file; `init` and `mark` write it from one template
-- It uses the syntax of the user config file and the same parser; it is never sourced
-- Only `SBXCTR_RUNTIME` is a project key for now; a user key such as `SBXCTR_CODE_DIR` prints a warning and is skipped
-- Precedence: command-line option, environment variable, `.sbxctr`, user config file, default
+**What does `sbxctr.toml` in the project folder hold?**
+- It is the root marker and the project config file; `init` and `config gen --project` write it from one template
+- It is TOML, like the user config file, and the same parser reads both; neither is sourced (AD-20)
+- Both files may hold every section; the key table says which files and sections allow a key (AD-29)
+- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file `[container.<c>]`, `[container]`, `[general]`
+- The user file is `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; `sbxctr.conf` and `.sbxctr` are ignored (AD-28)
 
-**Which commands read the config file?**
-- Every command that needs a setting: `init`, `pm`, `cf`, `install`, the top-level commands, and the completion commands; `uc keys` and `uc gen` do not need it
-- v4 read it only in `init` and the completion commands; AD-15 changed that
-- The user config file sets `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`; it never sets the project name or the paths
-- `./sbxctr.sh uc gen` writes a file with all keys commented out; `uc keys` lists them
+**Which commands read the config files?**
+- Every command that needs a setting: `init`, `pm`, `config`, `exec`, `update`, `install`, the top-level commands, and the completion commands; `config keys` and `config gen --user` do not need a project
+- v4 read the user file only in `init` and the completion commands; AD-15 changed that
+- The user file sets `code_dir`, `sandbox_url`, `aliases`, `install_dir`, and `runtime`; it never sets the project name or the paths
+- `complete_names` is now `aliases`; an old `complete_names` line is an unknown key (warning, skipped)
+- `./sbxctr.sh config gen --user` writes a file with every section and key commented out; `config keys` lists each key with its files, sections, and default; `config show` shows the effective values and their origin
+
+**Why does `sbxctr.sh` warn that a key is a user setting?**
+- `code_dir`, `sandbox_url`, `aliases`, and `install_dir` are user-only keys: only `config.toml` may hold them (AD-29)
+- They describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
+- In `sbxctr.toml` such a key prints `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `config validate` reports the same text as an error and exits 1
+- Fix: move the line to the user file, whose real path the message shows (`./sbxctr.sh config path --user`)
+- `runtime` is the only key that both files may hold
+- The checks run in this order, and only the first failed one warns: unknown key, file scope, section
+- The env variable `SBXCTR_<KEY>` still works for every key; the scope limits only the files
+- `./sbxctr.sh config keys` shows the `files:` line of each key, and `config gen --project` writes only the keys that the project file may hold
+
+**Why can an environment variable not target one container?**
+- The env name is `SBXCTR_` plus the key in uppercase; the section is dropped (AD-20)
+- `SBXCTR_RUNTIME` therefore overrides `runtime` in every section and for every container
+- Use a file to set a key for one container, for example in `[container.agent]`
+- This limit may change in a future version
+
+**Why does `sbxctr.sh` stop with `util-linux getopt not found`?**
+- Every command parses its options with util-linux `getopt`, and the script checks `getopt -T` first; it must exit with status 4 (AD-27)
+- Linux: install the `util-linux` package; it is part of most distributions
+- macOS ships BSD `getopt`, which exits with 0: run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`
+- The formula is keg-only, so Homebrew does not link it into `$(brew --prefix)/bin` ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
+- The check runs before `-h` and `-v`, so even `./sbxctr.sh -h` fails without it
 
 **Why must the repo folder on the host have the same name as its mount in the container?**
 - With relative paths, `worktrees/<id>/.git` holds `gitdir: ../../<name>/.git/worktrees/<id>`, and `<name>/.git/worktrees/<id>/gitdir` points back the same way (checked with Git 2.56)
@@ -52,7 +77,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Where did `.env`, `P`, and `WS` go?**
 - `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
-- `SBXCTR_NAME` replaces `P` (`SBX_NAME` in v3, AD-11); the fixed paths `../<name>` and `../worktrees` replace `WS`
+- `SBXI_NAME` replaces `P` (`SBX_NAME` in v3, `SBXCTR_NAME` in v4; AD-11, AD-21); the fixed paths `../<name>` and `../worktrees` replace `WS`
 - A separate `.env` could drift from the folder layout; the derived values cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
@@ -60,7 +85,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The host has no YAML parser that `sbxctr.sh` can rely on; it uses Bash and GNU tools only
 - It checks only one-line short-syntax entries such as `- "../mounts/.claude:/home/vscode/.claude"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
 - It warns about every other line except `services:`, `agent:`, `volumes:`, comments, and blank lines
-- In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `cf mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
+- In these "loose" lines it still finds `../mounts/<X>` and `/home/vscode/<Y>`: `config mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
 - Compose still applies the unchecked lines, so long-syntax mounts work but skip the checks (AD-02, TD-02 in `tech-debt.md`)
 
 **Why are the files in `sandbox/local/` ignored by Git, and what is `sandbox-local`?**
@@ -80,11 +105,12 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How do I update local files after a template change?**
 - Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
-- `cf check`, `pm up`, and `cf local` warn when a local file has a lower version or no version line
-- `./sbxctr.sh cf local --diff` shows `templates/<file>` against `local/<file>` and writes nothing
+- `config validate`, `pm up`, and `config policy` warn when a local file has a lower version or no version line
+- `./sbxctr.sh config policy --diff` shows `local/<file>` against `templates/<file>` and writes nothing (see "Why do diffs go from the local file to the template?")
+- `./sbxctr.sh update` pulls the sandbox repo and prints the same kind of diff for the templates that changed in the pull; it never edits `local/`
 - Merge the changes by hand and set line 1 to the template's version
-- Or run `./sbxctr.sh cf local --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
-- For the mounts file, `./sbxctr.sh cf mounts --force` also rebuilds it from the new template and the entries of `mounts/`, with the same kind of backup
+- Or run `./sbxctr.sh config policy --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
+- For the mounts file, `./sbxctr.sh config mounts --force` also rebuilds it from the new template and the entries of `mounts/`, with the same kind of backup
 - Run `./sbxctr.sh pm proxy-restart` after a change to `local/squid.conf`
 
 **How is the Git version checked?**
@@ -106,10 +132,10 @@ Statements marked "unverified" or "untested" have not been run.
 - A fresh named volume is root-owned, and Docker has no `:U` volume option
 - `socket-owner` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
 - It uses the small `docker.io/library/debian:trixie-slim` image, because it only runs `chown`; before v5 it used the agent image, which `agent` now builds alone (AD-17)
-- `egress-proxy` waits for it through `depends_on` with `service_completed_successfully`
+- `proxy` waits for it through `depends_on` with `service_completed_successfully`
 - On Podman, `:U` may make it unnecessary (unverified, AT-26)
 
-**Is the socket created on the host? How does `socket-owner` touch `egress-proxy`?**
+**Is the socket created on the host? How does `socket-owner` touch `proxy`?**
 - The socket lives in the `egress` named volume, in the engine's storage area, not in the project folder
 - `socket-owner` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
 - Containers share the volume, not each other's filesystems
@@ -117,7 +143,7 @@ Statements marked "unverified" or "untested" have not been run.
 **Can other UID 13 processes write to the socket?**
 - Any process that can reach the socket can connect, because `socat` creates it with `mode=666`
 - Replacing or deleting it needs write access to the directory
-- Only `egress-proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
+- Only `proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
 - Risk: a future container that mounts `egress` read-write and runs as UID 13
 
 **Named volume vs. bind mount vs. anonymous volume?**
@@ -149,8 +175,8 @@ Statements marked "unverified" or "untested" have not been run.
 ## Containers
 
 **How are the containers named, and why?**
-- `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17)
-- A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.egress-proxy` without `docker-compose` (both untested)
+- `<name>.agent`, `<name>.proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17, AD-21)
+- A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.proxy` without `docker-compose` (both untested)
 - The network and the volume keep the compose names: `<name>_default` and `<name>_egress`; `container_name` does not rename them
 - `container_name` allows one container per service, so `--scale` fails ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); see TD-04 in `tech-debt.md`
 - A v4 project has the old names; `pm down` and `pm up --build` recreate the containers with the new ones (`INSTRUCTIONS.md`, "Upgrade a v4 project folder")
@@ -170,6 +196,24 @@ Statements marked "unverified" or "untested" have not been run.
 - The template and both examples parse with `squid -k parse` (checked locally with Squid 6.13); an existing local copy has version 1 and counts as outdated (AD-18)
 - Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets; the private-range deny still blocks the local network
 - After the edit, `./sbxctr.sh pm proxy-restart`
+
+**Why do diffs go from the local file to the template?**
+- `-` lines show what the template removes from your file, and `+` lines show what it adds; that is the question when you merge a template change (AD-31)
+- All four diff paths follow it: `config policy --diff`, `config mounts --diff`, `config gen --diff`, and `update`
+- `config policy --diff` used to go from the template to the local file; only this path changed
+- A missing local file compares as `/dev/null`, so the whole template shows as `+` lines
+- From `sandbox/`, `patch -p1` applies a `config policy` or `update` diff to `local/<file>` because the labels are `a/local/<f>` and `b/templates/<f>`
+- Scripts and tests that parse the old direction must change
+
+**How does `sbxctr.sh` decide whether to color a diff?**
+- Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
+- The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
+- So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
+- The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
+- One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
+- The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
+- Messages of the script (`no differences`, `changed templates:`, and so on) never get color
+- To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**
 - Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
@@ -207,7 +251,7 @@ Statements marked "unverified" or "untested" have not been run.
 **What does `cfg-01-compose-podman.yaml` override?**
 - Nothing; it adds `userns_mode: keep-id:uid=1000,gid=1000` to `agent`
 - Files the agent writes in `/workspaces/<name>` belong to the host user
-- `socket-owner` and `egress-proxy` keep the default mapping
+- `socket-owner` and `proxy` keep the default mapping
 - `./sbxctr.sh pm` adds it to `COMPOSE_FILE` and sets `AGENT_UID` and `AGENT_GID` to 1000
 - Agent access to a socket owned by a subuid is untested (AT-26, OPEN-21)
 
@@ -224,7 +268,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The `sudo` pre-removal script refuses to run when no root password is set, so `apt-get` exits with code 100
 - `Dockerfile.agent` sets `SUDO_FORCE_REMOVE=yes` for this step; the image must ship without sudo (HRD-02)
 
-**Why does `docker-compose exec egress-proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
+**Why does `docker-compose exec proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
 - `DOCKER_HOST` is not set in that shell, and rootless Podman has no `/var/run/docker.sock`
 - `sbxctr.sh` sets `DOCKER_HOST` only for its own calls, not for your shell
 - Run `systemctl --user start podman.socket` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`
@@ -264,7 +308,25 @@ Statements marked "unverified" or "untested" have not been run.
 - arm64 macOS runners have no nested virtualization, so no container engine can start a VM
 - The macOS cell runs bats only
 - The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
+- The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
 - `sbxctr.sh` has no macOS support yet (out of scope of the spec)
+
+## Testing `sbxctr.sh`
+
+**How do I test `install` or another guard that a tagged build refuses?**
+- The repository script has the tag `5-toml_conf`, and `install` and `completion --write` refuse a tagged version (`install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1)
+- Patch the version in a copy, never in the repository script:
+  ```bash
+  mkdir -p "$TMP/src"
+  sed 's/^readonly VERSION=.*$/readonly VERSION=5/' sbxctr.sh > "$TMP/src/sbxctr.sh"
+  chmod +x "$TMP/src/sbxctr.sh"
+  HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
+  ```
+- The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
+- Use `VERSION=5` for the install paths; use a tagged value such as `7-my_tag` to test the refusal
+- Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
+- The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
+- The guard runs before config is read, so the refusal does not depend on any config file
 
 ## Origin
 

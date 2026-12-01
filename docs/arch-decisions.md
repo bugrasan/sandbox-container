@@ -110,6 +110,7 @@ Decision:
   - Git cannot re-include a file whose parent directory is excluded, so `/local/` would hide `.gitkeep` ([gitignore.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/gitignore.adoc))
 - Compose and `pm` always use `local/squid.conf` and `local/compose.mounts.yaml`; `SBX_SQUID_CONF` is removed
 - `init` and `cf local` copy missing templates into `local/` and never overwrite; `cf local --force` keeps a timestamped backup `local/<file>.bak-<UTC time>` and never overwrites one
+  - superseded by AD-28: `cf local` is `config policy`, and `cf check` is `config validate`
 - Line 1 of each template is `# sbxctr-template: <n>`; a local file with a lower or missing version is reported as outdated
 - `sbxctr.sh` never creates `local/`; a missing `local/` is restored with `git checkout -- local`
 - Supersedes the copy logic of AD-03; its reasons for ignored per-project files stay valid
@@ -132,7 +133,9 @@ Decision:
 - `templates/compose.mounts.yaml` lists common entries as comments
 - `cf mounts` uncomments a matching commented entry or appends one per top-level entry of `mounts/`
 - `cf mounts --update` comments out entries whose source is gone and enables or adds new ones
+  - superseded by AD-28: the group verb is `config mounts`, and `--update` is its default
 - `cf check` replaces `cf gen` as the check that `pm up` runs
+  - superseded by AD-28: `config validate` is the check
 - Amends AD-02: the file format stays; the fallback is gone
 
 Consequences:
@@ -148,11 +151,14 @@ Context:
 
 Decision:
 - `init` and the completion commands read `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf`; an empty `XDG_CONFIG_HOME` counts as unset
+  - superseded by AD-20 and AD-28: the user file is `config.toml`
 - The file holds `KEY=value` lines; `sbxctr.sh` parses it line by line and never sources it
+  - superseded by AD-20: the file is TOML with sections; it is still parsed and never sourced
   - comments and blank lines are skipped; spaces are trimmed; one pair of matching quotes is removed; a leading `~/` becomes `$HOME/`
   - `$`, backticks, and other shell syntax stay literal
   - an unknown key or a malformed line prints a warning with file and line number and is skipped
 - Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`, the same names as the environment variables
+  - superseded by AD-20: file keys have no `SBXCTR_` prefix (`code_dir`, ...); the environment names stay
   - amended by AD-15: `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` are added; one key table in the script defines them
 - Precedence: command-line option, environment variable (set and not empty), config file, default
 - `pm` and `cf` never read the file (AD-01)
@@ -203,9 +209,11 @@ Consequences:
 Context:
 - v3 used `SBX_NAME` and `SBX_SQUID_CONF`; the prefix `SBX_` is generic and does not name the script
 - The config file of AD-08 uses the same names as the environment
+  - superseded by AD-20: the config file uses keys without prefix; `SBXCTR_<KEY>` names remain for the environment only
 
 Decision:
 - All variables use the prefix `SBXCTR_`: `SBXCTR_NAME`, `SBXCTR_MOUNT_TARGETS`, `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, and `SBXCTR_COMPLETE_NAMES`
+  - superseded by AD-21: `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` are `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; `SBXCTR_` is reserved for config keys
 - `SBX_SQUID_CONF` is removed (AD-06)
 - `AGENT_UID`, `AGENT_GID`, and `COMPOSE_FILE` keep their names
   - amended by AD-15: the new keys `SBXCTR_RUNTIME` and `SBXCTR_INSTALL_DIR` use the same prefix
@@ -222,9 +230,11 @@ Context:
 
 Decision:
 - `sbxctr.sh sh` and `sbxctr.sh zsh` print completion code; `sh-file` and `zsh-file` write it to the user completion folders
+  - superseded by AD-28: `completion bash|zsh [--write [--force]]` replaces the four commands
 - The structure, messages, and sourcing guard follow `pm.sh`
 - Names: `sbxctr.sh`, `sbxctr`, and the valid names in `SBXCTR_COMPLETE_NAMES`
   - amended by AD-13 to AD-16: it also completes the aliases, the top-level commands, `install`, `uc`, and `init --code-dir`; `sbxctr` is the name of the installed copy (AD-14)
+  - superseded by AD-30: the extra names are the comma-separated `aliases` (key `aliases`, option `--aliases`), not `SBXCTR_COMPLETE_NAMES`
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`
 - The script refuses to be sourced and points to `eval "$(sbxctr.sh sh)"`
 
@@ -240,6 +250,7 @@ Context:
 
 Decision:
 - Group aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`, `uc` = `user-config`
+  - superseded by AD-28: `uc` and `user-config` are removed
 - The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work at the top level; they run the same command in the group of the default runtime
 - The default runtime is the config key `SBXCTR_RUNTIME` (`podman` or `docker`), default `podman`; any other value is an error
 - `dk` and `SBXCTR_RUNTIME=docker` stop with `dk (Docker) is not implemented yet`; the `dk` group follows after `pm` is stable
@@ -267,6 +278,7 @@ Decision:
   - superseded by AD-19: without a `.sbxctr` it stops with an error that names `mark`
 - It reads the `VERSION` line of the project copy and warns when its own version is lower; it never runs the project copy
 - `install [--install-dir <dir>] [--force]` copies the script to `<dir>/sbxctr` with mode 755; `<dir>` comes from the option, `SBXCTR_INSTALL_DIR`, or `~/.local/bin`
+  - superseded by AD-30: `install` copies the script to `<dir>/sbxctr.sh`, links `sbxctr` and the aliases to it, and installs completion
 - `install` refuses to replace an existing target without `--force`, and warns when `<dir>` is not on `PATH`
 
 Consequences:
@@ -276,6 +288,7 @@ Consequences:
 - Nested project folders resolve to the nearest `_<name>` above the current folder
   - superseded by AD-19: the nearest `.sbxctr` wins
 - The installed copy is a plain copy, not a link: it does not follow `git pull` in `sandbox/`
+  - amended by AD-30: `sbxctr` is a symlink to the copy `sbxctr.sh`; the copy is still a plain copy
 
 ## AD-15 – one config key table, read by all commands, and `uc`
 
@@ -286,10 +299,13 @@ Context:
 Decision:
 - The script holds one table of keys, each with a default and a one-line explanation; the parser, `uc gen`, and `uc keys` use it
 - Keys: `SBXCTR_CODE_DIR`, `SBXCTR_SANDBOX_URL`, `SBXCTR_COMPLETE_NAMES`, `SBXCTR_RUNTIME`, and `SBXCTR_INSTALL_DIR`
+  - superseded by AD-20: keys are `code_dir`, `sandbox_url`, `complete_names`, `runtime`, and `install_dir`, each with its allowed sections
+  - superseded by AD-29 and AD-30: `complete_names` is `aliases`, and each key also has a file scope
 - `pm`, `cf`, `init`, `install`, the top-level commands, and the completion commands read the file; the file is still parsed, never sourced (AD-08), and the precedence is unchanged
 - `uc gen [--force]` writes the config file with every key commented out, its default, and an explanation; it fails if the file exists, and `--force` keeps a backup `<file>.bak-<UTC time>`
 - `uc keys` prints the keys
-
+  - superseded by AD-28: `config gen --user` and `config keys` replace `uc`
+  - superseded by AD-20: `uc gen` writes every section; `uc keys` prints `<section>.<key>` lines
 Consequences:
 - The names, defaults, and explanations of the keys cannot drift between `uc gen` and the parser
 - Amends AD-01 and AD-08: the path of the sandbox still comes from the folder layout, but settings may come from the file
@@ -323,6 +339,7 @@ Context:
 
 Decision:
 - Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+  - superseded by AD-21: the proxy container is `<name>.proxy`
 - The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
 - `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
 - The hardening of `socket-owner` stays: only `CHOWN`, no network
@@ -361,17 +378,20 @@ Context:
 
 Decision:
 - The project root is the first folder at or above the current folder (`pwd -P`) that holds a regular file `.sbxctr`
+  - superseded by AD-20: the file name is `sbxctr.conf`; a leftover `.sbxctr` is ignored
   - the walk always starts at the current folder, never at the script's own folder, so any script copy can work on any project
   - the old guess is removed; there is no fallback
 - The name is the root folder name without one leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$` and not be reserved
 - `<root>/sandbox` must exist and hold `sbxctr.sh` and `local/`; the version warning of AD-14 stays
 - Without a marker the command stops with `no project root found: no .sbxctr in <folder> or above; run 'mark' ...`
 - `.sbxctr` is also the project config file
+  - superseded by AD-20: the marker and project config file is `sbxctr.conf`; a key filter per section replaces the single-key filter
   - the same parser as the user config file reads it (parsed, never sourced); a key filter allows only `SBXCTR_RUNTIME` for now
   - other known keys print `'<key>' is a user setting; put it in <user config file>` and are skipped
   - precedence: command-line option, environment variable, `.sbxctr`, user config file, default
 - `init` writes `.sbxctr`; `init --dir` accepts a last component with or without `_`; `--name` still creates `<code dir>/_<name>`
 - `mark [<dir>] [--force]` writes the marker into an existing project folder; it never overwrites a marker and asks for confirmation on a terminal
+  - superseded by AD-28: `init --here` replaces `mark`
 - `init` and `mark` generate the file from one template function; the key explanations come from the config key table of AD-15
 
 Consequences:
@@ -379,6 +399,55 @@ Consequences:
 - Project folders need no `_` prefix; the marker, not the name, makes a folder a project
 - The nearest `.sbxctr` wins: a stray one between the current folder and the real root hides the root and stops with a `sandbox missing` error; one above the real root is ignored
 - Tests run the script from inside the project folder instead of relying on its location
+
+## AD-20 – TOML config files with sections
+
+Context:
+- `KEY=value` files had one flat key space; the single-key filter of AD-19 separated user and project settings, and per-container settings had no place
+- Planned keys (for example for a token broker) apply to one container and need a structure
+- Users know TOML; a small subset is parseable in bash without sourcing
+
+Decision:
+- The user file `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf` and the project file `<root>/sbxctr.conf` are TOML; the same bash code parses both and never sources them
+- The project file replaces `.sbxctr` as root marker and project config; there is no migration and no support for `.sbxctr` or `KEY=value` (hard break)
+- Sections: `[general]`, `[project]`, `[container]`, `[container.agent]`, `[container.proxy]`, and `[container.broker]`; both files may hold every section
+  - superseded by AD-29: both files may hold every section, but the file scope of a key decides which file may hold the key
+- Keys are lowercase without the `SBXCTR_` prefix; each key lists its allowed sections in the one key table of AD-15
+  - superseded by AD-29: each key also lists its files; `complete_names` is `aliases` (AD-30)
+  - a key in a section that does not allow it, an unknown key, an unknown section, and a key before the first header print a warning and are skipped
+- The parser accepts a TOML subset: comments, headers, bare keys, basic and literal strings, integers, and booleans
+  - arrays, inline tables, multiline strings, dotted or quoted keys, and unquoted strings are rejected with a warning
+  - values stay strings; a code comment marks where arrays go when a key needs them
+- Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file the order is `[container.<c>]`, `[container]`, `[project]`, `[general]`; empty values count as unset
+- The env name is `SBXCTR_` plus the key in uppercase; the section is dropped, so key names are unique across all sections
+- Limit: an environment variable overrides its key for every section and every container; it cannot target one container
+  - this may change in a future version
+- `uc gen`, `init`, and `mark` write every section and every key commented out; `uc keys` prints `<section>.<key>`
+  - superseded by AD-29: the project body holds only the keys whose file scope includes the project file
+- The version is `5-toml`; `install` refuses a tagged version, and the project-copy version check compares only plain `<n>` versions
+- AD-28 supersedes the file names (`config.toml`, `sbxctr.toml`), the `[project]` section, and the version `5-toml` (now `5-toml_conf`)
+
+Consequences:
+- Per-container settings fit the file without new key names
+- Existing user and project files stop working; users write a new one with `uc gen` and `mark`
+- A key that needs a different value per container cannot be set through the environment; use a file
+- Because the env name drops the section, a new key must have a name that no other section uses
+
+## AD-21 – `SBXI_` prefix for internal variables, and the `proxy` service
+
+Context:
+- With AD-20, every config key has an env name `SBXCTR_<KEY>`; the internal compose variables `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` could collide with a key
+- The service name `egress-proxy` is long and does not match the section `[container.proxy]`
+
+Decision:
+- Internal variables use the prefix `SBXI_`: `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; `SBXCTR_` is reserved for config keys
+- The compose service `egress-proxy` is `proxy`; its container is `<name>.proxy`
+- `pm proxy-restart` keeps its name and restarts the service `proxy`; the volume `egress` and the socket path `/run/egress/` keep their names
+
+Consequences:
+- Compose files, `tests/acceptance.sh`, manual compose calls, and messages use the new names
+- Scripts that set `SBXCTR_NAME` or call `egress-proxy` must change; earlier changelog entries keep the old names
+- Supersedes the names in AD-11 and AD-17
 
 ## AD-26 – manual PR test matrix on GitHub-hosted runners
 
@@ -407,3 +476,119 @@ Consequences:
   - the install puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
 - `dk` reports `not implemented`, so Docker cells end as `not implemented` when bats passes
 - Latest tool versions mean a run can break when an upstream release changes; the report lists the versions to help find the cause
+
+## AD-27 – util-linux `getopt` for long options
+
+Context:
+- The command line moves to long options (`--user`, `--dry-run`, `--service`) with `--opt value` and `--opt=value`, and every command needs `-h`
+- The script is one Bash file; the project avoids dependencies beyond Bash 4, Git, and the container tools
+- Alternatives:
+  - `getopts` (Bash builtin): short options only, so `--dry-run` and `--service` do not work
+  - a hand-rolled loop: no extra dependency, but every command repeats the code for `--opt=value`, a missing value, `--`, and unknown options, and the code can drift between commands
+  - util-linux `getopt` (enhanced): long options, `--opt=value`, and clean handling of `--` and quoting in one call
+
+Decision:
+- Every command parses its arguments with util-linux `getopt`; short options exist only for `-h` and `-v`
+- The script runs `getopt -T` before it reads any argument; it continues only when the status is exactly 4, and stops with an install hint otherwise (`docs/spec-cli.md`, PR-03 and PR-04)
+  - a missing `getopt` gives status 127, and BSD `getopt` gives status 0
+- util-linux `getopt` accepts unambiguous prefixes of long options; the script rejects them (OP-04)
+
+Consequences:
+- `getopt` is a prerequisite: Linux distributions ship it in `util-linux`
+- macOS ships BSD `getopt`; the user runs `brew install gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and Homebrew does not link it ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
+- The `gh-test` macOS cell installs `gnu-getopt` and sets the `PATH` next to the GNU `gnubin` folders (`.github/scripts/gh-test-install.sh`)
+- Without the prerequisite even `-h` and `-v` fail, because the check runs first
+- One parser path gives the same error messages and exit codes in every command
+
+## AD-28 – one `config` group, new file names, and removed commands
+
+Context:
+- `cf`, `uc`, and `mark` split one concern over three groups, and the user and project file shared the name `sbxctr.conf`
+- `[project]` repeated what the file scope already says
+
+Decision:
+- `config` (alias `cf`) has the verbs `show`, `path`, `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
+  - `cf check` is `config validate`, `cf local` is `config policy`, and `cf mounts` is `config mounts` with `--update` as the default
+  - there is no `get`, `set`, `unset`, or `edit`
+- The user file is `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml`; the project file and root marker is `<root>/sbxctr.toml`
+- The `[project]` section is removed; `runtime` is allowed in `[general]` only
+- `uc` and `user-config`, `mark`, and `sh`, `zsh`, `sh-file`, and `zsh-file` are removed; `init --here` and `completion bash|zsh [--write [--force]]` take over
+- `exec` and `update` are new; the version is `5-toml_conf`
+- It is a hard break: removed names are unknown commands, and old files are ignored
+
+Consequences:
+- Existing users rewrite their config files and run `init --here` once per project (`INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf")
+- Version `5-toml` has no Git tag, so only users of an untagged build are affected
+- Supersedes the names and commands of AD-07, AD-12, AD-13, AD-15, AD-19, and AD-20
+
+## AD-29 – file scope per config key
+
+Context:
+- AD-20 let both files hold every key; a project file could then set `code_dir`, `sandbox_url`, or `install_dir`
+- Those keys describe the user's machine, not one project: `init` runs before a project file exists, and `install` and `completion` run outside a project
+- A machine setting in a project file is silently ignored by those commands, so it looks effective and is not
+
+Decision:
+- Each key in the one key table has a file scope: `user` or `user, project`
+  - `code_dir`, `sandbox_url`, `aliases`, and `install_dir` are user-only; `runtime` is read from both files
+- A user-only key in the project file prints `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `config validate` reports it as an error
+  - the checks run in this order, and only the first failed one warns: unknown key, file scope, section
+- The environment variable `SBXCTR_<KEY>` still overrides every key; the scope limits only the files
+- Precedence step 3 (project file) applies only to keys whose scope includes the project file
+- `config keys` shows the file scope (`files:`); in `config show`, a user-only key never has the origin `project`; `config show --project` lists only keys that the project file may hold
+- `config gen --user` writes every key; `config gen --project` and `init` write only the keys whose scope includes the project file
+- Supersedes the parts of AD-20 that let both files hold every key and write one shared body
+
+Consequences:
+- A new key needs a file scope next to its sections in the key table; keys of `feat/gh-auth-token` set theirs when they merge
+- Users who kept machine settings in `sbxctr.toml` see a warning on every command and must move them to `config.toml`
+- The warning names the real path of the user file, so the fix needs no lookup
+- Settings that are per project and per user, such as `runtime`, keep both scopes
+
+## AD-30 – `install` writes the copy, the links, and completion; one install helper
+
+Context:
+- AD-14 copied the script to `<dir>/sbxctr`; short names and completion were separate steps (`completion --write` and the key `complete_names`)
+- Two commands wrote files with separate logic; the v4 `--force` could move a file into a folder of the target name, and a dangling symlink was replaced without `--force`
+
+Decision:
+- `install` copies the script to `<dir>/sbxctr.sh`, links `<dir>/sbxctr` and each alias to it with the relative value `sbxctr.sh`, and installs completion for each chosen shell
+  - aliases come from `--aliases`, else the user-only key `aliases` (env `SBXCTR_ALIASES`); one list serves the links and the completion names
+  - shells come from `--completion`, else the basename of `$SHELL`; `--no-completion` installs none
+  - a link reports its own name as the program name (`sbxctr`, `sc`)
+- `install` and `completion --write` call one helper
+  - it checks every target before it writes any: tagged version, folder, same file, then existing target; the first failure stops with nothing written
+  - it writes each target through a temporary entry in the same folder and `mv -f`, and a trap removes leftovers
+  - `--force` replaces targets and keeps no backup
+- `complete_names` is renamed `aliases` with comma-separated items (list rules: `docs/spec-cli.md`, OP-12 and IM-06); `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is not read
+- `install` never removes or edits other files, and it never edits shell startup files
+
+Consequences:
+- One command gives a working `sbxctr`, aliases, and completion; `--no-completion` keeps the old copy-only result
+- Both commands give the same errors, and a failed check leaves no half-written install
+- A dropped alias keeps its old link; the user removes it by hand
+- A plain file `<dir>/sbxctr` from an older install blocks the link until `--force`
+- Tests of the tagged-build guard need a patched `VERSION` (`docs/dev-faq.md`)
+- Supersedes the install target of AD-14 and the completion names of AD-12
+
+## AD-31 – diffs go from the local file to the template; color only on a terminal
+
+Context:
+- `config policy --diff` printed the template as the old side and the local file as the new side, while `update`, `config mounts --diff`, and `config gen --diff` printed the local or current file first
+- Users read `-` as "what the template takes away from my file" and `+` as "what it adds"
+- Raw `diff -u` has no color, and `diff --color=auto` ignores `NO_COLOR` on GNU, while BSD and macOS also need `COLORTERM`
+
+Decision:
+- Every diff of `sbxctr.sh` goes from the current or local file (`---`, `-`) to the template or new result (`+++`, `+`); only `config policy` changed direction
+  - a missing old file compares as `/dev/null`, so the new side shows as `+` lines
+- The script runs plain `diff -u` and colors the output with one shared POSIX `awk` filter
+  - color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
+  - the test runs once in the script's own shell, never inside a command substitution, so a captured diff has no escape codes
+  - the first two lines are bold, `@@` lines cyan, `-` lines red, and `+` lines green; messages of the script never get color
+  - the header rule is positional, so a removed line `-- x` is red, not bold
+
+Consequences:
+- `patch -p1` from `sandbox/` applies a `config policy` or `update` diff to `local/<file>`
+- Scripts and tests that parse the old direction of `config policy --diff` must change
+- Piped, captured, and test output stays byte for byte plain `diff -u`
+- The filter must not hide a `diff` status above 1

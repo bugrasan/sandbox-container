@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # sbxctr.sh – sandbox control: set up a project folder (init), run the sandbox
-# with rootless Podman (pm), manage local files (cf), and print completion
+# with rootless Podman (pm), manage config and local files (config), and print
+# completion
 # Messages and generated code contain literal $(...) and backticks on purpose
 # shellcheck disable=SC2016
 
@@ -9,22 +10,35 @@
 # shellcheck disable=SC2317
 if [ -n "${ZSH_VERSION-}" ]; then
   printf '%s\n' 'sbxctr.sh: run this file as a command with bash; do not source it' \
-    'load zsh completion with:  eval "$(sbxctr.sh zsh)"' >&2
+    'load zsh completion with:  eval "$(sbxctr completion zsh)"' >&2
   return 2 2>/dev/null || exit 2
 elif (return 0 2>/dev/null); then
   printf '%s\n' 'sbxctr.sh: run this file as a command with bash; do not source it' \
-    'load bash completion with:  eval "$(sbxctr.sh sh)"' >&2
+    'load bash completion with:  eval "$(sbxctr completion bash)"' >&2
   return 2
 fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=5
-readonly PROG=sbxctr.sh
-readonly CMD=${0##*/}
+readonly VERSION=5-toml_conf
+readonly PROG=${0##*/}
 # How a user runs this script in hints: the project copy needs './'
-RUN=$CMD
-[ "$CMD" != sbxctr.sh ] || RUN=./sbxctr.sh
+RUN=$PROG
+[ "$PROG" != sbxctr.sh ] || RUN=./sbxctr.sh
+
+# Both variables change getopt parsing (operand order, exit codes of -T)
+unset POSIXLY_CORRECT GETOPT_COMPATIBLE
+# util-linux getopt parses every command line; BSD getopt exits 0 on -T
+getopt_rc=0
+getopt -T >/dev/null 2>&1 || getopt_rc=$?
+if [ "$getopt_rc" -ne 4 ]; then
+  printf '%s\n' "$PROG: util-linux getopt not found: 'getopt -T' must exit 4" \
+    '  Linux: install util-linux' \
+    '  macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH' >&2
+  exit 1
+fi
+unset getopt_rc
+
 readonly DEFAULT_SANDBOX_URL=https://github.com/bugrasan/sandbox-container
 readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
 readonly MOUNTS_YAML=local/compose.mounts.yaml
@@ -42,37 +56,367 @@ CANDIDATES=() ENTRY_SRC=() ENTRY_TGT=() ENTRY_MODE=() LOOSE_TGT=()
 PROBLEMS=() RESULT=()
 INIT_FAILED=0
 
-usage() {
-  cat <<USAGE
-Usage: $PROG <group> <command> [options]   version $VERSION
-  init [--name <name> | --dir <path>] --repo <url> [--code-dir <path>] [--sandbox-url <url>] [--no-relative-worktrees]
-       without --name and --dir, the name comes from the repo URL
-  init --interactive [same options]
-       --code-dir <path>    overrides SBXCTR_CODE_DIR; excludes --dir
-       --sandbox-url <url>  default: $DEFAULT_SANDBOX_URL; also SBXCTR_SANDBOX_URL in env or config
-  pm (podman) build | up [--build] | ps | stop | start | down | proxy-restart | test   (docker-compose)
-  dk (docker) ...   not implemented
-  build | up [--build] | ps | stop | start | down | proxy-restart | test
-       run the command of the runtime group; SBXCTR_RUNTIME=podman|docker, default podman
-  mark [<dir>] [--force]
-       write the .sbxctr project root marker and config into <dir> (default: current folder; needs <dir>/sandbox/)
-       commands that need a project use the first folder with .sbxctr at or above the current folder
-  install [--install-dir <dir>] [--force]
-       copy this script to <dir>/sbxctr; default: SBXCTR_INSTALL_DIR or ~/.local/bin
-  user-config (uc) gen [--force] | keys   (config file ~/.config/sbxctr/sbxctr.conf)
-  cf (config) check | show | local [--force] [--diff] | mounts [--force | --update] [--diff]
-  sh | zsh | sh-file [--force] | zsh-file [--force]
-  -h, --help | -v, --version
-USAGE
-}
+# --- help and option parsing ---
 
-usage_error() {
-  [ $# -eq 0 ] || echo "$PROG: $*" >&2
-  usage >&2
+# Words and topic that uerr prints; parse_opts and the group dispatchers set them
+CMD_NAME='' SEE=''
+
+# Usage error: two lines on stderr, no usage text, exit 2
+uerr() {
+  echo "$PROG: ${CMD_NAME:+$CMD_NAME: }$*" >&2
+  echo "see '$PROG help${SEE:+ $SEE}'" >&2
   exit 2
 }
+
+short_help() {
+  cat <<HELP
+Usage: $PROG <command> [options]
+
+Project:
+  init           create a project folder (--here: use the current folder)
+  update         pull the sandbox repo and show template changes
+  exec           run a command in a container (default: bash in agent)
+
+Sandbox (see '$PROG help pm'):
+  pm             sandbox commands with podman (alias podman)
+  dk             sandbox commands with docker (alias docker; not implemented)
+  build          build the images
+  up             start the sandbox (--build: build first)
+  ps             list the containers
+  stop           stop the containers
+  start          start stopped containers
+  down           remove the containers and their volumes
+  proxy-restart  check squid.conf and restart the proxy
+  test           run the acceptance tests
+
+Config (see '$PROG help config'):
+  config         show, generate, and validate config and policy files
+
+Other:
+  completion     print or install shell completion for bash or zsh
+  install        install sbxctr.sh, the sbxctr link, aliases, and completion
+  help           show this text, or help for a group or command
+
+Options:
+  -h, --help     show this help
+  -v, --version  show the version
+
+Groups: config (alias cf), pm (alias podman)
+Exit codes: 0 ok, 1 error, 2 usage
+Run '$PROG help <group>' for the commands of a group.
+HELP
+}
+
+pm_help() {
+  cat <<HELP
+Usage: $PROG pm <command> [options]            alias: podman
+
+Run the sandbox with rootless Podman and docker-compose.
+Each command also works at top level: $PROG up, $PROG ps, ...
+The top-level form follows the runtime key (podman or docker).
+
+Commands:
+  build          build the images
+  up             start the sandbox
+  ps             list the containers
+  stop           stop the containers
+  start          start stopped containers
+  down           remove the containers and their volumes
+  proxy-restart  check local/squid.conf and restart the proxy
+  test           run the acceptance tests
+
+Options:
+  --build        up: build the images first
+  -h, --help     show this help
+
+Exit codes: 0 ok, 1 error, 2 usage
+HELP
+}
+
+config_help() {
+  cat <<HELP
+Usage: $PROG config <command> [options]        alias: cf
+
+Manage the TOML config files and the local policy files.
+
+Files:
+  user     $(user_config_path)
+  project  <project>/sbxctr.toml (also marks the project root)
+
+Precedence: option > env SBXCTR_<KEY> > project file > user file > default
+
+Commands:
+  show      show effective values and where each one comes from
+  path      print the config file paths
+  gen       write a commented config template
+  keys      list every key with sections, default, and explanation
+  validate  check the config files, policy files, and mounts
+  policy    create or compare the local policy files
+  mounts    generate or merge local/compose.mounts.yaml
+
+Options:
+  --user       use the user file (show, path, gen, validate)
+  --project    use the project file (show, path, gen, validate)
+  --dry-run    gen: print the template to stdout; write nothing
+  --diff       gen, policy, mounts: print a diff; write nothing
+  --force      gen, policy, mounts: overwrite; keep a backup
+  --update     mounts: merge new mount folders into the file (default)
+  -h, --help   show this help
+
+Read commands (show, path, validate) default to both scopes.
+The write command gen needs --user or --project.
+Exit codes: 0 ok, 1 error, 2 usage
+Run '$PROG config <command> -h' for the options of one command.
+HELP
+}
+
+# Sets CI_USAGE, CI_DESC, and CI_OPTS ("<spec>|<description>" per option) of
+# command $1, in canonical words: init, config show, pm up, or up. The option
+# specs are also the source of the getopt options (see parse_opts)
+cmd_info() {
+  local force='overwrite an existing target; keep a backup'
+  local user='--user|use the user file' project='--project|use the project file'
+  local diff='--diff|print a diff; write nothing'
+  CI_OPTS=()
+  case $1 in
+    init)
+      CI_USAGE='init [--here|--name <n>|--dir <p>] [--repo <url>] [options]'
+      CI_DESC='Create a project folder with the repo and the sandbox clones.'
+      CI_OPTS=('--here|use the current folder as the project folder'
+        '--name <name>|project name; folder is <code-dir>/_<name>'
+        '--dir <path>|project folder; name is its basename'
+        '--repo <url>|repo to clone (required unless --here)'
+        '--code-dir <path>|folder that holds projects; excludes --dir'
+        '--sandbox-url <url>|sandbox repo to clone'
+        '--no-relative-worktrees|skip git worktree.useRelativePaths'
+        '--interactive|ask for missing values and confirm the plan') ;;
+    update)
+      CI_USAGE='update [--dry-run]'
+      CI_DESC='Pull the sandbox repo and compare changed templates with local/.'
+      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout') ;;
+    exec)
+      CI_USAGE='exec [--service agent|proxy] [--] [<command>...]'
+      CI_DESC='Run a command in a running container of this project (default: bash).'
+      CI_OPTS=('--service <name>|container service: agent (default) or proxy'
+        '--|end of options; the rest is the command') ;;
+    completion)
+      CI_USAGE='completion bash|zsh [--aliases <list>] [--write [--force]]'
+      CI_DESC='Print the shell completion script, or install it with --write.'
+      CI_OPTS=('--aliases <list>|extra command names, comma-separated (key aliases)'
+        '--write|install into the user completion folder'
+        '--force|replace an existing target') ;;
+    install)
+      CI_USAGE='install [--install-dir <dir>] [--aliases <list>] [options]'
+      CI_DESC='Install sbxctr.sh, the sbxctr and alias links, and shell completion.'
+      CI_OPTS=('--install-dir <dir>|target folder (default: install_dir key)'
+        '--aliases <list>|extra command names, comma-separated (key aliases)'
+        '--completion <list>|shells for completion, comma-separated: bash, zsh'
+        '--no-completion|install no shell completion'
+        '--force|replace an existing target') ;;
+    help)
+      CI_USAGE='help [<group> | <command>]'
+      CI_DESC='Show the short help, or help for a group or command.' ;;
+    dk)
+      CI_USAGE=dk
+      CI_DESC='Docker runtime; not implemented yet.' ;;
+    'config show')
+      CI_USAGE='config show [--user|--project]'
+      CI_DESC='Show effective values and where each one comes from.'
+      CI_OPTS=("$user" "$project") ;;
+    'config path')
+      CI_USAGE='config path [--user|--project]'
+      CI_DESC='Print the config file paths.'
+      CI_OPTS=("$user" "$project") ;;
+    'config gen')
+      CI_USAGE='config gen --user|--project [--dry-run|--diff|--force]'
+      CI_DESC='Write a commented config template.'
+      CI_OPTS=("$user" "$project"
+        '--dry-run|update: change nothing; gen: print to stdout' "$diff"
+        "--force|$force") ;;
+    'config keys')
+      CI_USAGE='config keys'
+      CI_DESC='List every key with sections, default, and explanation.' ;;
+    'config validate')
+      CI_USAGE='config validate [--user|--project]'
+      CI_DESC='Check the config files, and in a project the policy files and mounts.'
+      CI_OPTS=("$user" "$project") ;;
+    'config policy')
+      CI_USAGE='config policy [--force|--diff]'
+      CI_DESC='Create or compare the local policy files (squid.conf, mounts).'
+      CI_OPTS=("--force|$force" "$diff") ;;
+    'config mounts')
+      CI_USAGE='config mounts [--update|--force] [--diff]'
+      CI_DESC='Generate or merge local/compose.mounts.yaml from ../mounts/.'
+      CI_OPTS=('--update|merge new mount folders into the file (default)'
+        "--force|$force" "$diff") ;;
+    build | 'pm build') CI_USAGE=$1 CI_DESC='Build the images.' ;;
+    up | 'pm up')
+      CI_USAGE="$1 [--build]" CI_DESC='Start the sandbox.'
+      CI_OPTS=('--build|build the images first') ;;
+    ps | 'pm ps') CI_USAGE=$1 CI_DESC='List the containers.' ;;
+    stop | 'pm stop') CI_USAGE=$1 CI_DESC='Stop the containers.' ;;
+    start | 'pm start') CI_USAGE=$1 CI_DESC='Start stopped containers.' ;;
+    down | 'pm down') CI_USAGE=$1 CI_DESC='Remove the containers and their volumes.' ;;
+    proxy-restart | 'pm proxy-restart')
+      CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
+    test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
+    *) die "internal error: no help for '$1'" ;;
+  esac
+}
+
+print_cmd_help() {
+  local o
+  cmd_info "$1"
+  printf 'Usage: %s %s\n\n%s\n\nOptions:\n' "$PROG" "$CI_USAGE" "$CI_DESC"
+  for o in ${CI_OPTS[@]+"${CI_OPTS[@]}"}; do
+    printf '%-28s%s\n' "  ${o%%|*}" "${o#*|}"
+  done
+  printf '%-28s%s\n' '  -h, --help' 'show this help'
+  printf '\nExit codes: 0 ok, 1 error, 2 usage\n'
+}
+
+# Value options whose empty value counts as missing (OP-07)
+readonly NONEMPTY_OPTS=' --code-dir --install-dir '
+
+# Results of parse_opts: option -> value (1 for flags), the options in
+# command-line order, and the operands
+declare -A OPTS=()
+GIVEN=() ARGS=()
+
+# Parses the arguments $3... of command $1 (canonical words; $2 is the topic
+# of the 'see' line) with getopt, using the option specs of cmd_info; short
+# options other than -h do not exist. Sets OPTS, GIVEN, and ARGS. -h or --help
+# before '--' prints the help and exits 0 before anything else is checked
+parse_opts() {
+  local display=$1 tok name val i o longs='' parsed expect=0 stop=0 optstr=''
+  local -A takes=() seen=()
+  local -a args
+  CMD_NAME=$display SEE=$2
+  shift 2
+  args=("$@")
+  [ "$display" != exec ] || stop=1
+  cmd_info "$display"
+  # hidden option (UP-09): parsed, but absent from help and completion
+  [ "$display" != update ] || CI_OPTS+=('--rebuild|hidden')
+  for o in ${CI_OPTS[@]+"${CI_OPTS[@]}"}; do
+    [ "${o%%|*}" != -- ] || continue
+    name=${o%%[ |]*}
+    if [[ ${o%%|*} == *' <'* ]]; then takes[$name]=1; else takes[$name]=0; fi
+    longs+=${longs:+,}${name#--}
+    [ "${takes[$name]}" = 0 ] || longs+=:
+  done
+  for tok in ${args[@]+"${args[@]}"}; do
+    case $tok in
+      -h | --help) print_cmd_help "$display"; exit 0 ;;
+    esac
+    if ((expect)); then expect=0; continue; fi
+    case $tok in
+      --) break ;;
+      --*=*) ;;
+      --*) if [ "${takes[$tok]-}" = 1 ]; then expect=1; fi ;;
+      -?*) ;;
+      *) if ((stop)); then break; fi ;;
+    esac
+  done
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    tok=${args[i]}
+    case $tok in
+      --) break ;;
+      --*)
+        name=${tok%%=*}
+        [ -n "${takes[$name]+x}" ] || uerr "unknown option '$name'"
+        [ -z "${seen[$name]+x}" ] || uerr "$name given twice"
+        seen[$name]=1
+        if [ "${takes[$name]}" = 1 ]; then
+          if [[ $tok == *=* ]]; then val=${tok#*=}
+          elif ((i + 1 < ${#args[@]})); then i=$((i + 1)); val=${args[i]}
+          else uerr "$name needs a value"
+          fi
+          if [[ -z $val && $NONEMPTY_OPTS == *" $name "* ]]; then uerr "$name needs a value"; fi
+        elif [[ $tok == *=* ]]; then
+          uerr "$name takes no value"
+        fi ;;
+      -?*) uerr "unknown option '$tok'" ;;
+      *) if ((stop)); then break; fi ;;
+    esac
+  done
+  # A leading + stops at the first operand (exec)
+  ((!stop)) || optstr=+
+  parsed=$(getopt -o "$optstr" -l "$longs" -n "$PROG $display" \
+    -- ${args[@]+"${args[@]}"}) || uerr "cannot parse the arguments"
+  eval "set -- $parsed"
+  OPTS=() GIVEN=() ARGS=()
+  while (($#)); do
+    [ "$1" != -- ] || { shift; break; }
+    GIVEN+=("$1")
+    if [ "${takes[$1]}" = 1 ]; then OPTS[$1]=$2; shift 2; else OPTS[$1]=1; shift; fi
+  done
+  ARGS=("$@")
+  case $display in
+    exec | completion | help) ;;
+    *) [ ${#ARGS[@]} -eq 0 ] || uerr "unexpected argument '${ARGS[0]}'" ;;
+  esac
+}
+
+opt_set() { [ -n "${OPTS[$1]+x}" ]; }
+
+# Fails when two given options exclude each other; each argument is a pair
+# "<a> <b>". The first clash in command-line order is named (OP-11)
+excl() {
+  local i j p a b
+  for ((j = 1; j < ${#GIVEN[@]}; j++)); do
+    for ((i = 0; i < j; i++)); do
+      for p; do
+        read -r a b <<<"$p"
+        if [[ ${GIVEN[i]} == "$a" && ${GIVEN[j]} == "$b" ||
+          ${GIVEN[i]} == "$b" && ${GIVEN[j]} == "$a" ]]; then
+          uerr "${GIVEN[i]} and ${GIVEN[j]} exclude each other"
+        fi
+      done
+    done
+  done
+}
+
+group_cmds() {
+  case $1 in
+    config) echo 'show path gen keys validate policy mounts' ;;
+    pm) echo 'build up ps stop start down proxy-restart test' ;;
+  esac
+}
+
+help_main() {
+  local a b g
+  parse_opts help '' "$@"
+  [ ${#ARGS[@]} -le 2 ] || uerr "unexpected argument '${ARGS[2]}'"
+  a=${ARGS[0]-} b=${ARGS[1]-}
+  if [ ${#ARGS[@]} -eq 0 ]; then short_help; return; fi
+  case $a in
+    config | cf | pm | podman)
+      g=config
+      [ "$a" != pm ] && [ "$a" != podman ] || g=pm
+      if [ -z "$b" ]; then
+        if [ "$g" = pm ]; then pm_help; else config_help; fi
+      elif [[ " $(group_cmds "$g") " == *" $b "* ]]; then
+        print_cmd_help "$g $b"
+      else
+        uerr "unknown topic '$b'"
+      fi ;;
+    init | update | exec | completion | install | help | dk | docker | build | up | ps | \
+      stop | start | down | proxy-restart | test)
+      [ -z "$b" ] || uerr "unknown topic '$b'"
+      print_cmd_help "${a/docker/dk}" ;;
+    *) uerr "unknown topic '$a'" ;;
+  esac
+}
+
 die() { echo "$PROG: $*" >&2; exit 1; }
-warn() { echo "$PROG: warning: $*" >&2; }
+
+# config validate sets WARN_AS=error to report TOML problems as errors
+WARN_AS=warning WARN_COUNT=0
+warn() {
+  WARN_COUNT=$((WARN_COUNT + 1))
+  echo "$PROG: $WARN_AS: $*" >&2
+}
 
 is_reserved() {
   case $1 in
@@ -85,45 +429,55 @@ reject_reserved() {
   ! is_reserved "$1" || die "'$1' is reserved"
 }
 
-# Prints the number in the 'readonly VERSION=<n>' line of file $1 (never sourced)
+# Prints <n> or <n>-<tag> of the 'readonly VERSION=' line of file $1 (never sourced)
 script_version() {
-  sed -n 's/^readonly VERSION=\([0-9][0-9]*\)$/\1/p;T;q' "$1"
+  sed -n 's/^readonly VERSION=\([0-9][0-9]*\(-[a-z0-9][a-z0-9_]*\)\{0,1\}\)$/\1/p;T;q' "$1"
 }
 
-# Sets PROJECT_DIR to the first folder at or above $PWD that holds a file .sbxctr
-find_root() {
+# Sets PROJECT_DIR to the first folder at or above $PWD that holds a file sbxctr.toml
+find_root_quiet() {
   local dir
   dir=$(pwd -P)
-  until [ -f "$dir/.sbxctr" ]; do
-    [ "$dir" != / ] ||
-      die "no project root found: no .sbxctr in $(pwd -P) or above; run '$RUN mark' in the project folder, or create a project with 'init'"
+  until [ -f "$dir/sbxctr.toml" ]; do
+    [ "$dir" != / ] || return 1
     dir=$(dirname "$dir")
   done
   PROJECT_DIR=$dir
 }
 
+# Like find_root_quiet, but dies: for commands that need a project
+find_root() {
+  find_root_quiet ||
+    die "no project root found: no sbxctr.toml in $(pwd -P) or above; run '$RUN init --here' in the project folder, or create a project with 'init'"
+}
+
 PCONF_LOADED=0
-# Finds the project root and loads its .sbxctr settings once
+# Finds the project root and loads its sbxctr.toml settings once
 load_project_config() {
   find_root
   ((!PCONF_LOADED)) || return 0
   PCONF_LOADED=1
-  parse_config_file "$PROJECT_DIR/.sbxctr" PCONF project
+  parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF
 }
 
-load_context() {
-  local base theirs
-  load_project_config
-  base=${PROJECT_DIR##*/}
+# Sets NAME from the folder name of PROJECT_DIR and rejects bad names
+project_name() {
+  local base=${PROJECT_DIR##*/}
   NAME=${base#_}
   [[ $NAME =~ $NAME_RE ]] ||
     die "invalid project name '$NAME' from $PROJECT_DIR: use lowercase letters, digits, and '-'; start with a letter; max 40"
   reject_reserved "$NAME"
+}
+
+load_context() {
+  local theirs
+  load_project_config
+  project_name
   SBX_DIR=$PROJECT_DIR/sandbox
-  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has a .sbxctr but no sandbox/ folder"
+  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has an sbxctr.toml but no sandbox/ folder"
   [ -f "$SBX_DIR/sbxctr.sh" ] || die "$SBX_DIR/sbxctr.sh missing"
   theirs=$(script_version "$SBX_DIR/sbxctr.sh")
-  if [[ $theirs =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
+  if [[ $theirs =~ ^[0-9]+$ && $VERSION =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
     warn "installed sbxctr.sh version $VERSION is older than the project copy version $theirs in $SBX_DIR/sbxctr.sh; run '$SBX_DIR/sbxctr.sh install --force'"
   fi
   [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local/ missing; it is part of the repo: git -C $SBX_DIR checkout -- local"
@@ -287,7 +641,7 @@ is_outdated() {
 }
 
 warn_outdated_one() {
-  warn "local/$1 is older than templates/$1; see '$RUN cf local --diff'"
+  warn "local/$1 is older than templates/$1; see '$RUN config policy --diff'"
 }
 
 # Copies file $1 to $1.bak-<UTC time>, adding -<n> if that name exists;
@@ -307,7 +661,7 @@ backup_file() {
 require_local_files() {
   local f
   for f in "${LOCAL_FILES[@]}"; do
-    [ -f "local/$f" ] || die "local/$f missing; create it with '$RUN cf local'"
+    [ -f "local/$f" ] || die "local/$f missing; create it with '$RUN config policy'"
   done
 }
 
@@ -322,50 +676,48 @@ cf_check_logic() {
 }
 
 show_line() { printf '%-13s%s\n' "$1" "$2"; }
-show_folder() {
-  local mark=''
-  [ -d "$2" ] || mark='   [missing]'
-  show_line "$1" "$2 -> $3$mark"
-}
 local_mark() {
   if [ ! -f "local/$1" ]; then echo '   [missing]'
   elif is_outdated "$1"; then echo '   [outdated]'
   fi
 }
 
-cf_show() {
-  local i
-  show_line name: "$NAME"
-  show_line project: "$PROJECT_DIR"
-  show_folder repo: "$PROJECT_DIR/$NAME" "/workspaces/$NAME"
-  show_folder worktrees: "$PROJECT_DIR/worktrees" /workspaces/worktrees
-  show_line squid.conf: "local/squid.conf$(local_mark squid.conf)"
-  show_line "mounts file:" "$MOUNTS_YAML$(local_mark compose.mounts.yaml)"
-  ENTRY_SRC=() ENTRY_TGT=()
-  [ ! -f "$MOUNTS_YAML" ] || parse_mounts_file "$MOUNTS_YAML"
-  echo "mounts:"
-  for i in "${!ENTRY_SRC[@]}"; do
-    echo "  ../mounts/${ENTRY_SRC[i]} -> /home/vscode/${ENTRY_TGT[i]}"
-  done
-  validate_entries
-  report_problems warning
+# CF-09: decide once, in the script's own shell, so $(...) cannot hide the tty
+DIFF_COLOR=0
+set_diff_color() {
+  DIFF_COLOR=0
+  if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then DIFF_COLOR=1; fi
 }
 
-cf_local() {
-  local force=0 diff=0 arg f
-  for arg in "$@"; do
-    case $arg in
-      --force) force=1 ;;
-      --diff) diff=1 ;;
-      *) usage_error "cf local: unknown option '$arg'" ;;
-    esac
-  done
+# CF-08, CF-09: diff -u old new with two labels; returns the diff status
+run_diff() {
+  local rc
+  if ((!DIFF_COLOR)); then
+    diff -u --label "$1" --label "$2" "$3" "$4"
+    return
+  fi
+  diff -u --label "$1" --label "$2" "$3" "$4" |
+    awk 'NR <= 2 { printf "\033[1m%s\033[0m\n", $0; next }
+      /^@@/ { printf "\033[36m%s\033[0m\n", $0; next }
+      /^-/ { printf "\033[31m%s\033[0m\n", $0; next }
+      /^\+/ { printf "\033[32m%s\033[0m\n", $0; next }
+      { print }' && rc=${PIPESTATUS[0]} || rc=${PIPESTATUS[0]}
+  return "$rc"
+}
+
+cf_policy() {
+  local force=0 diff=0 f
+  parse_opts 'config policy' config "$@"
+  ! opt_set --force || force=1
+  ! opt_set --diff || diff=1
+  load_config
   load_context
+  set_diff_color
   for f in "${LOCAL_FILES[@]}"; do
     if ((diff)); then
       local cur=/dev/null
       [ ! -f "local/$f" ] || cur=local/$f
-      diff -u --label "a/templates/$f" --label "b/local/$f" "templates/$f" "$cur" || [ $? -eq 1 ]
+      run_diff "a/local/$f" "b/templates/$f" "$cur" "templates/$f" || [ $? -eq 1 ]
     elif ((force)); then
       [ ! -e "local/$f" ] || backup_file "local/$f"
       cp "templates/$f" "local/$f"
@@ -485,29 +837,24 @@ enable_nested() {
 show_diff() {
   local current=/dev/null
   [ ! -f "$MOUNTS_YAML" ] || current=$MOUNTS_YAML
-  diff -u --label "a/$MOUNTS_YAML" --label "b/$MOUNTS_YAML" \
+  set_diff_color
+  run_diff "a/$MOUNTS_YAML" "b/$MOUNTS_YAML" \
     "$current" <(printf '%s\n' "${RESULT[@]}") || [ $? -eq 1 ]
 }
 
 cf_mounts() {
-  local force=0 update=0 diff=0 arg
-  for arg in "$@"; do
-    case $arg in
-      --force) force=1 ;;
-      --update) update=1 ;;
-      --diff) diff=1 ;;
-      *) usage_error "cf mounts: unknown option '$arg'" ;;
-    esac
-  done
-  ((!(force && update))) || usage_error "cf mounts: --force and --update exclude each other"
+  local force=0 update=0 diff=0
+  parse_opts 'config mounts' config "$@"
+  excl '--update --force'
+  ! opt_set --force || force=1
+  ! opt_set --diff || diff=1
+  if opt_set --update || ((!force)); then update=1; fi
+  load_config
   load_context
   if ((update)); then
-    [ -f "$MOUNTS_YAML" ] || die "$MOUNTS_YAML missing; create it with '$RUN cf local'"
+    [ -f "$MOUNTS_YAML" ] || die "$MOUNTS_YAML missing; create it with '$RUN config policy'"
     merge_mounts "$MOUNTS_YAML" update
   else
-    if ((!force && !diff)) && [ -e "$MOUNTS_YAML" ]; then
-      die "$MOUNTS_YAML exists; use --update to merge or --force to overwrite"
-    fi
     merge_mounts templates/compose.mounts.yaml fresh
   fi
   if ((diff)); then show_diff; return; fi
@@ -517,21 +864,201 @@ cf_mounts() {
   echo "$PROG: wrote $MOUNTS_YAML (${#ENTRY_SRC[@]} mounts)"
 }
 
+cf_path() {
+  parse_opts 'config path' config "$@"
+  excl '--user --project'
+  if opt_set --user; then
+    user_config_path
+  elif opt_set --project; then
+    find_root
+    echo "$PROJECT_DIR/sbxctr.toml"
+  else
+    printf '%-9s%s\n' user: "$(user_config_path)"
+    if find_root_quiet; then printf '%-9s%s\n' project: "$PROJECT_DIR/sbxctr.toml"
+    else printf '%-9s%s\n' project: '(none)'
+    fi
+  fi
+}
+
+# Prints the value of key $2 from the map named $1: the first non-empty value
+# in section order
+file_value() {
+  local -n map=$1
+  local sec
+  for sec in "${SECTIONS[@]}"; do
+    if [ -n "${map[$sec.$2]:-}" ]; then echo "${map[$sec.$2]}"; return 0; fi
+  done
+  return 1
+}
+
+# Expands a leading ~ of default $1 to $HOME
+expand_home() {
+  if [[ $1 == '~' ]]; then echo "$HOME"
+  elif [[ $1 == \~/* ]]; then echo "$HOME/${1#\~/}"
+  else echo "$1"
+  fi
+}
+
+cf_show() {
+  local scope=both row key secs def help val origin env w1=3 w2=5 mark
+  local -a rows=()
+  parse_opts 'config show' config "$@"
+  excl '--user --project'
+  if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
+  CONF_LOADED=1
+  case $scope in
+    user) parse_config_file "$(user_config_path)" CONF ;;
+    project) load_project_config ;;
+    both) CONF_LOADED=0; load_config ;;
+  esac
+  if [ "$scope" != project ]; then
+    mark=''
+    [ -f "$(user_config_path)" ] || mark='   [missing]'
+    show_line user: "$(user_config_path)$mark"
+  fi
+  if [ "$scope" != user ]; then
+    if find_root_quiet; then
+      show_line project: "$PROJECT_DIR/sbxctr.toml"
+      if [ -d "$PROJECT_DIR/sandbox/local" ]; then
+        for key in squid.conf compose.mounts.yaml; do
+          mark=$(cd "$PROJECT_DIR/sandbox" && local_mark "$key")
+          show_line "${key/compose.mounts.yaml/mounts file}:" "sandbox/local/$key$mark"
+        done
+      fi
+    else
+      show_line project: '(none)'
+    fi
+  fi
+  rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r key _ secs def help <<<"$row"
+    env=SBXCTR_${key^^}
+    case $scope in
+      user) val=$(file_value CONF "$key") || continue; origin=user ;;
+      project) val=$(file_value PCONF "$key") || continue; origin=project ;;
+      both)
+        if [ -n "${!env:-}" ]; then val=${!env} origin=env
+        elif [ -n "${PCONF[general.$key]:-}" ]; then val=${PCONF[general.$key]} origin=project
+        elif [ -n "${CONF[general.$key]:-}" ]; then val=${CONF[general.$key]} origin=user
+        else val=$def origin=default
+          [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+        fi ;;
+    esac
+    [ -n "$val" ] || val='""'
+    rows+=("$key"$'\x1f'"$val"$'\x1f'"$origin")
+  done
+  for row in "${rows[@]}"; do
+    IFS=$'\x1f' read -r key val origin <<<"$row"
+    ((${#key} + 2 <= w1)) || w1=$((${#key} + 2))
+    ((${#val} + 2 <= w2)) || w2=$((${#val} + 2))
+  done
+  echo
+  for row in "${rows[@]}"; do
+    IFS=$'\x1f' read -r key val origin <<<"$row"
+    printf '%-*s%-*s%s\n' "$w1" "$key" "$w2" "$val" "$origin"
+  done
+}
+
+cf_keys() {
+  local row key files secs def help first=1
+  parse_opts 'config keys' config "$@"
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r key files secs def help <<<"$row"
+    ((first)) || echo
+    first=0
+    [ -n "$def" ] || def='""'
+    printf '%s\n  env:       SBXCTR_%s\n  files:     %s\n  sections:  %s\n  default:   %s\n  %s\n' \
+      "$key" "${key^^}" "${files//,/, }" "${secs//,/, }" "$def" "$help"
+  done
+}
+
+cf_gen() {
+  local target tpl
+  parse_opts 'config gen' config "$@"
+  excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
+  opt_set --user || opt_set --project || uerr "--user or --project required"
+  if opt_set --user; then
+    tpl=user_template target=$(user_config_path)
+  else
+    tpl=marker_template
+    find_root
+    target=$PROJECT_DIR/sbxctr.toml
+  fi
+  if opt_set --dry-run; then
+    "$tpl"
+    return
+  fi
+  if opt_set --diff; then
+    local cur=/dev/null
+    [ ! -f "$target" ] || cur=$target
+    if cmp -s "$cur" <("$tpl"); then
+      echo "no differences"
+    else
+      set_diff_color
+      run_diff "$target" "$target (template)" \
+        "$cur" <("$tpl") || [ $? -eq 1 ]
+    fi
+    return
+  fi
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    opt_set --force || die "$target exists; use --force to replace it (a backup is kept)"
+    if [ -e "$target" ]; then backup_file "$target"; else rm -f -- "$target"; fi
+  fi
+  mkdir -p "$(dirname "$target")"
+  "$tpl" >"$target"
+  echo "$PROG: wrote $target"
+}
+
+cf_validate() {
+  local scope=both f rc=0 before i
+  local -A scratch=()
+  local -a files=() scopes=()
+  parse_opts 'config validate' config "$@"
+  excl '--user --project'
+  if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
+  [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
+  if [ "$scope" = project ] || { [ "$scope" = both ] && find_root_quiet; }; then
+    find_root
+    files+=("$PROJECT_DIR/sbxctr.toml")
+    scopes+=(project)
+  fi
+  WARN_AS=error
+  for i in "${!files[@]}"; do
+    f=${files[i]}
+    if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
+    before=$WARN_COUNT
+    # shellcheck disable=SC2034 # filled through a nameref
+    scratch=()
+    parse_config_file "$f" scratch "${scopes[i]}"
+    if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
+  done
+  WARN_AS=warning
+  if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
+    # Already parsed above; load_context must not report the file again
+    PCONF_LOADED=1
+    load_context
+    cf_check_logic
+  fi
+  exit "$rc"
+}
+
 cf_main() {
-  local cmd=${1:-}
-  [ $# -eq 0 ] || shift
-  case $cmd in
-    -h | --help) usage ;;
-    check | show)
-      [ $# -eq 0 ] || usage_error "cf $cmd: unexpected argument '$1'"
-      load_config
-      load_context
-      if [ "$cmd" = check ]; then cf_check_logic; else cf_show; fi
-      ;;
-    local) load_config; cf_local "$@" ;;
-    mounts) load_config; cf_mounts "$@" ;;
-    '') usage_error ;;
-    *) usage_error "unknown cf command '$cmd'" ;;
+  local verb=${1:-}
+  CMD_NAME=config SEE=config
+  if [ $# -eq 0 ] || [ "$verb" = -h ] || [ "$verb" = --help ]; then
+    config_help
+    return
+  fi
+  shift
+  case $verb in
+    path) cf_path "$@" ;;
+    policy) cf_policy "$@" ;;
+    mounts) cf_mounts "$@" ;;
+    show) cf_show "$@" ;;
+    keys) cf_keys "$@" ;;
+    gen) cf_gen "$@" ;;
+    validate) cf_validate "$@" ;;
+    *) uerr "unknown command '$verb'" ;;
   esac
 }
 
@@ -545,7 +1072,7 @@ require_project_dirs() {
 export_compose_env() {
   [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set"
   unset COMPOSE_PROJECT_NAME
-  export SBXCTR_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
+  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
   export COMPOSE_FILE=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml:$SBX_DIR/$MOUNTS_YAML
   systemctl --user start podman.socket
   export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
@@ -557,17 +1084,17 @@ proxy_restart() {
     --network=none --http-proxy=false \
     -v "$SBX_DIR/local/squid.conf":/c.conf:ro "${SQUID_IMAGE:-localhost/squid:1}" \
     squid -k parse -f /c.conf || die "local/squid.conf check failed; proxy not restarted"
-  exec docker-compose restart egress-proxy
+  exec docker-compose restart proxy
 }
 
 run_acceptance() {
   local target
-  SBXCTR_MOUNT_TARGETS=
+  SBXI_MOUNT_TARGETS=
   parse_mounts_file "$MOUNTS_YAML" 2>/dev/null
   for target in "${ENTRY_TGT[@]}"; do
-    SBXCTR_MOUNT_TARGETS+=/home/vscode/$target$'\n'
+    SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
-  export SBXCTR_MOUNT_TARGETS COMPOSE=docker-compose
+  export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
   exec "$SBX_DIR/tests/acceptance.sh"
 }
 
@@ -583,17 +1110,10 @@ check_agent_git() {
   fi
 }
 
-pm_main() {
-  local cmd=${1:-}
-  [ $# -eq 0 ] || shift
-  case $cmd in
-    -h | --help) usage; return ;;
-    build | ps | stop | start | down | proxy-restart | test)
-      [ $# -eq 0 ] || usage_error "pm $cmd: unexpected argument '$1'" ;;
-    up) [[ $# -eq 0 || ($# -eq 1 && $1 == --build) ]] || usage_error "pm up: bad argument" ;;
-    '') usage_error ;;
-    *) usage_error "unknown pm command '$cmd'" ;;
-  esac
+# Runs pm command $1 with its parsed options in OPTS (load_config and the
+# project lookup come after option parsing, so -h never needs a project)
+pm_exec() {
+  local cmd=$1
   load_config
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
@@ -605,7 +1125,9 @@ pm_main() {
   export_compose_env
   case $cmd in
     build) exec docker-compose build ;;
-    up) docker-compose up -d "$@"; check_agent_git ;;
+    up)
+      if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
+      check_agent_git ;;
     ps) exec docker-compose ps -a ;;
     stop) exec docker-compose stop ;;
     start) exec docker-compose start ;;
@@ -615,68 +1137,182 @@ pm_main() {
   esac
 }
 
+pm_main() {
+  local cmd=${1:-}
+  CMD_NAME=pm SEE=pm
+  if [ $# -eq 0 ] || [ "$cmd" = -h ] || [ "$cmd" = --help ]; then
+    pm_help
+    return
+  fi
+  shift
+  case $cmd in
+    build | up | ps | stop | start | down | proxy-restart | test)
+      parse_opts "pm $cmd" pm "$@"
+      pm_exec "$cmd" ;;
+    *) uerr "unknown command '$cmd'" ;;
+  esac
+}
+
 # --- config ---
 
-# Config keys: name|default shown to users|explanation
+readonly SECTIONS=(general container container.agent container.proxy container.broker)
+
+# The key table: name|files (user or user,project)|allowed sections
+# (comma-separated)|default|explanation
 CONF_KEYS=(
-  "SBXCTR_CODE_DIR|~/code|folder that holds the project folders"
-  "SBXCTR_SANDBOX_URL|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
-  "SBXCTR_COMPLETE_NAMES||extra command names for shell completion, separated by spaces"
-  "SBXCTR_RUNTIME|podman|container runtime for top-level commands: podman or docker"
-  "SBXCTR_INSTALL_DIR|~/.local/bin|folder that 'install' copies sbxctr to"
+  "code_dir|user|general|~/code|folder that holds the project folders"
+  "sandbox_url|user|general|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
+  "aliases|user|general||extra command names for install and completion, comma-separated"
+  "install_dir|user|general|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  "runtime|user,project|general|podman|container runtime for top-level commands: podman or docker"
 )
+# Keys whose value starts with ~ or ~/ for $HOME
+readonly PATH_KEYS=" code_dir install_dir "
 
-# Keys that .sbxctr may set; all other keys belong in the user config file
-PROJECT_KEYS=(SBXCTR_RUNTIME)
-
+# Values per file, keyed by <section>.<key>
+# shellcheck disable=SC2034 # read through namerefs
 declare -A CONF=() PCONF=()
-is_conf_key() {
-  local row
+
+is_section() {
+  local s
+  for s in "${SECTIONS[@]}"; do
+    [ "$s" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# Sets KEY_FILES and KEY_SECTIONS (both comma-separated) of key $1; fails for
+# an unknown key
+key_sections() {
+  local row name
   for row in "${CONF_KEYS[@]}"; do
-    [ "${row%%|*}" = "$1" ] && return 0
+    IFS='|' read -r name KEY_FILES KEY_SECTIONS _ <<<"$row"
+    [ "$name" = "$1" ] || continue
+    return 0
   done
   return 1
 }
 
-is_project_key() {
-  local key
-  for key in "${PROJECT_KEYS[@]}"; do
-    [ "$key" = "$1" ] && return 0
-  done
+user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml"; }
+
+# Sets VAL from the text after '=' in $1; sets REASON and fails if the text is
+# not in the TOML subset. A later version adds arrays here: parse '[' ... ']'
+# into a list value, and let keys that need a list read it
+# shellcheck disable=SC1003 # backslash in quotes is intended
+parse_value() {
+  local s=$1 c out='' i rest
+  VAL='' REASON=''
+  s=${s##+([[:space:]])}
+  case $s in
+    '"""'* | "'''"*) REASON='multiline strings are not supported'; return 1 ;;
+    '['*) REASON='arrays are not supported yet'; return 1 ;;
+    '{'*) REASON='inline tables are not supported'; return 1 ;;
+    '"'*)
+      for ((i = 1; i < ${#s}; i++)); do
+        c=${s:i:1}
+        if [ "$c" = '\' ]; then
+          i=$((i + 1))
+          case ${s:i:1} in
+            '\') out+='\' ;;
+            '"') out+='"' ;;
+            t) out+=$'\t' ;;
+            n) out+=$'\n' ;;
+            r) out+=$'\r' ;;
+            *) REASON='invalid escape in string'; return 1 ;;
+          esac
+        elif [ "$c" = '"' ]; then
+          rest=${s:i+1}
+          if [[ $rest =~ ^[[:space:]]*(#.*)?$ ]]; then VAL=$out; return 0; fi
+          REASON='unexpected text after the string'
+          return 1
+        else
+          out+=$c
+        fi
+      done
+      REASON='unterminated string'
+      return 1 ;;
+    "'"*)
+      rest=${s:1}
+      if [[ $rest =~ ^([^\']*)\'[[:space:]]*(#.*)?$ ]]; then
+        VAL=${BASH_REMATCH[1]}
+        return 0
+      fi
+      if [[ $rest == *\'* ]]; then REASON='unexpected text after the string'
+      else REASON='unterminated string'
+      fi
+      return 1 ;;
+  esac
+  s=${s%%#*}
+  s=${s%%+([[:space:]])}
+  if [[ $s =~ ^([+-]?[0-9]+|true|false)$ ]]; then VAL=$s; return 0; fi
+  if [ -z "$s" ]; then REASON='missing value'; else REASON='value must be quoted'; fi
   return 1
 }
 
-user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/sbxctr.conf"; }
-
-# Parses file $1 (never sourced) into the associative array named $2; scope
-# $3 (user or project) selects the allowed keys
+# Parses file $1 (never sourced) into the associative array named $2;
+# $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
-  local file=$1 scope=$3 line n=0 key val
+  local file=$1 line n=0 key sec='' rest
+  local -A hdrs=()
   local -n out=$2
+  local scope=${3:-user}
+  [ -n "${3:-}" ] || [ "$2" != PCONF ] || scope=project
   [ -f "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
-    if [[ ! $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]]; then
-      warn "$file:$n: malformed line"
+    line=${line##+([[:space:]])}
+    [[ $line =~ ^(#.*)?$ ]] && continue
+    if [[ $line == '['* ]]; then
+      if [[ $line =~ ^\[[[:space:]]*([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)[[:space:]]*\][[:space:]]*(#.*)?$ ]] &&
+        is_section "${BASH_REMATCH[1]}"; then
+        sec=${BASH_REMATCH[1]}
+        if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
+        hdrs[$sec]=1
+      else
+        warn "$file:$n: unknown section ${line%%+([[:space:]])}; skipping its keys"
+        sec=SKIP
+      fi
       continue
     fi
-    key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
-    is_conf_key "$key" || { warn "$file:$n: unknown key '$key'"; continue; }
-    if [[ $scope == project ]] && ! is_project_key "$key"; then
-      warn "$file:$n: '$key' is a user setting; put it in $(user_config_path)"
+    if [[ ! $line =~ ^([^=]*[^=[:space:]])[[:space:]]*=(.*)$ ]]; then
+      warn "$file:$n: expected 'key = value' or a section header"
       continue
     fi
-    val=${val##+([[:space:]])}
-    val=${val%%+([[:space:]])}
-    if [[ ${#val} -ge 2 && ( ($val == \"*\" ) || ($val == \'*\') ) ]]; then
-      val=${val:1:${#val}-2}
+    key=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+    [ "$sec" != SKIP ] || continue
+    if [[ ! $key =~ ^[a-z][a-z0-9_]*$ ]]; then
+      if [[ $key == *[.\"\']* ]]; then warn "$file:$n: dotted or quoted keys are not supported"
+      else warn "$file:$n: invalid key '$key'"
+      fi
+      continue
     fi
-    if [[ $val == '~' ]]; then val=$HOME
-    elif [[ $val == \~/* ]]; then val=$HOME/${val#\~/}
+    if [ -z "$sec" ]; then
+      warn "$file:$n: key '$key' before the first section header"
+      continue
     fi
-    # shellcheck disable=SC2004
-    out[$key]=$val
+    if ! key_sections "$key"; then
+      warn "$file:$n: unknown key '$key'"
+      continue
+    fi
+    if [ "$scope" = project ] && [[ ",$KEY_FILES," != *,project,* ]]; then
+      warn "$file:$n: '$key' is a user setting; put it in $(readlink -m "$(user_config_path)")"
+      continue
+    fi
+    if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
+      warn "$file:$n: key '$key' is not allowed in [$sec]; allowed: ${KEY_SECTIONS//,/, }"
+      continue
+    fi
+    if [ -n "${out[$sec.$key]+x}" ]; then
+      warn "$file:$n: duplicate key '$key' in [$sec]; the first value stays"
+      continue
+    fi
+    parse_value "$rest" || { warn "$file:$n: $REASON"; continue; }
+    if [[ $PATH_KEYS == *" $key "* ]]; then
+      if [[ $VAL == '~' ]]; then VAL=$HOME
+      elif [[ $VAL == \~/* ]]; then VAL=$HOME/${VAL#\~/}
+      fi
+    fi
+    out[$sec.$key]=$VAL
   done <"$file"
 }
 
@@ -684,75 +1320,64 @@ CONF_LOADED=0
 load_config() {
   ((!CONF_LOADED)) || return 0
   CONF_LOADED=1
-  parse_config_file "$(user_config_path)" CONF user
+  parse_config_file "$(user_config_path)" CONF
+  # Settings outside a project still honor a project file above the cwd
+  if ((!PCONF_LOADED)) && find_root_quiet; then
+    PCONF_LOADED=1
+    parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF
+  fi
 }
 
-# Environment > .sbxctr > user config file > default; empty values count as unset
+# Prints the value of key $1 for container $3 (optional); $2 is the default.
+# Order: env SBXCTR_<KEY> > project file > user file, each by section
+# [container.<c>], [container], [general] > default; empty = unset
+# The container section order is untested until a key allows one; that adds it
 setting() {
-  local key=$1 default=$2
-  if [ -n "${!key:-}" ]; then echo "${!key}"
-  elif [ -n "${PCONF[$key]:-}" ]; then echo "${PCONF[$key]}"
-  elif [ -n "${CONF[$key]:-}" ]; then echo "${CONF[$key]}"
-  else echo "$default"
-  fi
+  local key=$1 default=$2 c=${3:-} env sec file v
+  local -a secs=()
+  env=SBXCTR_${key^^}
+  if [ -n "${!env:-}" ]; then echo "${!env}"; return; fi
+  [ -z "$c" ] || secs+=("container.$c" container)
+  secs+=(general)
+  for file in PCONF CONF; do
+    local -n map=$file
+    for sec in "${secs[@]}"; do
+      v=${map[$sec.$key]:-}
+      if [ -n "$v" ]; then echo "$v"; return; fi
+    done
+    unset -n map
+  done
+  echo "$default"
 }
 
-# Prints the .sbxctr text; the explanation of each key comes from CONF_KEYS
+# Prints the commented-out keys of every section for file scope $1 (user
+# or project); the key table is the source
+conf_body() {
+  local sec row name files secs def help
+  for sec in "${SECTIONS[@]}"; do
+    printf '\n[%s]\n' "$sec"
+    for row in "${CONF_KEYS[@]}"; do
+      IFS='|' read -r name files secs def help <<<"$row"
+      [[ ",$secs," == *",$sec,"* ]] || continue
+      [ "$1" = user ] || [[ ",$files," == *,project,* ]] || continue
+      printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+    done
+  done
+}
+
+# Prints the user file: the user header and the body with every key
+user_template() {
+  echo "# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
+  echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default"
+  conf_body user
+}
+
+# Prints the project file: the project header and the project-scope keys
 marker_template() {
-  local key row def help
-  echo "# sbxctr project root marker and project config; parsed, never sourced"
+  echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
-  echo "# Precedence: command-line option > environment variable > this file > user config file > default"
-  for key in "${PROJECT_KEYS[@]}"; do
-    for row in "${CONF_KEYS[@]}"; do
-      [ "${row%%|*}" = "$key" ] || continue
-      IFS='|' read -r _ def help <<<"$row"
-      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
-    done
-  done
-}
-
-# --- user-config ---
-
-uc_gen() {
-  local file force=0 row key def help
-  file=$(user_config_path)
-  while (($#)); do
-    case $1 in
-      --force) force=1 ;;
-      *) usage_error "uc gen: unknown option '$1'" ;;
-    esac
-    shift
-  done
-  if [[ -e $file || -L $file ]]; then
-    ((force)) || die "$file exists; use --force to replace it (a backup is kept)"
-    if [ -e "$file" ]; then backup_file "$file"; else rm -f -- "$file"; fi
-  fi
-  mkdir -p -- "$(dirname "$file")"
-  {
-    echo "# $PROG config file; every line is optional"
-    echo "# The file is parsed, not sourced: no shell syntax, one KEY=value per line"
-    echo "# Precedence: command-line option > environment variable > this file > default"
-    for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r key def help <<<"$row"
-      printf '\n# %s\n# %s=%s\n' "$help" "$key" "$def"
-    done
-  } >"$file"
-  echo "$PROG: wrote $file"
-}
-
-uc_main() {
-  local cmd=${1:-} row
-  [ $# -eq 0 ] || shift
-  case $cmd in
-    -h | --help) usage ;;
-    gen) uc_gen "$@" ;;
-    keys)
-      [ $# -eq 0 ] || usage_error "uc keys: unexpected argument '$1'"
-      for row in "${CONF_KEYS[@]}"; do echo "${row%%|*}"; done ;;
-    '') usage_error "uc: command required" ;;
-    *) usage_error "uc: unknown command '$cmd'" ;;
-  esac
+  echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
+  conf_body project
 }
 
 # --- init ---
@@ -795,71 +1420,96 @@ check_name() {
 }
 
 init_main() {
-  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 seen=' ' opt answer version
-  while (($#)); do
-    opt=$1
-    case $opt in
-      -h | --help) usage; return ;;
-      --name | --dir | --repo | --sandbox-url | --code-dir)
-        (($# >= 2)) || usage_error "init: $opt needs a value"
-        [[ $opt != --code-dir || -n $2 ]] || usage_error "init: --code-dir needs a value"
-        [[ $seen != *" $opt "* ]] || usage_error "init: $opt given twice"
-        case $opt in
-          --name) name=$2 ;; --dir) dir=$2 ;; --repo) repo=$2 ;; --sandbox-url) sburl=$2 ;;
-          --code-dir) cdir=$2 ;;
-        esac
-        shift ;;
-      --no-relative-worktrees | --interactive)
-        [[ $seen != *" $opt "* ]] || usage_error "init: $opt given twice"
-        [ "$opt" = --interactive ] && inter=1 || norel=1 ;;
-      *) usage_error "init: unknown option '$opt'" ;;
-    esac
-    seen+="$opt "
-    shift
-  done
-  [[ $seen != *" --name "* || $seen != *" --dir "* ]] || usage_error "init: --name and --dir exclude each other"
-  [[ $seen != *" --code-dir "* || $seen != *" --dir "* ]] || usage_error "init: --code-dir and --dir exclude each other"
-  if ((!inter)); then
-    [ -n "$repo" ] || usage_error "init: --repo required, not empty"
+  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 here=0 answer version
+  parse_opts init init "$@"
+  excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
+  name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
+  sburl=${OPTS[--sandbox-url]-} cdir=${OPTS[--code-dir]-}
+  ! opt_set --no-relative-worktrees || norel=1
+  ! opt_set --interactive || inter=1
+  ! opt_set --here || here=1
+  if ((!inter && !here)); then
+    [ -n "$repo" ] || uerr "--repo required, not empty"
     if [[ -z $name && -z $dir ]]; then
       name=$(derive_name "$repo")
-      [ -n "$name" ] || usage_error "init: no name can be derived from '$repo'; give --name"
+      [ -n "$name" ] || uerr "no name can be derived from '$repo'; give --name"
     fi
   fi
   load_config
   local code_dir sandbox_url
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
-  else code_dir=$(setting SBXCTR_CODE_DIR "$HOME/code")
+  else code_dir=$(setting code_dir "$HOME/code")
   fi
-  sandbox_url=${sburl:-$(setting SBXCTR_SANDBOX_URL "$DEFAULT_SANDBOX_URL")}
-  [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
-  [ -n "$repo" ] || die "no repository given"
-  if [ -n "$dir" ]; then
-    dir=$(realpath -m -- "$dir")
-    local base=${dir##*/}
-    name=${base#_}
+  sandbox_url=${sburl:-$(setting sandbox_url "$DEFAULT_SANDBOX_URL")}
+  if ((here)); then
+    dir=$(pwd -P)
+    name=${dir##*/}
+    name=${name#_}
     check_name "$name"
-    [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
+    [[ ! -e $dir/sbxctr.toml && ! -L $dir/sbxctr.toml ]] ||
+      die "$dir/sbxctr.toml exists; init --here never overwrites it"
   else
-    if [ -z "$name" ]; then
-      local derived
-      derived=$(derive_name "$repo")
-      if [ -t 0 ]; then
-        read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
-      else
-        ask name "Sandbox name [$derived]: "
-        name=${name:-$derived}
+    [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
+    [ -n "$repo" ] || die "no repository given"
+    if [ -n "$dir" ]; then
+      dir=$(realpath -m -- "$dir")
+      local base=${dir##*/}
+      name=${base#_}
+      check_name "$name"
+      [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
+    else
+      if [ -z "$name" ]; then
+        local derived
+        derived=$(derive_name "$repo")
+        if [ -t 0 ]; then
+          read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
+        else
+          ask name "Sandbox name [$derived]: "
+          name=${name:-$derived}
+        fi
       fi
+      check_name "$name"
+      dir=$code_dir/_$name
     fi
-    check_name "$name"
-    dir=$code_dir/_$name
+    [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
   fi
-  [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
 
   echo "Project folder: $dir"
-  echo "  git clone -- $repo $dir/$name"
-  echo "  git clone -- $sandbox_url $dir/sandbox"
-  echo "  creates mounts/, worktrees/, .hidden, .sbxctr, local/ files, sandbox-local"
+  if ((here)); then
+    local item
+    echo "Project name: $name"
+    for item in mounts worktrees; do
+      if [ -d "$dir/$item" ]; then echo "  keep $item/"
+      elif [ -e "$dir/$item" ] || [ -L "$dir/$item" ]; then
+        die "$dir/$item exists and is not a folder"
+      else echo "  create $item/"
+      fi
+    done
+    if [ -d "$dir/.hidden" ]; then die "$dir/.hidden exists and is a folder"
+    elif [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
+    echo "  create sbxctr.toml (project root marker and config)"
+    if [ -d "$dir/$name" ]; then echo "  keep $name/"
+    elif [ -n "$repo" ]; then echo "  clone $name/ from $repo"
+    else echo "  skip $name/ (no --repo; see the commands below)"
+    fi
+    if [ -d "$dir/sandbox" ]; then echo "  keep sandbox/"
+    else echo "  clone sandbox/ from $sandbox_url"
+    fi
+    if [ -e "$dir/sandbox/local/squid.conf" ] &&
+      [ -e "$dir/sandbox/local/compose.mounts.yaml" ]; then
+      echo "  keep sandbox/local/ files"
+    else echo "  create sandbox/local/ files (missing ones)"
+    fi
+    if [ -e "$dir/sandbox-local" ] || [ -L "$dir/sandbox-local" ]; then
+      echo "  keep sandbox-local symlink"
+    else echo "  create sandbox-local symlink"
+    fi
+  else
+    echo "  git clone -- $repo $dir/$name"
+    echo "  git clone -- $sandbox_url $dir/sandbox"
+    echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
+    echo "  writes $dir/sbxctr.toml (project root marker and config)"
+  fi
   ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
   version=$(git --version)
   echo "Git on this machine: $version"
@@ -870,26 +1520,41 @@ init_main() {
     ask answer 'Proceed? [y/N] '
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
-  [ -n "${base-}" ] || mkdir -p "$code_dir"
-  mkdir -p "$dir/mounts" "$dir/worktrees"
-  printf 'mounts\n' >"$dir/.hidden"
-  marker_template >"$dir/.sbxctr"
-  git clone -- "$repo" "$dir/$name" ||
-    red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
-  if ((!norel)) && [ -d "$dir/$name" ]; then
-    git -C "$dir/$name" config worktree.useRelativePaths true ||
-      red_error "error: run: git -C $dir/$name config worktree.useRelativePaths true"
+  ((here)) || [ -n "${base-}" ] || mkdir -p "$code_dir"
+  local d
+  for d in mounts worktrees; do [ -d "$dir/$d" ] || mkdir -p "$dir/$d"; done
+  [ -e "$dir/.hidden" ] || printf 'mounts\n' >"$dir/.hidden"
+  marker_template >"$dir/sbxctr.toml"
+  if [ -n "$repo" ] && [ ! -d "$dir/$name" ]; then
+    if git clone -- "$repo" "$dir/$name"; then
+      if ((!norel)); then
+        git -C "$dir/$name" config worktree.useRelativePaths true ||
+          red_error "error: run: git -C $dir/$name config worktree.useRelativePaths true"
+      fi
+    else
+      red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
+    fi
   fi
-  git clone -- "$sandbox_url" "$dir/sandbox" ||
-    red_error "error: cloning $sandbox_url failed; clone it manually: git clone -- $sandbox_url $dir/sandbox"
+  if [ ! -d "$dir/sandbox" ]; then
+    git clone -- "$sandbox_url" "$dir/sandbox" ||
+      red_error "error: cloning $sandbox_url failed; clone it manually: git clone -- $sandbox_url $dir/sandbox"
+  fi
   if [ -d "$dir/sandbox/local" ] && [ -d "$dir/sandbox/templates" ]; then
     local f
     for f in "${LOCAL_FILES[@]}"; do
       [ -e "$dir/sandbox/local/$f" ] || cp "$dir/sandbox/templates/$f" "$dir/sandbox/local/$f"
     done
-    ln -s sandbox/local/ "$dir/sandbox-local"
+    if [ ! -e "$dir/sandbox-local" ] && [ ! -L "$dir/sandbox-local" ]; then
+      ln -s sandbox/local/ "$dir/sandbox-local"
+    fi
   else
-    red_error "error: $dir/sandbox has no local/ or templates/; then run: cd $dir/sandbox && ./sbxctr.sh cf local; cd $dir && ln -s sandbox/local/ sandbox-local"
+    red_error "error: $dir/sandbox has no local/ or templates/; then run: cd $dir/sandbox && ./sbxctr.sh config policy; cd $dir && ln -s sandbox/local/ sandbox-local"
+  fi
+  if ((here)) && [ -z "$repo" ] && [ ! -d "$dir/$name" ]; then
+    echo "Clone the repo later:"
+    echo "  git clone -- <repo-url> $dir/$name"
+    ((norel)) ||
+      echo "  git -C $dir/$name config worktree.useRelativePaths true"
   fi
   cat <<NEXT
 Next steps:
@@ -900,67 +1565,182 @@ NEXT
   exit "$INIT_FAILED"
 }
 
-# --- mark ---
-
-mark_main() {
-  local dir='' force=0 name answer
-  while (($#)); do
-    case $1 in
-      -h | --help) usage; return ;;
-      --force) force=1 ;;
-      --)
-        shift
-        (($# <= 1)) || usage_error "mark: only one folder allowed"
-        [ $# -eq 0 ] || [ -z "$dir" ] || usage_error "mark: only one folder allowed"
-        [ $# -eq 0 ] || dir=$1
-        break ;;
-      -*) usage_error "mark: unknown option '$1'" ;;
-      *)
-        [ -z "$dir" ] || usage_error "mark: only one folder allowed"
-        dir=$1 ;;
-    esac
-    shift
-  done
-  dir=$(realpath -m -- "${dir:-.}")
-  [ -d "$dir" ] || die "$dir is not a folder"
-  name=${dir##*/}
-  name=${name#_}
-  check_name "$name"
-  [ -d "$dir/sandbox" ] || die "$dir/sandbox missing; clone the sandbox repo there first"
-  [[ ! -e $dir/.sbxctr && ! -L $dir/.sbxctr ]] || die "$dir/.sbxctr exists; it is never overwritten"
-  echo "root: $dir"
-  echo "name: $name"
-  if ((!force)); then
-    [ -t 0 ] || die "stdin is not a terminal; use --force"
-    ask answer "Create $dir/.sbxctr? [y/N] "
-    case ${answer,,} in y | yes) ;; *) die aborted ;; esac
-  fi
-  marker_template >"$dir/.sbxctr"
-  echo "$PROG: wrote $dir/.sbxctr"
-}
-
 # --- completion ---
 
-NAMES=()
-complete_names() {
-  local n
-  local -a extra
-  load_config
-  read -r -d '' -a extra <<<"$(setting SBXCTR_COMPLETE_NAMES '')" || true
-  NAMES=(sbxctr.sh sbxctr)
-  for n in "${extra[@]}"; do
-    if [[ ! $n =~ ^[A-Za-z0-9_+][A-Za-z0-9._+-]*$ ]]; then
-      warn "skipping completion name '$n': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
-      continue
-    fi
-    [[ " ${NAMES[*]} " == *" $n "* ]] || NAMES+=("$n")
+NAMES=() ALIASES=() LIST_ITEMS=()
+readonly ALIAS_RE='^[A-Za-z0-9_+][A-Za-z0-9._+-]*$'
+readonly ALIAS_HINT="use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
+
+# Sets LIST_ITEMS from the comma list $1: items trimmed, empty ones dropped (OP-12)
+split_list() {
+  local item
+  local -a parts
+  LIST_ITEMS=()
+  IFS=, read -r -a parts <<<"$1" || true
+  for item in ${parts[@]+"${parts[@]}"}; do
+    item=${item##+([[:blank:]])}
+    item=${item%%+([[:blank:]])}
+    [ -z "$item" ] || LIST_ITEMS+=("$item")
   done
+}
+
+# Sets ALIASES from the comma list $2 (IM-06): with strict=1 ($1) a bad item
+# is a usage error, else it is skipped with a warning
+alias_list() {
+  local strict=$1 item
+  ALIASES=()
+  split_list "$2"
+  for item in ${LIST_ITEMS[@]+"${LIST_ITEMS[@]}"}; do
+    if [[ ! $item =~ $ALIAS_RE ]]; then
+      if ((strict)); then uerr "invalid alias '$item': $ALIAS_HINT"; fi
+      warn "skipping alias '$item': $ALIAS_HINT"
+    elif [[ $item == sbxctr.sh || $item == sbxctr ]]; then
+      if ((strict)); then uerr "alias '$item' is reserved"; fi
+      warn "skipping alias '$item': the name is reserved"
+    elif [[ " ${ALIASES[*]-} " == *" $item "* ]]; then
+      if ((strict)); then uerr "--aliases lists '$item' twice"; fi
+      warn "skipping alias '$item': listed twice"
+    else
+      ALIASES+=("$item")
+    fi
+  done
+}
+
+# Usage-error phase of --aliases; the key and env are read later by
+# aliases_from_setting, once config may be loaded
+aliases_from_opt() {
+  ! opt_set --aliases || alias_list 1 "${OPTS[--aliases]}"
+}
+
+aliases_from_setting() {
+  opt_set --aliases || alias_list 0 "$(setting aliases '')"
+}
+
+# Sets NAMES, the names the completion code registers (CO-09)
+set_names() {
+  NAMES=(sbxctr.sh sbxctr ${ALIASES[@]+"${ALIASES[@]}"})
+}
+
+# Shell-neutral candidate logic shared by the bash and zsh code (CO-07):
+# _sbxctr_pick gets the words after the command name, the last one being the
+# word under the cursor; it sets _sbxctr_K (words, dirs, none) and
+# _sbxctr_R (space-separated, unfiltered words)
+emit_common() {
+  cat <<'C'
+_sbxctr_opt() {
+  local f=$1 x
+  shift
+  [[ $_sbxctr_used == *" $f "* ]] && return 0
+  for x; do [[ $_sbxctr_used == *" $x "* ]] && return 0; done
+  _sbxctr_R+=" $f"
+  return 0
+}
+_sbxctr_pick() {
+  local n=$# sub=${1-} prev= f= verb=
+  _sbxctr_K=none _sbxctr_R= _sbxctr_used=" "
+  prev=$sub
+  if (( n == 1 )); then
+    _sbxctr_K=words
+    _sbxctr_R='init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
+    return 0
+  fi
+  shift
+  if (( n > 2 )); then verb=$1; fi
+  while (( $# > 1 )); do _sbxctr_used+="$1 "; prev=$1; shift; done
+  case $sub in
+    init)
+      case $prev in
+        --dir|--code-dir) _sbxctr_K=dirs; return 0 ;;
+        --name|--repo|--sandbox-url) return 0 ;;
+      esac
+      _sbxctr_K=words
+      _sbxctr_opt --here --name --dir --code-dir
+      _sbxctr_opt --name --here --dir
+      _sbxctr_opt --dir --here --name --code-dir
+      _sbxctr_opt --code-dir --here --dir
+      for f in --repo --sandbox-url --no-relative-worktrees --interactive --help; do
+        _sbxctr_opt $f
+      done ;;
+    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --help ;;
+    exec)
+      _sbxctr_K=words
+      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy'; return 0; fi
+      _sbxctr_opt --service; _sbxctr_opt --help ;;
+    completion)
+      _sbxctr_K=words
+      [[ $prev == --aliases ]] && { _sbxctr_K=none; return 0; }
+      if [[ $_sbxctr_used != *" bash "* && $_sbxctr_used != *" zsh "* ]]; then
+        _sbxctr_R='bash zsh'
+        [[ $1 == -* ]] || return 0
+      fi
+      _sbxctr_opt --aliases
+      _sbxctr_opt --write
+      [[ $_sbxctr_used == *" --write "* ]] && _sbxctr_opt --force
+      _sbxctr_opt --help ;;
+    install)
+      [[ $prev == --install-dir ]] && { _sbxctr_K=dirs; return 0; }
+      [[ $prev == --aliases ]] && return 0
+      _sbxctr_K=words
+      [[ $prev == --completion ]] && { _sbxctr_R='bash zsh'; return 0; }
+      _sbxctr_opt --install-dir
+      _sbxctr_opt --aliases
+      _sbxctr_opt --completion --no-completion
+      _sbxctr_opt --no-completion --completion
+      _sbxctr_opt --force
+      _sbxctr_opt --help ;;
+    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --help ;;
+    build|ps|stop|start|down|proxy-restart|test)
+      _sbxctr_K=words; _sbxctr_opt --help ;;
+    pm|podman)
+      _sbxctr_K=words
+      case $verb in
+        up) _sbxctr_opt --build; _sbxctr_opt --help ;;
+        build|ps|stop|start|down|proxy-restart|test) _sbxctr_opt --help ;;
+        *) if (( n == 2 )); then
+             _sbxctr_R='build up ps stop start down proxy-restart test --help'
+           else _sbxctr_K=none; fi ;;
+      esac ;;
+    cf|config)
+      _sbxctr_K=words
+      case $verb in
+        show|path|validate)
+          _sbxctr_opt --user --project; _sbxctr_opt --project --user
+          _sbxctr_opt --help ;;
+        gen)
+          _sbxctr_opt --user --project; _sbxctr_opt --project --user
+          _sbxctr_opt --dry-run --diff --force
+          _sbxctr_opt --diff --dry-run --force
+          _sbxctr_opt --force --dry-run --diff
+          _sbxctr_opt --help ;;
+        keys) _sbxctr_opt --help ;;
+        policy) _sbxctr_opt --force; _sbxctr_opt --diff; _sbxctr_opt --help ;;
+        mounts)
+          _sbxctr_opt --update --force; _sbxctr_opt --force --update
+          _sbxctr_opt --diff; _sbxctr_opt --help ;;
+        *) if (( n == 2 )); then
+             _sbxctr_R='show path gen keys validate policy mounts --help'
+           else _sbxctr_K=none; fi ;;
+      esac ;;
+    help)
+      _sbxctr_K=words
+      if (( n == 2 )); then
+        _sbxctr_R='init update exec completion install help dk docker config cf pm podman build up ps stop start down proxy-restart test'
+      elif (( n == 3 )); then
+        case $prev in
+          config|cf) _sbxctr_R='show path gen keys validate policy mounts' ;;
+          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
+        esac
+      fi ;;
+  esac
+  return 0
+}
+C
 }
 
 emit_bash() {
   cat <<'B'
-# bash completion for sbxctr.sh, generated by `sbxctr.sh sh`
-# load with:  eval "$(sbxctr.sh sh)"
+# bash completion for sbxctr.sh, generated by `sbxctr.sh completion bash`
+# load with:  eval "$(sbxctr.sh completion bash)"
 _sbxctr_line_words() {
   local line=${COMP_LINE:0:COMP_POINT} i w ws
   _sbxctr_words=()
@@ -977,63 +1757,16 @@ _sbxctr_line_words() {
   done
   return 0
 }
+B
+  emit_common
+  cat <<'B'
 _sbxctr_candidates() {
-  local n=${#_sbxctr_words[@]} f used IFS=" "
   _sbxctr_kind=none
   _sbxctr_reply=()
-  (( n >= 2 )) || return 0
-  local sub=${_sbxctr_words[1]} prev=${_sbxctr_words[n-2]}
-  used=" ${_sbxctr_words[*]:2:n-3} "
-  if (( n == 2 )); then
-    _sbxctr_kind=words
-    _sbxctr_reply=(init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version)
-    return 0
-  fi
-  case $sub in
-    init)
-      case $prev in
-        --dir|--code-dir) _sbxctr_kind=dirs; return 0 ;;
-        --name|--repo|--sandbox-url) return 0 ;;
-      esac
-      _sbxctr_kind=words
-      for f in --name --dir --code-dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
-        [[ $used == *" $f "* ]] && continue
-        [[ $f == --name && $used == *" --dir "* ]] && continue
-        [[ $f == --dir && ( $used == *" --name "* || $used == *" --code-dir "* ) ]] && continue
-        [[ $f == --code-dir && $used == *" --dir "* ]] && continue
-        _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
-      done ;;
-    pm|podman)
-      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(build up ps stop start down proxy-restart test)
-      elif (( n == 4 )) && [[ ${_sbxctr_words[2]} == up ]]; then _sbxctr_kind=words; _sbxctr_reply=(--build); fi ;;
-    up) (( n == 3 )) && { _sbxctr_kind=words; _sbxctr_reply=(--build); } ;;
-    uc|user-config)
-      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(gen keys)
-      elif (( n == 4 )) && [[ ${_sbxctr_words[2]} == gen ]]; then _sbxctr_kind=words; _sbxctr_reply=(--force); fi ;;
-    install)
-      [[ $prev == --install-dir ]] && { _sbxctr_kind=dirs; return 0; }
-      _sbxctr_kind=words
-      for f in --install-dir --force; do
-        [[ $used == *" $f "* ]] || _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
-      done ;;
-    cf|config)
-      if (( n == 3 )); then _sbxctr_kind=words; _sbxctr_reply=(check show local mounts); return 0; fi
-      used=" ${_sbxctr_words[*]:3:n-4} "
-      case ${_sbxctr_words[2]} in
-        local) _sbxctr_kind=words
-          for f in --force --diff; do [[ $used == *" $f "* ]] || _sbxctr_reply[${#_sbxctr_reply[@]}]=$f; done ;;
-        mounts) _sbxctr_kind=words
-          for f in --force --update --diff; do
-            [[ $used == *" $f "* ]] && continue
-            [[ $f == --force && $used == *" --update "* ]] && continue
-            [[ $f == --update && $used == *" --force "* ]] && continue
-            _sbxctr_reply[${#_sbxctr_reply[@]}]=$f
-          done ;;
-      esac ;;
-    mark) _sbxctr_kind=dirs
-      [[ $used == *" --force "* ]] || _sbxctr_reply=(--force) ;;
-    sh-file|zsh-file) (( n == 3 )) && { _sbxctr_kind=words; _sbxctr_reply=(--force); } ;;
-  esac
+  (( ${#_sbxctr_words[@]} >= 2 )) || return 0
+  _sbxctr_pick "${_sbxctr_words[@]:1}"
+  _sbxctr_kind=$_sbxctr_K
+  IFS=' ' read -ra _sbxctr_reply <<<"$_sbxctr_R"
   return 0
 }
 _sbxctr() {
@@ -1047,7 +1780,6 @@ _sbxctr() {
     words) COMPREPLY=( $(compgen -W "${_sbxctr_reply[*]}" -- "$cur") ) ;;
     dirs)
       COMPREPLY=( $(compgen -d -- "$cur") )
-      (( ${#_sbxctr_reply[@]} )) && COMPREPLY+=( $(compgen -W "${_sbxctr_reply[*]}" -- "$cur") )
       compopt -o filenames 2>/dev/null ;;
   esac
   return 0
@@ -1057,65 +1789,15 @@ B
 }
 
 emit_zsh_defs() {
+  emit_common
   cat <<'Z'
 _sbxctr_candidates() {
-  local n=$CURRENT f
-  local -a used
   REPLY=none
   reply=()
-  (( n >= 2 )) || return 0
-  local sub=${words[2]} prev=${words[n-1]}
-  used=( ${words[3,n-1]} )
-  if (( n == 2 )); then
-    REPLY=words
-    reply=( init pm podman dk docker cf config uc user-config install mark build up ps stop start down proxy-restart test sh zsh sh-file zsh-file -h --help -v --version )
-    return 0
-  fi
-  case $sub in
-    init)
-      case $prev in
-        --dir|--code-dir) REPLY=dirs; return 0 ;;
-        --name|--repo|--sandbox-url) return 0 ;;
-      esac
-      REPLY=words
-      for f in --name --dir --code-dir --repo --sandbox-url --no-relative-worktrees --interactive --help; do
-        (( ${used[(Ie)$f]} )) && continue
-        [[ $f == --name ]] && (( ${used[(Ie)--dir]} )) && continue
-        [[ $f == --dir ]] && { (( ${used[(Ie)--name]} )) || (( ${used[(Ie)--code-dir]} )) } && continue
-        [[ $f == --code-dir ]] && (( ${used[(Ie)--dir]} )) && continue
-        reply+=( $f )
-      done ;;
-    pm|podman)
-      if (( n == 3 )); then REPLY=words; reply=( build up ps stop start down proxy-restart test )
-      elif (( n == 4 )) && [[ ${words[3]} == up ]]; then REPLY=words; reply=( --build ); fi ;;
-    up) (( n == 3 )) && { REPLY=words; reply=( --build ); } ;;
-    uc|user-config)
-      if (( n == 3 )); then REPLY=words; reply=( gen keys )
-      elif (( n == 4 )) && [[ ${words[3]} == gen ]]; then REPLY=words; reply=( --force ); fi ;;
-    install)
-      [[ $prev == --install-dir ]] && { REPLY=dirs; return 0; }
-      REPLY=words
-      for f in --install-dir --force; do
-        (( ${used[(Ie)$f]} )) || reply+=( $f )
-      done ;;
-    cf|config)
-      if (( n == 3 )); then REPLY=words; reply=( check show local mounts ); return 0; fi
-      used=( ${words[4,n-1]} )
-      case ${words[3]} in
-        local) REPLY=words
-          for f in --force --diff; do (( ${used[(Ie)$f]} )) || reply+=( $f ); done ;;
-        mounts) REPLY=words
-          for f in --force --update --diff; do
-            (( ${used[(Ie)$f]} )) && continue
-            [[ $f == --force ]] && (( ${used[(Ie)--update]} )) && continue
-            [[ $f == --update ]] && (( ${used[(Ie)--force]} )) && continue
-            reply+=( $f )
-          done ;;
-      esac ;;
-    mark) REPLY=dirs
-      (( ${used[(Ie)--force]} )) || reply=( --force ) ;;
-    sh-file|zsh-file) (( n == 3 )) && { REPLY=words; reply=( --force ); } ;;
-  esac
+  (( CURRENT >= 2 )) || return 0
+  _sbxctr_pick "${(@)words[2,CURRENT]}"
+  REPLY=$_sbxctr_K
+  reply=( ${=_sbxctr_R} )
   return 0
 }
 _sbxctr() {
@@ -1124,121 +1806,166 @@ _sbxctr() {
   _sbxctr_candidates
   case $REPLY in
     words) compadd -a reply ;;
-    dirs) _path_files -/; (( $#reply )) && compadd -a reply ;;
+    dirs) _path_files -/ ;;
   esac
 }
 Z
 }
 
 emit_zsh_eval() {
-  printf '%s\n' '# zsh completion for sbxctr.sh, generated by `sbxctr.sh zsh`' \
-    '# load with:  eval "$(sbxctr.sh zsh)"  after compinit'
+  printf '%s\n' '# zsh completion for sbxctr.sh, generated by `sbxctr.sh completion zsh`' \
+    '# load with:  eval "$(sbxctr.sh completion zsh)"  after compinit'
   emit_zsh_defs
   printf '%s\n' 'if (( $+functions[compdef] )); then' "  compdef _sbxctr ${NAMES[*]}" 'else' \
-    "  print -u2 'sbxctr.sh: run compinit before eval \"\$(sbxctr.sh zsh)\"'" 'fi'
+    "  print -u2 'sbxctr.sh: run compinit before eval \"\$(sbxctr.sh completion zsh)\"'" 'fi'
 }
 
 emit_zsh_file() {
-  printf '%s\n' "#compdef ${NAMES[*]}" '# zsh completion for sbxctr.sh, generated by `sbxctr.sh zsh-file`'
+  printf '%s\n' "#compdef ${NAMES[*]}" '# zsh completion for sbxctr.sh, generated by `sbxctr.sh completion zsh --write`'
   emit_zsh_defs
   printf '%s\n' '_sbxctr "$@"'
 }
 
-write_completion() {
-  local shell=$1 force=0 target dir tmp n link
-  shift
-  while (($#)); do
-    case $1 in --force) force=1 ;; *) usage_error "$shell-file: unknown option '$1'" ;; esac
-    shift
-  done
-  complete_names
-  if [ "$shell" = sh ]; then
+# --- install helper (IM-09), shared by install and completion --write ---
+
+PLAN_KIND=() PLAN_PATH=() PLAN_ARG=() PLAN_TMP=''
+
+# Adds a target: kind copy (arg is the source), link (arg is the link value),
+# or bash/zsh (arg is the function that prints the completion file)
+plan_add() {
+  PLAN_KIND+=("$1")
+  PLAN_PATH+=("$2")
+  PLAN_ARG+=("$3")
+}
+
+# Dies for a tagged build; command $1 names the message (before config is read)
+check_tagged() {
+  [[ $VERSION =~ ^[0-9]+$ ]] ||
+    die "$1: version $VERSION is a tagged build; tagged builds are not installable"
+}
+
+# Adds the targets of the completion of shell $1 (CO-10); needs ALIASES
+plan_completion() {
+  local dir n
+  set_names
+  if [ "$1" = bash ]; then
     dir=${BASH_COMPLETION_USER_DIR:-}
     dir=${dir%%:*}
     [ -n "$dir" ] || dir=${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion
-    target=$dir/completions/sbxctr.sh
+    dir+=/completions
+    plan_add bash "$dir/sbxctr.sh" emit_bash
+    for n in "${NAMES[@]:1}"; do plan_add link "$dir/$n" sbxctr.sh; done
   else
-    target=${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr
+    plan_add zsh "${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr" emit_zsh_file
   fi
-  if [ -e "$target" ] && ((!force)); then die "$target exists; use --force to overwrite"; fi
-  dir=${target%/*}
-  if [ "$shell" = sh ]; then
-    for n in "${NAMES[@]}"; do
-      link=$dir/$n
-      [[ $n != sbxctr.sh && ! -L $link && -e $link ]] || continue
-      [ ! -d "$link" ] || die "$link is a folder; remove it first"
-      ((force)) || die "$link exists and is not a symlink; use --force to replace it"
+}
+
+# Checks every target, then writes them in order; $1 is 1 for --force
+run_plan() {
+  local force=$1 i t dir
+  for t in "${PLAN_PATH[@]}"; do
+    [ ! -d "$t" ] || die "$t is a folder; remove it first"
+  done
+  for i in "${!PLAN_PATH[@]}"; do
+    t=${PLAN_PATH[i]}
+    [ "${PLAN_KIND[i]}" = copy ] || continue
+    [ -e "$t" ] || continue
+    [ "$(readlink -f "$t")" != "${PLAN_ARG[i]}" ] ||
+      die "$t and ${PLAN_ARG[i]} are the same file"
+  done
+  if ((!force)); then
+    for t in "${PLAN_PATH[@]}"; do
+      if [ -e "$t" ] || [ -L "$t" ]; then die "$t exists; use --force to replace it"; fi
     done
   fi
-  mkdir -p "$dir"
-  tmp=$dir/.${target##*/}.$$
-  if [ "$shell" = sh ]; then emit_bash >"$tmp"; else emit_zsh_file >"$tmp"; fi
-  mv -f "$tmp" "$target"
-  echo "$PROG: wrote $target"
-  if [ "$shell" = sh ]; then
-    for n in "${NAMES[@]}"; do
-      [ "$n" = sbxctr.sh ] && continue
-      ln -sfn sbxctr.sh "$dir/$n"
-      echo "$PROG: linked $dir/$n"
-    done
-  else
-    printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
-  fi
+  trap '[ -z "$PLAN_TMP" ] || rm -f "$PLAN_TMP"' EXIT
+  for i in "${!PLAN_PATH[@]}"; do
+    t=${PLAN_PATH[i]} dir=${t%/*}
+    mkdir -p "$dir"
+    PLAN_TMP=$(mktemp "$dir/.${t##*/}.XXXXXX")
+    case ${PLAN_KIND[i]} in
+      copy) cp "${PLAN_ARG[i]}" "$PLAN_TMP"; chmod 755 "$PLAN_TMP" ;;
+      link) rm -f "$PLAN_TMP"; ln -s "${PLAN_ARG[i]}" "$PLAN_TMP" ;;
+      *) "${PLAN_ARG[i]}" >"$PLAN_TMP"; chmod 644 "$PLAN_TMP" ;;
+    esac
+    mv -f "$PLAN_TMP" "$t"
+    PLAN_TMP=''
+    case ${PLAN_KIND[i]} in
+      copy) echo "$PROG: installed $t" ;;
+      link) echo "$PROG: linked $t" ;;
+      *) echo "$PROG: wrote $t" ;;
+    esac
+    if [ "${PLAN_KIND[i]}" = zsh ]; then
+      printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
+    fi
+  done
+  trap - EXIT
 }
 
 # --- runtime dispatch and install ---
 
 # Forwards a top-level command to the group of the configured runtime
 run_runtime() {
-  local runtime
+  local runtime cmd=$1
+  shift
+  CMD_NAME=$cmd SEE=$cmd
+  parse_opts "$cmd" "$cmd" "$@"
   load_config
   load_project_config
-  runtime=$(setting SBXCTR_RUNTIME podman)
+  runtime=$(setting runtime podman)
   case $runtime in
-    podman) pm_main "$@" ;;
+    podman) pm_exec "$cmd" ;;
     docker) dk_main ;;
-    *) die "SBXCTR_RUNTIME is '$runtime'; use podman or docker" ;;
+    *) die "runtime is '$runtime'; use podman or docker (key runtime in sbxctr.toml or config.toml, or env SBXCTR_RUNTIME)" ;;
   esac
 }
 
-dk_main() { die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md"; }
+dk_main() {
+  case ${1:-} in
+    -h | --help) CMD_NAME=dk SEE=dk; print_cmd_help dk; return ;;
+  esac
+  die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md"
+}
 
 install_main() {
-  local dir='' force=0 src target tmp abs p
-  local -a path_dirs
-  while (($#)); do
-    case $1 in
-      --install-dir)
-        [ -n "${2:-}" ] || usage_error "install: --install-dir needs a folder"
-        dir=$2
-        shift
-        ;;
-      --force) force=1 ;;
-      *) usage_error "install: unknown option '$1'" ;;
-    esac
-    shift
-  done
+  local dir force=0 src p abs sh item
+  local -a path_dirs shells=()
+  parse_opts install install "$@"
+  excl '--completion --no-completion'
+  ! opt_set --force || force=1
+  if opt_set --completion; then
+    split_list "${OPTS[--completion]}"
+    ((${#LIST_ITEMS[@]})) || uerr "--completion needs a value"
+    for item in "${LIST_ITEMS[@]}"; do
+      [[ $item == bash || $item == zsh ]] ||
+        uerr "unknown shell '$item' in --completion (use bash or zsh)"
+      [[ " ${shells[*]-} " != *" $item "* ]] || uerr "--completion lists '$item' twice"
+      shells+=("$item")
+    done
+  fi
+  aliases_from_opt
+  check_tagged install
   load_config
-  [ -n "$dir" ] || dir=$(setting SBXCTR_INSTALL_DIR "$HOME/.local/bin")
+  dir=${OPTS[--install-dir]-}
+  [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
   if [[ $dir == '~' ]]; then dir=$HOME
   elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
   fi
-  src=$(readlink -f "${BASH_SOURCE[0]}")
-  target=$dir/sbxctr
-  [ ! -d "$target" ] || die "$target is a folder; remove it first"
-  [ ! -e "$target" ] || [ "$src" != "$(readlink -f "$target")" ] ||
-    die "$target and $src are the same file"
-  if [ -e "$target" ] || [ -L "$target" ]; then
-    ((force)) || die "$target exists; use --force to replace it"
+  aliases_from_setting
+  if ! opt_set --completion && ! opt_set --no-completion; then
+    # bash sets an unset SHELL itself; the environment shows the caller's value
+    sh=$(printenv SHELL || true)
+    case ${sh##*/} in
+      bash | zsh) shells=("${sh##*/}") ;;
+      *) warn "SHELL is '$sh', not bash or zsh; no completion installed (use --completion)" ;;
+    esac
   fi
-  mkdir -p "$dir"
-  tmp=$(mktemp "$dir/.sbxctr.XXXXXX")
-  trap 'rm -f "$tmp"' EXIT
-  cp "$src" "$tmp"
-  chmod 755 "$tmp"
-  mv -f "$tmp" "$target"
-  trap - EXIT
-  echo "$PROG: installed $target"
+  src=$(readlink -f "${BASH_SOURCE[0]}")
+  plan_add copy "$dir/sbxctr.sh" "$src"
+  plan_add link "$dir/sbxctr" sbxctr.sh
+  for item in ${ALIASES[@]+"${ALIASES[@]}"}; do plan_add link "$dir/$item" sbxctr.sh; done
+  for item in ${shells[@]+"${shells[@]}"}; do plan_completion "$item"; done
+  run_plan "$force"
   abs=$(cd "$dir" && pwd -P)
   IFS=: read -ra path_dirs <<<"$PATH"
   for p in "${path_dirs[@]}"; do
@@ -1247,28 +1974,149 @@ install_main() {
   warn "$dir is not on PATH"
 }
 
+exec_main() {
+  local svc=agent
+  local -a flags=(-i)
+  parse_opts exec exec "$@"
+  ! opt_set --service || svc=${OPTS[--service]}
+  [[ $svc == agent || $svc == proxy ]] ||
+    uerr "--service must be agent or proxy, got '$svc'"
+  find_root
+  project_name
+  command -v podman >/dev/null || die "podman not found"
+  if [ -t 0 ] && [ -t 1 ]; then flags+=(-t); fi
+  ((${#ARGS[@]})) || ARGS=(bash)
+  exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
+}
+
+update_main() {
+  local self dry=0 rebuild=0 sbx up old new n f t line shown any=0
+  local tmp='' st err
+  parse_opts update update "$@"
+  excl '--rebuild --dry-run'
+  ! opt_set --dry-run || dry=1
+  ! opt_set --rebuild || rebuild=1
+  self=$(realpath -- "$0")
+  load_config
+  load_context
+  sbx=$SBX_DIR
+  [ "$(git -C "$sbx" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -- "$sbx")" ] ||
+    die "$sbx is not a git repository"
+  st=$(git -C "$sbx" status --porcelain) || die "git status failed in $sbx"
+  [ -z "$st" ] ||
+    die "$sbx has uncommitted changes; commit or stash them first"
+  err=$(git -C "$sbx" fetch 2>&1 >/dev/null) ||
+    { printf '%s\n' "$err" >&2; die "git fetch failed in $sbx"; }
+  up=$(git -C "$sbx" rev-parse --verify -q '@{upstream}' 2>/dev/null) ||
+    die "$sbx has no upstream branch; set one with git branch --set-upstream-to"
+  old=$(git -C "$sbx" rev-parse HEAD)
+  if [ "$old" = "$up" ]; then
+    echo "$PROG: sandbox is up to date"
+  else
+    git -C "$sbx" merge-base --is-ancestor "$old" "$up" ||
+      die "$sbx cannot fast-forward; merge or rebase it by hand"
+    n=$(git -C "$sbx" rev-list --count "$old..$up")
+    old=$(git -C "$sbx" rev-parse --short=7 "$old")
+    new=$(git -C "$sbx" rev-parse --short=7 "$up")
+    if ((dry)); then
+      echo "$PROG: would pull $old..$new ($n commits)"
+    else
+      err=$(git -C "$sbx" pull --ff-only 2>&1 >/dev/null) ||
+        { printf '%s\n' "$err" >&2; die "git pull failed in $sbx"; }
+      echo "$PROG: pulled $old..$new ($n commits)"
+    fi
+    t=()
+    while IFS= read -r -d '' f; do t+=("$f"); done < <(
+      git -C "$sbx" -c core.quotepath=off diff --name-only -z "$old" "$new" -- templates)
+    if ((${#t[@]} == 0)); then
+      echo "$PROG: no template changes"
+    else
+      echo "changed templates:"
+      if ((dry)); then
+        tmp=$(mktemp)
+        trap 'rm -f "$tmp"' EXIT
+      fi
+      for f in "${t[@]}"; do
+        if [ -e "$sbx/local/${f#templates/}" ]; then echo "  $f"
+        else echo "  $f   [no local copy]"
+        fi
+      done
+      set_diff_color
+      for f in "${t[@]}"; do
+        [ -e "$sbx/local/${f#templates/}" ] || continue
+        if ((dry)); then
+          git -C "$sbx" show "$new:$f" >"$tmp" 2>/dev/null || continue
+          shown=$tmp
+        else
+          [ -e "$sbx/$f" ] || continue
+          shown=$sbx/$f
+        fi
+        line=$(cd "$sbx" && run_diff "a/local/${f#templates/}" "b/$f" \
+          "local/${f#templates/}" "$shown") || true
+        [ -z "$line" ] || { echo "$line"; any=1; }
+      done
+      if [ -n "$tmp" ]; then rm -f "$tmp"; trap - EXIT; fi
+      ((!any)) || echo "$PROG: update never edits local/; merge the changes by hand"
+    fi
+  fi
+  ((rebuild)) || return 0
+  line='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
+  else
+    printf '%s\n' "$line" >&2
+  fi
+  "$self" pm down || exit 1
+  "$self" pm up --build
+}
+
+completion_main() {
+  local shell write=0 force=0
+  parse_opts completion completion "$@"
+  if ((${#ARGS[@]} > 1)); then uerr "unexpected argument '${ARGS[1]}'"; fi
+  ((${#ARGS[@]})) || uerr "shell required (bash or zsh)"
+  shell=${ARGS[0]}
+  [[ $shell == bash || $shell == zsh ]] ||
+    uerr "unknown shell '$shell' (use bash or zsh)"
+  ! opt_set --write || write=1
+  ! opt_set --force || force=1
+  ((write || !force)) || uerr "--force needs --write"
+  aliases_from_opt
+  ((!write)) || check_tagged completion
+  load_config
+  aliases_from_setting
+  if ((write)); then
+    plan_completion "$shell"
+    run_plan "$force"
+    return
+  fi
+  set_names
+  if [ "$shell" = bash ]; then emit_bash; else emit_zsh_eval; fi
+}
+
 main() {
   local group=${1:-}
-  [ $# -eq 0 ] || shift
+  CMD_NAME='' SEE=''
+  if [ $# -eq 0 ]; then short_help; return; fi
+  shift
   case $group in
-    -h | --help) [ $# -eq 0 ] || usage_error; usage ;;
-    -v | --version) [ $# -eq 0 ] || usage_error; echo "$PROG version $VERSION" ;;
+    -h | --help | -v | --version)
+      [ $# -eq 0 ] || uerr "unexpected argument '$1'"
+      case $group in
+        -h | --help) short_help ;;
+        *) echo "$PROG version $VERSION" ;;
+      esac ;;
+    help) help_main "$@" ;;
     init) init_main "$@" ;;
     pm | podman) pm_main "$@" ;;
-    dk | docker) dk_main ;;
+    dk | docker) dk_main "$@" ;;
     cf | config) cf_main "$@" ;;
     build | up | ps | stop | start | down | proxy-restart | test) run_runtime "$group" "$@" ;;
     install) install_main "$@" ;;
-    mark) mark_main "$@" ;;
-    user-config | uc) uc_main "$@" ;;
-    sh | zsh)
-      [ $# -eq 0 ] || usage_error "$group: unexpected argument '$1'"
-      complete_names
-      if [ "$group" = sh ]; then emit_bash; else emit_zsh_eval; fi ;;
-    sh-file) write_completion sh "$@" ;;
-    zsh-file) write_completion zsh "$@" ;;
-    '') usage_error ;;
-    *) usage_error "unknown group '$group'" ;;
+    exec) exec_main "$@" ;;
+    update) update_main "$@" ;;
+    completion) completion_main "$@" ;;
+    *) uerr "unknown command '$group'" ;;
   esac
 }
 

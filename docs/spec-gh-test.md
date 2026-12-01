@@ -95,11 +95,12 @@ Linux docker cells:
 - check: `sudo docker info` succeeds
 
 macOS (`none`):
-- `brew install bash coreutils findutils gnu-sed bats-core docker-compose age`
+- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core docker-compose age`
 - the install puts the Homebrew `bin` folder and then the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, Homebrew `bin`, system folders
-- the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools, and `sbxctr.sh` expects all required tools on `PATH`
-- the install fails with a clear message when a `gnubin` folder is missing
-- the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`)
+- `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, ahead of the `gnubin` folders, so `getopt -T` exits 4 as `sbxctr.sh` requires (`docs/spec-cli.md`, PR-03)
+- the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools and util-linux `getopt`, and `sbxctr.sh` expects all required tools on `PATH`
+- the install fails with a clear message when a `gnubin` folder or the `getopt` binary is missing
+- the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`), and the output of `getopt --version`
 
 Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, and, where installed, podman and docker.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).

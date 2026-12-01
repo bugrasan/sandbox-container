@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
-# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXCTR_NAME, and SBXCTR_MOUNT_TARGETS.
+# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXI_NAME, and SBXI_MOUNT_TARGETS.
 # Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXCTR_NAME:-}" ]; then
+if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ]; then
   echo "acceptance.sh: run through 'sbxctr.sh pm test'" >&2
   exit 2
 fi
@@ -45,18 +45,18 @@ done
 check AT-10-all "" "$(grep -E '^(ALL_PROXY|all_proxy|FTP_PROXY|ftp_proxy)=.+' <<< "$env_out")"
 check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
-logs=$(dc logs egress-proxy 2>&1)
+logs=$(dc logs proxy 2>&1)
 check AT-16-tunnel yes "$(grep -q 'TCP_TUNNEL/200' <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || echo no)"
 
 # AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
 f=.acceptance-$$
-agent bash -c "id -u; touch /workspaces/$SBXCTR_NAME/$f"
-echo "AT-20: inspect $project/$SBXCTR_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+agent bash -c "id -u; touch /workspaces/$SBXI_NAME/$f"
+echo "AT-20: inspect $project/$SBXI_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
 
 # Layout: the agent sees the repo, the worktrees, and the home mounts only
-check AT-L1 yes "$(agent test -d "/workspaces/$SBXCTR_NAME" && echo yes || echo no)"
-check AT-L2 "$(printf '%s\n' "$SBXCTR_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
+check AT-L1 yes "$(agent test -d "/workspaces/$SBXI_NAME" && echo yes || echo no)"
+check AT-L2 "$(printf '%s\n' "$SBXI_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
   "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
 
 # AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
@@ -67,7 +67,7 @@ for g in "${gitfiles[@]}"; do
   check "AT-L3 $wt" ok "$(agent git -C "$wt" status --porcelain >/dev/null </dev/null && echo ok || echo failed)"
 done
 
-mapfile -t targets <<< "${SBXCTR_MOUNT_TARGETS:-}"
+mapfile -t targets <<< "${SBXI_MOUNT_TARGETS:-}"
 for t in "${targets[@]}"; do
   [ -n "$t" ] || continue
   check "AT-L4 $t" yes "$(agent test -e "$t" </dev/null && echo yes || echo no)"
