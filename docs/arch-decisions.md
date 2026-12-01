@@ -593,7 +593,7 @@ Consequences:
 - Piped, captured, and test output stays byte for byte plain `diff -u`
 - The filter must not hide a `diff` status above 1
 
-## AD-20 – one proxy listener and one allowlist per client
+## AD-32 – one proxy listener and one allowlist per client
 
 Context:
 - The token broker needs `api.github.com`; the agent needs a wider list
@@ -601,8 +601,8 @@ Context:
 - The original sandbox design (DEC-11) asks for one socket and one Squid port per client, so logs and allowlists stay apart
 
 Decision:
-- `egress-proxy` gets a second listener, `http_port 127.0.0.1:3129 name=broker`, next to the agent listener on port 3128
-- The broker connects through its own socket `/run/egress-broker/http.sock`, which `socat` in `egress-proxy` forwards to port 3129
+- `proxy` gets a second listener, `http_port 127.0.0.1:3129 name=broker`, next to the agent listener on port 3128
+- The broker connects through its own socket `/run/egress-broker/http.sock`, which `socat` in `proxy` forwards to port 3129
 - `templates/squid.conf` (version 3) puts the broker rules first: `acl from_broker myportname broker`, deny all but CONNECT to port 443 for `api.github.com`, deny `private`, then allow
 - The agent rules stay as before; a new `github` group (`github.com`, `api.github.com`, `codeload.github.com`) joins the agent allowlist so `git` and `gh` work
 - With the broker on, `pm up` refuses to start when `local/squid.conf` has no line `http_port 127.0.0.1:3129 name=broker`
@@ -613,14 +613,14 @@ Consequences:
 - Local copies of `squid.conf` with version 1 or 2 need a manual merge (TD-03); `cf local --diff` shows it
 - Each client adds a socket, a volume, and a listener; this scales by hand, not by configuration
 
-## AD-21 – the token broker runs without a network
+## AD-33 – the token broker runs without a network
 
 Context:
 - The broker holds the app's private key in memory and must call the GitHub API
 - A broker with a normal network could send the key or tokens to any host
 
 Decision:
-- `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-20)
+- `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
 - Inside the container, `socat` listens on `127.0.0.1:3128` and forwards to that socket, so `curl` gets `HTTPS_PROXY=http://127.0.0.1:3128`
 - Hardening: user `10015:10015` (different from the agent's 1000 and Squid's 13), `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `restart: "no"`
 - The broker serves the current token on `/run/broker/token.sock` in the volume `broker-sock`; the agent mounts it read-only
@@ -633,7 +633,7 @@ Consequences:
 - A stop that takes more than 60 s, or a `SIGKILL`, leaves the token valid until its hour ends
 - The broker adds one image to build (`Dockerfile.broker`), one more container name, and one more volume
 
-## AD-22 – the key travels over stdin into broker memory (T1)
+## AD-34 – the key travels over stdin into broker memory (T1)
 
 Context:
 - The app's private key must reach the broker without a file, an environment variable, or a command line in the container
@@ -653,44 +653,37 @@ Rejected options:
 
 Consequences:
 - No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; the stream passes through the host `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
-- Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-06 in `tech-debt.md`)
+- Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-07 in `tech-debt.md`)
 - A process running as UID 10015 in the broker may read the memory of `gh-app-token` (unverified under `no-new-privileges`)
 - Every start needs a person at the terminal; unattended starts do not work
 - Whether `exec -T` passes stdin on Podman through `docker-compose` is untested (FUT-07)
 
-## AD-23 – flat `KEY=value` config, no YAML for now
+## AD-35 – broker keys in the TOML config files
 
 Context:
-- The broker adds 13 keys, some per project and some per user
-- A YAML config would group them better, but needs a parser; the host has no YAML parser that `sbxctr.sh` can rely on (see `dev-faq.md`), and AD-08 parses config files line by line, never sourcing them
+- The broker adds 13 keys; the first draft used flat `SBXCTR_GH_*` and `SBXCTR_GIT_*` lines in `KEY=value` files
+- AD-20 replaced those files with TOML files that have sections, and `docs/spec-toml-config.md` S3 maps each broker key to its sections
 
 Decision:
-- The new keys are flat `SBXCTR_GH_*` and `SBXCTR_GIT_*` keys in the existing format
-- Project keys (`SBXCTR_GH_BROKER`, `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS`, `SBXCTR_GH_REFRESH`, `SBXCTR_GH_MAX_RUNTIME`, `SBXCTR_GIT_AUTHOR`) go into the key filter of `.sbxctr`; user keys stay in the user config file (AD-19 rules)
-- Every key has a check that runs before any compose command; precedence stays: option, environment, `.sbxctr`, user config file, default
+- Keys follow S3: `gh_broker` in `[general]` and `[project]`; `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, and `gh_key_timeout` in `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[project]`, `[container]`, and `[container.agent]`
+- The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
+- Both files may hold every section, so the GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
+- The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21): `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`
+- Every key has a check that runs before any compose command
 - The permissions are written as `name:level,...` and converted to JSON with `jq` for the broker
 
 Consequences:
-- No new parser and no new dependency in the config path
-- Per-project choices of repos and permissions stay one line each; long lists get hard to read
-- A move to YAML would change the format for all keys; it is a todo in the README (FUT-06)
+- The first draft's split into project keys (`.sbxctr`) and user keys (user config file) is gone
+- An environment variable still overrides a key for every container (S5 limit)
+- Long lists of repos or permissions stay one string; TOML arrays are a later change (S3)
 
-## AD-24 – a version label next to the numeric `VERSION`
+## AD-36 – withdrawn: version label next to the numeric `VERSION`
 
-Context:
-- `VERSION` is a number that the install check and the version warning compare (AD-14)
-- The broker is a large change that needs a name, but the number must stay comparable
+- The first draft kept `VERSION=5` and added `VERSION_LABEL=5-broker`
+- Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-broker`
+- `install` refuses a tagged build, and the project-copy check skips tagged versions (S10)
 
-Decision:
-- `readonly VERSION=5` stays numeric; `readonly VERSION_LABEL=5-broker` is new
-- `-v`, `--version`, `usage`, and `doctor` print the label; the install check and the version warning keep reading `VERSION`
-- `script_version` reads only a line of the form `readonly VERSION=<digits>`, so the label line does not confuse it
-
-Consequences:
-- Copies with the same `VERSION` but different labels do not trigger a version warning
-- Release names such as `[Unreleased] – v5-broker` in `CHANGELOG.md` use the label; Git tags still use the number (`v<n>`)
-
-## AD-25 – macOS runs through Homebrew GNU tools and a Podman machine
+## AD-37 – macOS runs through Homebrew GNU tools and a Podman machine
 
 Context:
 - `sbxctr.sh` uses `realpath -m`, `readlink -f`, `find -printf`, and a Bash 4.3 feature (namerefs); the macOS tools and `/bin/bash` do not provide them
@@ -706,4 +699,4 @@ Decision:
 Consequences:
 - macOS users install `bash`, `coreutils`, `findutils`, and `gnu-sed` first; `doctor` checks them
 - The script adds no macOS-specific code paths beyond `PATH`, the Bash check, and the socket lookup
-- All macOS behavior is untested; the tests stub `uname`, `brew`, and `podman` (TD-08)
+- All macOS behavior is untested; the tests stub `uname`, `brew`, and `podman` (TD-09)

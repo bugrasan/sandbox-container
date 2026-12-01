@@ -50,7 +50,7 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - Fix: pin a commit of `Homebrew/install` and update it on purpose
 - Decision: [AD-26](arch-decisions.md#ad-26--manual-pr-test-matrix-on-github-hosted-runners)
 
-## TD-06 – the in-memory key can reach swap
+## TD-07 – the in-memory key can reach swap
 
 - The app key is decrypted by `age` on the host and held in the memory of the host pipeline and of `gh-app-token` in the broker
 - The operating system can write that memory to swap; an unencrypted swap area then holds the key on disk
@@ -58,9 +58,9 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - `encryption unknown` also covers a device-mapper swap that is not dm-crypt, and swap files and other devices
 - A process that runs as UID 10015 in the broker may read the memory of `gh-app-token`; whether `no-new-privileges` prevents it is unverified
 - Fix: sign outside process memory with Azure Key Vault or a YubiKey (FUT-01, FUT-02), or enable encrypted swap on the host
-- Decision: [AD-22](arch-decisions.md#ad-22--the-key-travels-over-stdin-into-broker-memory-t1)
+- Decision: [AD-34](arch-decisions.md#ad-34--the-key-travels-over-stdin-into-broker-memory-t1)
 
-## TD-07 – git helpers in user-writable config can bypass the broker helper
+## TD-08 – git helpers in user-writable config can bypass the broker helper
 
 - The agent image sets the broker's credential helper at the system level: `credential.helper` is reset with an empty value, then set to `gh-token-client credential`
 - `~/.gitconfig` and `.git/config` in the agent are writable by the agent and can add helpers after the system level
@@ -68,12 +68,12 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - The setup is a convenience, not a control: the real limits are the token's repos, permissions, and lifetime, and the proxy allowlist
 - The agent can also read the token from the socket and use it without any helper (LIM-02 in `spec-gh-token-broker.md`)
 - Fix: none planned
-- Decision: [AD-21](arch-decisions.md#ad-21--the-token-broker-runs-without-a-network)
+- Decision: [AD-33](arch-decisions.md#ad-33--the-token-broker-runs-without-a-network)
 
-## TD-08 – macOS support is untested
+## TD-09 – macOS support is untested
 
 - The macOS path (Bash 4.3 check, Homebrew GNU tools on `PATH`, Podman machine socket lookup, `doctor`) was written from documentation only
 - The tests stub `uname`, `brew`, and `podman`; no macOS host and no Podman machine ran the script
 - Bind mounts rely on the machine's default share of `$HOME` ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html)); mounts outside `$HOME` are untested
 - Fix: run `pm up` and the acceptance tests AT-B01 to AT-B07 on a Mac (FUT-07)
-- Decision: [AD-25](arch-decisions.md#ad-25--macos-runs-through-homebrew-gnu-tools-and-a-podman-machine)
+- Decision: [AD-37](arch-decisions.md#ad-37--macos-runs-through-homebrew-gnu-tools-and-a-podman-machine)

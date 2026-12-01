@@ -1,6 +1,6 @@
 # GitHub App setup for the token broker
 
-One-time setup for the token broker (`SBXCTR_GH_BROKER=on`; see `INSTRUCTIONS.md`, section 12).
+One-time setup for the token broker (`gh_broker = "on"`; see `INSTRUCTIONS.md`, section 12).
 You register one GitHub App, install it on your repos, and keep its private key encrypted on the host.
 One app serves all your projects.
 The setup takes effort once; after that, each project only needs its repo in the app's installation.
@@ -33,7 +33,7 @@ No GitHub App was registered while this guide was written.
 
 Set the maximum that agents may ever need.
 A token can ask for less than this, never more.
-`SBXCTR_GH_PERMS` picks what each project requests (`INSTRUCTIONS.md`, section 12).
+`gh_perms` picks what each project requests (`INSTRUCTIONS.md`, section 12).
 
 | Permission (repository) | Access | Why |
 |---|---|---|
@@ -47,7 +47,7 @@ A token can ask for less than this, never more.
 
 - Leave everything else at **No access**; do not add Workflows (see "Workflows permission")
 - The REST endpoints behind Metadata, Contents, Pull requests, Issues, Actions, Checks, and Commit statuses are listed in [Permissions required for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
-- The default `SBXCTR_GH_PERMS` is `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read`
+- The default `gh_perms` is `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read`
 - Unverified: whether `gh pr checks` and `gh run view` need more than the read permissions above (FUT-07 in [`spec-gh-token-broker.md`](spec-gh-token-broker.md))
 - GitHub returns `403` when an app calls an endpoint without the needed permission, and the `X-Accepted-GitHub-Permissions` response header names what the endpoint needs ([Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app))
 - Permissions are per category, not per API call: `contents:write` allows every Contents endpoint
@@ -65,10 +65,11 @@ Add it only for a project that needs it:
 2. Open **Permissions & events** (exact tab name unverified), set **Workflows** to **Read and write**, and save
 3. Accept the new permission on each installation
    - GitHub prompts the owner of each account where the app is installed to approve it; until then the installation keeps the old permissions ([Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), "About changes to permissions")
-4. Add `workflows:write` to `SBXCTR_GH_PERMS` in the `.sbxctr` of that project only, for example:
+4. Add `workflows:write` to `gh_perms` in `[container.broker]` of that project's `sbxctr.conf` only, for example:
 
-   ```ini
-   SBXCTR_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read,workflows:write
+   ```toml
+   [container.broker]
+   gh_perms = "contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read,workflows:write"
    ```
 
 5. Restart the broker: `./sbxctr.sh pm broker-restart` (it asks for the key again)
@@ -116,7 +117,7 @@ rm ~/Downloads/<app-name>.<date>.private-key.pem
 
 - `age -p` prompts for a passphrase; decryption detects it automatically ([age](https://github.com/FiloSottile/age))
 - `rm` does not erase data from a drive; unverified for your file system and drive
-- Leave `SBXCTR_GH_AGE_IDENTITY` empty; `pm up` then asks for the passphrase on the host terminal
+- Leave `gh_age_identity` empty; `pm up` then asks for the passphrase on the host terminal
 
 ### Option B: YubiKey
 
@@ -134,27 +135,29 @@ rm ~/Downloads/<app-name>.<date>.private-key.pem
 - The `--list` output has comment lines; `age -R` reads them as comments (unverified)
 - The flags come from the plugin's README; check `age-plugin-yubikey --help` for your version ([age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey))
 - `--list` prints the recipients of all connected YubiKeys; the YubiKey identity file only tells `age` which key to use
-- Decryption needs `age-plugin-yubikey` on `PATH` and the identity file passed to `age -d -i`; `sbxctr.sh` does this when `SBXCTR_GH_AGE_IDENTITY` points to the file
+- Decryption needs `age-plugin-yubikey` on `PATH` and the identity file passed to `age -d -i`; `sbxctr.sh` does this when `gh_age_identity` points to the file
 - `pm up` then asks for the YubiKey PIN and touch on the host
 - The YubiKey path is untested here
 - The key is still decrypted into the memory of the host `age` process and the broker; the YubiKey only unlocks the file and does not sign for GitHub (YubiKey signing is future work, FUT-02)
 - Keep a second recipient or an offline backup of the key; a lost YubiKey makes the file unreadable
 
-## 6. User config keys
+## 6. Config keys of the app
 
-Set these in the user config file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf` (they are user keys, not project keys):
+Set these in `[container.broker]` of the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf`, since one app serves all projects:
 
-```ini
-SBXCTR_GH_CLIENT_ID=Iv1.xxxxxxxxxxxx
-SBXCTR_GH_INSTALLATION_ID=12345678
-SBXCTR_GH_KEY_FILE=~/.config/sbxctr/gh-app.pem.age
+```toml
+[container.broker]
+gh_client_id = "Iv1.xxxxxxxxxxxx"
+gh_installation_id = 12345678
+gh_key_file = "~/.config/sbxctr/gh-app.pem.age"
 # Option B only
-SBXCTR_GH_AGE_IDENTITY=~/.config/sbxctr/yubikey-identity.txt
+gh_age_identity = "~/.config/sbxctr/yubikey-identity.txt"
 ```
 
-- `SBXCTR_GH_KEY_FILE` defaults to `~/.config/sbxctr/gh-app.pem.age`
-- `SBXCTR_GH_KEY_TIMEOUT` (default 120 s) sets how long the broker waits for the key
-- The project keys (`SBXCTR_GH_BROKER`, `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS`, and others) go into the project's `.sbxctr`; see `INSTRUCTIONS.md`, section 12
+- `gh_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
+- `gh_key_timeout` (default 120 s) sets how long the broker waits for the key
+- A project file may set them too; it beats the user file (`INSTRUCTIONS.md`, section 1)
+- `gh_broker = "on"` and the per-project keys (`gh_repos`, `gh_perms`, and others) usually go into the project's `sbxctr.conf`; see `INSTRUCTIONS.md`, section 12
 
 ## Branch ruleset for agentic development (recommended)
 
