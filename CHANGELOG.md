@@ -36,7 +36,8 @@ See `INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf".
 - `init --here`: use the current folder as the project folder; creates what is missing and refuses when `sbxctr.toml` exists; `--repo` is optional with it
 - `exec [--service agent|proxy] [--] [<command>...]` runs a command in a project container with `podman exec`; default service `agent`, default command `bash`
 - `update [--dry-run]` pulls the sandbox repo with `--ff-only`, lists the changed templates, and diffs them against `local/`; it never edits `local/`
-- `completion bash|zsh [--write [--force]]`
+- `completion bash|zsh [--aliases <list>] [--write [--force]]`
+- `install [--aliases <list>] [--completion <list>|--no-completion]`: aliases are extra command names (list option: comma-separated, trimmed, no duplicates)
 - `gh-test` macOS cell: the install adds `gnu-getopt` and puts its `bin` folder first on `PATH`
 - `docs/spec-cli.md` and `docs/spec-toml-config.md`: specifications of the command line and the config files; `docs/arch-decisions.md`: AD-27
 
@@ -47,10 +48,18 @@ See `INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf".
 - Breaking: `cf check` is `config validate`, and `cf local` is `config policy`
 - `config mounts` without a flag means `--update`; `--force` writes the file again from the template
 - `config show` replaces `cf show`; it prints the config file paths, the local files, and a table of every key; the name, repo, worktrees, and mount list are gone
-- `config keys` prints one block per key with env name, sections, default, and explanation instead of `<section>.<key>` lines
+- `config keys` prints one block per key with env name, files, sections, default, and explanation instead of `<section>.<key>` lines
 - `init` writes `sbxctr.toml`; errors and hints name `config policy` and `init --here`
 - The program name in messages is the name the script runs as (`sbxctr.sh` or `sbxctr`)
 - Version `5-toml_conf`: a tag may hold `_`; `install` still refuses a tagged version
+- Breaking: the config key `complete_names` is `aliases`, with comma-separated items; `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
+- Breaking: file scope per key: `code_dir`, `sandbox_url`, `aliases`, and `install_dir` are user-only, and `runtime` is read from both files; a user-only key in `sbxctr.toml` prints a warning (`config validate`: an error) and is skipped
+- `config gen --project` and `init` write a project body with only the keys that the project file may hold; `config gen --user` writes every key
+- `install` copies the script to `<dir>/sbxctr.sh` (not `<dir>/sbxctr`), links `sbxctr` and each alias to it, and installs shell completion; a plain file `<dir>/sbxctr` from an older install needs `--force`
+- `install` and `completion --write` share one install helper: it checks every target before it writes any, refuses a tagged version, a folder target, and an existing target without `--force` (also a dangling symlink), and writes through a temporary entry and `mv -f`; `completion --write` no longer moves a file into a folder of the target name with `--force`, and no longer replaces a dangling symlink without `--force`
+- The short help lists `pm` and `dk` as command rows, and the `Sandbox` heading no longer names `podman`
+- `config policy --diff` goes from `local/<file>` to `templates/<file>` (it was template to local), like `update`, `config mounts --diff`, and `config gen --diff`
+- Diffs of `config policy`, `config mounts`, `config gen`, and `update` are colored only when the output is a terminal and `NO_COLOR` is unset; output to a pipe or file is plain `diff -u`
 
 ### Removed
 

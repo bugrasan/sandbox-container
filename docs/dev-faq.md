@@ -21,21 +21,32 @@ Statements marked "unverified" or "untested" have not been run.
 - Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
 - It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
-- The installed copy is a copy, not a link, so `git pull` in `sandbox/` does not update it (AD-14)
+- The installed copy `<dir>/sbxctr.sh` is a copy, not a link, so `git pull` in `sandbox/` does not update it; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
 
 **What does `sbxctr.toml` in the project folder hold?**
 - It is the root marker and the project config file; `init` and `config gen --project` write it from one template
 - It is TOML, like the user config file, and the same parser reads both; neither is sourced (AD-20)
-- Both files may hold every section; the key table says which sections allow a key
+- Both files may hold every section; the key table says which files and sections allow a key (AD-29)
 - Precedence: command-line option, environment variable `SBXCTR_<KEY>`, project file, user file, default; within a file `[container.<c>]`, `[container]`, `[general]`
 - The user file is `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; `sbxctr.conf` and `.sbxctr` are ignored (AD-28)
 
 **Which commands read the config files?**
 - Every command that needs a setting: `init`, `pm`, `config`, `exec`, `update`, `install`, the top-level commands, and the completion commands; `config keys` and `config gen --user` do not need a project
 - v4 read the user file only in `init` and the completion commands; AD-15 changed that
-- The user file sets `code_dir`, `sandbox_url`, `complete_names`, `install_dir`, and `runtime`; it never sets the project name or the paths
-- `./sbxctr.sh config gen --user` writes a file with every section and key commented out; `config keys` lists each key with its sections and default; `config show` shows the effective values and their origin
+- The user file sets `code_dir`, `sandbox_url`, `aliases`, `install_dir`, and `runtime`; it never sets the project name or the paths
+- `complete_names` is now `aliases`; an old `complete_names` line is an unknown key (warning, skipped)
+- `./sbxctr.sh config gen --user` writes a file with every section and key commented out; `config keys` lists each key with its files, sections, and default; `config show` shows the effective values and their origin
+
+**Why does `sbxctr.sh` warn that a key is a user setting?**
+- `code_dir`, `sandbox_url`, `aliases`, and `install_dir` are user-only keys: only `config.toml` may hold them (AD-29)
+- They describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
+- In `sbxctr.toml` such a key prints `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `config validate` reports the same text as an error and exits 1
+- Fix: move the line to the user file, whose real path the message shows (`./sbxctr.sh config path --user`)
+- `runtime` is the only key that both files may hold
+- The checks run in this order, and only the first failed one warns: unknown key, file scope, section
+- The env variable `SBXCTR_<KEY>` still works for every key; the scope limits only the files
+- `./sbxctr.sh config keys` shows the `files:` line of each key, and `config gen --project` writes only the keys that the project file may hold
 
 **Why can an environment variable not target one container?**
 - The env name is `SBXCTR_` plus the key in uppercase; the section is dropped (AD-20)
@@ -95,7 +106,7 @@ Statements marked "unverified" or "untested" have not been run.
 **How do I update local files after a template change?**
 - Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
 - `config validate`, `pm up`, and `config policy` warn when a local file has a lower version or no version line
-- `./sbxctr.sh config policy --diff` shows `templates/<file>` against `local/<file>` and writes nothing
+- `./sbxctr.sh config policy --diff` shows `local/<file>` against `templates/<file>` and writes nothing (see "Why do diffs go from the local file to the template?")
 - `./sbxctr.sh update` pulls the sandbox repo and prints the same kind of diff for the templates that changed in the pull; it never edits `local/`
 - Merge the changes by hand and set line 1 to the template's version
 - Or run `./sbxctr.sh config policy --force`, which saves the old file as `local/<file>.bak-<UTC time>`, and copy your changes back
@@ -185,6 +196,24 @@ Statements marked "unverified" or "untested" have not been run.
 - The template and both examples parse with `squid -k parse` (checked locally with Squid 6.13); an existing local copy has version 1 and counts as outdated (AD-18)
 - Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets; the private-range deny still blocks the local network
 - After the edit, `./sbxctr.sh pm proxy-restart`
+
+**Why do diffs go from the local file to the template?**
+- `-` lines show what the template removes from your file, and `+` lines show what it adds; that is the question when you merge a template change (AD-31)
+- All four diff paths follow it: `config policy --diff`, `config mounts --diff`, `config gen --diff`, and `update`
+- `config policy --diff` used to go from the template to the local file; only this path changed
+- A missing local file compares as `/dev/null`, so the whole template shows as `+` lines
+- From `sandbox/`, `patch -p1` applies a `config policy` or `update` diff to `local/<file>` because the labels are `a/local/<f>` and `b/templates/<f>`
+- Scripts and tests that parse the old direction must change
+
+**How does `sbxctr.sh` decide whether to color a diff?**
+- Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
+- The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
+- So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
+- The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
+- One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
+- The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
+- Messages of the script (`no differences`, `changed templates:`, and so on) never get color
+- To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**
 - Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
@@ -281,6 +310,23 @@ Statements marked "unverified" or "untested" have not been run.
 - The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
 - The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
 - `sbxctr.sh` has no macOS support yet (out of scope of the spec)
+
+## Testing `sbxctr.sh`
+
+**How do I test `install` or another guard that a tagged build refuses?**
+- The repository script has the tag `5-toml_conf`, and `install` and `completion --write` refuse a tagged version (`install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1)
+- Patch the version in a copy, never in the repository script:
+  ```bash
+  mkdir -p "$TMP/src"
+  sed 's/^readonly VERSION=.*$/readonly VERSION=5/' sbxctr.sh > "$TMP/src/sbxctr.sh"
+  chmod +x "$TMP/src/sbxctr.sh"
+  HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
+  ```
+- The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
+- Use `VERSION=5` for the install paths; use a tagged value such as `7-my_tag` to test the refusal
+- Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
+- The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
+- The guard runs before config is read, so the refusal does not depend on any config file
 
 ## Origin
 

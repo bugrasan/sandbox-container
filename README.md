@@ -7,7 +7,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 5-toml_conf; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `install` copies the script to `~/.local/bin/sbxctr` (it refuses a tagged version such as `5-toml_conf`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
+| `sbxctr.sh` | Sandbox control (version 5-toml_conf; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
 | `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
 | `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`; `sudo` removed |
@@ -81,7 +81,7 @@ A command-line option beats an environment variable (`SBXCTR_<KEY>`), which beat
 [general]
 code_dir = "~/code"
 sandbox_url = "/path/to/sandbox"
-complete_names = "sbx"
+aliases = "sc,sbx"
 install_dir = "~/.local/bin"
 runtime = "podman"
 ```
@@ -91,7 +91,8 @@ runtime = "podman"
 `./sbxctr.sh config keys` lists each key with its sections, default, and explanation.
 `./sbxctr.sh config show` prints the effective value of every key and where it comes from; `config path` prints the file paths; `config validate` checks the files.
 `runtime` (`podman` or `docker`, default `podman`) picks the runtime of the top-level commands; `docker` is not implemented yet.
-`install_dir` is the folder of `install`.
+`aliases` (comma-separated) lists extra command names for `install` and `completion`; `install_dir` is the folder of `install`.
+The keys `code_dir`, `sandbox_url`, `aliases`, and `install_dir` belong to the user file only; `sbxctr.toml` accepts `runtime` only, and `config keys` shows the files of each key.
 An environment variable overrides its key for every section and container; it cannot target one container, and this may change in a future version.
 Sections, keys, and the TOML subset: `INSTRUCTIONS.md`, section 1.
 
@@ -101,7 +102,7 @@ Edit the egress allowlist:
 - Remove `lan` from the long line unless you also uncomment `acl lan` and `http_access allow lan`; Squid stops on a name it cannot find (`ACL not found: lan`)
 - After a change, run `./sbxctr.sh pm proxy-restart`; it checks the file and restarts only the proxy
 - To allow all hosts except a deny list, or to disable filtering, enable an "Open up the proxy" example in `local/squid.conf` (see `INSTRUCTIONS.md`, "Open up the proxy"); the agent can then reach any public host
-- `./sbxctr.sh config policy` re-seeds missing local files and keeps existing ones; `./sbxctr.sh update` pulls the sandbox repo and diffs changed templates against `local/`
+- `./sbxctr.sh config policy` re-seeds missing local files and keeps existing ones; `./sbxctr.sh update` pulls the sandbox repo and diffs changed templates against `local/`; every diff goes from your file to the template, and is colored on a terminal unless `NO_COLOR` is set
 
 Start and stop:
 
@@ -122,8 +123,13 @@ The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and 
 Install a copy to run it from any folder of a project:
 
 ```bash
-./sbxctr.sh install [--install-dir <dir>] [--force]   # <dir>/sbxctr; default ~/.local/bin
+./sbxctr.sh install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]
 ```
+
+- It writes `<dir>/sbxctr.sh` (default `~/.local/bin`), the symlink `<dir>/sbxctr`, one symlink per alias, and completion for the shell in `$SHELL` (`bash` or `zsh`)
+- `--aliases sc,sbx` adds the names `sc` and `sbx`; `--completion bash,zsh` picks the shells; `--no-completion` skips completion
+- It checks every target first and writes nothing when one fails; `--force` replaces existing targets
+- Run `./sbxctr.sh install -h` for the options
 
 Every copy of the script, in `sandbox/` or installed, walks up from the current folder to the first folder that holds a file `sbxctr.toml`, and works on that project.
 It never looks at its own location, and it warns if its version is older than the project copy.
@@ -147,10 +153,10 @@ Open a shell or start an agent session in a running container from any folder of
 Upgrading from version 4: see `INSTRUCTIONS.md`, "Upgrade a v4 project folder".
 Version `5-toml_conf` has no migration: see "Upgrade to version 5-toml_conf".
 
-Shell completion for `sbxctr.sh` and `sbxctr` (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
+Shell completion for `sbxctr.sh`, `sbxctr`, and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
 
 ```bash
-./sbxctr.sh completion bash --write   # bash: writes ~/.local/share/bash-completion/completions/sbxctr.sh
+./sbxctr.sh completion bash --write   # bash: writes ~/.local/share/bash-completion/completions/sbxctr.sh and a link per name
 ./sbxctr.sh completion zsh --write    # zsh: writes ~/.local/share/zsh/site-functions/_sbxctr; add the printed fpath line to ~/.zshrc
 ```
 

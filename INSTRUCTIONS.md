@@ -7,7 +7,7 @@ On macOS, run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin
 Without it, `sbxctr.sh` stops with `util-linux getopt not found`.
 Run `./sbxctr.sh help` for all commands, and `./sbxctr.sh help <group>` or `./sbxctr.sh <group> -h` for one group.
 Run `sbxctr.sh` as a command; it refuses to be sourced.
-Examples use `./sbxctr.sh` in the sandbox folder; a copy made by `install` (section 7) runs as `sbxctr` from any folder inside the project.
+Examples use `./sbxctr.sh` in the sandbox folder; the `sbxctr` link made by `install` (section 7) runs it from any folder inside the project.
 Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.toml` (section 7).
 
 ## Open up the proxy
@@ -35,7 +35,7 @@ Two TOML files hold settings:
 - User file: `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`; an empty `XDG_CONFIG_HOME` counts as unset
 - Project file: `<project root>/sbxctr.toml`; it is also the project root marker (sections 2 and 7)
 
-Every command that needs a setting reads both files: `init`, `pm`, `config`, `install`, the top-level commands, and the completion commands.
+Every command that needs a setting reads the files that may hold it (see "Keys"): `init`, `pm`, `config`, `install`, the top-level commands, and the completion commands.
 `config gen --user` writes the user file, and `config keys` lists the keys.
 Without a file, every key has its default.
 A leftover `.sbxctr` or `sbxctr.conf` is ignored; nothing reads, warns about, or converts it.
@@ -50,7 +50,7 @@ A leftover `.sbxctr` or `sbxctr.conf` is ignored; nothing reads, warns about, or
 | `[container.proxy]` | The `proxy` container |
 | `[container.broker]` | The token broker container (not on `main` yet) |
 
-- Both files may hold every section
+- Both files may hold every section; the file scope of a key (see "Keys") decides which file may hold it
 - A key allowed in several sections applies to its section; see precedence below
 - An unknown section prints a warning and skips every key until the next valid header
 - A key before the first section header prints a warning and is skipped
@@ -61,13 +61,21 @@ A leftover `.sbxctr` or `sbxctr.conf` is ignored; nothing reads, warns about, or
 Keys are lowercase, separated by `_`, and have no `SBXCTR_` prefix.
 A key in a section that does not allow it prints a warning and is skipped; so does an unknown key.
 
-| Key | Sections | Default | Use |
-|---|---|---|---|
-| `code_dir` | `general` | `~/code` | Folder that holds the project folders |
-| `sandbox_url` | `general` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
-| `complete_names` | `general` | empty | Extra command names for shell completion, separated by spaces |
-| `install_dir` | `general` | `~/.local/bin` | Folder that `install` copies `sbxctr` to |
-| `runtime` | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
+| Key | Files | Sections | Default | Use |
+|---|---|---|---|---|
+| `code_dir` | user | `general` | `~/code` | Folder that holds the project folders |
+| `sandbox_url` | user | `general` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
+| `aliases` | user | `general` | empty | Extra command names for `install` and `completion`, comma-separated |
+| `install_dir` | user | `general` | `~/.local/bin` | Folder that `install` copies `sbxctr.sh` to |
+| `runtime` | user, project | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
+
+File scope:
+- A user-only key reads from the user file only; `runtime` reads from both files
+- A user-only key in `sbxctr.toml` prints `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `config validate` reports the same text as an error
+- The checks run in this order, and only the first failed one warns: unknown key, file scope, section
+- An environment variable `SBXCTR_<KEY>` still overrides every key; the file scope limits only the files
+- `aliases` replaces `complete_names`: `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
+- A list value such as `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`
 
 Example user file:
 
@@ -75,7 +83,7 @@ Example user file:
 [general]
 code_dir = "~/code"
 sandbox_url = "/path/to/sandbox"
-complete_names = "sbx"
+aliases = "sc,sbx"
 install_dir = "~/.local/bin"
 
 runtime = "podman"
@@ -112,16 +120,17 @@ Flags come after the command.
 |---|---|
 | `./sbxctr.sh config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); the header lists the file paths and, in a project, the policy files with `[missing]` or `[outdated]` |
 | `./sbxctr.sh config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
-| `./sbxctr.sh config keys` | Print every key once with its env name, allowed sections, default, and explanation |
+| `./sbxctr.sh config keys` | Print every key once with its env name, files, allowed sections, default, and explanation |
 | `./sbxctr.sh config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; fails if the file exists |
-| `./sbxctr.sh config gen --project` | Same for the project file; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
+| `./sbxctr.sh config gen --project` | Same for the project file, with only the keys that the project file may hold; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
 | `./sbxctr.sh config gen --user --dry-run` | Print the template to stdout; write nothing |
-| `./sbxctr.sh config gen --user --diff` | Show the file against the template as a diff; write nothing |
+| `./sbxctr.sh config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
 | `./sbxctr.sh config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
 | `./sbxctr.sh config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the policy files and the mounts (section 6) |
 
 `config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
-`init` writes the project file with the same body as `config gen --project`; only the header differs.
+`init` writes the project file with the same content as `config gen --project`.
+The two bodies differ: the user body holds every key, and the project body holds only the keys whose file scope includes the project file (today `runtime`).
 `--dry-run`, `--diff`, and `--force` exclude each other.
 
 ### Environment variables
@@ -135,7 +144,7 @@ Flags come after the command.
 For a key `k` and a container `c` (or no container), the first value that is set wins:
 1. Command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
 2. Environment variable `SBXCTR_<K>`
-3. Project file: `[container.<c>]`, `[container]`, `[general]`
+3. Project file: `[container.<c>]`, `[container]`, `[general]`; only for keys whose file scope includes the project file
 4. User file: `[container.<c>]`, `[container]`, `[general]`
 5. Default
 
@@ -302,7 +311,13 @@ local/<file> is older than templates/<file>; see 'sbxctr.sh config policy --diff
 |---|---|
 | `./sbxctr.sh config policy` | Copy each template whose local file is missing; keep existing files and warn if they are outdated |
 | `./sbxctr.sh config policy --force` | Overwrite every local file; save the old one first as `local/<file>.bak-<UTC time>` |
-| `./sbxctr.sh config policy --diff` | Show `templates/<file>` against `local/<file>` as a diff; write nothing |
+| `./sbxctr.sh config policy --diff` | Show `local/<file>` against `templates/<file>` as a diff; write nothing |
+
+In every diff of `sbxctr.sh`, `-` lines come from your local or current file and `+` lines from the template or new result.
+So `-` lines are what the template removes from your file, and `+` lines are what it adds.
+A diff of `config policy` or `update` applies to `local/<file>` with `patch -p1` from `sandbox/`.
+A missing local file compares as empty, so the whole template shows as `+` lines.
+`sbxctr.sh` colors diff lines only when its output is a terminal and `NO_COLOR` is unset; a pipe, a file, or an empty `NO_COLOR=` gives plain `diff -u` output.
 
 To update a local file after a template change:
 1. Run `./sbxctr.sh config policy --diff` and read the changes, or run `./sbxctr.sh update` after a pull of the sandbox repo (see "Update the sandbox").
@@ -431,18 +446,49 @@ No `pm` command has the name of a group, so a name never means two things.
 
 ### Install a copy and run it from any folder
 
-`install` copies the script, so `sbxctr` runs from any folder:
+`install` puts the script, the command links, and shell completion in place, so `sbxctr` runs from any folder:
 
 ```bash
-./sbxctr.sh install                          # ~/.local/bin/sbxctr
-./sbxctr.sh install --install-dir ~/bin      # ~/bin/sbxctr
-./sbxctr.sh install --force                  # replace an existing copy
+./sbxctr.sh install                                  # ~/.local/bin/sbxctr.sh, the link ~/.local/bin/sbxctr, and completion for $SHELL
+./sbxctr.sh install --install-dir ~/bin              # the same in ~/bin
+./sbxctr.sh install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
+./sbxctr.sh install --completion bash,zsh            # completion for both shells
+./sbxctr.sh install --no-completion                  # no completion
+./sbxctr.sh install --force                          # replace existing targets
 ```
 
-- The target is `<dir>/sbxctr`; `<dir>` comes from `--install-dir`, then `SBXCTR_INSTALL_DIR`, then `install_dir` in the files, then `~/.local/bin`
-- `install` creates `<dir>` if it is missing and writes the copy with mode 755
-- It fails if the target exists, unless you pass `--force`, and if the target is a folder or the script itself
+Example, with `HOME=/home/u` and `PROG` `sbxctr`:
+
+```text
+$ sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh
+sbxctr: installed /home/u/bin/sbxctr.sh
+sbxctr: linked /home/u/bin/sbxctr
+sbxctr: linked /home/u/bin/sc
+sbxctr: wrote /home/u/.local/share/bash-completion/completions/sbxctr.sh
+sbxctr: linked /home/u/.local/share/bash-completion/completions/sbxctr
+sbxctr: linked /home/u/.local/share/bash-completion/completions/sc
+sbxctr: wrote /home/u/.local/share/zsh/site-functions/_sbxctr
+add this line to ~/.zshrc before compinit:
+  fpath=(/home/u/.local/share/zsh/site-functions $fpath)
+```
+
+- Targets, in this order: the copy `<dir>/sbxctr.sh` (mode 755), the symlink `<dir>/sbxctr` with the value `sbxctr.sh`, one symlink per alias, then the completion files of each shell (section 10)
+- `<dir>` comes from `--install-dir`, then `SBXCTR_INSTALL_DIR`, then `install_dir` in the user file, then `~/.local/bin`; the project file is never read for it
+- Aliases come from `--aliases`, even when empty, else from `SBXCTR_ALIASES`, then `aliases` in the user file; the list is comma-separated
+  - an alias holds letters, digits, `.`, `_`, `+`, and `-`, and does not start with `.` or `-`; `sbxctr.sh` and `sbxctr` are reserved
+  - a bad item in `--aliases` is a usage error (exit 2); a bad item in the key or the environment is skipped with a warning
+- Completion shells: `--completion` lists them; `--no-completion` installs none; without both, `install` reads the basename of `$SHELL`
+  - `bash` and `zsh` install that shell; any other value or an unset `SHELL` installs no completion and prints `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`
+- `install` checks every target before it writes any, and the first failed check stops it with nothing written:
+  1. A tagged version such as `5-toml_conf` is refused: `install: version <VERSION> is a tagged build; tagged builds are not installable`
+  2. A target that is a folder, or a link to a folder, fails with `<target> is a folder; remove it first`, also with `--force`
+  3. A copy target that is the source script fails with `<target> and <src> are the same file`, also with `--force`
+  4. A target that exists, also as a dangling symlink or a link with the wanted value, fails with `<target> exists; use --force to replace it`
+- It creates missing folders, writes each target through a temporary entry and `mv -f`, and keeps no backup with `--force`
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
+- It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
+- A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
+- To test `install` from a tagged build, patch `VERSION` in a copy of the script (`docs/dev-faq.md`, "How do I test an install or a guard that a tagged build refuses?")
 
 Every copy of the script finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
@@ -487,7 +533,7 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
 
 - It refuses when `sandbox/` has uncommitted changes (`local/` does not count), has no upstream branch, or cannot fast-forward
 - It runs `git fetch` and `git pull --ff-only` in `sandbox/`; `--dry-run` fetches but pulls nothing
-- It lists the changed files of `templates/` and prints a diff of each against its copy in `local/`
+- It lists the changed files of `templates/` and prints a diff of each from its copy in `local/` to the new template (colored like `config policy --diff`)
 - It never edits `local/`; merge the changes by hand, or use `config policy --diff` and `--force` (section 4)
 - Restart or rebuild yourself afterwards, for example `./sbxctr.sh pm up --build`
 
@@ -523,15 +569,16 @@ Uncomment or comment out an ACL together with every line that names it.
 ## 10. Shell completion
 
 `sbxctr.sh` prints its own completion code for bash and zsh.
-It completes the names `sbxctr.sh` and `sbxctr`, plus the names in `complete_names` (`SBXCTR_COMPLETE_NAMES`, then the files).
-Extra names are separated by spaces and never glob-expanded.
-A name may hold letters, digits, `.`, `_`, `+`, and `-`, and must not start with `.` or `-`; other names print a warning and are skipped.
+`install` also writes it (section 7).
+It completes the names `sbxctr.sh`, `sbxctr`, and then each alias in list order.
+The aliases come from `--aliases` when given, even when empty, else from `SBXCTR_ALIASES`, then `aliases` in the user file; with the option, the key is not read.
+Item rules and errors are those of `install` (section 7): a bad item in `--aliases` is a usage error, and a bad item in the key or the environment is skipped with a warning.
 
 | Command | Effect |
 |---|---|
-| `./sbxctr.sh completion bash` | Print bash completion; load it with `eval "$(sbxctr.sh completion bash)"` |
-| `./sbxctr.sh completion zsh` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr.sh completion zsh)"` |
-| `./sbxctr.sh completion bash --write [--force]` | Write the bash completion file and a symlink for each other name |
+| `./sbxctr.sh completion bash [--aliases <list>]` | Print bash completion; load it with `eval "$(sbxctr.sh completion bash)"` |
+| `./sbxctr.sh completion zsh [--aliases <list>]` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr.sh completion zsh)"` |
+| `./sbxctr.sh completion bash --write [--force]` | Write the bash completion file and a symlink for `sbxctr` and each alias |
 | `./sbxctr.sh completion zsh --write [--force]` | Write the zsh completion file `_sbxctr` and print the `fpath` line to add |
 
 Completed words:
@@ -542,15 +589,18 @@ Completed words:
 | `init` | its options; `--code-dir` and `--dir` complete folders; `--here` hides `--name`, `--dir`, and `--code-dir` |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `policy`, `mounts`, then the options of each command |
 | `exec` | `--service` with the values `agent` and `proxy` |
-| `completion` | `bash`, `zsh`, then `--write`; `--force` only after `--write` |
-| `install` | `--install-dir` (completes folders), `--force` |
+| `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
+| `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
 - `--write` for bash writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr.sh`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr.sh`
-  - bash-completion loads these files by command name, so each other name gets a symlink in the same folder
+  - bash-completion loads these files by command name, so `sbxctr` and each alias get a symlink with the value `sbxctr.sh` in the same folder
 - `--write` for zsh writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`
-- Both refuse to overwrite an existing file without `--force`; `--force` without `--write` is a usage error
-- For bash, `--write` also refuses to replace a file at a symlink path that is not a symlink, unless you add `--force`
-- Rerun the command after you change `complete_names`
+- `--write` uses the same checks as `install` and runs them on the file and on each bash symlink before it writes anything
+  - a tagged version is refused with `completion: version <VERSION> is a tagged build; tagged builds are not installable`
+  - an existing target, also a dangling symlink or a link that already points to `sbxctr.sh`, needs `--force`
+  - a folder target is refused, also with `--force`
+  - `--force` without `--write` is a usage error
+- Rerun the command after you change `aliases`
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`, `init --code-dir`, and `install --install-dir`
 - A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
 
@@ -699,6 +749,10 @@ Create a new project folder with `init`, or upgrade an existing one by hand:
 - `cf show` is `config show`; it prints the effective value and the origin of every key
 - `cf mounts` is `config mounts`; without a flag it means `--update`, and `--force` writes the file again
 - Run `./sbxctr.sh completion bash --write --force` (or `zsh`) again to replace old completion files
+- `install` now copies the script to `<dir>/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs completion; a plain file `<dir>/sbxctr` from an older install is replaced by the link only with `--force`
+- The key `complete_names` is now `aliases`, with comma-separated items; `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
+- `code_dir`, `sandbox_url`, `aliases`, and `install_dir` are user-only keys; in `sbxctr.toml` they print a warning and are skipped, so move them to `config.toml`
+- Diffs of `config policy --diff` now go from `local/<file>` to `templates/<file>`, the reverse of the old order
 - The command line needs util-linux `getopt` (see the top of this file); only `-h` and `-v` have a short form, and abbreviated long options are errors
 - Compose variables moved from `SBXCTR_NAME` and `SBXCTR_MOUNT_TARGETS` to `SBXI_NAME` and `SBXI_MOUNT_TARGETS`; change your own scripts
 - The service and container `egress-proxy` is `proxy` (`<name>.proxy`)
@@ -771,8 +825,8 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `invalid project name '<name>' from <folder>`: the name of the folder with `sbxctr.toml`, without one leading `_`, breaks the name rules; rename the folder
 - `<dir>/sbxctr.toml exists; init --here never overwrites it`: `init --here` keeps an existing marker; edit the file by hand
 - `installed sbxctr.sh version <n> is older than the project copy version <m> in <folder>/sandbox/sbxctr.sh`: the installed copy lags behind the project; run the `install --force` command that the warning prints
-- `<target> exists; use --force to replace it`: `install` keeps an existing copy; add `--force`
-- `<dir> is not on PATH`: `install` wrote the copy, but your shell does not search `<dir>`; add it to `PATH`
+- `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
+- `<dir> is not on PATH`: `install` wrote its targets, but your shell does not search `<dir>`; add it to `PATH`
 - `<file> exists; use --force to replace it (a backup is kept)`: `config gen` keeps an existing config file; add `--force`, or `--diff` to compare first
 - `runtime is '<value>'; use podman or docker`: fix `runtime` in `config.toml` or `sbxctr.toml`, or `SBXCTR_RUNTIME` in the environment
 - `dk (Docker) is not implemented yet`: `runtime = "docker"`, `dk`, or `docker` has no commands yet; use `pm` or the manual path in section 11
