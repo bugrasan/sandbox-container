@@ -1824,7 +1824,10 @@ update_fixture() {
 run_tty_clean() {
   command -v script >/dev/null || return 125
   run run_in_tty "$1"
+  # macOS script writes VEOF to the pty at EOF; XNU echoes "^D" and two
+  # backspaces, which a real terminal overwrites, so drop the exact artifact
   output=${output//$'\r'/}
+  output=${output//'^D'$'\b\b'/}
 }
 
 # Local policy files that differ from the templates: squid.conf has an extra
