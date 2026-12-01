@@ -643,7 +643,8 @@ EOF
   command -v python3 >/dev/null || skip "python3 not installed"
   gen_completion
   run bash_interactive './sbxctr.sh cf '
-  [[ $output == *gen*keys*mounts*path*policy*show*validate* ]]
+  local w
+  for w in $CONFIG_WORDS --help; do [[ $output == *"$w"* ]]; done
   run bash_interactive "$SBX/sbxctr.sh pm up --b"
   [[ $output == *"pm up --build"* ]]
 }
@@ -919,7 +920,7 @@ EOF
   run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
-  output_has_line 'load bash completion with:  eval "$(sbxctr.sh completion bash)"'
+  output_has_line 'load bash completion with:  eval "$(sbxctr completion bash)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
 }
@@ -928,7 +929,7 @@ EOF
   run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
-  output_has_line 'load zsh completion with:  eval "$(sbxctr.sh completion zsh)"'
+  output_has_line 'load zsh completion with:  eval "$(sbxctr completion zsh)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
 }
