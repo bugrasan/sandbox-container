@@ -1,6 +1,6 @@
 # Spec: GitHub token broker sidecar (phase A)
 
-- Status: v2, 2026-11-30 (review round 1 changes), branch `feat/gh-auth-token`, version label `5-broker`
+- Status: v3, 2026-12-01 (rebased onto `feat/toml-config`: TOML keys, `SBXI_` compose variables, service `proxy`), branch `feat/gh-auth-token`, version `5-broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`
 - Base: an earlier handover (not in this repo) with scripts SCR-01 to SCR-03; this file replaces it and is the only spec for the implementation
 - Evidence rule: "tested" names a test in this repo or an observed run; everything else says "unverified"
@@ -13,15 +13,15 @@ IDs: BR (broker design), KEY (key custody), CFG (configuration), CMD (`sbxctr.sh
 - The GitHub App's private key never enters the agent container, not even as a path
 - Tokens refresh before their one-hour expiry and are revoked on stop and at a maximum runtime
 - git (HTTPS) and `gh` in the agent pick up the current token with no manual step
-- The broker is opt-in for now (`SBXCTR_GH_BROKER=on`); it becomes opt-out later (FUT-04)
+- The broker is opt-in for now (`gh_broker = "on"`); it becomes opt-out later (FUT-04)
 
 ## 2. Topology
 
 ```text
 host: age -d key.age ──stdin──> docker-compose exec -T token-broker broker-load-key ──FIFO──> gh-app-token (memory only)
 
-agent (network none) ── /run/egress/http.sock ────────> egress-proxy :3128 (agent rules)  ──> internet
-broker (network none) ─ /run/egress-broker/http.sock ─> egress-proxy :3129 (broker rules) ──> api.github.com only
+agent (network none) ── /run/egress/http.sock ────────> proxy :3128 (agent rules)  ──> internet
+broker (network none) ─ /run/egress-broker/http.sock ─> proxy :3129 (broker rules) ──> api.github.com only
 agent ── /run/broker/token.sock (read-only volume) ──> broker: current token, one per connection
 ```
 
@@ -38,7 +38,7 @@ agent ── /run/broker/token.sock (read-only volume) ──> broker: current t
 
 - **KEY-01** At rest: an age-encrypted PEM file on the host, default `~/.config/sbxctr/gh-app.pem.age`, encrypted to a passphrase or to an `age-plugin-yubikey` identity
 - **KEY-02** The key is decrypted on the host only, by `age -d`, which prompts on the host terminal (passphrase, or YubiKey PIN and touch)
-- **KEY-03** Delivery: `age -d [-i "$SBXCTR_GH_AGE_IDENTITY"] "$SBXCTR_GH_KEY_FILE" | docker-compose exec -T token-broker broker-load-key`
+- **KEY-03** Delivery: `age -d [-i <gh_age_identity>] <gh_key_file> | docker-compose exec -T token-broker broker-load-key`
 - **KEY-04** In the broker, `broker-entrypoint` creates `/tmp/key/` (mode 0700) and a FIFO `/tmp/key/key.fifo` (mode 0600) before it starts `gh-app-token`; a FIFO stores no data on the filesystem
 - **KEY-05** `gh-app-token` reads the FIFO once into the unexported shell variable `APP_KEY`, with a time limit `GH_APP_KEY_TIMEOUT` (default 120 s), then removes the FIFO and its folder
 - **KEY-06** `gh-app-token` checks the key with `openssl pkey -noout -in <(printf '%s\n' "$APP_KEY")`; a missing, empty, or invalid key exits with 3 and no request
@@ -115,7 +115,7 @@ http_access allow from_broker
 ```
 
 - **PRX-05** The agent rules stay as in v2, so `private`, open-up examples, and `lan` keep working
-- **PRX-06** `cfg-01-compose.yaml`, service `egress-proxy`, command: after the existing agent bridge, add `if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi` (a `||` list in the background would end at once and trip `wait -n`); the folder exists only when `cfg-02-broker.yaml` mounts it
+- **PRX-06** `cfg-01-compose.yaml`, service `proxy`, command: after the existing agent bridge, add `if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi` (a `||` list in the background would end at once and trip `wait -n`); the folder exists only when `cfg-02-broker.yaml` mounts it
 - **PRX-07** When the broker is on, `sbxctr.sh` refuses to start if `local/squid.conf` has no line matching `^http_port 127\.0\.0\.1:3129 name=broker` and prints how to update (`cf local --diff`)
 
 ## 7. Compose override `cfg-02-broker.yaml`
@@ -123,54 +123,55 @@ http_access allow from_broker
 - **BR-60** Added to `COMPOSE_FILE` only when the broker is on, after `cfg-01-compose-podman.yaml` and before the mounts file
 - **BR-61** `token-broker` service per BR-01 to BR-07; `build: {context: ., dockerfile: Dockerfile.broker}`, `image: ${BROKER_IMAGE:-localhost/token-broker:1}`
 - **BR-62** Broker environment, from variables `sbxctr.sh` exports (CFG-20):
-  - `GH_APP_CLIENT_ID: ${SBXCTR_GH_CLIENT_ID:?…}`, `GH_APP_INSTALLATION_ID: ${SBXCTR_GH_INSTALLATION_ID:?…}`
-  - `BROKER_REPOS: ${SBXCTR_GH_REPOS:?…}`, `BROKER_PERMS: ${SBXCTR_GH_PERMS_JSON:?…}`, `BROKER_REFRESH: ${SBXCTR_GH_REFRESH:-2700}`, `BROKER_MAX_RUNTIME: ${SBXCTR_GH_MAX_RUNTIME:-4h}`, `GH_APP_KEY_TIMEOUT: ${SBXCTR_GH_KEY_TIMEOUT:-120}`
+  - `GH_APP_CLIENT_ID: ${SBXI_GH_CLIENT_ID:?…}`, `GH_APP_INSTALLATION_ID: ${SBXI_GH_INSTALLATION_ID:?…}`
+  - `BROKER_REPOS: ${SBXI_GH_REPOS:?…}`, `BROKER_PERMS: ${SBXI_GH_PERMS_JSON:?…}`, `BROKER_REFRESH: ${SBXI_GH_REFRESH:-2700}`, `BROKER_MAX_RUNTIME: ${SBXI_GH_MAX_RUNTIME:-4h}`, `GH_APP_KEY_TIMEOUT: ${SBXI_GH_KEY_TIMEOUT:-120}`
   - `HTTPS_PROXY`, `https_proxy`: `http://127.0.0.1:3128`; `NO_PROXY`, `no_proxy`: `localhost,127.0.0.1,::1`
-- **BR-63** Broker volumes: `broker-sock:/run/broker`, `egress-broker:/run/egress-broker:ro`; `depends_on: egress-proxy: condition: service_started`
-- **BR-64** `egress-proxy` gets `egress-broker:/run/egress-broker`
+- **BR-63** Broker volumes: `broker-sock:/run/broker`, `egress-broker:/run/egress-broker:ro`; `depends_on: proxy: condition: service_started`
+- **BR-64** `proxy` gets `egress-broker:/run/egress-broker`
 - **BR-65** `socket-owner` gets both volumes and the command `["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]`
-- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: token-broker: condition: service_healthy`; environment `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` from `${SBXCTR_GIT_NAME:?…}` and `${SBXCTR_GIT_EMAIL:?…}`
+- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: token-broker: condition: service_healthy`; environment `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` from `${SBXI_GIT_NAME:?…}` and `${SBXI_GIT_EMAIL:?…}`
 - **BR-67** Top-level `volumes: {broker-sock: {}, egress-broker: {}}`
 - **BR-68** Header comments in the style of `cfg-01-compose.yaml`; mark the file untested on a container engine
 
 ## 8. Configuration (`sbxctr.sh`)
 
-Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment > `.sbxctr` > user config > default; empty counts as unset.
+TOML config files of `docs/spec-toml-config.md` (AD-20); sections and precedence follow its S3 and S6; empty counts as unset.
+Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_GH_BROKER`.
 
-| Key | Scope | Default | Check |
-|---|---|---|---|
-| `SBXCTR_GH_BROKER` | project | `off` | `on` or `off` |
-| `SBXCTR_GH_REPOS` | project | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
-| `SBXCTR_GH_PERMS` | project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
-| `SBXCTR_GH_REFRESH` | project | `2700` | integer 300 to 3300 |
-| `SBXCTR_GH_MAX_RUNTIME` | project | `4h` | `^[0-9]+[smhd]?$`, not 0 |
-| `SBXCTR_GIT_AUTHOR` | project | `host` | `host` or `app` |
-| `SBXCTR_GH_CLIENT_ID` | user | – | non-empty when the broker is on |
-| `SBXCTR_GH_INSTALLATION_ID` | user | – | digits |
-| `SBXCTR_GH_KEY_FILE` | user | `~/.config/sbxctr/gh-app.pem.age` | readable file |
-| `SBXCTR_GH_AGE_IDENTITY` | user | empty (passphrase) | readable file when set |
-| `SBXCTR_GH_KEY_TIMEOUT` | user | `120` | integer 10 to 600 |
-| `SBXCTR_GIT_APP_NAME` | user | – | required when `SBXCTR_GIT_AUTHOR=app` |
-| `SBXCTR_GIT_APP_EMAIL` | user | – | required when `SBXCTR_GIT_AUTHOR=app` |
+| Key | Sections | Lookup container | Default | Check |
+|---|---|---|---|---|
+| `gh_broker` | general, project | – | `off` | `on` or `off` |
+| `gh_repos` | container.broker | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
+| `gh_perms` | container.broker | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
+| `gh_refresh` | container.broker | broker | `2700` | integer 300 to 3300 |
+| `gh_max_runtime` | container.broker | broker | `4h` | `^[0-9]+[smhd]?$`, not 0 |
+| `gh_client_id` | container.broker | broker | – | non-empty when the broker is on |
+| `gh_installation_id` | container.broker | broker | – | digits |
+| `gh_key_file` | container.broker | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; a leading `~/` expands |
+| `gh_age_identity` | container.broker | broker | empty (passphrase) | readable file when set; a leading `~/` expands |
+| `gh_key_timeout` | container.broker | broker | `120` | integer 10 to 600 |
+| `git_author` | general, project, container, container.agent | agent | `host` | `host` or `app` |
+| `git_app_name` | general, project, container, container.agent | agent | – | required when `git_author = "app"` |
+| `git_app_email` | general, project, container, container.agent | agent | – | required when `git_author = "app"` |
 
-- **CFG-01** All keys go into `CONF_KEYS` with a one-line explanation; project keys also into `PROJECT_KEYS`, so `.sbxctr` accepts them and `marker_template` lists them
-- **CFG-10** Default repo: `git -C "$PROJECT_DIR/$NAME" remote get-url origin`; strip a trailing `/` and `.git`; take the part after the last `/` or `:`; keep its case; die with a hint to set `SBXCTR_GH_REPOS` if nothing remains
+- **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `uc gen`, `uc keys`, `init`, and `mark` list them
+- **CFG-10** Default repo: `git -C "$PROJECT_DIR/$NAME" remote get-url origin`; strip a trailing `/` and `.git`; take the part after the last `/` or `:`; keep its case; die with a hint to set `gh_repos` if nothing remains
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
-- **CFG-12** Git identity: `host` reads `user.name` and `user.email` with `git -C "$PROJECT_DIR/$NAME" config`; `app` uses `SBXCTR_GIT_APP_NAME` and `SBXCTR_GIT_APP_EMAIL`; empty values die with a hint
-- **CFG-20** With the broker on, `export_compose_env` exports `SBXCTR_GH_CLIENT_ID`, `SBXCTR_GH_INSTALLATION_ID`, `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS_JSON`, `SBXCTR_GH_REFRESH`, `SBXCTR_GH_MAX_RUNTIME`, `SBXCTR_GH_KEY_TIMEOUT`, `SBXCTR_GIT_NAME`, `SBXCTR_GIT_EMAIL`, and adds `cfg-02-broker.yaml` to `COMPOSE_FILE` (BR-60)
+- **CFG-12** Git identity: `host` reads `user.name` and `user.email` with `git -C "$PROJECT_DIR/$NAME" config`; `app` uses `git_app_name` and `git_app_email`; empty values die with a hint
+- **CFG-20** With the broker on, `export_compose_env` exports `SBXI_GH_CLIENT_ID`, `SBXI_GH_INSTALLATION_ID`, `SBXI_GH_REPOS`, `SBXI_GH_PERMS_JSON`, `SBXI_GH_REFRESH`, `SBXI_GH_MAX_RUNTIME`, `SBXI_GH_KEY_TIMEOUT`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL` (internal compose variables, spec-toml-config S7), and adds `cfg-02-broker.yaml` to `COMPOSE_FILE` (BR-60)
 - **CFG-21** Checks of CFG-10 to CFG-12, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`
 
 ## 9. Commands (`sbxctr.sh`)
 
 - **CMD-01** `pm up [--build]` with the broker on:
   1. checks (CFG-21)
-  2. `docker-compose up -d [--build] token-broker` (starts `socket-owner` and `egress-proxy` too)
+  2. `docker-compose up -d [--build] token-broker` (starts `socket-owner` and `proxy` too)
   3. key load (KEY-03); on failure: `docker-compose stop token-broker`, then die with `key load failed; the agent was not started`
   4. `docker-compose up -d [--build]` for all services; compose waits for the healthy broker
   5. `check_agent_git` as today
-- **CMD-02** `pm start` with the broker on: `docker-compose start egress-proxy token-broker`, key load, then `docker-compose start`
+- **CMD-02** `pm start` with the broker on: `docker-compose start proxy token-broker`, key load, then `docker-compose start`
 - **CMD-03** New `pm broker-restart`: needs the broker on; `docker-compose up -d --no-deps --force-recreate token-broker`, then key load; the agent keeps running and reconnects per request; the old broker revokes its token on stop
-- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior; they skip the settings checks of CFG-21 and export placeholder values, so `cfg-02-broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `SBXCTR_GH_BROKER` as `on`; with the broker on, `pm test` exports `SBXCTR_GH_BROKER=on` for `tests/acceptance.sh`
+- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior; they skip the settings checks of CFG-21 and export placeholder values, so `cfg-02-broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `gh_broker` as `on`; with the broker on, `pm test` exports `gh_broker = "on"` for `tests/acceptance.sh`
 - **CMD-05** Top-level `broker-restart` forwards to the runtime group, like `up`; completion (bash and zsh) and `usage` list it
 - **CMD-06** With the broker off, all commands behave exactly as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
@@ -187,7 +188,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
   - else `unknown`
   - `SBXCTR_ROOT` prefixes the `/proc` and `/sys` paths; it is a test-only hook
 - **CMD-20** `cf check` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker
-- **CMD-30** `readonly VERSION=5` stays numeric (the install check compares it); new `readonly VERSION_LABEL=5-broker`; `-v`, `--version`, `usage`, and `doctor` print the label
+- **CMD-30** `readonly VERSION=5-broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
 
 ## 10. macOS (Podman machine)
 
@@ -202,8 +203,8 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
 
 - **TST-01** `tests/mock-github-api.py`: the earlier mock (GET installations, POST mint `ghs_<n>`, DELETE revoke, log file); also log the JWT `iss` claim
 - **TST-02** `tests/broker.bats` against the mock (no container engine): key via FIFO, key timeout exit 3, invalid key exit 3, host mode via `GH_APP_KEY`, JWT verifies with the public key, no key file written (scan the work and key folders), `APP_KEY` absent from the wrapped command's environment and from `/proc/<pid>/environ`, mint, refresh at a short interval with revoke of the old token, TERM revokes and exits 143, max runtime exits 124 and revokes, invalid input exits 2 before any request, `broker-load-key` success, no FIFO, and empty stdin, client `token`, credential host checks, `gh` passthrough without a socket (BR-40)
-- **TST-03** `tests/sbxctr*.bats` with stubbed tools: new keys and precedence, `.sbxctr` acceptance, defaults (CFG-10 to CFG-12), `COMPOSE_FILE` with and without the broker, command sequence of CMD-01 to CMD-03 (stub `docker-compose` and `age` log their arguments; key-load failure path), PRX-07, CMD-10 and CMD-11 output and exit codes (stub tools and files), CMD-20, MAC-01 to MAC-04 (stub `uname`, `podman machine inspect`), CMD-30, completion lists `broker-restart` and `doctor`
-- **TST-04** `tests/acceptance.sh`, only with `SBXCTR_GH_BROKER=on`:
+- **TST-03** `tests/sbxctr*.bats` with stubbed tools: new keys, their sections, and precedence, defaults (CFG-10 to CFG-12), `COMPOSE_FILE` with and without the broker, command sequence of CMD-01 to CMD-03 (stub `docker-compose` and `age` log their arguments; key-load failure path), PRX-07, CMD-10 and CMD-11 output and exit codes (stub tools and files), CMD-20, MAC-01 to MAC-04 (stub `uname`, `podman machine inspect`), CMD-30, completion lists `broker-restart` and `doctor`
+- **TST-04** `tests/acceptance.sh`, only with `SBXI_GH_BROKER=on` (set by `pm test`):
   - AT-B01: no `/run/secrets` and no `GH_APP_` variables in the agent
   - AT-B02: `gh-token-client token | cut -c1-4` prints `ghs_`
   - AT-B03: `printf 'protocol=https\nhost=example.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill` prints no `password=`
@@ -218,7 +219,7 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
 - **DOC-01** New `docs/github-app-setup.md`: one-time setup, because it adds initial effort
   - register the app (personal and organization URLs), webhook off, only on this account
   - permissions: required (Metadata read, automatic; Contents, Issues, Pull requests read and write); recommended read-only Actions, Checks, Commit statuses (REST endpoints verified in GitHub's "Permissions required for GitHub Apps"; whether `gh pr checks` and `gh run view` need more is unverified, FUT-07)
-  - section with a fixed anchor "Workflows permission": pushes that change `.github/workflows/` need Workflows write; it is off by default because it lets the agent change CI that runs with repository secrets; how to add it (app settings, accept the new permission on the installation, add `workflows:write` to `SBXCTR_GH_PERMS`)
+  - section with a fixed anchor "Workflows permission": pushes that change `.github/workflows/` need Workflows write; it is off by default because it lets the agent change CI that runs with repository secrets; how to add it (app settings, accept the new permission on the installation, add `workflows:write` to `gh_perms`)
   - install with "Only select repositories"; every project's repo must be in the selection (one app serves all projects)
   - note the client ID and the installation ID (`gh-app-token installations` on a host with network, or the installation's settings URL)
   - private key: download, encrypt with age at once, delete the plain file; passphrase (`age -p`) or YubiKey (`age-plugin-yubikey` identity and recipient); user config keys
@@ -226,9 +227,9 @@ Format stays `KEY=value` (AD-08: parsed, never sourced); precedence: environment
   - "Require signed commits" is not supported: the agent cannot sign, so its pushes would fail
 - **DOC-02** `INSTRUCTIONS.md`: broker section (enable, keys, `pm up` prompt, `pm broker-restart`, `doctor`, macOS notes, troubleshooting entries linking to the Workflows anchor, key-load failure, PRX-07)
 - **DOC-03** `README.md`: file table, commands, layout notes, status; todo list: evaluate `jdx/fnox` and `isometry/ghait` for phase B or C, T2 decision, YAML config, broker opt-out, macOS test run, Azure Key Vault (phase B), YubiKey PIV signing (phase B or C)
-- **DOC-04** `docs/arch-decisions.md`: AD-20 per-client proxy listeners (DEC-11), AD-21 broker without network, AD-22 key over stdin into memory (T1) and why not Podman secrets, tmpfs files, or a host signer, AD-23 flat keys instead of YAML for now, AD-24 version label, AD-25 macOS through Homebrew GNU tools
+- **DOC-04** `docs/arch-decisions.md`: AD-32 per-client proxy listeners (DEC-11), AD-33 broker without network, AD-34 key over stdin into memory (T1) and why not Podman secrets, tmpfs files, or a host signer, AD-35 broker keys in the TOML config files, AD-36 withdrawn version label, AD-37 macOS through Homebrew GNU tools
 - **DOC-05** `docs/dev-faq.md`: broker questions (where is the key, why a FIFO, why UID 10015, how to see broker logs, how tokens are revoked, why my `gh` credentials bypass the broker)
-- **DOC-06** `docs/tech-debt.md`: TD-06 swap exposure of the in-memory key, TD-07 git helpers in user-writable config, TD-08 macOS untested
+- **DOC-06** `docs/tech-debt.md`: TD-07 swap exposure of the in-memory key, TD-08 git helpers in user-writable config, TD-09 macOS untested
 - **DOC-07** `CHANGELOG.md`: `## [Unreleased] – v5-broker` with Added, Changed
 
 ## 13. Limits

@@ -758,41 +758,54 @@ With the broker off (the default), everything behaves as in version 5.
 
 1. Register and install the GitHub App, and encrypt its key: [`docs/github-app-setup.md`](docs/github-app-setup.md)
 2. Install `age` (and `age-plugin-yubikey` for a YubiKey) on the host
-3. Put the user keys into the user config file (section 1)
+3. Put the GitHub App keys into `[container.broker]` of the user file (section 1)
 4. Run `./sbxctr.sh doctor` (see "Check the host with `doctor`")
 
 ### Enable it for a project
 
-User keys go into `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf`; project keys go into the project's `.sbxctr` or the environment.
-`./sbxctr.sh uc keys` lists all keys.
+The keys live in the TOML files of section 1: the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/sbxctr.conf` and the project file `<project root>/sbxctr.conf`.
+Both files may hold every section; precedence is in section 1.
+`./sbxctr.sh uc keys` lists all keys with their sections.
 
-| Key | Scope | Default | Use |
+| Key | Sections | Default | Use |
 |---|---|---|---|
-| `SBXCTR_GH_BROKER` | project | `off` | `on` turns the broker on |
-| `SBXCTR_GH_REPOS` | project | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
-| `SBXCTR_GH_PERMS` | project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
-| `SBXCTR_GH_REFRESH` | project | `2700` | Seconds between new tokens; 300 to 3300 |
-| `SBXCTR_GH_MAX_RUNTIME` | project | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
-| `SBXCTR_GIT_AUTHOR` | project | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
-| `SBXCTR_GH_CLIENT_ID` | user | – | Client ID of the app |
-| `SBXCTR_GH_INSTALLATION_ID` | user | – | Installation ID (digits) |
-| `SBXCTR_GH_KEY_FILE` | user | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file |
-| `SBXCTR_GH_AGE_IDENTITY` | user | empty | `age` identity file for a YubiKey; empty means passphrase |
-| `SBXCTR_GH_KEY_TIMEOUT` | user | `120` | Seconds the broker waits for the key; 10 to 600 |
-| `SBXCTR_GIT_APP_NAME` | user | – | Commit name when `SBXCTR_GIT_AUTHOR=app` |
-| `SBXCTR_GIT_APP_EMAIL` | user | – | Commit email when `SBXCTR_GIT_AUTHOR=app` |
+| `gh_broker` | `[general]`, `[project]` | `off` | `"on"` turns the broker on |
+| `gh_repos` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
+| `gh_perms` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
+| `gh_refresh` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
+| `gh_max_runtime` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
+| `gh_client_id` | `[container.broker]` | – | Client ID of the app |
+| `gh_installation_id` | `[container.broker]` | – | Installation ID (digits) |
+| `gh_key_file` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file |
+| `gh_age_identity` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase |
+| `gh_key_timeout` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
+| `git_author` | `[general]`, `[project]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
+| `git_app_name` | same as `git_author` | – | Commit name when `git_author = "app"` |
+| `git_app_email` | same as `git_author` | – | Commit email when `git_author = "app"` |
 
-Example `.sbxctr` entries:
+Example user file, with the app keys for all projects:
 
-```ini
-SBXCTR_GH_BROKER=on
-SBXCTR_GH_REPOS=my-repo
+```toml
+[container.broker]
+gh_client_id = "Iv1.xxxxxxxxxxxx"
+gh_installation_id = 12345678
 ```
 
-- The default repo is the last part of the `origin` URL of `<name>/`, without `.git`; set `SBXCTR_GH_REPOS` when it differs
+Example project file `sbxctr.conf`:
+
+```toml
+[project]
+gh_broker = "on"
+
+[container.broker]
+gh_repos = "my-repo"
+```
+
+- The default repo is the last part of the `origin` URL of `<name>/`, without `.git`; set `gh_repos` when it differs
 - With the broker on, the agent needs a Git identity; `host` reads it from `git -C <name> config user.name` and `user.email`, and the command stops with a hint when one is empty
 - Permissions are per category (for example `contents`), not per API call
-- A `.sbxctr` that holds a user key prints `'<key>' is a user setting; put it in <user config file>`
+- A key in a section that does not allow it prints `<file>:<n>: key '<key>' is not allowed in [<section>]; allowed: ...` and is skipped
+- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_GH_BROKER=on`; they override the key for every section
 
 ### Update the proxy file once
 
@@ -815,7 +828,7 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes its token), then the proxy
 - Every broker start needs the key again; a stopped broker means no token (`restart: "no"`)
 - `./sbxctr.sh pm broker-restart` recreates only the broker and loads the key again; the agent keeps running and reconnects on the next request
-  - Use it after a change of `SBXCTR_GH_REPOS`, `SBXCTR_GH_PERMS`, or the client or installation ID
+  - Use it after a change of `gh_repos`, `gh_perms`, or the client or installation ID
   - Without the broker on, it stops with an error
 - The top-level `./sbxctr.sh broker-restart` runs the same command for the default runtime
 
@@ -838,7 +851,7 @@ It prints one line per check, `ok` or `failed`, and exits 1 if a required check 
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
 - Required on macOS: the Homebrew GNU tools on `PATH`, and a running Podman machine
 - Optional: `age-plugin-yubikey`, `shellcheck`, `bats`
-- Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-06 in `docs/tech-debt.md`)
+- Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-07 in `docs/tech-debt.md`)
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and bash 4.3 are verified minimums; other tools show their version with no minimum
 

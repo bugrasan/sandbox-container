@@ -7,10 +7,10 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 5-toml_conf; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
+| `sbxctr.sh` | Sandbox control (version 5-toml_conf; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container; `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
 | `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
-| `cfg-02-broker.yaml` | Override for the token broker (`SBXCTR_GH_BROKER=on`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
+| `cfg-02-broker.yaml` | Override for the token broker (`gh_broker = "on"`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
 | `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
 | `Dockerfile.broker` | `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015 |
 | `broker/` | Scripts of the token broker: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), and `gh-token-client` (agent side: git credential helper and `gh` shim) |
@@ -20,7 +20,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
 | `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
-| `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B07 with `SBXCTR_GH_BROKER=on` |
+| `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B07 with the broker on |
 | `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
 | `tests/broker.bats`, `tests/mock-github-api.py` | Tests of the broker scripts against a mock GitHub API; no container engine needed |
 
@@ -169,12 +169,12 @@ GitHub token broker (optional, off by default): short-lived GitHub App tokens fo
 
 ```bash
 ./sbxctr.sh doctor                # check the host tools
-./sbxctr.sh pm up --build         # with SBXCTR_GH_BROKER=on: asks for the key on the host terminal
+./sbxctr.sh pm up --build         # with gh_broker = "on": asks for the key on the host terminal
 ./sbxctr.sh pm broker-restart     # recreate the broker and load the key again
 ```
 
 - One-time setup: [`docs/github-app-setup.md`](docs/github-app-setup.md); settings and troubleshooting: `INSTRUCTIONS.md`, section 12
-- Decisions: AD-20 to AD-25 in `docs/arch-decisions.md`; limits: TD-06 to TD-08 in `docs/tech-debt.md`
+- Decisions: AD-32 to AD-37 in `docs/arch-decisions.md`; limits: TD-07 to TD-09 in `docs/tech-debt.md`
 - Phase A: rootless Podman on Linux and macOS; the key is decrypted on the host by `age` and sent over stdin into the broker's memory
 
 Docker: the `dk` group of `sbxctr.sh` is not implemented yet; planned after `pm` is stable.
@@ -197,7 +197,6 @@ The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; a
 - Token broker, later phases (see `docs/spec-gh-token-broker.md`, section 14)
   - Evaluate [`jdx/fnox`](https://github.com/jdx/fnox) (an encrypted and remote secret manager) and [`isometry/ghait`](https://github.com/isometry/ghait) (GitHub App installation tokens) for phase B or C
   - Decide between a one-way socket from the host (T2) and the current stdin pipe (T1)
-  - Move the config from flat `KEY=value` files to YAML (AD-23)
   - Make the broker opt-out instead of opt-in
   - Run the macOS test: AT-B01 to AT-B07 on Linux and macOS, and a full `pm up` on a Podman machine
   - Phase A, with an authorized `gh`: check that the read-only Actions, Checks, and Commit statuses permissions are enough for `gh pr checks` and `gh run view` (unverified: `gh pr checks` uses the GraphQL field `statusCheckRollup`), and capture the push error without the Workflows permission
