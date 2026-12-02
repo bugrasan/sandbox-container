@@ -15,6 +15,7 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder" a
 
 ### Fixed
 
+- `config gen --diff` no longer prints `Broken pipe` when `cmp` exits before it reads the template (seen on the macOS runner)
 - `gh-test` install: adds `socat`, `jq`, `openssl`, and `python3` for the broker tests, and fails when a required tool is missing
 - `gh-test` macOS cell: the install puts the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, so tests no longer fail on BSD `sed` and `find`
 - Terminal tests (`init` error colors, `mark` prompt) run on macOS: the `run_in_tty` test helper uses BSD `script` syntax there
