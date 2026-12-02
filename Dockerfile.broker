@@ -12,6 +12,7 @@ RUN apt-get update \
 RUN groupadd --gid 10015 broker \
     && useradd --uid 10015 --gid 10015 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin broker \
     && mkdir /run/broker /run/egress-broker \
+    && chown 10015:10015 /run/broker \
     && [ "$(id -u broker)" = 10015 ]
 
 COPY --chmod=0755 broker/gh-app-token broker/broker-entrypoint broker/broker-load-key broker/broker-health /usr/local/bin/
