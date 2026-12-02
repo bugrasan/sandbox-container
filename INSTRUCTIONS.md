@@ -857,10 +857,10 @@ With the broker on, the services start in this order:
 5. The broker serves a token
 6. The agent starts
 
-`pm up [--build]` checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`, then runs `docker-compose up -d [--build] token-broker`, which starts `socket-owner` and the proxy first.
-Compose can recreate the broker when its configuration changed.
+`pm up [--build]` checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`, then runs `docker-compose up -d [--build] proxy`, which also runs `socket-owner`, and waits at most `broker_key_timeout` seconds for the proxy to become healthy.
+Only then it runs `docker-compose up -d --no-deps [--build] token-broker`, so that compose does not wait for the proxy health again; compose can recreate the broker when its configuration changed.
 Then `sbxctr.sh` reads the broker state and acts on it (table below), and last it starts the rest, including the agent, after the broker is `serving`.
-`pm start` runs `docker-compose start proxy`, waits until the proxy is healthy, reads the broker state and acts on it, then starts the rest.
+`pm start` runs `docker-compose start proxy`, waits at most `broker_key_timeout` seconds for the proxy to become healthy, reads the broker state and acts on it, then starts the rest.
 Both commands check that the broker is `serving` before they start the agent; they do not rely only on the compose health gate.
 
 The broker state decides whether a key load is needed; a running container is not enough, because a broker can wait for a key while it runs:

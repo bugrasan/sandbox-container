@@ -103,7 +103,12 @@ seed_local() {
 # key-load call logs its stdin; age logs its arguments and prints a fake key
 # (STUB_AGE_RC); uname prints $STUB_UNAME (default Linux); `podman machine
 # inspect` prints $STUB_MACHINE_STATE (default running) or $STUB_MACHINE_SOCK,
-# by its --format; brew and sysctl are stubbed on demand by the tests
+# by its --format; brew and sysctl are stubbed on demand by the tests;
+# STUB_COMPOSE_GATE=1 makes `up` of the named broker, without --no-deps, wait
+# for a healthy proxy like compose does, and the key-load call writes its PID
+# to $STUB_LOG.ctr/load.pid; STUB_IGNORE_TERM=1 makes age and the key-load
+# call ignore TERM; STUB_STOP_PROBE_AGE=1 logs whether age still ran at `stop`;
+# STUB_STOP_RC makes a stop of the broker fail with that code
 write_stubs() {
   local real_sleep real_date
   real_sleep=$(command -v sleep)
@@ -223,6 +228,17 @@ if [ "$sub" = ps ] && [[ " $* " == *" -q "* ]]; then
   esac
   exit 0
 fi
+# Models the depends_on service_healthy wait of compose: 40 checks 2 s apart,
+# then the failure
+gate_proxy() {
+  local i
+  for ((i = 0; i < 40; i++)); do
+    [ "$(proxy_health_next)" != healthy ] || return 0
+    "${BASH_SOURCE[0]%/*}/sleep" 2
+  done
+  echo 'dependency failed to start: container proxy is unhealthy' >&2
+  return 1
+}
 targets=() force=0
 for a in "${@:2}"; do
   case $a in
@@ -241,6 +257,9 @@ case $sub in
     log_call "$@"
     stub_hold up
     if broker_targeted; then
+      if [ "${STUB_COMPOSE_GATE:-0}" = 1 ] && ((${#targets[@]})) && [[ " $* " != *" --no-deps "* ]]; then
+        gate_proxy || exit 1
+      fi
       [ "${STUB_UP_BROKER_RC:-0}" = 0 ] || {
         echo 'dependency failed to start: container proxy is unhealthy' >&2
         exit "$STUB_UP_BROKER_RC"
@@ -258,6 +277,13 @@ case $sub in
     exit 0 ;;
   stop | down)
     log_call "$@"
+    if [ "${STUB_STOP_RC:-0}" != 0 ] && broker_targeted; then
+      echo 'stop failed' >&2
+      exit "$STUB_STOP_RC"
+    fi
+    if [ "${STUB_STOP_PROBE_AGE:-0}" = 1 ] && read -r _ apid <"${STUB_LOG%/*}/held" 2>/dev/null; then
+      if kill -0 "$apid" 2>/dev/null; then echo "stop: age running" >>"$STUB_LOG"; else echo "stop: age gone" >>"$STUB_LOG"; fi
+    fi
     stub_hold stop
     if broker_targeted; then ctr_set none; fi
     exit 0 ;;
@@ -280,6 +306,8 @@ case $service in
       exit 1
     fi
     if [ "${cmd[0]-}" = broker-load-key ]; then
+      echo "$$" >"$ctr/load.pid"
+      [ "${STUB_IGNORE_TERM:-0}" != 1 ] || trap '' TERM
       key=$(cat)
       echo "key-stdin: $key" >>"$STUB_LOG"
       [ "${STUB_BROKER_RC:-0}" = 0 ] || exit "$STUB_BROKER_RC"
@@ -368,6 +396,7 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "age $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo v1.2.1; exit 0; }
+[ "${STUB_IGNORE_TERM:-0}" != 1 ] || trap '' TERM
 stub_hold age
 echo FAKE-KEY
 exit "${STUB_AGE_RC:-0}"

@@ -720,7 +720,8 @@ Context:
 Decision:
 - Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
 - Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
-- Preserve compose `up` before state inspection; it may recreate a broker when configuration changes.
+- For `up`, start the proxy and its dependencies with `docker-compose up -d [--build] proxy`, then wait at most `broker_key_timeout` seconds for proxy health.
+  Only then run `docker-compose up -d --no-deps [--build] token-broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
   Warn if explicit per-run options cannot affect a reused broker.
   After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
 - Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)

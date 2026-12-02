@@ -370,12 +370,13 @@ expect_config_error() {
   [ "$status" -eq 0 ]
   run call_log
   [ "${lines[0]}" = "systemctl --user start podman.socket" ]
-  [ "${lines[1]}" = "docker-compose up -d --build token-broker" ]
-  [ "${lines[2]}" = "age -d $HOME/.config/sbxctr/gh-app.pem.age" ]
-  [ "${lines[3]}" = "docker-compose exec -T token-broker broker-load-key" ]
-  [ "${lines[4]}" = "key-stdin: FAKE-KEY" ]
-  [ "${lines[5]}" = "docker-compose up -d --build" ]
-  [ ${#lines[@]} -eq 6 ]
+  [ "${lines[1]}" = "docker-compose up -d --build proxy" ]
+  [ "${lines[2]}" = "docker-compose up -d --no-deps --build token-broker" ]
+  [ "${lines[3]}" = "age -d $HOME/.config/sbxctr/gh-app.pem.age" ]
+  [ "${lines[4]}" = "docker-compose exec -T token-broker broker-load-key" ]
+  [ "${lines[5]}" = "key-stdin: FAKE-KEY" ]
+  [ "${lines[6]}" = "docker-compose up -d --build" ]
+  [ ${#lines[@]} -eq 7 ]
   [[ $(probe_states) == "waiting serving"* ]]
   grep -q '^docker-compose exec -T agent git --version ' "$STUB_LOG"
 }
@@ -436,9 +437,10 @@ expect_config_error() {
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
   run call_log
-  [ "${lines[1]}" = "docker-compose up -d token-broker" ]
-  [ "${lines[2]}" = "docker-compose up -d" ]
-  [ ${#lines[@]} -eq 3 ]
+  [ "${lines[1]}" = "docker-compose up -d proxy" ]
+  [ "${lines[2]}" = "docker-compose up -d --no-deps token-broker" ]
+  [ "${lines[3]}" = "docker-compose up -d" ]
+  [ ${#lines[@]} -eq 4 ]
   log_lacks age
   log_lacks key-stdin
 }
@@ -684,7 +686,7 @@ assert_broker_wait_failed() {
   export STUB_BROKER_FRESH=init
   run_sbx pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^docker-compose up -d token-broker$' '^broker-probe: init$' \
+  assert_order '^docker-compose up -d --no-deps token-broker$' '^broker-probe: init$' \
     '^broker-probe: waiting$' '^age -d ' \
     '^docker-compose exec -T token-broker broker-load-key$' \
     '^key-stdin: FAKE-KEY$' '^broker-probe: serving$' "$REST_UP"
@@ -741,7 +743,7 @@ assert_broker_wait_failed() {
   run_sbx pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [[ $(probe_states) == "serving"* ]]
-  assert_order '^docker-compose up -d token-broker$' '^broker-probe: serving$' \
+  assert_order '^docker-compose up -d --no-deps token-broker$' '^broker-probe: serving$' \
     "$REST_UP"
   [ "$(log_count '^age |broker-load-key|^key-stdin|force-recreate|^docker-compose stop')" -eq 0 ]
 }
@@ -751,7 +753,7 @@ assert_broker_wait_failed() {
   export STUB_BROKER_STATE=stale
   run_sbx pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^docker-compose up -d token-broker$' '^broker-probe: stale$' \
+  assert_order '^docker-compose up -d --no-deps token-broker$' '^broker-probe: stale$' \
     '^docker-compose up -d --force-recreate --no-deps token-broker$' \
     '^broker-probe: waiting$' '^age -d ' 'broker-load-key$' \
     '^broker-probe: serving$' "$REST_UP"
@@ -885,12 +887,35 @@ assert_broker_wait_failed() {
   [ "$(log_count "$REST_START|^docker-compose start .*token-broker|^age ")" -eq 0 ]
 }
 
-@test "start order: up leaves the proxy gate to compose and starts the broker first" {
+@test "start order: up starts the proxy, waits for it, then starts the broker" {
   broker_fixture
+  export STUB_COMPOSE_GATE=1 STUB_PROXY_HEALTH="starting healthy"
   run_sbx pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^docker-compose up -d token-broker$' '^age -d ' "$REST_UP"
+  assert_order '^docker-compose up -d proxy$' '^proxy-health: healthy$' \
+    '^docker-compose up -d --no-deps token-broker$' '^age -d ' "$REST_UP"
   [ "$(log_count '^docker-compose start')" -eq 0 ]
+}
+
+@test "start order: up bounds the proxy health wait by broker_key_timeout" {
+  broker_fixture
+  export SBXCTR_BROKER_KEY_TIMEOUT=10 STUB_COMPOSE_GATE=1 STUB_BROKER_STATE=none \
+    STUB_PROXY_HEALTH=unhealthy
+  run_sbx pm up
+  [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
+  [[ $output == *"podman logs $(sbxi_name).proxy"* ]]
+  assert_waited 10
+  [ "$(log_count "^docker-compose up -d (--no-deps )?token-broker$|^age |$REST_UP")" -eq 0 ]
+}
+
+@test "start order: up does not wait on compose when the proxy turns unhealthy after the check" {
+  broker_fixture
+  export STUB_COMPOSE_GATE=1 STUB_BROKER_STATE=none STUB_PROXY_HEALTH="healthy unhealthy"
+  run_sbx pm up
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(sleep_total)" -lt 10 ] || { echo "slept $(sleep_total) s" >&2; return 1; }
+  assert_order '^docker-compose up -d proxy$' '^proxy-health: healthy$' \
+    '^docker-compose up -d --no-deps token-broker$' '^age -d ' "$REST_UP"
 }
 
 @test "start order: a failing broker start dies before a key is loaded" {
@@ -932,6 +957,154 @@ assert_broker_wait_failed() {
     [ "$(log_count "$REST_UP")" -eq 0 ]
     [ ! -e "$lock" ] || { echo "$sig: lock left: $lock" >&2; return 1; }
   done
+}
+
+# True when the process $1 is gone; a zombie counts as gone
+pid_gone() {
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) || return 0
+  [[ $st == Z* ]]
+}
+
+@test "interrupt: INT or TERM sent only to the parent ends the key-load processes" {
+  broker_fixture
+  local sig lock apid lpid i bystander
+  command -p sleep 300 3>&- &
+  bystander=$!
+  for sig in INT TERM; do
+    : >"$STUB_LOG"
+    rm -rf "$STUB_LOG.ctr"
+    start_held age pm up
+    lock=$(held_lock_dir)
+    read -r _ apid <"$TMP/held"
+    for ((i = 0; i < 100; i++)); do
+      [ ! -s "$STUB_LOG.ctr/load.pid" ] || break
+      command -p sleep 0.05
+    done
+    lpid=$(<"$STUB_LOG.ctr/load.pid")
+    kill "-$sig" "$HELD_PID"
+    wait_held
+    case $sig in INT) [ "$HELD_STATUS" -eq 130 ] ;; TERM) [ "$HELD_STATUS" -eq 143 ] ;; esac ||
+      { echo "$sig: status $HELD_STATUS: $(cat "$HELD_OUT")" >&2; return 1; }
+    [ "$(log_count '^docker-compose stop token-broker$')" -ge 1 ] || {
+      echo "$sig: the broker was not stopped" >&2
+      return 1
+    }
+    [ "$(log_count "$REST_UP")" -eq 0 ]
+    [ ! -e "$lock" ] || { echo "$sig: lock left: $lock" >&2; return 1; }
+    pid_gone "$apid" || { echo "$sig: age $apid still runs" >&2; return 1; }
+    pid_gone "$lpid" || { echo "$sig: key load $lpid still runs" >&2; return 1; }
+  done
+  kill -0 "$bystander" || { echo "an unrelated process was ended" >&2; return 1; }
+  kill "$bystander"
+}
+
+@test "interrupt: key-load processes that ignore TERM are killed and the broker stops first" {
+  broker_fixture
+  export STUB_IGNORE_TERM=1 STUB_STOP_PROBE_AGE=1
+  local sig lock apid lpid i bystander
+  command -p sleep 300 3>&- &
+  bystander=$!
+  for sig in INT TERM; do
+    : >"$STUB_LOG"
+    rm -rf "$STUB_LOG.ctr"
+    start_held age pm up
+    lock=$(held_lock_dir)
+    read -r _ apid <"$TMP/held"
+    for ((i = 0; i < 100; i++)); do
+      [ ! -s "$STUB_LOG.ctr/load.pid" ] || break
+      command -p sleep 0.05
+    done
+    lpid=$(<"$STUB_LOG.ctr/load.pid")
+    kill "-$sig" "$HELD_PID"
+    wait_held
+    case $sig in INT) [ "$HELD_STATUS" -eq 130 ] ;; TERM) [ "$HELD_STATUS" -eq 143 ] ;; esac ||
+      { echo "$sig: status $HELD_STATUS: $(cat "$HELD_OUT")" >&2; return 1; }
+    [ "$(log_count '^docker-compose stop token-broker$')" -ge 1 ]
+    [ "$(log_count '^stop: age running$')" -ge 1 ] || { echo "$sig: the broker stop waited for age" >&2; return 1; }
+    [ ! -e "$lock" ] || { echo "$sig: lock left: $lock" >&2; return 1; }
+    pid_gone "$apid" || { echo "$sig: age $apid still runs" >&2; return 1; }
+    pid_gone "$lpid" || { echo "$sig: key load $lpid still runs" >&2; return 1; }
+  done
+  kill -0 "$bystander" || { echo "an unrelated process was ended" >&2; return 1; }
+  kill "$bystander"
+}
+
+@test "interrupt: a failing broker stop is reported with the recovery hint and the exit code stays" {
+  broker_fixture
+  export STUB_STOP_RC=1
+  local sig apid lpid i
+  for sig in INT TERM; do
+    : >"$STUB_LOG"
+    rm -rf "$STUB_LOG.ctr"
+    start_held age pm up
+    read -r _ apid <"$TMP/held"
+    for ((i = 0; i < 100; i++)); do
+      [ ! -s "$STUB_LOG.ctr/load.pid" ] || break
+      command -p sleep 0.05
+    done
+    lpid=$(<"$STUB_LOG.ctr/load.pid")
+    kill "-$sig" "$HELD_PID"
+    wait_held
+    case $sig in INT) [ "$HELD_STATUS" -eq 130 ] ;; TERM) [ "$HELD_STATUS" -eq 143 ] ;; esac ||
+      { echo "$sig: status $HELD_STATUS: $(cat "$HELD_OUT")" >&2; return 1; }
+    [ "$(log_count '^docker-compose stop token-broker$')" -ge 1 ]
+    [[ $(cat "$HELD_OUT") == *"cannot stop the broker"*"podman logs $(sbxi_name).token-broker"* ]] || {
+      echo "$sig: no stop warning: $(cat "$HELD_OUT")" >&2
+      return 1
+    }
+    pid_gone "$apid" || { echo "$sig: age $apid still runs" >&2; return 1; }
+    pid_gone "$lpid" || { echo "$sig: key load $lpid still runs" >&2; return 1; }
+  done
+}
+
+@test "interrupt: the key transfer folder is gone after a parent-only TERM" {
+  broker_fixture
+  export TMPDIR=$TMP/tmpdir
+  mkdir "$TMPDIR"
+  start_held age pm up
+  [ -n "$(ls -A "$TMPDIR")" ] || { echo "no key transfer folder while held" >&2; return 1; }
+  kill -TERM "$HELD_PID"
+  wait_held
+  [ "$HELD_STATUS" -eq 143 ]
+  [ -z "$(ls -A "$TMPDIR")" ] || { echo "left: $(ls -A "$TMPDIR")" >&2; return 1; }
+}
+
+@test "interrupt: a failed cleanup of the key transfer folder is reported and the broker still stops" {
+  broker_fixture
+  local real_rm
+  real_rm=$(command -v rm)
+  printf '#!/bin/sh\nfor a; do case $a in */key) echo "rm: stub failure" >&2; exit 1 ;; esac; done\nexec %s "$@"\n' \
+    "$real_rm" >"$TMP/stubs/rm"
+  chmod +x "$TMP/stubs/rm"
+  export TMPDIR=$TMP/tmpdir
+  mkdir "$TMPDIR"
+  start_held age pm up
+  kill -TERM "$HELD_PID"
+  wait_held
+  [ "$HELD_STATUS" -eq 143 ]
+  [[ $(cat "$HELD_OUT") == *"cannot remove the key transfer folder $TMPDIR/"* ]] || {
+    echo "no cleanup warning: $(cat "$HELD_OUT")" >&2
+    return 1
+  }
+  [ "$(log_count '^docker-compose stop token-broker$')" -ge 1 ]
+}
+
+@test "S1 key load: a failed cleanup of the key transfer folder fails the command and stops the broker" {
+  broker_fixture
+  local real_rm
+  real_rm=$(command -v rm)
+  printf '#!/bin/sh\nfor a; do case $a in */key) echo "rm: stub failure" >&2; exit 1 ;; esac; done\nexec %s "$@"\n' \
+    "$real_rm" >"$TMP/stubs/rm"
+  chmod +x "$TMP/stubs/rm"
+  export TMPDIR=$TMP/tmpdir
+  mkdir "$TMPDIR"
+  run_sbx pm up
+  [ "$status" -eq 1 ] || { echo "status $status: $output" >&2; return 1; }
+  [[ $output == *"cannot remove the key transfer folder $TMPDIR/"* ]]
+  [[ $output == *"key load failed; the agent was not started"* ]]
+  [ "$(log_count '^docker-compose stop token-broker$')" -ge 1 ]
+  [ "$(log_count "$REST_UP")" -eq 0 ]
 }
 
 @test "interrupt: INT or TERM outside the key load releases the lock" {
@@ -1138,7 +1311,7 @@ make_stale_lock() {
     command -p sleep 0.05
   done
   [ -e "$TMP/held" ] || { echo "the winner never reached the held stub" >&2; kill -KILL -- "${pids[@]/#/-}"; return 1; }
-  [ "$(log_count '^docker-compose up -d token-broker$')" -eq 1 ]
+  [ "$(log_count '^docker-compose up -d proxy$')" -eq 1 ]
   release_held
   for pid in "${pids[@]}"; do
     st=0
@@ -1273,7 +1446,7 @@ expect_export() {
   broker_fixture
   run_sbx pm up --max-runtime 2h --revoke-grace 120
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  grep -Fq 'up -d token-broker :: runtime=2h grace=120 ' "$STUB_LOG.calls"
+  grep -Fq 'up -d --no-deps token-broker :: runtime=2h grace=120 ' "$STUB_LOG.calls"
   grep -Fq 'up -d :: runtime=2h grace=120 ' "$STUB_LOG.calls"
   rm -rf "$STUB_LOG.ctr"
   : >"$STUB_LOG.calls"
@@ -1502,7 +1675,7 @@ check_precedence() {
   export STUB_BROKER_STATE=serving STUB_BROKER_UP_RECREATES=1
   run_sbx pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^docker-compose up -d token-broker$' '^broker-probe: waiting$' \
+  assert_order '^docker-compose up -d --no-deps token-broker$' '^broker-probe: waiting$' \
     '^age -d ' 'broker-load-key$' '^broker-probe: serving$' "$REST_UP"
   [ "$(log_count 'force-recreate')" -eq 0 ]
 }

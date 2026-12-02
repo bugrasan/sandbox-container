@@ -1040,6 +1040,62 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   [ ! -s "$LOG" ]
 }
 
+@test "run: a command that exits at once also stops the refresh loop" {
+  # own session, so a hung run and its sleeping loop can be killed together
+  GH_APP_KEY=$KEY setsid gh-app-token run --refresh=900 my-repo \
+    '{"contents":"read"}' -- true > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- &
+  local pid=$! n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -- "-$pid"
+    echo "run still alive 10 s after its command exited"
+    return 1
+  fi
+  wait "$pid"
+  grep -qx 'REVOKE ghs_1' "$LOG"
+}
+
+@test "refresh: a value with leading zeroes is decimal, not octal" {
+  GH_APP_KEY=$KEY run gh-app-token run --refresh=0900 my-repo \
+    '{"contents":"read"}' -- true
+  echo "status=$status output=$output"
+  [ "$status" -eq 0 ]
+  # 0300 is 300 s (grace range 60-3240), not octal 192 s (range 60-3348)
+  BROKER_REVOKE_GRACE=3300 GH_APP_KEY=$KEY run gh-app-token run \
+    --refresh=0300 my-repo '{"contents":"read"}' -- true
+  echo "status=$status output=$output"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"must be 60 to 3240 s with BROKER_REFRESH (broker_refresh) 300 s"* ]]
+  # the decimal bounds still apply to padded values
+  GH_APP_KEY=$KEY run gh-app-token run --refresh=0100 my-repo \
+    '{"contents":"read"}' -- true
+  [ "$status" -eq 2 ]
+  GH_APP_KEY=$KEY run gh-app-token run --refresh=03400 my-repo \
+    '{"contents":"read"}' -- true
+  [ "$status" -eq 2 ]
+  # any number of leading zeroes is still the decimal value
+  GH_APP_KEY=$KEY run gh-app-token run --refresh=00000000000000000000900 \
+    my-repo '{"contents":"read"}' -- true
+  echo "status=$status output=$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "refresh: an empty or overflowing value exits 2 before any request" {
+  local v
+  for v in '' 999999999999999999999999999999 99999999999999999999 \
+    0000000000000000000000 -300 3e3; do
+    GH_APP_KEY=$KEY run gh-app-token run "--refresh=$v" my-repo \
+      '{"contents":"read"}' -- true
+    echo "[$v] status=$status output=$output"
+    [ "$status" -eq 2 ]
+    [ "$output" = "gh-app-token: --refresh must be 300-3300 s" ]
+  done
+  [ ! -s "$LOG" ]
+}
+
 @test "grace: the refresh keeps its period when the grace is longer than the period" {
   export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=5
   start_broker

@@ -240,14 +240,15 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 
   If exec fails while the container is running, retry three times, then die with the broker log hint.
   With the CMD-33 lock held, act on the state:
-  - `none`: start the broker with `up -d [--build] token-broker` or `start`, poll for `waiting`, then load the key; `start` with explicit per-run options uses the recreation in CMD-32 instead
+  - `none`: start the broker with `up -d --no-deps [--build] token-broker` or `start`, poll for `waiting`, then load the key; `start` with explicit per-run options uses the recreation in CMD-32 instead
   - `init`: poll for `waiting`, then load the key
   - `waiting`: load the key
   - `minting`: poll until `serving` or `none`; do not send a key; if it reaches `none`, fail with the broker log hint without starting the agent
   - `serving`: do not load a key or prompt
   - `stale`: recreate using `up -d --force-recreate --no-deps token-broker`, then load the key
 - **CMD-32** Start order with the broker on: `socket-owner` completed, proxy healthy, broker started, key loaded when needed, broker `serving`, then agent.
-  `up` first runs `docker-compose up -d [--build] token-broker` and starts its dependencies; compose may recreate a broker when its configuration changes.
+  `up` first runs `docker-compose up -d [--build] proxy`, which starts `socket-owner`, then waits for proxy health for at most `broker_key_timeout` seconds.
+  Only after the proxy is healthy, it runs `docker-compose up -d --no-deps [--build] token-broker`; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when its configuration changes.
   Inspect the resulting state and apply CMD-31, including a key load if needed, before the existing `docker-compose up -d [--build]` for the rest.
   `start` starts `proxy`, waits for healthy, then inspects the broker.
   If no broker is running and either per-run option was explicitly supplied, recreate only the broker with `docker-compose up -d --force-recreate --no-deps token-broker` so the options take effect; poll for `waiting` and load the key.
@@ -316,6 +317,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   A fake long-running `gh` started before a timely refresh succeeds within the configured grace and receives 401 after revocation; verify that grace does not shift the refresh period and invalid grace names both keys.
   Cover overlapping old tokens, cleanup of all outstanding tokens, a delayed refresh whose grace is capped by expiry, the inherited grace and test override, and a request failure without an HTTP response or token disclosure
 - **TST-08** With stubbed compose and `age`, cover every state and action in CMD-31, startup order, proxy health, health and state probe failures, key-load failure and timeout, interrupt cleanup, and a competing lifecycle command.
+  Assert that `up` starts the proxy and waits for health before starting the broker, and that proxy-health timeout prevents broker and agent startup.
   Cover the `serving`-file/no-socket window, bounded waits, competing stale recoveries, missing PID and recovery claims, and lock cleanup.
   Check both runtime and revoke-grace options, their precedence and validation, their compose exports, the warning when reusing a running broker, `up` recreation after a configuration change, and broker-only recreation by `start` with explicit options and no running broker.
   Check the `restart: "no"` policy, no agent recreation on `broker-restart`, and `broker-check` output and failures.
@@ -375,6 +377,6 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   BR-75 caps the grace at the expiry deadline, so a long-running command can lose access before the configured grace ends.
   Revocation before expiry cannot be guaranteed when a request fails; BR-73 attempts cleanup and LIM-03 states the limit
 - **OPEN-02** Resolved by CMD-31 and CMD-32: a missing socket maps to `minting`, and waits are bounded
-- **OPEN-03** Resolved by CMD-32: inspect the result of compose `up`; warn on reused brokers, and recreate only the broker for `start` with explicit options and no running broker
+- **OPEN-03** Resolved by CMD-32: wait for proxy health before compose `up` of the broker and inspect the resulting state; warn on reused brokers, and recreate only the broker for `start` with explicit options and no running broker
 - **OPEN-04** Resolved by CMD-33: missing or uncertain ownership fails closed, and a sibling-directory claim serializes stale recovery
 - **OPEN-05** Resolved by BR-75 and CMD-35: use the inherited broker grace environment and report failures without an HTTP response

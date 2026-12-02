@@ -1506,8 +1506,8 @@ wait_broker() {
   done
 }
 
-# Polls the health of the proxy before the broker starts (start only; up
-# leaves this gate to compose)
+# Polls the health of the proxy before the broker starts, for at most
+# BR_KEY_TIMEOUT seconds
 wait_proxy() {
   local deadline
   command -v podman >/dev/null || die "podman not found"
@@ -1519,22 +1519,96 @@ wait_proxy() {
   done
 }
 
-# Stops the broker on INT or TERM during the key load, then ends the command
-# with 130 or 143; the EXIT trap releases the lock
+# Process IDs and the FIFO folder of the running key transfer
+KEY_PIDS=()
+KEY_DIR=''
+
+# True while $1 is a running background job of this shell; jobs lists only
+# children that bash has not reaped, so a reused PID never matches
+key_pid_running() {
+  local p
+  for p in $(jobs -pr); do
+    [ "$p" != "$1" ] || return 0
+  done
+  return 1
+}
+
+# Sends TERM to the two key-transfer processes (only these PIDs)
+term_key_transfer() {
+  local p
+  for p in ${KEY_PIDS[@]+"${KEY_PIDS[@]}"}; do
+    kill "$p" 2>/dev/null || true
+  done
+}
+
+# Ends the key transfer: TERM, up to 2 s of grace, KILL for what still runs,
+# then removes the FIFO and its empty folder; a failed removal warns and
+# returns 1, and the caller decides (an interrupt still stops the broker, a
+# normal end fails)
+end_key_transfer() {
+  local p i left rc=0
+  term_key_transfer
+  for ((i = 0; i < 10; i++)); do
+    left=0
+    for p in ${KEY_PIDS[@]+"${KEY_PIDS[@]}"}; do
+      ! key_pid_running "$p" || left=1
+    done
+    ((left)) || break
+    sleep 0.2
+  done
+  for p in ${KEY_PIDS[@]+"${KEY_PIDS[@]}"}; do
+    ! key_pid_running "$p" || kill -KILL "$p" 2>/dev/null || true
+  done
+  for p in ${KEY_PIDS[@]+"${KEY_PIDS[@]}"}; do
+    wait "$p" 2>/dev/null || true
+  done
+  KEY_PIDS=()
+  if [ -n "$KEY_DIR" ]; then
+    { rm -f -- "$KEY_DIR/key" && rmdir -- "$KEY_DIR"; } || {
+      warn "cannot remove the key transfer folder $KEY_DIR"
+      rc=1
+    }
+    KEY_DIR=''
+  fi
+  return "$rc"
+}
+
+# Stops the broker and ends the key transfer on INT or TERM during the key
+# load, then ends the command with 130 or 143; the EXIT trap releases the
+# lock. The broker stops before the grace period of the processes; a failed
+# stop warns with the recovery hint
 key_load_interrupted() {
   trap '' INT TERM
-  docker-compose stop token-broker >/dev/null 2>&1 || true
+  term_key_transfer
+  docker-compose stop token-broker >/dev/null ||
+    warn "cannot stop the broker; it may still wait for a key; see 'podman logs $NAME.token-broker' and run: $RUN stop"
+  end_key_transfer || true
   exit "$1"
 }
 
-# Decrypts the key on the host and pipes it into the broker (KEY-03); on
-# failure stops the broker and dies with $1, so no agent runs without it
+# Decrypts the key on the host and sends it through a FIFO into the broker
+# (KEY-03); on failure stops the broker and dies with $1, so no agent runs
+# without it. Both processes run in the background and the shell waits with
+# `wait`, so a trap for INT or TERM runs at once; a foreground pipeline would
+# defer it until age ends
 load_broker_key() {
   local -a age=(age -d)
+  local ok=1
   [ -z "$BR_IDENTITY" ] || age+=(-i "$BR_IDENTITY")
+  KEY_DIR=$(mktemp -d) || die "cannot create a folder for the key transfer"
+  mkfifo "$KEY_DIR/key" || { end_key_transfer || true; die "cannot create the key transfer FIFO"; }
   trap 'key_load_interrupted 130' INT
   trap 'key_load_interrupted 143' TERM
-  if ! "${age[@]}" "$BR_KEY_FILE" | docker-compose exec -T token-broker broker-load-key; then
+  # <&0 keeps the terminal for age; an async command would get /dev/null
+  (trap - INT; exec "${age[@]}" "$BR_KEY_FILE" >"$KEY_DIR/key") <&0 &
+  KEY_PIDS=($!)
+  docker-compose exec -T token-broker broker-load-key <"$KEY_DIR/key" &
+  KEY_PIDS+=($!)
+  wait "${KEY_PIDS[0]}" || ok=0
+  wait "${KEY_PIDS[1]}" || ok=0
+  KEY_PIDS=()
+  end_key_transfer || ok=0
+  if ((!ok)); then
     docker-compose stop token-broker || true
     die "$1"
   fi
@@ -1578,7 +1652,11 @@ warn_reused_broker() {
 broker_up() {
   local -a build=()
   ! opt_set --build || build=(--build)
-  docker-compose up -d ${build[@]+"${build[@]}"} token-broker
+  # compose would wait on the proxy health without a bound, so start the proxy
+  # and bound that wait here; --no-deps keeps compose from waiting again
+  docker-compose up -d ${build[@]+"${build[@]}"} proxy
+  wait_proxy
+  docker-compose up -d --no-deps ${build[@]+"${build[@]}"} token-broker
   broker_state
   [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'"
   case $BSTATE in minting | serving) warn_reused_broker ;; esac

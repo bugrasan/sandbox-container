@@ -270,6 +270,8 @@ refresh_loop() { # interval repos perms expires_at
       [ -z "$REVOKER_PID" ] || [ "$step" -le 2 ] || step=2
       [ "$step" -ge 1 ] || step=1
       sleep "$step" & nap_pid=$!
+      # TERM before nap_pid was set could not kill this sleep
+      [ "$stop" = 0 ] || kill "$nap_pid" 2>/dev/null
       wait "$nap_pid" || true
       nap_pid=""
       [ "$stop" = 0 ] || return 1
@@ -402,15 +404,22 @@ check_grace() { # interval or empty
 }
 
 run() {
-  local interval=""
+  local interval="" refresh=0 digits
   case "${1:-}" in
-    --refresh) interval=2700; shift
+    --refresh) interval=2700 refresh=1; shift
       case "${1:-}" in ''|*[!0-9]*) ;; *)
         echo "gh-app-token: use --refresh=$1, not --refresh $1" >&2; exit 2 ;; esac ;;
-    --refresh=*) interval="${1#--refresh=}"; shift ;;
+    --refresh=*) interval="${1#--refresh=}" refresh=1; shift ;;
   esac
-  if [ -n "$interval" ]; then
-    case "$interval" in *[!0-9]*) interval=0 ;; esac
+  if [ "$refresh" = 1 ]; then
+    # Digits only, at most 4 after the leading zeroes, so nothing overflows;
+    # 10# keeps leading zeroes decimal in later arithmetic
+    case "$interval" in ''|*[!0-9]*) digits=x ;; *)
+      digits="${interval#"${interval%%[!0]*}"}" ;; esac
+    if [ "${#digits}" -gt 4 ] || [ "$digits" = x ]; then
+      echo "gh-app-token: --refresh must be 300-3300 s" >&2; exit 2
+    fi
+    interval=$((10#${digits:-0}))
     if [ "$interval" -lt "$REFRESH_MIN" ] || [ "$interval" -gt 3300 ]; then
       echo "gh-app-token: --refresh must be 300-3300 s" >&2; exit 2
     fi
