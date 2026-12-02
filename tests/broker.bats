@@ -162,10 +162,11 @@ install_gh_shim() {
 }
 
 # Run the agent-side check as the agent does: the broker socket, the mock as
-# the enterprise host, the gh shim first on PATH (GH_REAL is the shim's)
+# the enterprise host, the gh shim first on PATH and named by GH_SHIM_PATH,
+# the test stand-in for /usr/local/bin/gh (GH_REAL is the shim's)
 run_check() {
   install_gh_shim
-  PATH=$SHIM_DIR:$PATH GH_BROKER_SOCK=$SOCK GH_TOKEN_HOST=127.0.0.1:$PORT \
+  PATH=$SHIM_DIR:$PATH GH_SHIM_PATH=$SHIM_DIR/gh GH_BROKER_SOCK=$SOCK GH_TOKEN_HOST=127.0.0.1:$PORT \
     GH_CONFIG_DIR=$BATS_TEST_TMPDIR/ghcfg GH_NO_UPDATE_NOTIFIER=1 \
     GH_PROMPT_DISABLED=1 NO_COLOR=1 run gh-token-client check "$@"
 }
@@ -750,6 +751,32 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   [ "$status" -eq 0 ]
   [[ "$output" == *"ok acme/my-repo"* ]]
   grep -q '^API 200 ghs_[^ ]* /api/v3/repos/acme/my-repo$' "$LOG"
+}
+
+@test "check: uses the installed shim, not another gh on PATH that has ambient credentials" {
+  start_mock --tls --repos acme/my-repo
+  start_broker
+  install_gh_shim
+  local comp=$BATS_TEST_TMPDIR/competitor tok
+  mkdir -p "$comp"
+  # a gh that succeeds on its own credentials and never asks the broker
+  printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$*" in\n  *installation/repositories*) printf "T 1\\nR acme/my-repo\\n" ;;\n  *) echo acme/my-repo ;;\nesac\n' \
+    "$BATS_TEST_TMPDIR/competitor.log" > "$comp/gh"
+  chmod 755 "$comp/gh"
+  : > "$BATS_TEST_TMPDIR/competitor.log"
+  tok=$(GH_BROKER_SOCK=$SOCK gh-token-client token)
+  # the shim is only named by GH_SHIM_PATH; PATH finds the competitor first
+  PATH=$comp:$PATH GH_SHIM_PATH=$SHIM_DIR/gh GH_BROKER_SOCK=$SOCK \
+    GH_TOKEN_HOST=127.0.0.1:$PORT GH_TOKEN=ghp_ambient \
+    GH_ENTERPRISE_TOKEN=ghp_ambient GH_CONFIG_DIR=$BATS_TEST_TMPDIR/ghcfg \
+    run gh-token-client check my-repo
+  grep -q 'installation/repositories' "$SHIM_LOG"
+  grep -q 'repos/acme/my-repo' "$SHIM_LOG"
+  [ ! -s "$BATS_TEST_TMPDIR/competitor.log" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok acme/my-repo"* ]]
+  grep -q "^API 200 $tok /api/v3/repos/acme/my-repo\$" "$LOG"
+  run ! grep -q 'ghp_ambient' "$LOG"
 }
 
 @test "check: follows every page of the installation list" {

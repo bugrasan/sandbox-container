@@ -6,6 +6,7 @@
 #   GH_BROKER_SOCK   socket path, default /run/broker/token.sock
 #   GH_TOKEN_HOST    git host the token is for, default github.com
 #   GH_REAL          path of the real gh binary, default /usr/bin/gh
+#   GH_SHIM_PATH     gh shim that check runs, default /usr/local/bin/gh
 #   GH_BROKER_TIMEOUT  seconds to wait for the broker, default 10
 #
 # Usage:
@@ -53,8 +54,9 @@ credential() {
 
 # Report on stdout only prefix and length of the token, never the token
 # itself. gh runs through the agent's gh shim found on PATH, so the check
-# covers the shim, the socket, the token, the proxy, and the API. There is no
-# fallback: without gh on PATH the check fails.
+# covers the shim, the socket, the token, the proxy, and the API. The shim is
+# the installed /usr/local/bin/gh (GH_SHIM_PATH overrides it for tests), never
+# a gh found on PATH; there is no fallback: without it the check fails.
 # An error text of gh ("... HTTP <code>") is parsed for the code, never printed.
 check() {
   names="${1:-}"
@@ -62,8 +64,11 @@ check() {
     echo "usage: gh-token-client check <repo,...>" >&2; exit 2 ;; esac
   [ -S "$SOCK" ] || {
     echo "gh-token-client: broker unreachable (no socket $SOCK)" >&2; exit 1; }
-  shim=$(command -v gh 2>/dev/null) || {
-    echo "gh-token-client: gh shim not found on PATH" >&2; exit 1; }
+  shim="${GH_SHIM_PATH:-/usr/local/bin/gh}"
+  if [ ! -f "$shim" ] || [ ! -x "$shim" ]; then
+    echo "gh-token-client: gh shim not found or not executable: $shim" >&2
+    exit 1
+  fi
   t=$(token) || exit 1
   echo "token: prefix $(printf '%s' "$t" | cut -c1-4), length ${#t}"
   unset t
