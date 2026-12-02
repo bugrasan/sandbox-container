@@ -59,36 +59,36 @@ default_rows() {
     'aliases|""|default'
     "install_dir|$HOME/.local/bin|default"
     'runtime|podman|default'
-    'gh_broker|off|default'
+    'broker|off|default'
     'git_author|host|default'
     'git_app_name|""|default'
     'git_app_email|""|default'
-    'gh_repos|""|default'
-    'gh_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
-    'gh_refresh|2700|default'
-    'gh_max_runtime|4h|default'
-    'gh_client_id|""|default'
-    'gh_installation_id|""|default'
-    "gh_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
-    'gh_age_identity|""|default'
-    'gh_key_timeout|120|default')
+    'gh_apps_token_repos|""|default'
+    'gh_apps_token_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
+    'broker_refresh|2700|default'
+    'broker_max_runtime|4h|default'
+    'gh_apps_client_id|""|default'
+    'gh_apps_installation_id|""|default'
+    "gh_apps_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
+    'age_identity|""|default'
+    'broker_key_timeout|120|default')
 }
 
 # The broker keys of the key table: name|files|sections|default|help
 BROKER_KEYS=(
-  'gh_broker|user,project|general|off|GitHub token broker: on or off'
+  'broker|user,project|general|off|GitHub token broker: on or off'
   'git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app'
   'git_app_name|user,project|general,container,container.agent||git author name when git_author is app'
   'git_app_email|user,project|general,container,container.agent||git author email when git_author is app'
-  "gh_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
-  'gh_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
-  'gh_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
-  'gh_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d'
-  'gh_client_id|user,project|container.broker||client ID of the GitHub App'
-  'gh_installation_id|user,project|container.broker||installation ID of the GitHub App'
-  'gh_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
-  'gh_age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
-  'gh_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
+  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  'gh_apps_token_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
+  'broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
+  'broker_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d'
+  'gh_apps_client_id|user,project|container.broker||client ID of the GitHub App'
+  'gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App'
+  'gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
+  'broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
 )
 
 # Prints the broker keys that belong to section $1 as commented-out lines

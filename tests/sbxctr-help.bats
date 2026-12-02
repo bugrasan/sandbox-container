@@ -56,7 +56,7 @@ Sandbox (see '$p help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs gh_broker = "on")
+  broker-restart restart the GitHub token broker (needs broker = "on")
   test           run the acceptance tests
 
 Config (see '$p help config'):
@@ -599,7 +599,7 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs gh_broker = "on")
+  broker-restart restart the GitHub token broker (needs broker = "on")
   test           run the acceptance tests
 
 Options:
@@ -832,7 +832,7 @@ EOF
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check local/squid.conf with squid and restart the proxy.'
   check_cmd_help 'pm broker-restart' 'pm broker-restart' \
-    'Restart the token broker and load the GitHub App key (needs gh_broker = "on").'
+    'Restart the token broker and load the GitHub App key (needs broker = "on").'
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
 
@@ -847,7 +847,7 @@ EOF
   check_cmd_help proxy-restart proxy-restart \
     'Check local/squid.conf with squid and restart the proxy.'
   check_cmd_help broker-restart broker-restart \
-    'Restart the token broker and load the GitHub App key (needs gh_broker = "on").'
+    'Restart the token broker and load the GitHub App key (needs broker = "on").'
   check_cmd_help test test 'Run the acceptance tests.'
 }
 

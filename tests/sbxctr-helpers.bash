@@ -23,10 +23,10 @@ setup_fixture() {
     SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
     SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_ALIASES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
     AGENT_UID AGENT_GID DOCKER_HOST PODMAN_RC SQUID_IMAGE STUB_EXEC_OUT \
-    STUB_EXEC_RC SBXCTR_GH_BROKER SBXCTR_GH_REPOS SBXCTR_GH_PERMS \
-    SBXCTR_GH_REFRESH SBXCTR_GH_MAX_RUNTIME SBXCTR_GIT_AUTHOR \
-    SBXCTR_GH_CLIENT_ID SBXCTR_GH_INSTALLATION_ID SBXCTR_GH_KEY_FILE \
-    SBXCTR_GH_AGE_IDENTITY SBXCTR_GH_KEY_TIMEOUT SBXCTR_GIT_APP_NAME \
+    STUB_EXEC_RC SBXCTR_BROKER SBXCTR_GH_APPS_TOKEN_REPOS SBXCTR_GH_APPS_TOKEN_PERMS \
+    SBXCTR_BROKER_REFRESH SBXCTR_BROKER_MAX_RUNTIME SBXCTR_GIT_AUTHOR \
+    SBXCTR_GH_APPS_CLIENT_ID SBXCTR_GH_APPS_INSTALLATION_ID SBXCTR_GH_APPS_KEY_FILE \
+    SBXCTR_AGE_IDENTITY SBXCTR_BROKER_KEY_TIMEOUT SBXCTR_GIT_APP_NAME \
     SBXCTR_GIT_APP_EMAIL STUB_UNAME STUB_MACHINE_STATE STUB_MACHINE_SOCK \
     STUB_BROKER_RC STUB_AGE_RC SBXCTR_ROOT STUB_BROKER_RUNNING \
     STUB_BROKER_IDS STUB_BROKER_EXISTS
@@ -62,7 +62,7 @@ seed_local() {
   cp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
-# docker-compose logs its arguments and the exported SBXI_G* variables; `exec`
+# docker-compose logs its arguments and the exported SBXI_G* and SBXI_BROKER* variables; `exec`
 # prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC;
 # `exec ... token-broker` logs its stdin and exits $STUB_BROKER_RC; age logs
 # its arguments and prints a fake key; uname prints $STUB_UNAME (default
@@ -88,7 +88,7 @@ fi
 if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then key=$(cat); fi
 echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
 echo "$PATH" >"$STUB_LOG.path"
-{ echo; env | grep '^SBXI_G'; } >"$STUB_LOG.env"
+{ echo; env | grep -E '^SBXI_(G|BROKER)'; } >"$STUB_LOG.env"
 if [ "${1-}" = exec ] && [[ " $* " == *" token-broker "* ]]; then
   echo "key-stdin: $key" >>"$STUB_LOG"
   exit "${STUB_BROKER_RC:-0}"
@@ -364,14 +364,14 @@ run_in_tty() {
 }
 
 # Turns the broker on for the fixture: app keys in [container.broker] of the
-# user file, gh_broker in [general] of the project file, a key file, a git origin and
+# user file, broker in [general] of the project file, a key file, a git origin and
 # identity in the repo folder, and a squid.conf with the broker listener
 broker_fixture() {
   mkdir -p "$HOME/.config/sbxctr"
   printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
-  write_conf '[container.broker]' 'gh_client_id = "Iv1.abc"' \
-    'gh_installation_id = "12345"'
-  write_proj '[general]' 'gh_broker = "on"'
+  write_conf '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' \
+    'gh_apps_installation_id = "12345"'
+  write_proj '[general]' 'broker = "on"'
   git init -q -b main "$DEMO/demo"
   git -C "$DEMO/demo" remote add origin https://github.com/acme/widgets.git
   git -C "$DEMO/demo" config user.name 'Test User'

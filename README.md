@@ -10,7 +10,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `sbxctr.sh` | Sandbox control (version 5-toml_conf_broker; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container (`--service agent|proxy|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf_broker`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
 | `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
-| `cfg-02-broker.yaml` | Override for the token broker (`gh_broker = "on"`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
+| `cfg-02-broker.yaml` | Override for the token broker (`broker = "on"`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, and the agent's read-only mount of the token socket; untested on a container engine |
 | `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
 | `Dockerfile.broker` | `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015 |
 | `broker/` | Scripts of the token broker: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), and `gh-token-client` (agent side: git credential helper and `gh` shim) |
@@ -153,7 +153,7 @@ Open a shell or start an agent session in a running container from any folder of
 ./sbxctr.sh exec                    # bash in the agent
 ./sbxctr.sh exec claude             # an agent session
 ./sbxctr.sh exec --service proxy    # bash in the proxy
-./sbxctr.sh exec --service broker   # a command in the broker (gh_broker = "on")
+./sbxctr.sh exec --service broker   # a command in the broker (broker = "on")
 ```
 
 Upgrading from version 4: see `INSTRUCTIONS.md`, "Upgrade a v4 project folder".
@@ -171,11 +171,11 @@ GitHub token broker (optional, off by default): short-lived GitHub App tokens fo
 
 ```bash
 ./sbxctr.sh doctor                # check the host tools
-./sbxctr.sh pm up --build         # with gh_broker = "on": asks for the key on the host terminal
+./sbxctr.sh pm up --build         # with broker = "on": asks for the key on the host terminal
 ./sbxctr.sh pm broker-restart     # recreate the broker and load the key again (alias: broker-restart)
 ```
 
-- Broker keys (`gh_*`, `git_*`) go into `config.toml` or `sbxctr.toml`; `gh_key_file` and `gh_age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
+- Broker keys (`broker`, `broker_*`, `gh_apps_*`, `age_identity`, `git_*`) go into `config.toml` or `sbxctr.toml`; `gh_apps_key_file` and `age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
 - One-time setup: [`docs/github-app-setup.md`](docs/github-app-setup.md); settings and troubleshooting: `INSTRUCTIONS.md`, section 12
 - Decisions: AD-32 to AD-37 in `docs/arch-decisions.md`; limits: TD-07 to TD-09 in `docs/tech-debt.md`
 - Phase A: rootless Podman on Linux and macOS; the key is decrypted on the host by `age` and sent over stdin into the broker's memory

@@ -127,7 +127,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     start          start stopped containers
     down           remove the containers and their volumes
     proxy-restart  check local/squid.conf and restart the proxy
-    broker-restart restart the GitHub token broker (needs gh_broker = "on")
+    broker-restart restart the GitHub token broker (needs broker = "on")
     test           run the acceptance tests
 
   Options:
@@ -220,7 +220,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `pm start`, `start` | `pm start` | `Start stopped containers.` |
   | `pm down`, `down` | `pm down` | `Remove the containers and their volumes.` |
   | `pm proxy-restart`, `proxy-restart` | `pm proxy-restart` | `Check local/squid.conf with squid and restart the proxy.` |
-  | `pm broker-restart`, `broker-restart` | `pm broker-restart` | `Restart the token broker and load the GitHub App key (needs gh_broker = "on").` |
+  | `pm broker-restart`, `broker-restart` | `pm broker-restart` | `Restart the token broker and load the GitHub App key (needs broker = "on").` |
   | `pm test`, `test` | `pm test` | `Run the acceptance tests.` |
   | `doctor` | `doctor` | `Check the tools and settings on this host; starts nothing.` and `Exit 1 if a required check fails.` |
 
@@ -277,7 +277,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     start          start stopped containers
     down           remove the containers and their volumes
     proxy-restart  check squid.conf and restart the proxy
-    broker-restart restart the GitHub token broker (needs gh_broker = "on")
+    broker-restart restart the GitHub token broker (needs broker = "on")
     test           run the acceptance tests
 
   Config (see 'sbxctr help config'):
@@ -592,7 +592,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - word 1: `init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart test dk docker -h --help -v --version` (`dk` and `docker` stay offered; unchanged)
   - `init`: `--here --name --dir --repo --sandbox-url --code-dir --no-relative-worktrees --interactive --help`; options already used are not offered again; `--here` hides `--name`, `--dir`, `--code-dir`, and the reverse
   - `update`: `--dry-run --help`; never `--rebuild`
-  - `exec`: `--service --help`; after `--service` the values `agent proxy broker`; `--service broker` needs `gh_broker = "on"` (see `docs/spec-gh-token-broker.md`)
+  - `exec`: `--service --help`; after `--service` the values `agent proxy broker`; `--service broker` needs `broker = "on"` (see `docs/spec-gh-token-broker.md`)
   - `doctor`: `--help`
   - `completion`: replaced by CO-12
   - `install`: replaced by CO-12

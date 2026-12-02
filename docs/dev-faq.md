@@ -352,12 +352,12 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How do I see the broker logs?**
 - `podman logs <name>.token-broker` (untested)
-- `docker-compose logs token-broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_GH_*` and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
+- `docker-compose logs token-broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*`, `SBXI_GH_APPS_*`, and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
 - The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
 - The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
 
 **How are tokens revoked?**
-- `gh-app-token run` revokes its token when the wrapped command ends, on `TERM` and `INT`, and at the maximum runtime (`gh_max_runtime`, default 4 h)
+- `gh-app-token run` revokes its token when the wrapped command ends, on `TERM` and `INT`, and at the maximum runtime (`broker_max_runtime`, default 4 h)
 - On refresh, the old token stays valid for 60 s, then it is revoked
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes), then the proxy, so the revoke call still has a route (BR-08)
 - After a `SIGKILL` or a stop that takes more than 60 s, tokens stay valid until their hour ends (LIM-03)
@@ -375,10 +375,10 @@ Statements marked "unverified" or "untested" have not been run.
 - The app lacks the Workflows permission, which is off on purpose; see `github-app-setup.md`, "Workflows permission"
 
 **Why is the broker opt-in, and why does `pm up` ask for a passphrase?**
-- With `gh_broker = "off"` (default), nothing changes from version 5
+- With `broker = "off"` (default), nothing changes from version 5
 - With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
 - Every broker start repeats the prompt: `pm up`, `pm start`, and `pm broker-restart` (or the top-level `broker-restart`)
-- The broker keys live in `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_key_file` or `gh_age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
+- The broker keys live in `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
 - The broker becomes opt-out later (FUT-04)
 
 ## Origin

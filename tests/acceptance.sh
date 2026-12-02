@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
-# With SBXI_GH_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B07.
+# With SBXI_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B07.
 # Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXI_NAME, and SBXI_MOUNT_TARGETS.
 # Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
@@ -85,7 +85,7 @@ fi
 check AT-L6 /home/vscode "$(grep '^HOME=' <<< "$env_out" | cut -d= -f2-)"
 
 # Broker checks (TST-04): run only when the token broker is on
-if [ "${SBXI_GH_BROKER:-}" = on ]; then
+if [ "${SBXI_BROKER:-}" = on ]; then
   broker() { dc exec -T token-broker "$@"; }
 
   check AT-B01 "" "$(agent bash -c 'ls /run/secrets 2>/dev/null; env | grep "^GH_APP_"')"

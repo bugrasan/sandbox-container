@@ -97,7 +97,7 @@ Sandbox (see '$PROG help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs gh_broker = "on")
+  broker-restart restart the GitHub token broker (needs broker = "on")
   test           run the acceptance tests
 
 Config (see '$PROG help config'):
@@ -134,7 +134,7 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs gh_broker = "on")
+  broker-restart restart the GitHub token broker (needs broker = "on")
   test           run the acceptance tests
 
 Options:
@@ -276,7 +276,7 @@ Exit 1 if a required check fails.' ;;
     proxy-restart | 'pm proxy-restart')
       CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
     broker-restart | 'pm broker-restart')
-      CI_USAGE=$1 CI_DESC='Restart the token broker and load the GitHub App key (needs gh_broker = "on").' ;;
+      CI_USAGE=$1 CI_DESC='Restart the token broker and load the GitHub App key (needs broker = "on").' ;;
     test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
     *) die "internal error: no help for '$1'" ;;
   esac
@@ -1071,7 +1071,7 @@ cf_validate() {
   if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
   [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
   if [ "$scope" = project ]; then
-    # Only for settings such as gh_broker; its problems belong to the user scope
+    # Only for settings such as broker; its problems belong to the user scope
     CONF_LOADED=1
     parse_config_file "$(user_config_path)" CONF 2>/dev/null
   fi
@@ -1085,7 +1085,7 @@ cf_validate() {
     f=${files[i]}
     if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
     before=$WARN_COUNT
-    # The values stay loaded, so the checks below see settings such as gh_broker
+    # The values stay loaded, so the checks below see settings such as broker
     if [ "${scopes[i]}" = user ]; then map=CONF CONF_LOADED=1; else map=PCONF PCONF_LOADED=1; fi
     parse_config_file "$f" "$map" "${scopes[i]}"
     if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
@@ -1146,10 +1146,10 @@ export_compose_env() {
   files=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml
   if [ "$BROKER" = on ]; then
     files+=:$SBX_DIR/cfg-02-broker.yaml
-    export SBXI_GH_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_INSTALLATION_ID=$BR_INSTALL_ID \
-      SBXI_GH_REPOS=$BR_REPOS SBXI_GH_PERMS_JSON=$BR_PERMS_JSON \
-      SBXI_GH_REFRESH=$BR_REFRESH SBXI_GH_MAX_RUNTIME=$BR_MAX_RUNTIME \
-      SBXI_GH_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_GIT_NAME=$BR_GIT_NAME \
+    export SBXI_GH_APPS_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_APPS_INSTALLATION_ID=$BR_INSTALL_ID \
+      SBXI_GH_APPS_TOKEN_REPOS=$BR_REPOS SBXI_GH_APPS_TOKEN_PERMS_JSON=$BR_PERMS_JSON \
+      SBXI_BROKER_REFRESH=$BR_REFRESH SBXI_BROKER_MAX_RUNTIME=$BR_MAX_RUNTIME \
+      SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_GIT_NAME=$BR_GIT_NAME \
       SBXI_GIT_EMAIL=$BR_GIT_EMAIL
   fi
   export COMPOSE_FILE=$files:$SBX_DIR/$MOUNTS_YAML
@@ -1169,11 +1169,11 @@ DEFAULT_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,ch
 
 broker_is_on() {
   local v
-  v=$(setting gh_broker off)
+  v=$(setting broker off)
   case $v in
     on) return 0 ;;
     off) return 1 ;;
-    *) die "gh_broker is '$v'; use \"on\" or \"off\"" ;;
+    *) die "broker is '$v'; use \"on\" or \"off\"" ;;
   esac
 }
 
@@ -1188,7 +1188,7 @@ default_broker_repo() {
   url=${url##*/}
   url=${url##*:}
   [ -n "$url" ] ||
-    die "cannot read the repo name from the origin of $PROJECT_DIR/$NAME; set gh_repos in [container.broker]"
+    die "cannot read the repo name from the origin of $PROJECT_DIR/$NAME; set gh_apps_token_repos in [container.broker]"
   echo "$url"
 }
 
@@ -1197,14 +1197,14 @@ parse_perms() {
   local list=$1 item seen_perm=,
   local -a items
   if [[ $list == ,* || $list == *, || $list == *,,* ]]; then
-    die "gh_perms '$list' has an empty entry; use name:level pairs separated by ','"
+    die "gh_apps_token_perms '$list' has an empty entry; use name:level pairs separated by ','"
   fi
   IFS=, read -ra items <<<"$list"
   for item in "${items[@]}"; do
     [[ $item =~ ^([a-z_]+):(read|write|admin)$ ]] ||
-      die "gh_perms entry '$item' is invalid; use name:level with level read, write, or admin"
+      die "gh_apps_token_perms entry '$item' is invalid; use name:level with level read, write, or admin"
     [[ $seen_perm != *",${BASH_REMATCH[1]},"* ]] ||
-      die "gh_perms lists '${BASH_REMATCH[1]}' twice"
+      die "gh_apps_token_perms lists '${BASH_REMATCH[1]}' twice"
     seen_perm+=${BASH_REMATCH[1]},
   done
   command -v jq >/dev/null || die "jq not found"
@@ -1222,33 +1222,33 @@ in_range() {
 # Sets the BR_* variables from the settings; dies on the first invalid value
 load_broker_settings() {
   local v
-  BR_CLIENT_ID=$(setting gh_client_id '' broker)
+  BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
-    die "gh_client_id is not set; set it in [container.broker] of $(user_config_path)"
-  BR_INSTALL_ID=$(setting gh_installation_id '' broker)
+    die "gh_apps_client_id is not set; set it in [container.broker] of $(user_config_path)"
+  BR_INSTALL_ID=$(setting gh_apps_installation_id '' broker)
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
-    die "gh_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
-  BR_REPOS=$(setting gh_repos '' broker)
+    die "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
+  BR_REPOS=$(setting gh_apps_token_repos '' broker)
   [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo)
   [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
     ,$BR_REPOS, != *,..,* ]] ||
-    die "gh_repos '$BR_REPOS' is invalid; use repo names separated by ','"
-  parse_perms "$(setting gh_perms "$DEFAULT_GH_PERMS" broker)"
-  v=$(setting gh_refresh 2700 broker)
+    die "gh_apps_token_repos '$BR_REPOS' is invalid; use repo names separated by ','"
+  parse_perms "$(setting gh_apps_token_perms "$DEFAULT_GH_PERMS" broker)"
+  v=$(setting broker_refresh 2700 broker)
   if ! in_range "$v" 300 3300; then
-    die "gh_refresh '$v' is invalid; use a number of seconds from 300 to 3300"
+    die "broker_refresh '$v' is invalid; use a number of seconds from 300 to 3300"
   fi
   BR_REFRESH=$((10#$v))
-  BR_MAX_RUNTIME=$(setting gh_max_runtime 4h broker)
+  BR_MAX_RUNTIME=$(setting broker_max_runtime 4h broker)
   [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
-    die "gh_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
-  v=$(setting gh_key_timeout 120 broker)
+    die "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
+  v=$(setting broker_key_timeout 120 broker)
   if ! in_range "$v" 10 600; then
-    die "gh_key_timeout '$v' is invalid; use a number of seconds from 10 to 600"
+    die "broker_key_timeout '$v' is invalid; use a number of seconds from 10 to 600"
   fi
   BR_KEY_TIMEOUT=$((10#$v))
-  BR_KEY_FILE=$(setting gh_key_file "$HOME/.config/sbxctr/gh-app.pem.age" broker)
-  BR_IDENTITY=$(setting gh_age_identity '' broker)
+  BR_KEY_FILE=$(setting gh_apps_key_file "$HOME/.config/sbxctr/gh-app.pem.age" broker)
+  BR_IDENTITY=$(setting age_identity '' broker)
   v=$(setting git_author host agent)
   case $v in
     host)
@@ -1279,10 +1279,10 @@ broker_preflight() {
   grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
     die "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN config policy --diff'"
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
-    die "key file $BR_KEY_FILE is not a readable file; set gh_key_file in [container.broker] (see docs/github-app-setup.md)"
+    die "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [container.broker] (see docs/github-app-setup.md)"
   fi
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
-    die "age identity $BR_IDENTITY is not a readable file; check gh_age_identity in [container.broker]"
+    die "age identity $BR_IDENTITY is not a readable file; check age_identity in [container.broker]"
   command -v age >/dev/null || die "age not found; install it to decrypt the GitHub App key"
   if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY"; then
     command -v age-plugin-yubikey >/dev/null ||
@@ -1325,7 +1325,7 @@ run_acceptance() {
     SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
   export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
-  [ "$BROKER" != on ] || export SBXI_GH_BROKER=on
+  [ "$BROKER" != on ] || export SBXI_BROKER=on
   exec "$SBX_DIR/tests/acceptance.sh"
 }
 
@@ -1354,7 +1354,7 @@ pm_exec() {
     stop | down)
       # a broker must stay stoppable (it revokes its token), so an invalid
       # value counts as on
-      [ "$(setting gh_broker off)" = off ] || BROKER=on
+      [ "$(setting broker off)" = off ] || BROKER=on
       # a broker started earlier keeps its key in memory until stopped
       [ "$BROKER" = on ] || ! command -v podman >/dev/null ||
         ! podman container exists "$NAME.token-broker" 2>/dev/null ||
@@ -1362,7 +1362,7 @@ pm_exec() {
     *) ! broker_is_on || BROKER=on ;;
   esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
-    die "broker-restart needs gh_broker = \"on\""
+    die "broker-restart needs broker = \"on\""
   if [ "$cmd" = up ]; then
     cf_check_logic
     require_project_dirs
@@ -1441,24 +1441,24 @@ CONF_KEYS=(
   "aliases|user|general||extra command names for install and completion, comma-separated"
   "install_dir|user|general|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   "runtime|user,project|general|podman|container runtime for top-level commands: podman or docker"
-  "gh_broker|user,project|general|off|GitHub token broker: on or off"
+  "broker|user,project|general|off|GitHub token broker: on or off"
   "git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app"
   "git_app_name|user,project|general,container,container.agent||git author name when git_author is app"
   "git_app_email|user,project|general,container,container.agent||git author email when git_author is app"
-  "gh_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
-  "gh_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
-  "gh_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
-  "gh_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d"
-  "gh_client_id|user,project|container.broker||client ID of the GitHub App"
-  "gh_installation_id|user,project|container.broker||installation ID of the GitHub App"
-  "gh_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
-  "gh_age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
-  "gh_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
+  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
+  "broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
+  "broker_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d"
+  "gh_apps_client_id|user,project|container.broker||client ID of the GitHub App"
+  "gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App"
+  "gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
+  "age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
+  "broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
 )
 # Keys whose value starts with ~ or ~/ for $HOME
-readonly PATH_KEYS=" code_dir install_dir gh_key_file gh_age_identity "
+readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
 # Keys whose relative value resolves against ~ (user file) or the project root
-readonly REL_PATH_KEYS=" gh_key_file gh_age_identity "
+readonly REL_PATH_KEYS=" gh_apps_key_file age_identity "
 
 # Values per file, keyed by <section>.<key>
 # shellcheck disable=SC2034 # read through namerefs
@@ -2433,7 +2433,7 @@ exec_main() {
   find_root
   if [ "$svc" = token-broker ]; then
     load_config
-    broker_is_on || die "the broker is off; set gh_broker = \"on\" in sbxctr.toml or config.toml"
+    broker_is_on || die "the broker is off; set broker = \"on\" in sbxctr.toml or config.toml"
   fi
   project_name
   command -v podman >/dev/null || die "podman not found"

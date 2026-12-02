@@ -25,7 +25,7 @@ The parser accepts exactly these sections:
 | `[container]` | applies to every `[container.<name>]` |
 | `[container.agent]` | the `agent` container |
 | `[container.proxy]` | the `proxy` container |
-| `[container.broker]` | the token broker container (keys `gh_repos` to `gh_key_timeout`) |
+| `[container.broker]` | the token broker container (keys `gh_apps_token_repos` to `broker_key_timeout`) |
 
 - Sections organize keys; they do not change env names (S5)
 - There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
@@ -50,19 +50,19 @@ Implemented now:
 | `aliases` | user | general | empty | extra command names for install and completion, comma-separated |
 | `install_dir` | user | general | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
 | `runtime` | user, project | general | `podman` | container runtime for top-level commands: podman or docker |
-| `gh_broker` | user, project | general | `off` | GitHub token broker: on or off |
+| `broker` | user, project | general | `off` | GitHub token broker: on or off |
 | `git_author` | user, project | general, container, container.agent | `host` | git author in the agent: host or app |
 | `git_app_name` | user, project | general, container, container.agent | empty | git author name when `git_author` is app |
 | `git_app_email` | user, project | general, container, container.agent | empty | git author email when `git_author` is app |
-| `gh_repos` | user, project | container.broker | repo name of `origin` | repos the broker token may use |
-| `gh_perms` | user, project | container.broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
-| `gh_refresh` | user, project | container.broker | `2700` | seconds before the broker mints a new token, 300 to 3300 |
-| `gh_max_runtime` | user, project | container.broker | `4h` | longest broker run |
-| `gh_client_id` | user, project | container.broker | empty | client ID of the GitHub App |
-| `gh_installation_id` | user, project | container.broker | empty | installation ID of the GitHub App |
-| `gh_key_file` | user, project | container.broker | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
-| `gh_age_identity` | user, project | container.broker | empty | age identity file for the key (empty: passphrase) |
-| `gh_key_timeout` | user, project | container.broker | `120` | seconds the broker waits for the key, 10 to 600 |
+| `gh_apps_token_repos` | user, project | container.broker | repo name of `origin` | repos the broker token may use |
+| `gh_apps_token_perms` | user, project | container.broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
+| `broker_refresh` | user, project | container.broker | `2700` | seconds before the broker mints a new token, 300 to 3300 |
+| `broker_max_runtime` | user, project | container.broker | `4h` | longest broker run |
+| `gh_apps_client_id` | user, project | container.broker | empty | client ID of the GitHub App |
+| `gh_apps_installation_id` | user, project | container.broker | empty | installation ID of the GitHub App |
+| `gh_apps_key_file` | user, project | container.broker | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
+| `age_identity` | user, project | container.broker | empty | age identity file for the key (empty: passphrase) |
+| `broker_key_timeout` | user, project | container.broker | `120` | seconds the broker waits for the key, 10 to 600 |
 
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
@@ -73,7 +73,7 @@ File scope (the `files` column):
 - The env variable (S5) still overrides every key; the file scope limits only the files
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key (warning, skipped), and `SBXCTR_COMPLETE_NAMES` is no longer read
 
-The broker keys (`gh_broker`, the `git_*` keys, and the `gh_*` keys; `docs/spec-gh-token-broker.md`, section 8) exist on the branch `feat/gh-auth-token`, version `5-toml_conf_broker`.
+The broker keys (`broker`, the `git_*` keys, the `broker_*` keys, the `gh_apps_*` keys, and `age_identity`; `docs/spec-gh-token-broker.md`, section 8) exist on the branch `feat/gh-auth-token`, version `5-toml_conf_broker`.
 Every one of them has the files `user,project`, and their sections are in the table above (AD-35).
 
 - Key names are unique across all sections, because the env name drops the section (S5)
@@ -102,8 +102,8 @@ Rejected with a warning `<file>:<n>: <reason>`; the line is skipped:
 - unterminated strings and any other text that does not match
 - a key repeated in the same section of the same file (the first value stays)
 
-Path values (`code_dir`, `install_dir`, and the broker keys `gh_key_file` and `gh_age_identity`) expand a leading `~` or `~/` to `$HOME`, as today.
-A relative value of `gh_key_file` or `gh_age_identity` resolves against `~/` when it comes from the user file, and against the project root when it comes from the project file; an absolute value stays as is.
+Path values (`code_dir`, `install_dir`, and the broker keys `gh_apps_key_file` and `age_identity`) expand a leading `~` or `~/` to `$HOME`, as today.
+A relative value of `gh_apps_key_file` or `age_identity` resolves against `~/` when it comes from the user file, and against the project root when it comes from the project file; an absolute value stays as is.
 
 ## S5 – environment variables
 
@@ -125,7 +125,7 @@ For a lookup of key `k` for container `c` (or no container):
 - The file decides first, then the section
 - Empty values count as unset at every level
 - A lookup without a container skips the two container sections
-- On `main`, every key uses `[general]` only; with the broker keys, the `git_*` keys allow `[container]` and `[container.agent]`, and the `gh_*` broker keys allow `[container.broker]`, so the full order applies
+- On `main`, every key uses `[general]` only; with the broker keys, the `git_*` keys allow `[container]` and `[container.agent]`, and the `broker_*`, `gh_apps_*`, and `age_identity` broker keys allow `[container.broker]`, so the full order applies
 - The container section order is covered by the tests that come with the broker keys
 
 ## S7 – internal compose variables
@@ -137,7 +137,7 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 |---|---|
 | `SBXCTR_NAME` | `SBXI_NAME` |
 | `SBXCTR_MOUNT_TARGETS` | `SBXI_MOUNT_TARGETS` |
-| broker values | `SBXI_GH_CLIENT_ID`, `SBXI_GH_INSTALLATION_ID`, `SBXI_GH_REPOS`, `SBXI_GH_PERMS_JSON`, `SBXI_GH_REFRESH`, `SBXI_GH_MAX_RUNTIME`, `SBXI_GH_KEY_TIMEOUT`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_GH_BROKER` |
+| broker values | `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_BROKER` |
 
 - `SBXCTR_` is reserved for config keys (S5); `SBXI_` is reserved for internal variables
 - Compose files, `tests/acceptance.sh`, and messages use the new names

@@ -106,7 +106,7 @@ runtime = "docker"
 - Integers and the booleans `true` and `false`; they are stored as their text
 - Not supported, with a warning `<file>:<n>: <reason>`: arrays (`arrays are not supported yet`), inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
 - A key repeated in the same section of the same file keeps the first value and prints a warning
-- A value of `code_dir`, `install_dir`, `gh_key_file`, or `gh_age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder
+- A value of `code_dir`, `install_dir`, `gh_apps_key_file`, or `age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder
 - `sbxctr.sh` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine
 
@@ -137,7 +137,7 @@ The two bodies differ: the user body holds every key, and the project body holds
 
 - The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR`; the section is dropped
 - Note: an environment variable overrides its key for every section and every container; it cannot target one container; this may change in a future version
-- `SBXI_` is the prefix of internal compose variables (`SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and with the broker on `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`); they are not config keys
+- `SBXI_` is the prefix of internal compose variables (`SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and with the broker on `SBXI_BROKER*`, `SBXI_GH_APPS_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`); they are not config keys
 
 ### Precedence
 
@@ -151,7 +151,7 @@ For a key `k` and a container `c` (or no container), the first value that is set
 - The file decides first, then the section
 - An empty value counts as unset at every level
 - A lookup without a container skips the two container sections
-- `runtime`, `gh_broker`, `git_author`, `git_app_name`, and `git_app_email` are allowed in more than one section (section 12)
+- `runtime`, `broker`, `git_author`, `git_app_name`, and `git_app_email` are allowed in more than one section (section 12)
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
@@ -390,7 +390,7 @@ Warnings:
 - warns about outdated local files
 - checks every mount entry and collects all errors
 - prints `sbxctr.sh: local files OK (<n> mounts)`, or exits with code 1 on errors
-- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no policy files; with `--project` it also reads `gh_broker` from the user file
+- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no policy files; with `--project` it also reads `broker` from the user file
 - warns once when the broker is on and a mount target is `.config`, `.config/gh`, or below it (personal `gh` credentials would bypass the broker)
 
 `pm up` runs the same checks and starts nothing on errors.
@@ -430,7 +430,7 @@ The first `pm up` can take minutes; see "Troubleshooting".
 `sbxctr.sh pm` exports these variables for compose:
 - `SBXI_NAME=<name>`
 - `COMPOSE_FILE`: `cfg-01-compose.yaml`, `cfg-01-compose-podman.yaml`, and `local/compose.mounts.yaml`, as absolute paths joined by `:`; with the broker on, `cfg-02-broker.yaml` comes before the mounts file
-- With the broker on: `SBXI_GH_CLIENT_ID`, `SBXI_GH_INSTALLATION_ID`, `SBXI_GH_REPOS`, `SBXI_GH_PERMS_JSON`, `SBXI_GH_REFRESH`, `SBXI_GH_MAX_RUNTIME`, `SBXI_GH_KEY_TIMEOUT`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (section 12)
+- With the broker on: `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (section 12)
 - `AGENT_UID=1000` and `AGENT_GID=1000`
 - `DOCKER_HOST` for the Podman socket
 - `SBXI_MOUNT_TARGETS` for `pm test`: the container targets of the mount entries, one per line
@@ -524,11 +524,11 @@ The network and the volume keep the compose names `<name>_default` and `<name>_e
 ./sbxctr.sh exec                              # bash in the agent
 ./sbxctr.sh exec claude                       # an agent session
 ./sbxctr.sh exec --service proxy              # bash in the proxy (read-only root, runs as UID 13)
-./sbxctr.sh exec --service broker             # a command in the broker (needs gh_broker = "on")
+./sbxctr.sh exec --service broker             # a command in the broker (needs broker = "on")
 ./sbxctr.sh exec --service agent -- ls -l     # -- ends the options
 ```
 
-- `--service` is `agent` (default), `proxy`, or `broker`; `broker` needs `gh_broker = "on"`; the command defaults to `bash`
+- `--service` is `agent` (default), `proxy`, or `broker`; `broker` needs `broker = "on"`; the command defaults to `bash`
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
 - `exec` runs `podman exec -i[t] <name>.<service> <command>`; it adds `-t` only when stdin and stdout are terminals
 - It always uses `podman`, whatever `runtime` says, and needs no compose file or mounts file
@@ -774,16 +774,16 @@ Every key below is allowed in both files (files `user,project`); precedence is i
 
 | Key | Files | Sections | Default | Use |
 |---|---|---|---|---|
-| `gh_broker` | `user,project` | `[general]` | `off` | `"on"` turns the broker on |
-| `gh_repos` | `user,project` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
-| `gh_perms` | `user,project` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
-| `gh_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
-| `gh_max_runtime` | `user,project` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
-| `gh_client_id` | `user,project` | `[container.broker]` | – | Client ID of the app |
-| `gh_installation_id` | `user,project` | `[container.broker]` | – | Installation ID (digits) |
-| `gh_key_file` | `user,project` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
-| `gh_age_identity` | `user,project` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
-| `gh_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
+| `broker` | `user,project` | `[general]` | `off` | `"on"` turns the broker on |
+| `gh_apps_token_repos` | `user,project` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
+| `gh_apps_token_perms` | `user,project` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
+| `broker_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
+| `broker_max_runtime` | `user,project` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
+| `gh_apps_client_id` | `user,project` | `[container.broker]` | – | Client ID of the app |
+| `gh_apps_installation_id` | `user,project` | `[container.broker]` | – | Installation ID (digits) |
+| `gh_apps_key_file` | `user,project` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
+| `age_identity` | `user,project` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
+| `broker_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
 | `git_author` | `user,project` | `[general]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
 | `git_app_name` | `user,project` | same as `git_author` | – | Commit name when `git_author = "app"` |
 | `git_app_email` | `user,project` | same as `git_author` | – | Commit email when `git_author = "app"` |
@@ -792,26 +792,26 @@ Example user file, with the app keys for all projects:
 
 ```toml
 [container.broker]
-gh_client_id = "Iv1.xxxxxxxxxxxx"
-gh_installation_id = 12345678
+gh_apps_client_id = "Iv1.xxxxxxxxxxxx"
+gh_apps_installation_id = 12345678
 ```
 
 Example project file `sbxctr.toml`:
 
 ```toml
 [general]
-gh_broker = "on"
+broker = "on"
 
 [container.broker]
-gh_repos = "my-repo"
+gh_apps_token_repos = "my-repo"
 ```
 
-- `gh_key_file` and `gh_age_identity` take a path: `~` or `~/` expands to your home folder, an absolute path stays as is, and a relative path resolves against `~/` when it comes from the user file and against the project root (the folder with `sbxctr.toml`) when it comes from the project file
-- The default repo is the last part of the `origin` URL of `<name>/`, without `.git`; set `gh_repos` when it differs
+- `gh_apps_key_file` and `age_identity` take a path: `~` or `~/` expands to your home folder, an absolute path stays as is, and a relative path resolves against `~/` when it comes from the user file and against the project root (the folder with `sbxctr.toml`) when it comes from the project file
+- The default repo is the last part of the `origin` URL of `<name>/`, without `.git`; set `gh_apps_token_repos` when it differs
 - With the broker on, the agent needs a Git identity; `host` reads it from `git -C <name> config user.name` and `user.email`, and the command stops with a hint when one is empty
 - Permissions are per category (for example `contents`), not per API call
 - A key in a section that does not allow it prints `<file>:<n>: key '<key>' is not allowed in [<section>]; allowed: ...` and is skipped
-- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_GH_BROKER=on`; they override the key in both files
+- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_BROKER=on`; they override the key in both files
 
 ### Update the proxy file once
 
@@ -833,10 +833,10 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 - The key never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store; it passes through the host `age`, `docker-compose`, and Podman service processes into the broker's memory (the stdin path is untested)
 - `pm start` starts the proxy and the broker, loads the key again, then starts the rest
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes its token), then the proxy
-- After you switch `gh_broker` off, `pm stop` and `pm down` still stop (`down`: remove) an existing broker container
+- After you switch `broker` off, `pm stop` and `pm down` still stop (`down`: remove) an existing broker container
 - Every broker start needs the key again; a stopped broker means no token (`restart: "no"`)
 - `./sbxctr.sh pm broker-restart` recreates only the broker and loads the key again; the agent keeps running and reconnects on the next request
-  - Use it after a change of `gh_repos`, `gh_perms`, or the client or installation ID
+  - Use it after a change of `gh_apps_token_repos`, `gh_apps_token_perms`, or the client or installation ID
   - Without the broker on, it stops with an error
 - The top-level `./sbxctr.sh broker-restart` runs the same command for the default runtime
 
@@ -1015,12 +1015,12 @@ The steps below describe version 5; commands, marker, and config file names chan
 - Files in the repo have the wrong owner: on Podman start through `./sbxctr.sh pm`, which adds `cfg-01-compose-podman.yaml`; on Docker rebuild with `AGENT_UID` and `AGENT_GID` set
 - `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh completion bash)"`
 - A push fails when it changes `.github/workflows/`: the app lacks the Workflows permission; see [Workflows permission](docs/github-app-setup.md#workflows-permission), and add it only for a project that needs it
-- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `gh_key_file`, and `./sbxctr.sh pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
+- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `gh_apps_key_file`, and `./sbxctr.sh pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
 - `key load failed; the broker was stopped`: the same causes, from `pm broker-restart`; the agent keeps running without a token until you repeat `pm broker-restart`
-- `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`gh_key_timeout`); run `pm broker-restart` and enter the key without delay
+- `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`broker_key_timeout`); run `pm broker-restart` and enter the key without delay
 - The broker exits right after the start with a key error (exit code 3): the key was missing, empty, invalid, or late; check the encrypted file with `age -d <file> | openssl pkey -noout`
 - `local/squid.conf` has no `http_port 127.0.0.1:3129 name=broker` line (the broker is on): the local file predates template version 3; follow "Update the proxy file once" in section 12
-- `invalid repo list` or an invalid permission in `gh_perms`: repos are comma-separated names without owner or spaces; permissions are `name:level` with `read`, `write`, or `admin`
+- `invalid repo list` or an invalid permission in `gh_apps_token_perms`: repos are comma-separated names without owner or spaces; permissions are `name:level` with `read`, `write`, or `admin`
 - `401` from `installations` or in the broker log: wrong client ID or key, or a clock more than 60 s off; sync the clock
 - `404` when minting: wrong installation ID
 - `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
