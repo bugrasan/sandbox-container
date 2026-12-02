@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
-# With SBXI_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B07.
+# With SBXI_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B08.
 # Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXI_NAME, and SBXI_MOUNT_TARGETS.
 # Set COMPOSE to the compose command if it is not `docker-compose`.
 set -uo pipefail
@@ -106,8 +106,41 @@ if [ "${SBXI_BROKER:-}" = on ]; then
   done; wait)
   check AT-B07-parallel "" "$fails"
   check AT-B07-token ghs_ "$(agent gh-token-client token | cut -c1-4)"
+
+  # AT-B08: a fresh volume chowned to 10015 by the socket-owner image must stay owned by 10015
+  # and writable once the broker image mounts it; Podman copies the owner of the image
+  # directory onto a new volume, so the first mount must use the socket-owner image, which
+  # has no /run/broker (the broker image would set the state first and mask the regression)
+  engine=${ENGINE:-podman}
+  owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket-owner" 2>&1) ||
+    owner_image="inspect failed: $owner_image"
+  broker_image=${BROKER_IMAGE:-localhost/token-broker:1}
+  vol="at-b08-$$-$RANDOM"
+  # runs inside the container
+  # shellcheck disable=SC2016
+  b08_script='
+          o=$(stat -c %u:%g /run/broker) || exit 1
+          [ "$o" = 10015:10015 ] || { echo "owner $o"; exit 1; }
+          touch /run/broker/x && rm /run/broker/x || { echo "not writable"; exit 1; }
+          echo writable'
+  b08=
+  if ! "$engine" volume create "$vol" >/dev/null 2>&1; then
+    b08="volume create failed"
+  else
+    if ! out=$("$engine" run --rm --network none --user 0 --cap-drop ALL --cap-add CHOWN \
+        --entrypoint chown -v "$vol:/run/broker" "$owner_image" 10015:10015 /run/broker 2>&1); then
+      b08="owner step failed: $out"
+    elif ! out=$("$engine" run --rm --network none --user 10015:10015 --entrypoint sh \
+        -v "$vol:/run/broker" "$broker_image" -c "$b08_script" 2>&1); then
+      b08="broker step failed: $out"
+    else
+      b08=$out
+    fi
+    "$engine" volume rm "$vol" >/dev/null 2>&1 || b08="$b08; cleanup of $vol failed"
+  fi
+  check AT-B08 writable "$b08"
 else
-  echo "SKIP AT-B01 to AT-B07: broker off"
+  echo "SKIP AT-B01 to AT-B08: broker off"
 fi
 
 exit $fail
