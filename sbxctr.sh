@@ -991,12 +991,16 @@ cf_gen() {
   if opt_set --diff; then
     local cur=/dev/null
     [ ! -f "$target" ] || cur=$target
-    if cmp -s "$cur" <("$tpl"); then
+    # Capture the template once: no writer is left when cmp exits early.
+    # $(...) drops the final newline, the here-string adds exactly one back
+    local content
+    content=$("$tpl")
+    if cmp -s "$cur" - <<<"$content"; then
       echo "no differences"
     else
       set_diff_color
       run_diff "$target" "$target (template)" \
-        "$cur" <("$tpl") || [ $? -eq 1 ]
+        "$cur" - <<<"$content" || [ $? -eq 1 ]
     fi
     return
   fi

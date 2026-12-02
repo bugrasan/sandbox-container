@@ -856,6 +856,16 @@ expected_gen() {
   [ "$(cat "$PROJ_CFG")" = '# test marker' ]
 }
 
+@test "CF-36 gen --project --diff stays quiet when cmp exits before it reads the template" {
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/stubs/cmp"
+  chmod +x "$TMP/stubs/cmp"
+  # A runner that ignores SIGPIPE turns the template's write into EPIPE
+  run bash -c 'trap "" PIPE; exec "$@"' _ "$SCRIPT" config gen --project --diff
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "--- $PROJ_CFG" ]
+  [[ $output != *"Broken pipe"* ]]
+}
+
 @test "CF-37 gen --force saves the old file with a timestamp and replaces it" {
   mkdir -p "${USER_CFG%/*}"
   echo mine >"$USER_CFG"
