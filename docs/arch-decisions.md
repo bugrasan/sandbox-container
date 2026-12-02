@@ -644,6 +644,7 @@ Decision:
 - `broker-entrypoint` creates a FIFO `/tmp/key/key.fifo` (mode 0600, folder 0700); `gh-app-token` reads it once into the unexported shell variable `APP_KEY`, then removes the FIFO
 - `gh-app-token` signs with `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file
 - Every broker start repeats the load: `pm up`, `pm start`, and `pm broker-restart`
+  - superseded by AD-38: load when the broker needs a key, not on every `up` or `start`
 - Host mode stays: without `GH_APP_KEY_FIFO`, `gh-app-token` reads the file named by `GH_APP_KEY`
 
 Rejected options:
@@ -655,7 +656,7 @@ Consequences:
 - No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; the stream passes through the host `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
 - Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-07 in `tech-debt.md`)
 - A process running as UID 10015 in the broker may read the memory of `gh-app-token` (unverified under `no-new-privileges`)
-- Every start needs a person at the terminal; unattended starts do not work
+- A new or recreated broker needs a person at the terminal; AD-38 allows reuse of a serving broker without another prompt
 - Whether `exec -T` passes stdin on Podman through `docker-compose` is untested (FUT-07)
 
 ## AD-35 – broker keys in the TOML config files
@@ -665,13 +666,15 @@ Context:
 - AD-20 replaced those files with TOML files that have sections, and `docs/spec-toml-config.md` S3 maps each broker key to its sections
 
 Decision:
-- Keys follow S3: `gh_broker` in `[general]`; `gh_repos`, `gh_perms`, `gh_refresh`, `gh_max_runtime`, `gh_client_id`, `gh_installation_id`, `gh_key_file`, `gh_age_identity`, and `gh_key_timeout` in `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[container]`, and `[container.agent]`
+- The original broker enable key used `[general]`; the other broker keys used `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` used `[general]`, `[container]`, and `[container.agent]`
+  - superseded by AD-38 and `spec-gh-token-broker.md` CFG-22 to CFG-24: the broker keys are renamed, `broker_max_runtime` and `broker_revoke_grace` also allow `[general]` and `[container]`, and revoke grace is new
 - Every broker key has the files `user,project` (AD-29): both files may set it
-- `gh_key_file` and `gh_age_identity` take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
+- The encrypted key and age identity settings take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
 - The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
 - The GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
-- The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21): `SBXI_GH_*`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL`
+- The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21), including `SBXI_GIT_NAME` and `SBXI_GIT_EMAIL`
 - Every key has a check that runs before any compose command
+  - superseded by AD-38 for `broker-check`: it reads broker settings without key preflight; stop and down also retain their cleanup behavior with broken settings
 - The permissions are written as `name:level,...` and converted to JSON with `jq` for the broker
 
 Consequences:
@@ -701,4 +704,51 @@ Decision:
 Consequences:
 - macOS users install `bash`, `coreutils`, `findutils`, and `gnu-sed` first; `doctor` checks them
 - The script adds no macOS-specific code paths beyond `PATH`, the Bash check, and the socket lookup
-- All macOS behavior is untested; the tests stub `uname`, `brew`, and `podman` (TD-09)
+- The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
+  The tests also stub `uname`, `brew`, and `podman` (TD-09)
+
+## AD-38 – state-driven broker lifecycle (S1)
+
+Status: settled design; implementation and container-engine behavior remain unverified.
+
+Context:
+- A running broker may still be waiting for its key, minting, or serving a stale token; container status alone cannot decide whether to load the key
+- The FIFO disappears before the first mint completes, so its absence alone does not mean the broker is ready
+- A proxy that has started may not yet accept connections; a failed refresh can outlive a socket-only healthcheck
+- Only a person at the host can supply the key, so an automatic broker restart cannot recover it
+
+Decision:
+- Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
+- Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
+- Preserve compose `up` before state inspection; it may recreate a broker when configuration changes.
+  Warn if explicit per-run options cannot affect a reused broker.
+  After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
+- Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project with a PID-bearing `mkdir` lock, stale-owner recovery, and EXIT and signal cleanup
+- A broker healthcheck requires a socket and a fresh token file; the broker override alone adds proxy healthchecks for both sockets and ports
+- On a missed token refresh deadline, stop serving, revoke during cleanup, and exit without an automatic restart; report a separate recovery message when maximum runtime ends the broker
+- Add `broker-check` to report state and verify the agent's real `gh` path without exposing a token or loading the key
+- Rename the broker settings by subject without aliases; add a per-run runtime option and a configurable, background-scheduled old-token revoke grace as specified in CFG-22 to CFG-24
+- Supersede AD-34's requirement to load the key on every `up` or `start`, and the affected naming, section, and key-preflight details of AD-35; the key-custody model and file precedence remain
+
+Consequences:
+- A broker that remains serving after compose `up` is reused without a prompt; a waiting broker gets a key, while a stale one is recreated and needs a new key
+- State polling, locks, signal handling, deadline handling, and background revocation add complexity and require focused tests
+- Revocation grace may be shortened after a delayed refresh, and a failed revoke cannot guarantee revocation before expiry (spec OPEN-01)
+- A stopped broker cannot mint tokens until a person restarts it and supplies the key; a running agent is not recreated by `broker-restart`
+- Container-engine end-to-end testing against a mock API is deferred to issue #8; healthcheck scheduling on rootless Podman through `docker-compose` remains unverified
+
+## AD-39 – alternative S2: recreate on every up and start
+
+Status: alternative, not selected.
+
+Context:
+- S1 avoids unnecessary key prompts but depends on correct state detection and a bounded state machine
+- Recreating the broker avoids distinguishing a running broker's intermediate or stale states
+
+Decision:
+- Keep S2 as the alternative: always recreate the broker and reload the key on every `up` and `start`
+- Reconsider switching to S2 if state detection keeps failing, or if the number of states grows
+
+Consequences:
+- S2 would require a person to supply the key on every `up` and `start`, even when the previous broker was serving
+- The selected design remains S1 under AD-38 until a later decision changes it
