@@ -44,10 +44,13 @@ services:
     restart: "no"
 
   # Squid sidecar: the only service with a network (the project's default network)
-  # socat links the socket file to Squid; wait -n ends the container when either dies,
-  # and the restart policy brings it back
+  # socat links the socket file to Squid; init: true only forwards TERM to the script, so
+  # the script (set -m: one process group per job, which includes socat's forked connection
+  # handlers) lets Squid drain its active connections first (shutdown_lifetime, default 30 s),
+  # then stops the bridges; it exits 1 when any child dies so the restart policy brings it back
   proxy:
     <<: *hardening
+    init: true
     container_name: ${SBXI_NAME}.proxy
     image: ${SQUID_IMAGE:-localhost/squid:1}
     build:
@@ -64,10 +67,18 @@ services:
       - bash
       - -c
       - |
+        set -m
+        stopall() { for j in $$(jobs -p); do kill -TERM -- "-$$j" 2>/dev/null; done; }
+        trap 'kill -TERM $$sq 2>/dev/null; wait $$sq; stopall; wait; exit 0' TERM INT
         squid -N -f /config/squid.conf &
+        sq=$$!
         socat UNIX-LISTEN:/run/egress/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3128 &
         if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi
-        wait -n; exit 1
+        wait -n
+        trap '' TERM INT
+        stopall; wait; exit 1
+    # Longer than Squid's shutdown_lifetime (default 30 s), else the engine kills Squid first
+    stop_grace_period: 45s
     restart: unless-stopped
     depends_on:
       socket-owner:
@@ -76,6 +87,7 @@ services:
   # Agent: no network at all; socat turns its local proxy port into the socket file
   agent:
     <<: *hardening
+    init: true
     container_name: ${SBXI_NAME}.agent
     image: ${AGENT_IMAGE:-localhost/agent:1}
     build:
@@ -98,8 +110,13 @@ services:
       - bash
       - -c
       - |
+        set -m
+        stopall() { for j in $$(jobs -p); do kill -TERM -- "-$$j" 2>/dev/null; done; }
+        trap 'stopall; wait; exit 0' TERM INT
         socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress/http.sock &
-        wait -n; exit 1
+        wait -n
+        trap '' TERM INT
+        stopall; wait; exit 1
     restart: unless-stopped
     depends_on:
       proxy:
