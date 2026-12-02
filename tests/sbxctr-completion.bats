@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v5-toml_conf `completion` (spec-cli CO-02, CO-05, CO-06,
+# Tests of sbxctr.sh v5-toml_conf_broker `completion` (spec-cli CO-02, CO-05, CO-06,
 # CO-08 to CO-12, with OP-12 and IM-06 for --aliases), the
 # completed words of the new command set, and the sourcing guard (PR-01,
 # PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
@@ -46,8 +46,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 (dk and docker stay offered)
-  WORD1="init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart test"
+  WORD1="init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
+  PM_WORDS="build up ps stop start down proxy-restart broker-restart broker-check test"
   CONFIG_WORDS="show path gen keys validate policy mounts"
 }
 
@@ -554,11 +554,12 @@ bash_names() {
   check_line "update -" --dry-run --help
 }
 
-@test "CO-07 exec offers --service and --help; --service takes agent|proxy" {
+@test "CO-07 exec offers --service and --help; --service takes agent|proxy|broker" {
   gen_completion
   check_line "exec " --service --help
   check_line "exec --s" --service
-  check_line "exec --service " agent proxy
+  check_line "exec --service " agent proxy broker
+  check_line "exec --service b" broker
   check_line "exec --service a" agent
   check_line "exec --service p" proxy
 }
@@ -598,17 +599,53 @@ bash_names() {
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --help
-    check_line "$g up --build " --help
+    check_line "$g up " --build --max-runtime --revoke-grace --help
+    check_line "$g up --build " --max-runtime --revoke-grace --help
     check_line "$g ps " --help
     check_line "$g p" ps proxy-restart
+    check_line "$g broker-c" broker-check
+    check_line "$g broker-check " --help
+  done
+}
+
+@test "CO-07 the run options of up, start, and broker-restart (CMD-32)" {
+  gen_completion
+  local g c
+  for g in "" "pm " "podman "; do
+    check_line "${g}up " --build --max-runtime --revoke-grace --help
+    check_line "${g}up --max-runtime 2h " --build --revoke-grace --help
+    check_line "${g}up --build --revoke-grace 600 " --max-runtime --help
+    check_line "${g}up --max-runtime=2h --revoke-grace=600 " --build --help
+    for c in start broker-restart; do
+      check_line "${g}$c " --max-runtime --revoke-grace --help
+      check_line "${g}$c --max-runtime 2h " --revoke-grace --help
+      check_line "${g}$c --revoke-grace=600 " --max-runtime --help
+      check_line "${g}$c --max" --max-runtime
+      check_line "${g}$c --rev" --revoke-grace
+    done
+  done
+}
+
+@test "CO-07 the run options complete no values and stay off other commands" {
+  gen_completion
+  local c
+  check_line "up --max-runtime "
+  check_line "start --revoke-grace "
+  check_line "broker-restart --max-runtime "
+  check_line "pm up --revoke-grace "
+  for c in build ps stop down proxy-restart broker-check test; do
+    check_line "$c " --help
+    check_line "pm $c " --help
   done
 }
 
 @test "CO-07 top-level up offers --build, other commands --help" {
   gen_completion
-  check_line "up " --build --help
-  check_line "up --build " --help
+  check_line "up " --build --max-runtime --revoke-grace --help
+  check_line "up --build " --max-runtime --revoke-grace --help
+  check_line "start " --max-runtime --revoke-grace --help
+  check_line "broker-restart " --max-runtime --revoke-grace --help
+  check_line "broker-check " --help
   check_line "build " --help
   check_line "ps " --help
   check_line "test " --help
@@ -704,7 +741,7 @@ bash_names() {
 
 @test "CO-07 help offers group and command topics" {
   gen_completion
-  check_line "help " init update exec completion install help dk docker \
+  check_line "help " init update exec completion install doctor help dk docker \
     config cf pm podman $PM_WORDS
   check_line "help c" completion config cf
   check_line "help config " $CONFIG_WORDS
@@ -731,7 +768,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SBX/sbxctr.sh check_line "pm up " --build --help
+  CMD=$SBX/sbxctr.sh check_line "pm up " --build --max-runtime --revoke-grace --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -759,7 +796,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--build\n--help' ]
+  [ "$output" = $'--build\n--help\n--max-runtime\n--revoke-grace' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--diff\n--help' ]
 }

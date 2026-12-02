@@ -3,6 +3,7 @@
 # Relative paths start at this sandbox folder; ../ is the project folder _<name>
 # The agent sees only the repo and worktrees, never this folder: it could otherwise rewrite its own policy
 # Containers are named <name>.<service>; the network and volume keep compose names
+# Optional override: cfg-02-broker.yaml adds the GitHub token broker (broker = "on")
 # Run as your normal user, never with sudo: the agent would otherwise run as UID 0
 name: ${SBXI_NAME:?run through sbxctr.sh or set SBXI_NAME}
 
@@ -65,6 +66,7 @@ services:
       - |
         squid -N -f /config/squid.conf &
         socat UNIX-LISTEN:/run/egress/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3128 &
+        if [ -d /run/egress-broker ]; then socat UNIX-LISTEN:/run/egress-broker/http.sock,fork,mode=666,unlink-early TCP:127.0.0.1:3129 & fi
         wait -n; exit 1
     restart: unless-stopped
     depends_on:

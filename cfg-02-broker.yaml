@@ -1,0 +1,89 @@
+# CFG-02-broker: override for cfg-01-compose.yaml – GitHub token broker sidecar (BR-60 to BR-68)
+# UNTESTED on a container engine: validated as YAML only
+# sbxctr.sh adds it to COMPOSE_FILE only when broker is "on", after the Podman file and before the mounts file
+# Merge rules: maps, volumes, and environment merge with cfg-01; a command replaces the one in cfg-01
+# The broker has no network: it reaches api.github.com through its own socket and Squid port (3129)
+# The private key never enters the agent; the agent mounts only the token socket volume, read-only
+services:
+  # Also hands the two new volumes to their users: Squid (13) and the broker (10015)
+  socket-owner:
+    volumes:
+      - egress-broker:/run/egress-broker
+      - broker-sock:/run/broker
+    command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]
+
+  # Squid gets the broker socket folder; its presence turns on the broker bridge (PRX-06)
+  # Healthy only when both socket files exist and both Squid ports accept a connection (PRX-08)
+  proxy:
+    volumes:
+      - egress-broker:/run/egress-broker
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "[ -S /run/egress/http.sock ] && [ -S /run/egress-broker/http.sock ] && : </dev/tcp/127.0.0.1/3128 && : </dev/tcp/127.0.0.1/3129"
+      interval: 2s
+      timeout: 5s
+      start_period: 30s
+      retries: 15
+
+  # Broker: no network; fails closed (restart "no"); stops after the agent and before the proxy (BR-08)
+  # broker-health (BR-71): token socket exists and the token file is fresh
+  token-broker:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    container_name: ${SBXI_NAME}.token-broker
+    image: ${BROKER_IMAGE:-localhost/token-broker:1}
+    build:
+      context: .
+      dockerfile: Dockerfile.broker
+    user: "10015:10015"
+    read_only: true
+    tmpfs: [/tmp]
+    pids_limit: 64
+    init: true
+    stop_grace_period: 60s
+    network_mode: none
+    environment:
+      GH_APP_CLIENT_ID: ${SBXI_GH_APPS_CLIENT_ID:?set SBXI_GH_APPS_CLIENT_ID (see docs/github-app-setup.md)}
+      GH_APP_INSTALLATION_ID: ${SBXI_GH_APPS_INSTALLATION_ID:?set SBXI_GH_APPS_INSTALLATION_ID (see docs/github-app-setup.md)}
+      BROKER_REPOS: ${SBXI_GH_APPS_TOKEN_REPOS:?set SBXI_GH_APPS_TOKEN_REPOS (see docs/github-app-setup.md)}
+      BROKER_PERMS: ${SBXI_GH_APPS_TOKEN_PERMS_JSON:?set SBXI_GH_APPS_TOKEN_PERMS_JSON (see docs/github-app-setup.md)}
+      BROKER_REFRESH: ${SBXI_BROKER_REFRESH:-2700}
+      BROKER_MAX_RUNTIME: ${SBXI_BROKER_MAX_RUNTIME:-4h}
+      BROKER_REVOKE_GRACE: ${SBXI_BROKER_REVOKE_GRACE:-600}
+      GH_APP_KEY_TIMEOUT: ${SBXI_BROKER_KEY_TIMEOUT:-120}
+      HTTPS_PROXY: http://127.0.0.1:3128
+      https_proxy: http://127.0.0.1:3128
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
+    volumes:
+      - broker-sock:/run/broker
+      - egress-broker:/run/egress-broker:ro
+    healthcheck:
+      test: ["CMD", "broker-health"]
+      interval: 2s
+      start_period: 150s
+      retries: 15
+    restart: "no"
+    depends_on:
+      proxy:
+        condition: service_healthy
+
+  # Agent: reads the token socket; git identity is required because the token is not a user
+  agent:
+    environment:
+      GIT_AUTHOR_NAME: ${SBXI_GIT_NAME:?set SBXI_GIT_NAME (see docs/github-app-setup.md)}
+      GIT_AUTHOR_EMAIL: ${SBXI_GIT_EMAIL:?set SBXI_GIT_EMAIL (see docs/github-app-setup.md)}
+      GIT_COMMITTER_NAME: ${SBXI_GIT_NAME:?set SBXI_GIT_NAME (see docs/github-app-setup.md)}
+      GIT_COMMITTER_EMAIL: ${SBXI_GIT_EMAIL:?set SBXI_GIT_EMAIL (see docs/github-app-setup.md)}
+    volumes:
+      - broker-sock:/run/broker:ro
+    depends_on:
+      token-broker:
+        condition: service_healthy
+
+volumes:
+  broker-sock: {}
+  egress-broker: {}

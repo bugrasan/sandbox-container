@@ -1,4 +1,4 @@
-# Spec – sbxctr command line (version `5-toml_conf`)
+# Spec – sbxctr command line (version `5-toml_conf_broker`)
 
 This spec is the single source of truth for the command-line redesign: option parsing, help, `config`, `init --here`, `completion`, `exec`, and `update`.
 Test writers and implementers work from this file and from `docs/spec-toml-config.md` (file formats, keys, precedence).
@@ -127,10 +127,14 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     start          start stopped containers
     down           remove the containers and their volumes
     proxy-restart  check local/squid.conf and restart the proxy
+    broker-restart restart the GitHub token broker (needs broker = "on")
+    broker-check   check the broker and gh in the agent (needs broker = "on")
     test           run the acceptance tests
 
   Options:
     --build        up: build the images first
+    --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
+    --revoke-grace up, start, broker-restart: old-token grace, seconds
     -h, --help     show this help
 
   Exit codes: 0 ok, 1 error, 2 usage
@@ -182,12 +186,12 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - example (`sbxctr exec -h`):
 
   ```text
-  Usage: sbxctr exec [--service agent|proxy] [--] [<command>...]
+  Usage: sbxctr exec [--service agent|proxy|broker] [--] [<command>...]
 
   Run a command in a running container of this project (default: bash).
 
   Options:
-    --service <name>          container service: agent (default) or proxy
+    --service <name>          service: agent (default), proxy, or broker
     --                        end of options; the rest is the command
     -h, --help                show this help
 
@@ -200,7 +204,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   |---|---|---|
   | `init` | `init [--here\|--name <n>\|--dir <p>] [--repo <url>] [options]` | `Create a project folder with the repo and the sandbox clones.` |
   | `update` | `update [--dry-run]` | `Pull the sandbox repo and compare changed templates with local/.` |
-  | `exec` | `exec [--service agent\|proxy] [--] [<command>...]` | `Run a command in a running container of this project (default: bash).` |
+  | `exec` | `exec [--service agent\|proxy\|broker] [--] [<command>...]` | `Run a command in a running container of this project (default: bash).` |
   | `completion` | replaced by H-13 | replaced by H-13 |
   | `install` | replaced by H-13 | replaced by H-13 |
   | `help` | `help [<group> \| <command>]` | `Show the short help, or help for a group or command.` |
@@ -213,13 +217,16 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `config policy` | `config policy [--force\|--diff]` | `Create or compare the local policy files (squid.conf, mounts).` |
   | `config mounts` | `config mounts [--update\|--force] [--diff]` | `Generate or merge local/compose.mounts.yaml from ../mounts/.` |
   | `pm build`, `build` | `pm build` | `Build the images.` |
-  | `pm up`, `up` | `pm up [--build]` | `Start the sandbox.` |
+  | `pm up`, `up` | `pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]` | `Start the sandbox.` |
   | `pm ps`, `ps` | `pm ps` | `List the containers.` |
   | `pm stop`, `stop` | `pm stop` | `Stop the containers.` |
-  | `pm start`, `start` | `pm start` | `Start stopped containers.` |
+  | `pm start`, `start` | `pm start [--max-runtime <dur>] [--revoke-grace <sec>]` | `Start stopped containers.` |
   | `pm down`, `down` | `pm down` | `Remove the containers and their volumes.` |
   | `pm proxy-restart`, `proxy-restart` | `pm proxy-restart` | `Check local/squid.conf with squid and restart the proxy.` |
+  | `pm broker-restart`, `broker-restart` | `pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]` | `Restart the token broker and load the GitHub App key (needs broker = "on").` |
+  | `pm broker-check`, `broker-check` | `pm broker-check` | `Check the broker, the token, and gh in the agent (needs broker = "on").` and `Report only; exit 1 if a check fails.` |
   | `pm test`, `test` | `pm test` | `Run the acceptance tests.` |
+  | `doctor` | `doctor` | `Check the tools and settings on this host; starts nothing.` and `Exit 1 if a required check fails.` |
 
   - the `init` synopsis uses the short placeholders `<n>` and `<p>` so the usage line stays within 80 columns with `PROG` `sbxctr.sh` (H-03)
   - the usage line shows the words as typed, with `cf` shown as `config` and `podman` shown as `pm`; the top-level shortcuts show `up`, `ps`, and so on without `pm`
@@ -237,7 +244,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `--no-relative-worktrees` | init | `skip git worktree.useRelativePaths` |
   | `--interactive` | init | `ask for missing values and confirm the plan` |
   | `--dry-run` | update, config gen | `update: change nothing; gen: print to stdout` |
-  | `--service <name>` | exec | `container service: agent (default) or proxy` |
+  | `--service <name>` | exec | `service: agent (default), proxy, or broker` |
   | `--` | exec | `end of options; the rest is the command` |
   | `--write` | completion | `install into the user completion folder` |
   | `--force` | completion, install, config gen, config policy, config mounts | `overwrite an existing target; keep a backup` |
@@ -247,12 +254,20 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `--diff` | config gen, policy, mounts | `print a diff; write nothing` |
   | `--update` | config mounts | `merge new mount folders into the file (default)` |
   | `--build` | pm up, up | `build the images first` |
+  | `--max-runtime <dur>` | pm up, pm start, pm broker-restart, and their top-level forms | `broker run time, this run only (e.g. 2h)` |
+  | `--revoke-grace <sec>` | pm up, pm start, pm broker-restart, and their top-level forms | `seconds to keep the old token, this run only` |
 
   - `--force` for `completion` and `install` reads `replace an existing target` instead (no backup is kept there; unchanged)
   - each description is at most 52 characters, so a line stays within 80 columns
+  - `--max-runtime` and `--revoke-grace` take one value, as `--max-runtime=2h` or `--max-runtime 2h` (OP-12 style)
+    - `--max-runtime`: a nonzero whole number and one of `s`, `m`, `h`, or `d`; `1.5h` and a missing unit are usage errors (exit 2)
+    - `--revoke-grace`: whole seconds; the broker keys' range check (`docs/spec-gh-token-broker.md`, CFG-22) applies together with `broker_refresh`
+    - both change the broker run that the command starts, never an existing broker that `up` or `start` reuses; they are not written to a file, and `broker-restart` with them is the way to change a running broker
+    - precedence for each: option, `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, project file, user file, default
+    - the usage lines use `<dur>` and `<sec>` so they stay within 80 columns (H-03)
 
 - H-11 `help` takes at most two topic words; an unknown topic is `help: unknown topic '<word>'`, exit 2, `see 'sbxctr help'`
-  - valid topics: `init`, `update`, `exec`, `completion`, `install`, `help`, `dk`, `docker`, `config`, `cf`, `pm`, `podman`, the eight shortcut names, and `<group> <command>` pairs
+  - valid topics: `init`, `update`, `exec`, `completion`, `install`, `doctor`, `help`, `dk`, `docker`, `config`, `cf`, `pm`, `podman`, the ten shortcut names (`build up ps stop start down proxy-restart broker-restart broker-check test`), and `<group> <command>` pairs
 - H-12 Short help (`sbxctr -h`), verbatim:
 
   ```text
@@ -262,6 +277,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     init           create a project folder (--here: use the current folder)
     update         pull the sandbox repo and show template changes
     exec           run a command in a container (default: bash in agent)
+    doctor         check the tools and settings on this host
 
   Sandbox (see 'sbxctr help pm'):
     pm             sandbox commands with podman (alias podman)
@@ -273,6 +289,8 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     start          start stopped containers
     down           remove the containers and their volumes
     proxy-restart  check squid.conf and restart the proxy
+    broker-restart restart the GitHub token broker (needs broker = "on")
+    broker-check   check the broker and gh in the agent (needs broker = "on")
     test           run the acceptance tests
 
   Config (see 'sbxctr help config'):
@@ -323,7 +341,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - none: short help (H-01); exit 0
   - `-h`, `--help`: short help
   - `-v`, `--version`: print `<PROG> version <VERSION>` to stdout, exit 0
-  - `help`, `init`, `update`, `exec`, `completion`, `install`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the eight shortcuts `build up ps stop start down proxy-restart test`
+  - `help`, `init`, `update`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts `build up ps stop start down proxy-restart broker-restart broker-check test`
   - anything else: unknown command (ER-02), exit 2
 - TL-02 The shortcuts load config and find the project only after `-h` handling; they forward to `pm` for runtime `podman` and to the `dk` stub for runtime `docker` (unchanged)
   - an invalid `runtime` value dies as today with the key named `runtime` in `config.toml`, `sbxctr.toml`, or env `SBXCTR_RUNTIME`: `runtime is '<v>'; use podman or docker (key runtime in sbxctr.toml or config.toml, or env SBXCTR_RUNTIME)`
@@ -584,10 +602,11 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - other: `completion: unknown shell '<word>' (use bash or zsh)`, exit 2
   - a second operand: `completion: unexpected argument '<word>'`, exit 2
 - CO-07 Completion offers (both shells); the word lists come from one place and tests compare them with the dispatch table
-  - word 1: `init update exec completion config cf pm podman install help build up ps stop start down proxy-restart test dk docker -h --help -v --version` (`dk` and `docker` stay offered; unchanged)
+  - word 1: `init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version` (`dk` and `docker` stay offered; unchanged)
   - `init`: `--here --name --dir --repo --sandbox-url --code-dir --no-relative-worktrees --interactive --help`; options already used are not offered again; `--here` hides `--name`, `--dir`, `--code-dir`, and the reverse
   - `update`: `--dry-run --help`; never `--rebuild`
-  - `exec`: `--service --help`; after `--service` the values `agent proxy`
+  - `exec`: `--service --help`; after `--service` the values `agent proxy broker`; `--service broker` needs `broker = "on"` (see `docs/spec-gh-token-broker.md`)
+  - `doctor`: `--help`
   - `completion`: replaced by CO-12
   - `install`: replaced by CO-12
   - `config`, `cf`: `show path gen keys validate policy mounts --help`
@@ -596,7 +615,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
     - `keys`: `--help`
     - `policy`: `--force --diff --help`
     - `mounts`: `--update --force --diff --help`; `--update` and `--force` hide each other
-  - `pm`, `podman`: `build up ps stop start down proxy-restart test --help`; `up` (also top level): `--build --help`
+  - `pm`, `podman`: `build up ps stop start down proxy-restart broker-restart broker-check test --help`; `up` (also top level): `--build --max-runtime --revoke-grace --help`; `start` and `broker-restart` (also top level): `--max-runtime --revoke-grace --help`; `broker-check` (also top level): `--help`
+  - an option already used is not offered again; `--max-runtime` and `--revoke-grace` complete no values
   - `help`: group and command topics of H-11
   - `-h` is not offered; `--help` is
 - CO-08 Syntax: `completion bash|zsh [--aliases <list>] [--write [--force]]`
@@ -758,18 +778,25 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - an alias dropped from the list keeps its old link
   - a plain file `<dir>/sbxctr` from an older install counts as existing (IM-09) and is replaced by the symlink only with `--force`
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
+- IM-13 Broker commands (`docs/spec-gh-token-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
+  - with the broker on, `pm up`, `pm start`, `pm broker-restart`, `pm stop`, and `pm down` take one project lock at dispatch; a second lifecycle command fails with a message while it is held, and the lock is released on exit, `die`, INT, and TERM
+  - `pm up` and `pm start` decide from the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) whether to load the key; `pm broker-restart` always recreates the broker and loads the key
+  - `pm broker-check` and `broker-check` need the broker on, load the broker settings without the key preflight, report the broker state, then run `gh-token-client check` in the running agent; they report `agent not running` and exit 1 when the agent is down, and change nothing
+  - the options `--max-runtime` and `--revoke-grace` (H-10) belong to `up`, `start`, and `broker-restart` only; a lifecycle command that reuses a running broker warns that they cannot change it and names `broker-restart`
 
 ## VE – version
 
-- VE-01 `readonly VERSION=5-toml_conf`
+- VE-01 `readonly VERSION=5-toml_conf_broker`
 - VE-02 The version reader `script_version` (reads the line `readonly VERSION=...` of a file without sourcing it) accepts `<n>` or `<n>-<tag>`
   - the line regex is `^readonly VERSION=([0-9]+(-[a-z0-9][a-z0-9_]*)?)$`
   - the old tag class `[a-z0-9]` gains `_`; a tag may not start with `_`
   - the `sed` form changes from `\(-[a-z0-9][a-z0-9]*\)` to `\(-[a-z0-9][a-z0-9_]*\)`
-- VE-03 `-v` and the `--version` print `<PROG> version 5-toml_conf`
-- VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `5-toml_conf` is a tag, so no comparison runs
-- VE-05 `install` and `completion --write` refuse the version `5-toml_conf` (IM-09)
+- VE-03 `-v` and the `--version` print `<PROG> version 5-toml_conf_broker`
+- VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `5-toml_conf_broker` is a tag, so no comparison runs
+- VE-05 `install` and `completion --write` refuse the version `5-toml_conf_broker` (IM-09)
 
 ## Not in scope
 
-- `status`, `upgrade`, `rm`, `restart`, `ls`, `doctor`, `logs`, squid commands, `config get`, `config set`, `config edit`, `--json`, macOS runtime support, git identity keys
+- `status`, `upgrade`, `rm`, `restart`, `ls`, `logs`, squid commands, `config get`, `config set`, `config edit`, `--json`
+
+`doctor`, macOS runtime support, and the git identity keys are no longer out of scope; see `docs/spec-gh-token-broker.md` and `docs/spec-toml-config.md`

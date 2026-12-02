@@ -241,6 +241,16 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
 }
 
+@test "context: an installed copy newer than the project copy does not warn" {
+  installed_copy
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=4/' "$SBX/sbxctr.sh"
+  cd "$DEMO/mounts"
+  run "$INSTALLED" pm ps
+  [ "$status" -eq 0 ]
+  [[ "$output" != *older* ]]
+}
+
 @test "context: an installed copy with the same version does not warn" {
   installed_copy
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED" "$SBX/sbxctr.sh"
@@ -271,7 +281,7 @@ installed_copy() {
   [ -n "$fn" ]
   eval "$fn"
   local v
-  for v in 5 12 5-toml 5-toml_conf 5-a_b 5-a_ 5-0_1; do
+  for v in 5 12 5-toml 5-toml_conf 5-toml_conf_broker 5-a_b 5-a_ 5-0_1; do
     printf '# x\nreadonly VERSION=%s\n' "$v" >"$TMP/v"
     [ "$(script_version "$TMP/v")" = "$v" ] ||
       { echo "not read: $v" >&2; return 1; }
@@ -656,7 +666,7 @@ EOF
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart test broker-restart broker-check; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]
@@ -686,11 +696,6 @@ EOF
 }
 
 # --- TOML config: sections, keys, values, and precedence ---
-
-# Writes the project file from the lines given as arguments
-write_proj() {
-  printf '%s\n' "$@" >"$PROJFILE"
-}
 
 # Loads both config files through config show; warnings land in $stderr
 run_load() {
@@ -724,6 +729,19 @@ plain_version() {
   run_load
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
+}
+
+@test "S2 config: a relative gh_apps_key_file resolves against ~ in the user file and the project root in the project file" {
+  write_conf '[container.broker]' 'gh_apps_key_file = "keys/u.age"' 'age_identity = "/abs/id"'
+  write_proj '[container.broker]' 'gh_apps_key_file = "keys/p.age"' 'gh_apps_client_id = "Iv1.x"'
+  run --separate-stderr "$SCRIPT" config show --user
+  [ "$status" -eq 0 ] && [ -z "$stderr" ]
+  [[ "$output" == *"gh_apps_key_file"*"$HOME/keys/u.age"* ]]
+  [[ "$output" == *"age_identity"*"/abs/id"* ]]
+  run --separate-stderr "$SCRIPT" config show --project
+  [ "$status" -eq 0 ] && [ -z "$stderr" ]
+  [[ "$output" == *"gh_apps_key_file"*"$DEMO/keys/p.age"* ]]
+  [[ "$output" == *"gh_apps_client_id"*"Iv1.x"* ]]
 }
 
 @test "S2 config: a [project] header is an unknown section and its keys are skipped" {
@@ -903,7 +921,7 @@ plain_version() {
 @test "IM-09 install: refuses a tagged version and writes nothing" {
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 5-toml_conf is a tagged build; tagged builds are not installable"* ]]
+  [[ "$output" == *"install: version 5-toml_conf_broker is a tagged build; tagged builds are not installable"* ]]
   [ ! -e "$HOME/.local/bin" ]
   run "$SCRIPT" install --install-dir "$TMP/opt" --force
   [ "$status" -eq 1 ]
@@ -1369,7 +1387,7 @@ add this line to ~/.zshrc before compinit:
 @test "templates: both start with the version and copy lines" {
   local f v
   for f in squid.conf compose.mounts.yaml; do
-    v=1; [ "$f" = squid.conf ] && v=2
+    v=1; [ "$f" = squid.conf ] && v=3
     [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
     [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file" ]
   done
@@ -1391,8 +1409,8 @@ add this line to ~/.zshrc before compinit:
 
 @test "templates: squid.conf keeps project and lan as commented examples" {
   local t=$TEMPLATES/squid.conf
-  file_has_line "$t" 'acl allowlist any-of vscode claude copilot harness'
-  file_has_line "$t" '# acl allowlist any-of vscode claude copilot harness project lan'
+  file_has_line "$t" 'acl allowlist any-of vscode claude copilot github harness'
+  file_has_line "$t" '# acl allowlist any-of vscode claude copilot github harness project lan'
   file_has_line "$t" '# acl project   dstdomain -n .example.org'
   file_has_line "$t" '# acl lan       dst -n 192.168.1.10'
   file_has_line "$t" '# http_access allow lan'

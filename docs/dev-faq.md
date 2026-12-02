@@ -1,6 +1,6 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
-Sources: this repository (`sbxctr.sh`, compose files, `templates/`), `handover-secure-container-env.md`, and the Docker, Podman, and Git docs linked below.
+Sources: this repository (`sbxctr.sh`, compose files, `templates/`, `broker/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
@@ -104,7 +104,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A missing `local/` is restored with `git checkout -- local`
 
 **How do I update local files after a template change?**
-- Line 1 of each template holds a version, for example `# sbxctr-template: 2` (`squid.conf` is at 2, `compose.mounts.yaml` at 1)
+- Line 1 of each template holds a version, for example `# sbxctr-template: 3` (`squid.conf` is at 3, `compose.mounts.yaml` at 1)
 - `config validate`, `pm up`, and `config policy` warn when a local file has a lower version or no version line
 - `./sbxctr.sh config policy --diff` shows `local/<file>` against `templates/<file>` and writes nothing (see "Why do diffs go from the local file to the template?")
 - `./sbxctr.sh update` pulls the sandbox repo and prints the same kind of diff for the templates that changed in the pull; it never edits `local/`
@@ -327,6 +327,85 @@ Statements marked "unverified" or "untested" have not been run.
 - Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
 - The guard runs before config is read, so the refusal does not depend on any config file
+
+## Token broker
+
+**Where is the GitHub App key?**
+- On the host, as an `age`-encrypted file (default `~/.config/sbxctr/gh-app.pem.age`); setup in `github-app-setup.md`
+- When the broker needs a key (state `none`, `init`, `waiting`, or `stale`), `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34, AD-38)
+- In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
+- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
+- On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
+- The client `gh-token-client` waits 10 s for the broker; `GH_BROKER_TIMEOUT` overrides it
+- The agent container never gets it, not even a path
+
+**Why a FIFO, and why does the key not touch a file?**
+- `broker-entrypoint` creates `/tmp/key/key.fifo` before `gh-app-token` starts; a FIFO is a named pipe and stores no data on the filesystem
+- `broker-load-key` waits up to 30 s for the FIFO, then copies stdin into it with `cat`; `gh-app-token` reads it once and removes the FIFO
+- Signing uses `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY")`; the key passes through a `/dev/fd` pipe (tested with OpenSSL 3.5 in the script tests)
+- Options that leave a file (Podman secrets, a tmpfs file) are rejected in AD-34
+- Memory can still be swapped to disk (TD-07)
+- Ctrl-C or TERM during the key load stops the broker, so no broker keeps waiting for a key; `gh-app-token` itself gives up after `broker_key_timeout` seconds (exit code 3)
+
+**Why does the broker run as UID 10015?**
+- The agent is 1000 and Squid is 13; a different UID keeps files and log lines on shared volumes attributable to one service (BR-06)
+- `socket-owner` sets the owner of `/run/broker` to 10015:10015
+
+**How do I see the broker logs?**
+- `podman logs <name>.token-broker` (untested)
+- `docker-compose logs token-broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*`, `SBXI_GH_APPS_*`, and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
+- The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
+- The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
+
+**How are tokens revoked?**
+- `gh-app-token run` attempts to revoke its tokens when the wrapped command ends, on `TERM` and `INT`, at the maximum runtime (`broker_max_runtime`, default 4 h), and when the token expires without a refresh (BR-73, BR-74)
+- On refresh, the old token stays valid for `broker_revoke_grace` seconds (default 600; range 60 to 3600 − `broker_refresh` − 60), then a background job revokes it; the next refresh still comes after `broker_refresh` seconds (BR-75)
+- The grace exists because the agent's `gh` reads the token once when a command starts; a longer `gh` command across a refresh gets `401` after the grace
+- After a delayed refresh the grace is cut so that the old token is revoked one minute before it expires (OPEN-01); a failed revoke call cannot be guaranteed away (LIM-03)
+- `pm stop` and `pm down` stop the agent first, then the broker (which revokes), then the proxy, so the revoke call still has a route (BR-08)
+- After a `SIGKILL` or a stop that takes more than 60 s, tokens stay valid until their hour ends (LIM-03)
+- A stop during a refresh still writes the new token, so cleanup attempts to revoke it
+- Stop and expiry cleanup attempts to revoke the current token and every outstanding old token at once
+- `stop_grace_period` of the broker is 60 s; each revoke during cleanup has a 10 s limit, so both revokes fit
+
+**Which states does the broker have, and what does `pm up` do in each?**
+- `none` (not running), `init`, `waiting`, `minting`, `serving`, and `stale` (CMD-31); the broker writes `init`, `waiting`, `minting`, and `serving` to `/tmp/broker/state`, and `broker-health` decides `stale`
+- `up` and `start` load the key in `none`, `init`, and `waiting`, recreate and load in `stale`, wait in `minting`, and do nothing in `serving`; the table is in `INSTRUCTIONS.md`, section 12
+- Why not recreate the broker on every `up` and `start` (S2)? That prompts every time; AD-39 keeps S2 as the alternative and names the triggers for a switch: state detection keeps failing, or the number of states grows
+
+**What happens when a refresh keeps failing, or the maximum runtime ends?**
+- The broker fails closed and does not restart: compose uses `restart: "no"`, and a restart could not supply the key anyway (AD-34)
+- No refresh by one minute before the token expires: the broker stops serving, attempts to revoke, removes the socket, exits 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-73)
+- Maximum runtime: exit 124 and `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-74)
+- Recover with `./sbxctr.sh broker-restart`; the agent keeps running and has no token until the broker serves again
+- The health check does not restart anything: Podman's `--health-on-failure` defaults to `none` ([podman-run](https://docs.podman.io/en/latest/markdown/podman-run.1.html)); whether rootless Podman runs compose health checks on schedule through `docker-compose` is unverified (FUT-08)
+
+**How do I check that the token works end to end?**
+- `./sbxctr.sh broker-check` (also `pm broker-check`) reports the broker state, then runs `gh-token-client check` in the agent; the check goes through the agent's `gh` shim, so it covers agent, socket, token, agent proxy, Squid, and the API (CMD-34, CMD-35)
+- It shows the token prefix and length only, lists the installation's repos, checks each repo in `gh_apps_token_repos`, and exits 1 on a failure or when the agent does not run
+- It loads no key and restarts nothing
+
+**What do `--max-runtime` and `--revoke-grace` change?**
+- They override `broker_max_runtime` and `broker_revoke_grace` for the broker run that `up`, `start`, or `broker-restart` starts; precedence is option, `SBXCTR_<KEY>`, project file, user file, default (CFG-23)
+- They are not written to a file and never change GitHub's one-hour token life
+- A reused running broker keeps its old values; the command warns and names `broker-restart`
+
+**Why do my own `gh` credentials bypass the broker?**
+- The broker only controls the token that `git` and `gh` get from the socket; it cannot block other credentials in the agent
+- A home mount of `.config/gh` or `.config` brings `~/.config/gh/hosts.yml` into the agent, and `gh` can use that login instead; `config validate` warns about these targets (CMD-20)
+- `~/.gitconfig` and `.git/config` in the agent can add credential helpers after the system level (TD-08)
+- Harnesses with their own GitHub sign-in (Copilot, Claude) do not use the broker token (LIM-06)
+- Fix: do not mount `.config/gh`; the broker is the only GitHub credential the agent should have
+
+**Why does the agent's `git push` fail for `.github/workflows/`?**
+- The app lacks the Workflows permission, which is off on purpose; see `github-app-setup.md`, "Workflows permission"
+
+**Why is the broker opt-in, and why does `pm up` ask for a passphrase?**
+- With `broker = "off"` (default), nothing changes from version 5
+- With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
+- A new or recreated broker repeats the prompt; `pm broker-restart` (or the top-level `broker-restart`) always does, and `pm up` and `pm start` ask only when the broker state needs a key; a `serving` broker is reused with no prompt (AD-38)
+- The broker keys live in `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
+- The broker becomes opt-out later (FUT-04)
 
 ## Origin
 

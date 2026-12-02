@@ -1,0 +1,30 @@
+#!/bin/sh
+# broker-health – healthcheck of the token broker sidecar (BR-71).
+# Succeeds only if the token socket exists and the token file is younger than
+# BROKER_REFRESH + BROKER_REVOKE_GRACE + 60 seconds; otherwise exits 1.
+# Env:
+#   BROKER_SOCK          socket path, default /run/broker/token.sock
+#   BROKER_WORKDIR       work folder with the token file, default /tmp/broker
+#   BROKER_REFRESH       refresh interval in s, default 2700
+#   BROKER_REVOKE_GRACE  revoke grace in s, default 600
+set -eu
+
+sock="${BROKER_SOCK:-/run/broker/token.sock}"
+token="${BROKER_WORKDIR:-/tmp/broker}/token"
+refresh="${BROKER_REFRESH:-2700}"
+grace="${BROKER_REVOKE_GRACE:-600}"
+
+case "$refresh$grace" in *[!0-9]*)
+  echo "broker-health: BROKER_REFRESH and BROKER_REVOKE_GRACE must be whole seconds" >&2
+  exit 1 ;; esac
+[ -S "$sock" ] || { echo "broker-health: no socket $sock" >&2; exit 1; }
+[ -s "$token" ] || { echo "broker-health: no token file $token" >&2; exit 1; }
+
+# GNU stat first; BSD stat fails on -c and takes -f
+mtime=$(stat -c %Y "$token" 2>/dev/null || stat -f %m "$token") || exit 1
+age=$(($(date +%s) - mtime))
+limit=$((refresh + grace + 60))
+if [ "$age" -ge "$limit" ]; then
+  echo "broker-health: token is ${age}s old, limit ${limit}s" >&2
+  exit 1
+fi

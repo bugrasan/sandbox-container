@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 5-toml_conf:
+# Tests of the sbxctr.sh `config` group (alias cf), version 5-toml_conf_broker:
 # docs/spec-cli.md (PR, OP, ER, H, CF rules) and docs/spec-toml-config.md
 # (S1, S4, S9); the group covers show, path, gen, keys, validate, policy, and
 # mounts, plus the mount entry validation; no container engine needed
@@ -58,7 +58,49 @@ default_rows() {
     'sandbox_url|https://github.com/bugrasan/sandbox-container|default'
     'aliases|""|default'
     "install_dir|$HOME/.local/bin|default"
-    'runtime|podman|default')
+    'runtime|podman|default'
+    'broker|off|default'
+    'git_author|host|default'
+    'git_app_name|""|default'
+    'git_app_email|""|default'
+    'gh_apps_token_repos|""|default'
+    'gh_apps_token_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
+    'broker_refresh|2700|default'
+    'broker_max_runtime|4h|default'
+    'broker_revoke_grace|600|default'
+    'gh_apps_client_id|""|default'
+    'gh_apps_installation_id|""|default'
+    "gh_apps_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
+    'age_identity|""|default'
+    'broker_key_timeout|120|default')
+}
+
+# The broker keys of the key table: name|files|sections|default|help
+BROKER_KEYS=(
+  'broker|user,project|general|off|GitHub token broker: on or off'
+  'git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app'
+  'git_app_name|user,project|general,container,container.agent||git author name when git_author is app'
+  'git_app_email|user,project|general,container,container.agent||git author email when git_author is app'
+  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  'gh_apps_token_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
+  'broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
+  'broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d'
+  'broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
+  'gh_apps_client_id|user,project|container.broker||client ID of the GitHub App'
+  'gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App'
+  'gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
+  'broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
+)
+
+# Prints the broker keys that belong to section $1 as commented-out lines
+broker_body() {
+  local row name files secs def help
+  for row in "${BROKER_KEYS[@]}"; do
+    IFS='|' read -r name files secs def help <<<"$row"
+    [[ ",$secs," == *",$1,"* ]] || continue
+    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+  done
 }
 
 # The three header lines of the policy files of a project (CF-11)
@@ -96,7 +138,12 @@ expected_gen() {
   fi
   printf '%s\n' '# container runtime for top-level commands: podman or docker' \
     '# runtime = "podman"'
-  printf '\n[container]\n\n[container.agent]\n\n[container.proxy]\n\n[container.broker]\n'
+  broker_body general
+  local sec
+  for sec in container container.agent container.proxy container.broker; do
+    printf '\n[%s]\n' "$sec"
+    broker_body "$sec"
+  done
 }
 
 # --- CF-01, CF-02: group, alias, verbs ---
@@ -626,7 +673,14 @@ expected_gen() {
   mapfile -t lines <<<"$output"
   local -a want=(code_dir sandbox_url aliases install_dir runtime)
   local -a files=(user user user user 'user, project')
+  local -a secs=(general general general general general)
   local -a defs=('~/code' 'https://github.com/bugrasan/sandbox-container' '""' '~/.local/bin' podman)
+  local -a helps=('' '' '' '' 'container runtime for top-level commands: podman or docker')
+  local row n f s d h
+  for row in "${BROKER_KEYS[@]}"; do
+    IFS='|' read -r n f s d h <<<"$row"
+    want+=("$n") files+=("${f/,/, }") secs+=("${s//,/, }") defs+=("${d:-\"\"}") helps+=("$h")
+  done
   local i k up
   [ "${#lines[@]}" -eq $((${#want[@]} * 7 - 1)) ]
   for i in "${!want[@]}"; do
@@ -635,12 +689,11 @@ expected_gen() {
     [ "${lines[i * 7]}" = "$k" ]
     [ "${lines[i * 7 + 1]}" = "  env:       SBXCTR_$up" ]
     [ "${lines[i * 7 + 2]}" = "  files:     ${files[i]}" ]
-    [ "${lines[i * 7 + 3]}" = "  sections:  general" ]
+    [ "${lines[i * 7 + 3]}" = "  sections:  ${secs[i]}" ]
     [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]}" ]
-    [[ "${lines[i * 7 + 5]}" == "  "[a-z]* ]]
+    if [ -n "${helps[i]}" ]; then [ "${lines[i * 7 + 5]}" = "  ${helps[i]}" ]; else [[ "${lines[i * 7 + 5]}" == "  "[a-z]* ]]; fi
     if ((i < ${#want[@]} - 1)); then [ -z "${lines[i * 7 + 6]}" ]; fi
   done
-  [ "${lines[-1]}" = "  container runtime for top-level commands: podman or docker" ]
 }
 
 @test "CF-43 keys no longer prints section.key lines" {
@@ -721,8 +774,11 @@ expected_gen() {
     file_lacks "$PROJ_CFG" "# $k = "
   done
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 5 ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 1 ]
+  # one line per key and allowed section: general 11, container 5,
+  # container.agent 3, container.broker 10; the project file lacks the 4
+  # user-only keys
+  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 29 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 25 ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -1956,4 +2012,105 @@ stub_failing_diff() {
   [ "$status" -ne 0 ]
   run_tty_clean "'$SCRIPT' config policy --diff"
   [ "$status" -ne 0 ]
+}
+
+# --- broker_revoke_grace (CFG-22; spec-toml-config key table) ---
+
+# Prints the lines of the template $1 that sit in section $2 ("" is the part
+# before the first header)
+section_lines() {
+  awk -v sec="$2" '
+    /^\[.*\]$/ { cur = substr($0, 2, length($0) - 2); next }
+    cur == sec' <<<"$1"
+}
+
+@test "revoke grace: show lists the key after broker_max_runtime with default 600" {
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+  local keys
+  keys=$(awk '/^broker_(max_runtime|revoke_grace|refresh) / { print $1 }' <<<"$output" | tr '\n' ' ')
+  [ "$keys" = "broker_refresh broker_max_runtime broker_revoke_grace " ]
+}
+
+@test "revoke grace: show reads user and project files and env, project before user" {
+  mkdir -p "${USER_CFG%/*}"
+  printf '[container.broker]\nbroker_revoke_grace = "120"\n' >"$USER_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^broker_revoke_grace +120 +user$' <<<"$output"
+  printf '[general]\nbroker_revoke_grace = "180"\n' >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^broker_revoke_grace +180 +project$' <<<"$output"
+  SBXCTR_BROKER_REVOKE_GRACE=240 run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^broker_revoke_grace +240 +env$' <<<"$output"
+}
+
+@test "revoke grace: [general], [container], and [container.broker] are accepted" {
+  local sec
+  mkdir -p "${USER_CFG%/*}"
+  for sec in general container container.broker; do
+    printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
+    run --separate-stderr "$SCRIPT" config show
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ] || { echo "[$sec]: $stderr" >&2; return 1; }
+    grep -Eq '^broker_revoke_grace +300 +user$' <<<"$output" || {
+      echo "[$sec]: $output" >&2
+      return 1
+    }
+  done
+}
+
+@test "revoke grace: [container.agent] and [container.proxy] warn and are skipped" {
+  local sec
+  mkdir -p "${USER_CFG%/*}"
+  for sec in container.agent container.proxy; do
+    printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
+    run "$SCRIPT" config show
+    [ "$status" -eq 0 ]
+    [[ $output == *"key 'broker_revoke_grace' is not allowed in [$sec]"* ]] || {
+      echo "[$sec]: $output" >&2
+      return 1
+    }
+    grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+  done
+}
+
+@test "revoke grace: keys describes the key with files, sections, and default" {
+  run "$SCRIPT" config keys
+  [ "$status" -eq 0 ]
+  local block
+  block=$(awk '/^broker_revoke_grace$/ { f = 1 } f { if ($0 == "") exit; print }' <<<"$output")
+  mapfile -t lines <<<"$block"
+  [ "${lines[0]}" = broker_revoke_grace ]
+  [ "${lines[1]}" = "  env:       SBXCTR_BROKER_REVOKE_GRACE" ]
+  [ "${lines[2]}" = "  files:     user, project" ]
+  [ "${lines[3]}" = "  sections:  general, container, container.broker" ]
+  [ "${lines[4]}" = "  default:   600" ]
+  [[ ${lines[5]} == "  "*seconds* ]]
+  [ "${#lines[@]}" -eq 6 ]
+  [ "$(grep -n '^broker_revoke_grace$' <<<"$output" | cut -d: -f1)" -gt "$(grep -n '^broker_max_runtime$' <<<"$output" | cut -d: -f1)" ]
+}
+
+@test "revoke grace: gen lists the key commented out in its three sections only" {
+  local scope tpl sec
+  for scope in --user --project; do
+    run "$SCRIPT" config gen "$scope" --dry-run
+    [ "$status" -eq 0 ]
+    tpl=$output
+    for sec in general container container.broker; do
+      [[ $(section_lines "$tpl" "$sec") == *$'\n# broker_revoke_grace = "600"'* ]] || {
+        echo "$scope [$sec]: no commented broker_revoke_grace" >&2
+        return 1
+      }
+    done
+    for sec in container.agent container.proxy; do
+      [[ $(section_lines "$tpl" "$sec") != *broker_revoke_grace* ]] || {
+        echo "$scope [$sec]: broker_revoke_grace must not be there" >&2
+        return 1
+      }
+    done
+    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 3 ]
+    ! grep -q '^broker_revoke_grace' <<<"$tpl"
+  done
 }

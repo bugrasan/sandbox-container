@@ -592,3 +592,164 @@ Consequences:
 - Scripts and tests that parse the old direction of `config policy --diff` must change
 - Piped, captured, and test output stays byte for byte plain `diff -u`
 - The filter must not hide a `diff` status above 1
+
+## AD-32 – one proxy listener and one allowlist per client
+
+Context:
+- The token broker needs `api.github.com`; the agent needs a wider list
+- One shared allowlist would give the broker every host of the agent, and the agent the broker's access
+- The original sandbox design (DEC-11) asks for one socket and one Squid port per client, so logs and allowlists stay apart
+
+Decision:
+- `proxy` gets a second listener, `http_port 127.0.0.1:3129 name=broker`, next to the agent listener on port 3128
+- The broker connects through its own socket `/run/egress-broker/http.sock`, which `socat` in `proxy` forwards to port 3129
+- `templates/squid.conf` (version 3) puts the broker rules first: `acl from_broker myportname broker`, deny all but CONNECT to port 443 for `api.github.com`, deny `private`, then allow
+- The agent rules stay as before; a new `github` group (`github.com`, `api.github.com`, `codeload.github.com`) joins the agent allowlist so `git` and `gh` work
+- With the broker on, `pm up` refuses to start when `local/squid.conf` has no line `http_port 127.0.0.1:3129 name=broker`
+
+Consequences:
+- The broker can reach one host; a compromised broker cannot use the agent's allowlist
+- The agent's allowlist grows by three GitHub hosts, even though the broker token is the only credential it holds for them
+- Local copies of `squid.conf` with version 1 or 2 need a manual merge (TD-03); `config policy --diff` shows it
+- Each client adds a socket, a volume, and a listener; this scales by hand, not by configuration
+
+## AD-33 – the token broker runs without a network
+
+Context:
+- The broker holds the app's private key in memory and must call the GitHub API
+- A broker with a normal network could send the key or tokens to any host
+
+Decision:
+- `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
+- Inside the container, `socat` listens on `127.0.0.1:3128` and forwards to that socket, so `curl` gets `HTTPS_PROXY=http://127.0.0.1:3128`
+- Hardening: user `10015:10015` (different from the agent's 1000 and Squid's 13), `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `restart: "no"`
+- The broker serves the current token on `/run/broker/token.sock` in the volume `broker-sock`; the agent mounts it read-only
+- The agent `depends_on` the broker with `service_healthy`; compose stops the agent first, then the broker, then the proxy, so the revoke call still finds its proxy
+
+Consequences:
+- An agent without a broker token gets nothing: `restart: "no"` fails closed
+- The agent can read the current token (limited by repos, permissions, and an hour); it can never read the key
+- `pids_limit` must stay at least `4 * BROKER_MAX_CLIENTS + 16`, because each socket connection costs about 4 processes
+- A stop that takes more than 60 s, or a `SIGKILL`, leaves the token valid until its hour ends
+- The broker adds one image to build (`Dockerfile.broker`), one more container name, and one more volume
+
+## AD-34 – the key travels over stdin into broker memory (T1)
+
+Context:
+- The app's private key must reach the broker without a file, an environment variable, or a command line in the container
+- Decrypting needs a person at the host (passphrase, or YubiKey PIN and touch)
+
+Decision:
+- The key sits on the host as an `age`-encrypted file; `sbxctr.sh` runs `age -d [-i <identity>] <file> | docker-compose exec -T token-broker broker-load-key`
+- `broker-entrypoint` creates a FIFO `/tmp/key/key.fifo` (mode 0600, folder 0700); `gh-app-token` reads it once into the unexported shell variable `APP_KEY`, then removes the FIFO
+- `gh-app-token` signs with `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file
+- Every broker start repeats the load: `pm up`, `pm start`, and `pm broker-restart`
+  - superseded by AD-38: load when the broker needs a key, not on every `up` or `start`
+- Host mode stays: without `GH_APP_KEY_FIFO`, `gh-app-token` reads the file named by `GH_APP_KEY`
+
+Rejected options:
+- Podman secrets: the key would sit in the secret store Reasoning (unverified): the store is on disk, outside the encrypted file; KEY-09 forbids it
+- A tmpfs file in the broker: the key would exist as a file for the life of the container, which KEY-09 forbids; the FIFO holds no data on the filesystem
+- A host signer (a process on the host that signs for the broker): the key never enters the container, but the broker needs a channel to the host Reasoning (unverified): this weakens the no-network isolation; kept open as T2 (FUT-03)
+
+Consequences:
+- No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; the stream passes through the host `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
+- Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-07 in `tech-debt.md`)
+- A process running as UID 10015 in the broker may read the memory of `gh-app-token` (unverified under `no-new-privileges`)
+- A new or recreated broker needs a person at the terminal; AD-38 allows reuse of a serving broker without another prompt
+- Whether `exec -T` passes stdin on Podman through `docker-compose` is untested (FUT-07)
+
+## AD-35 – broker keys in the TOML config files
+
+Context:
+- The broker adds 13 keys; the first draft used flat `KEY=value` lines with a `GH_` and `GIT_` prefix
+- AD-20 replaced those files with TOML files that have sections, and `docs/spec-toml-config.md` S3 maps each broker key to its sections
+
+Decision:
+- The original broker enable key used `[general]`; the other broker keys used `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` used `[general]`, `[container]`, and `[container.agent]`
+  - superseded by AD-38 and `spec-gh-token-broker.md` CFG-22 to CFG-24: the broker keys are renamed, `broker_max_runtime` and `broker_revoke_grace` also allow `[general]` and `[container]`, and revoke grace is new
+- Every broker key has the files `user,project` (AD-29): both files may set it
+- The encrypted key and age identity settings take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
+- The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
+- The GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
+- The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21), including `SBXI_GIT_NAME` and `SBXI_GIT_EMAIL`
+- Every key has a check that runs before any compose command
+  - superseded by AD-38 for `broker-check`: it reads broker settings without key preflight; stop and down also retain their cleanup behavior with broken settings
+- The permissions are written as `name:level,...` and converted to JSON with `jq` for the broker
+
+Consequences:
+- The first draft's split into project keys and user keys by file is gone: every broker key may sit in either file
+- An environment variable still overrides a key for every container (S5 limit)
+- Long lists of repos or permissions stay one string; TOML arrays are a later change (S3)
+
+## AD-36 – withdrawn: version label next to the numeric `VERSION`
+
+- The first draft kept `VERSION=5` and added a separate label for the broker build
+- Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-toml_conf_broker`
+- `install` refuses a tagged build, and the project-copy check skips tagged versions (S10)
+
+## AD-37 – macOS runs through Homebrew GNU tools and a Podman machine
+
+Context:
+- `sbxctr.sh` uses `realpath -m`, `readlink -f`, `find -printf`, and a Bash 4.3 feature (namerefs); the macOS tools and `/bin/bash` do not provide them
+- On macOS, Podman runs in a virtual machine, so the API socket is not under `$XDG_RUNTIME_DIR`
+
+Decision:
+- The script needs Bash 4.3 or later; if `BASH_VERSINFO` is older it exits with code 2 and a hint to install Bash with Homebrew
+- On Darwin it prepends the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`, each `libexec/gnubin`) to `PATH` when they exist; the Homebrew prefix comes from `brew --prefix`, else `/opt/homebrew`, then `/usr/local`
+- `export_compose_env` reads the socket from `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` and stops with `podman machine is not running; run: podman machine start` when the state is not `running`
+- `script_version` avoids the GNU-only `sed` command `T`
+- Bind mounts work only for folders shared into the machine; the default share is `$HOME`, so `~/code` works ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html))
+
+Consequences:
+- macOS users install `bash`, `coreutils`, `findutils`, and `gnu-sed` first; `doctor` checks them
+- The script adds no macOS-specific code paths beyond `PATH`, the Bash check, and the socket lookup
+- The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
+  The tests also stub `uname`, `brew`, and `podman` (TD-09)
+
+## AD-38 – state-driven broker lifecycle (S1)
+
+Status: settled design; implementation and container-engine behavior remain unverified.
+
+Context:
+- A running broker may still be waiting for its key, minting, or serving a stale token; container status alone cannot decide whether to load the key
+- The FIFO disappears before the first mint completes, so its absence alone does not mean the broker is ready
+- A proxy that has started may not yet accept connections; a failed refresh can outlive a socket-only healthcheck
+- Only a person at the host can supply the key, so an automatic broker restart cannot recover it
+
+Decision:
+- Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
+- Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
+- For `up`, start the proxy and its dependencies with `docker-compose up -d [--build] proxy`, then wait at most `broker_key_timeout` seconds for proxy health.
+  Only then run `docker-compose up -d --no-deps [--build] token-broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
+  Warn if explicit per-run options cannot affect a reused broker.
+  After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
+- Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)
+- A broker healthcheck requires a socket and a fresh token file; the broker override alone adds proxy healthchecks for both sockets and ports
+- On a missed token refresh deadline, stop serving, revoke during cleanup, and exit without an automatic restart; report a separate recovery message when maximum runtime ends the broker
+- Add `broker-check` to report state and verify the agent's real `gh` path without exposing a token or loading the key
+- Rename the broker settings by subject without aliases; add a per-run runtime option and a configurable, background-scheduled old-token revoke grace as specified in CFG-22 to CFG-24
+- Supersede AD-34's requirement to load the key on every `up` or `start`, and the affected naming, section, and key-preflight details of AD-35; the key-custody model and file precedence remain
+
+Consequences:
+- A broker that remains serving after compose `up` is reused without a prompt; a waiting broker gets a key, while a stale one is recreated and needs a new key
+- State polling, locks, signal handling, deadline handling, and background revocation add complexity and require focused tests
+- Revocation grace may be shortened after a delayed refresh, and a failed revoke cannot guarantee revocation before expiry (spec OPEN-01)
+- A stopped broker cannot mint tokens until a person restarts it and supplies the key; a running agent is not recreated by `broker-restart`
+- Container-engine end-to-end testing against a mock API is deferred to issue #8; healthcheck scheduling on rootless Podman through `docker-compose` remains unverified
+
+## AD-39 – alternative S2: recreate on every up and start
+
+Status: alternative, not selected.
+
+Context:
+- S1 avoids unnecessary key prompts but depends on correct state detection and a bounded state machine
+- Recreating the broker avoids distinguishing a running broker's intermediate or stale states
+
+Decision:
+- Keep S2 as the alternative: always recreate the broker and reload the key on every `up` and `start`
+- Reconsider switching to S2 if state detection keeps failing, or if the number of states grows
+
+Consequences:
+- S2 would require a person to supply the key on every `up` and `start`, even when the previous broker was serving
+- The selected design remains S1 under AD-38 until a later decision changes it
