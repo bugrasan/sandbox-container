@@ -67,6 +67,7 @@ default_rows() {
     'gh_apps_token_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
     'broker_refresh|2700|default'
     'broker_max_runtime|4h|default'
+    'broker_revoke_grace|600|default'
     'gh_apps_client_id|""|default'
     'gh_apps_installation_id|""|default'
     "gh_apps_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
@@ -83,7 +84,8 @@ BROKER_KEYS=(
   "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
   'gh_apps_token_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
   'broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
-  'broker_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d'
+  'broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d'
+  'broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
   'gh_apps_client_id|user,project|container.broker||client ID of the GitHub App'
   'gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App'
   'gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
@@ -772,8 +774,11 @@ expected_gen() {
     file_lacks "$PROJ_CFG" "# $k = "
   done
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 24 ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 20 ]
+  # one line per key and allowed section: general 11, container 5,
+  # container.agent 3, container.broker 10; the project file lacks the 4
+  # user-only keys
+  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 29 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 25 ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -2007,4 +2012,105 @@ stub_failing_diff() {
   [ "$status" -ne 0 ]
   run_tty_clean "'$SCRIPT' config policy --diff"
   [ "$status" -ne 0 ]
+}
+
+# --- broker_revoke_grace (CFG-22; spec-toml-config key table) ---
+
+# Prints the lines of the template $1 that sit in section $2 ("" is the part
+# before the first header)
+section_lines() {
+  awk -v sec="$2" '
+    /^\[.*\]$/ { cur = substr($0, 2, length($0) - 2); next }
+    cur == sec' <<<"$1"
+}
+
+@test "revoke grace: show lists the key after broker_max_runtime with default 600" {
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+  local keys
+  keys=$(awk '/^broker_(max_runtime|revoke_grace|refresh) / { print $1 }' <<<"$output" | tr '\n' ' ')
+  [ "$keys" = "broker_refresh broker_max_runtime broker_revoke_grace " ]
+}
+
+@test "revoke grace: show reads user and project files and env, project before user" {
+  mkdir -p "${USER_CFG%/*}"
+  printf '[container.broker]\nbroker_revoke_grace = "120"\n' >"$USER_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^broker_revoke_grace +120 +user$' <<<"$output"
+  printf '[general]\nbroker_revoke_grace = "180"\n' >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^broker_revoke_grace +180 +project$' <<<"$output"
+  SBXCTR_BROKER_REVOKE_GRACE=240 run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^broker_revoke_grace +240 +env$' <<<"$output"
+}
+
+@test "revoke grace: [general], [container], and [container.broker] are accepted" {
+  local sec
+  mkdir -p "${USER_CFG%/*}"
+  for sec in general container container.broker; do
+    printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
+    run --separate-stderr "$SCRIPT" config show
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ] || { echo "[$sec]: $stderr" >&2; return 1; }
+    grep -Eq '^broker_revoke_grace +300 +user$' <<<"$output" || {
+      echo "[$sec]: $output" >&2
+      return 1
+    }
+  done
+}
+
+@test "revoke grace: [container.agent] and [container.proxy] warn and are skipped" {
+  local sec
+  mkdir -p "${USER_CFG%/*}"
+  for sec in container.agent container.proxy; do
+    printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
+    run "$SCRIPT" config show
+    [ "$status" -eq 0 ]
+    [[ $output == *"key 'broker_revoke_grace' is not allowed in [$sec]"* ]] || {
+      echo "[$sec]: $output" >&2
+      return 1
+    }
+    grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+  done
+}
+
+@test "revoke grace: keys describes the key with files, sections, and default" {
+  run "$SCRIPT" config keys
+  [ "$status" -eq 0 ]
+  local block
+  block=$(awk '/^broker_revoke_grace$/ { f = 1 } f { if ($0 == "") exit; print }' <<<"$output")
+  mapfile -t lines <<<"$block"
+  [ "${lines[0]}" = broker_revoke_grace ]
+  [ "${lines[1]}" = "  env:       SBXCTR_BROKER_REVOKE_GRACE" ]
+  [ "${lines[2]}" = "  files:     user, project" ]
+  [ "${lines[3]}" = "  sections:  general, container, container.broker" ]
+  [ "${lines[4]}" = "  default:   600" ]
+  [[ ${lines[5]} == "  "*seconds* ]]
+  [ "${#lines[@]}" -eq 6 ]
+  [ "$(grep -n '^broker_revoke_grace$' <<<"$output" | cut -d: -f1)" -gt "$(grep -n '^broker_max_runtime$' <<<"$output" | cut -d: -f1)" ]
+}
+
+@test "revoke grace: gen lists the key commented out in its three sections only" {
+  local scope tpl sec
+  for scope in --user --project; do
+    run "$SCRIPT" config gen "$scope" --dry-run
+    [ "$status" -eq 0 ]
+    tpl=$output
+    for sec in general container container.broker; do
+      [[ $(section_lines "$tpl" "$sec") == *$'\n# broker_revoke_grace = "600"'* ]] || {
+        echo "$scope [$sec]: no commented broker_revoke_grace" >&2
+        return 1
+      }
+    done
+    for sec in container.agent container.proxy; do
+      [[ $(section_lines "$tpl" "$sec") != *broker_revoke_grace* ]] || {
+        echo "$scope [$sec]: broker_revoke_grace must not be there" >&2
+        return 1
+      }
+    done
+    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 3 ]
+    ! grep -q '^broker_revoke_grace' <<<"$tpl"
+  done
 }

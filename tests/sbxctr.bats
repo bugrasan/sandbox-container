@@ -666,7 +666,7 @@ EOF
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test broker-restart; do
+  for c in build up ps stop start down proxy-restart test broker-restart broker-check; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]

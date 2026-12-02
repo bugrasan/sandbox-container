@@ -332,7 +332,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Where is the GitHub App key?**
 - On the host, as an `age`-encrypted file (default `~/.config/sbxctr/gh-app.pem.age`); setup in `github-app-setup.md`
-- At `pm up`, `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34)
+- When the broker needs a key (state `none`, `init`, `waiting`, or `stale`), `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34, AD-38)
 - In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
 - It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
 - On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
@@ -345,6 +345,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Signing uses `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY")`; the key passes through a `/dev/fd` pipe (tested with OpenSSL 3.5 in the script tests)
 - Options that leave a file (Podman secrets, a tmpfs file) are rejected in AD-34
 - Memory can still be swapped to disk (TD-07)
+- Ctrl-C or TERM during the key load stops the broker, so no broker keeps waiting for a key; `gh-app-token` itself gives up after `broker_key_timeout` seconds (exit code 3)
 
 **Why does the broker run as UID 10015?**
 - The agent is 1000 and Squid is 13; a different UID keeps files and log lines on shared volumes attributable to one service (BR-06)
@@ -357,12 +358,37 @@ Statements marked "unverified" or "untested" have not been run.
 - The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
 
 **How are tokens revoked?**
-- `gh-app-token run` revokes its token when the wrapped command ends, on `TERM` and `INT`, and at the maximum runtime (`broker_max_runtime`, default 4 h)
-- On refresh, the old token stays valid for 60 s, then it is revoked
+- `gh-app-token run` attempts to revoke its tokens when the wrapped command ends, on `TERM` and `INT`, at the maximum runtime (`broker_max_runtime`, default 4 h), and when the token expires without a refresh (BR-73, BR-74)
+- On refresh, the old token stays valid for `broker_revoke_grace` seconds (default 600; range 60 to 3600 − `broker_refresh` − 60), then a background job revokes it; the next refresh still comes after `broker_refresh` seconds (BR-75)
+- The grace exists because the agent's `gh` reads the token once when a command starts; a longer `gh` command across a refresh gets `401` after the grace
+- After a delayed refresh the grace is cut so that the old token is revoked one minute before it expires (OPEN-01); a failed revoke call cannot be guaranteed away (LIM-03)
 - `pm stop` and `pm down` stop the agent first, then the broker (which revokes), then the proxy, so the revoke call still has a route (BR-08)
 - After a `SIGKILL` or a stop that takes more than 60 s, tokens stay valid until their hour ends (LIM-03)
-- A stop during a refresh still writes the new token, so cleanup revokes it
+- A stop during a refresh still writes the new token, so cleanup attempts to revoke it
+- Stop and expiry cleanup attempts to revoke the current token and every outstanding old token at once
 - `stop_grace_period` of the broker is 60 s; each revoke during cleanup has a 10 s limit, so both revokes fit
+
+**Which states does the broker have, and what does `pm up` do in each?**
+- `none` (not running), `init`, `waiting`, `minting`, `serving`, and `stale` (CMD-31); the broker writes `init`, `waiting`, `minting`, and `serving` to `/tmp/broker/state`, and `broker-health` decides `stale`
+- `up` and `start` load the key in `none`, `init`, and `waiting`, recreate and load in `stale`, wait in `minting`, and do nothing in `serving`; the table is in `INSTRUCTIONS.md`, section 12
+- Why not recreate the broker on every `up` and `start` (S2)? That prompts every time; AD-39 keeps S2 as the alternative and names the triggers for a switch: state detection keeps failing, or the number of states grows
+
+**What happens when a refresh keeps failing, or the maximum runtime ends?**
+- The broker fails closed and does not restart: compose uses `restart: "no"`, and a restart could not supply the key anyway (AD-34)
+- No refresh by one minute before the token expires: the broker stops serving, attempts to revoke, removes the socket, exits 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-73)
+- Maximum runtime: exit 124 and `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-74)
+- Recover with `./sbxctr.sh broker-restart`; the agent keeps running and has no token until the broker serves again
+- The health check does not restart anything: Podman's `--health-on-failure` defaults to `none` ([podman-run](https://docs.podman.io/en/latest/markdown/podman-run.1.html)); whether rootless Podman runs compose health checks on schedule through `docker-compose` is unverified (FUT-08)
+
+**How do I check that the token works end to end?**
+- `./sbxctr.sh broker-check` (also `pm broker-check`) reports the broker state, then runs `gh-token-client check` in the agent; the check goes through the agent's `gh` shim, so it covers agent, socket, token, agent proxy, Squid, and the API (CMD-34, CMD-35)
+- It shows the token prefix and length only, lists the installation's repos, checks each repo in `gh_apps_token_repos`, and exits 1 on a failure or when the agent does not run
+- It loads no key and restarts nothing
+
+**What do `--max-runtime` and `--revoke-grace` change?**
+- They override `broker_max_runtime` and `broker_revoke_grace` for the broker run that `up`, `start`, or `broker-restart` starts; precedence is option, `SBXCTR_<KEY>`, project file, user file, default (CFG-23)
+- They are not written to a file and never change GitHub's one-hour token life
+- A reused running broker keeps its old values; the command warns and names `broker-restart`
 
 **Why do my own `gh` credentials bypass the broker?**
 - The broker only controls the token that `git` and `gh` get from the socket; it cannot block other credentials in the agent
@@ -377,7 +403,7 @@ Statements marked "unverified" or "untested" have not been run.
 **Why is the broker opt-in, and why does `pm up` ask for a passphrase?**
 - With `broker = "off"` (default), nothing changes from version 5
 - With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
-- Every broker start repeats the prompt: `pm up`, `pm start`, and `pm broker-restart` (or the top-level `broker-restart`)
+- A new or recreated broker repeats the prompt; `pm broker-restart` (or the top-level `broker-restart`) always does, and `pm up` and `pm start` ask only when the broker state needs a key; a `serving` broker is reused with no prompt (AD-38)
 - The broker keys live in `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
 - The broker becomes opt-out later (FUT-04)
 

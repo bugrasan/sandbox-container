@@ -98,6 +98,7 @@ Sandbox (see '$PROG help pm'):
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
   broker-restart restart the GitHub token broker (needs broker = "on")
+  broker-check   check the broker and gh in the agent (needs broker = "on")
   test           run the acceptance tests
 
 Config (see '$PROG help config'):
@@ -135,10 +136,13 @@ Commands:
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
   broker-restart restart the GitHub token broker (needs broker = "on")
+  broker-check   check the broker and gh in the agent (needs broker = "on")
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
+  --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
+  --revoke-grace up, start, broker-restart: old-token grace, seconds
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -189,6 +193,8 @@ cmd_info() {
   local force='overwrite an existing target; keep a backup'
   local user='--user|use the user file' project='--project|use the project file'
   local diff='--diff|print a diff; write nothing'
+  local rt='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
+  local grace='--revoke-grace <sec>|seconds to keep the old token, this run only'
   CI_OPTS=()
   case $1 in
     init)
@@ -267,16 +273,26 @@ Exit 1 if a required check fails.' ;;
         "--force|$force" "$diff") ;;
     build | 'pm build') CI_USAGE=$1 CI_DESC='Build the images.' ;;
     up | 'pm up')
-      CI_USAGE="$1 [--build]" CI_DESC='Start the sandbox.'
-      CI_OPTS=('--build|build the images first') ;;
+      CI_USAGE="$1 [--build] [--max-runtime <dur>] [--revoke-grace <sec>]"
+      CI_DESC='Start the sandbox.'
+      CI_OPTS=('--build|build the images first' "$rt" "$grace") ;;
     ps | 'pm ps') CI_USAGE=$1 CI_DESC='List the containers.' ;;
     stop | 'pm stop') CI_USAGE=$1 CI_DESC='Stop the containers.' ;;
-    start | 'pm start') CI_USAGE=$1 CI_DESC='Start stopped containers.' ;;
+    start | 'pm start')
+      CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
+      CI_DESC='Start stopped containers.'
+      CI_OPTS=("$rt" "$grace") ;;
     down | 'pm down') CI_USAGE=$1 CI_DESC='Remove the containers and their volumes.' ;;
     proxy-restart | 'pm proxy-restart')
       CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
     broker-restart | 'pm broker-restart')
-      CI_USAGE=$1 CI_DESC='Restart the token broker and load the GitHub App key (needs broker = "on").' ;;
+      CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
+      CI_DESC='Restart the token broker and load the GitHub App key (needs broker = "on").'
+      CI_OPTS=("$rt" "$grace") ;;
+    broker-check | 'pm broker-check')
+      CI_USAGE=$1
+      CI_DESC='Check the broker, the token, and gh in the agent (needs broker = "on").
+Report only; exit 1 if a check fails.' ;;
     test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
     *) die "internal error: no help for '$1'" ;;
   esac
@@ -374,9 +390,27 @@ parse_opts() {
     exec | completion | help) ;;
     *) [ ${#ARGS[@]} -eq 0 ] || uerr "unexpected argument '${ARGS[0]}'" ;;
   esac
+  case $display in
+    up | start | broker-restart | 'pm up' | 'pm start' | 'pm broker-restart') check_run_opts ;;
+  esac
 }
 
 opt_set() { [ -n "${OPTS[$1]+x}" ]; }
+
+# Checks the values of --max-runtime and --revoke-grace as the CLI sees them;
+# the range of the grace needs broker_refresh and is checked with the settings
+check_run_opts() {
+  local v
+  if opt_set --max-runtime; then
+    v=${OPTS[--max-runtime]}
+    [[ $v =~ ^[0-9]+[smhd]$ && ! $v =~ ^0+[smhd]$ ]] ||
+      uerr "--max-runtime '$v' is invalid; use a nonzero whole number with s, m, h, or d (e.g. 2h)"
+  fi
+  if opt_set --revoke-grace; then
+    v=${OPTS[--revoke-grace]}
+    [[ $v =~ ^[0-9]+$ ]] || uerr "--revoke-grace '$v' is invalid; use whole seconds (e.g. 600)"
+  fi
+}
 
 # Fails when two given options exclude each other; each argument is a pair
 # "<a> <b>". The first clash in command-line order is named (OP-11)
@@ -398,7 +432,7 @@ excl() {
 group_cmds() {
   case $1 in
     config) echo 'show path gen keys validate policy mounts' ;;
-    pm) echo 'build up ps stop start down proxy-restart broker-restart test' ;;
+    pm) echo 'build up ps stop start down proxy-restart broker-restart broker-check test' ;;
   esac
 }
 
@@ -420,7 +454,7 @@ help_main() {
         uerr "unknown topic '$b'"
       fi ;;
     init | update | exec | completion | install | doctor | help | dk | docker | build | up | ps | \
-      stop | start | down | proxy-restart | broker-restart | test)
+      stop | start | down | proxy-restart | broker-restart | broker-check | test)
       [ -z "$b" ] || uerr "unknown topic '$b'"
       print_cmd_help "${a/docker/dk}" ;;
     *) uerr "unknown topic '$a'" ;;
@@ -1139,6 +1173,8 @@ machine_socket() {
   export DOCKER_HOST=unix://$sock
 }
 
+SKIP_SOCKET_START=0
+
 export_compose_env() {
   local files
   unset COMPOSE_PROJECT_NAME
@@ -1149,15 +1185,16 @@ export_compose_env() {
     export SBXI_GH_APPS_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_APPS_INSTALLATION_ID=$BR_INSTALL_ID \
       SBXI_GH_APPS_TOKEN_REPOS=$BR_REPOS SBXI_GH_APPS_TOKEN_PERMS_JSON=$BR_PERMS_JSON \
       SBXI_BROKER_REFRESH=$BR_REFRESH SBXI_BROKER_MAX_RUNTIME=$BR_MAX_RUNTIME \
-      SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_GIT_NAME=$BR_GIT_NAME \
-      SBXI_GIT_EMAIL=$BR_GIT_EMAIL
+      SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_BROKER_REVOKE_GRACE=$BR_REVOKE_GRACE \
+      SBXI_GIT_NAME=$BR_GIT_NAME SBXI_GIT_EMAIL=$BR_GIT_EMAIL
   fi
   export COMPOSE_FILE=$files:$SBX_DIR/$MOUNTS_YAML
   if [ "$OS" = Darwin ]; then
     machine_socket
   else
     [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set"
-    systemctl --user start podman.socket
+    # broker-check only reports; it does not start the socket service
+    ((SKIP_SOCKET_START)) || systemctl --user start podman.socket
     export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
   fi
 }
@@ -1239,9 +1276,18 @@ load_broker_settings() {
     die "broker_refresh '$v' is invalid; use a number of seconds from 300 to 3300"
   fi
   BR_REFRESH=$((10#$v))
-  BR_MAX_RUNTIME=$(setting broker_max_runtime 4h broker)
+  if opt_set --max-runtime; then BR_MAX_RUNTIME=${OPTS[--max-runtime]}
+  else BR_MAX_RUNTIME=$(setting broker_max_runtime 4h broker)
+  fi
   [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
     die "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
+  if opt_set --revoke-grace; then v=${OPTS[--revoke-grace]}
+  else v=$(setting broker_revoke_grace 600 broker)
+  fi
+  if ! in_range "$v" 60 $((3600 - BR_REFRESH - 60)); then
+    die "broker_revoke_grace '$v' is invalid; use whole seconds from 60 to $((3600 - BR_REFRESH - 60)) (3600 - broker_refresh - 60, with broker_refresh $BR_REFRESH)"
+  fi
+  BR_REVOKE_GRACE=$((10#$v))
   v=$(setting broker_key_timeout 120 broker)
   if ! in_range "$v" 10 600; then
     die "broker_key_timeout '$v' is invalid; use a number of seconds from 10 to 600"
@@ -1271,7 +1317,7 @@ load_broker_settings() {
 # ps, build, proxy-restart), so cfg-02-broker.yaml still interpolates
 broker_placeholders() {
   BR_CLIENT_ID=- BR_INSTALL_ID=0 BR_REPOS=- BR_PERMS_JSON='{}' BR_REFRESH=2700
-  BR_MAX_RUNTIME=4h BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
+  BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
 }
 
 # Checks before up, start, and broker-restart (CFG-21, PRX-07)
@@ -1290,11 +1336,195 @@ broker_preflight() {
   fi
 }
 
-# Prints the ID of the running token-broker container; fails if it is not
-# running
-broker_running_id() {
-  docker-compose exec -T token-broker true </dev/null >/dev/null 2>&1 &&
-    docker-compose ps -q token-broker
+# --- lifecycle lock (CMD-33) ---
+
+# The lock is a directory with the owner PID in its file "pid"; a recovery
+# claim is the sibling directory "<lock>.recover". Nothing is ever deleted
+# recursively
+LOCK_DIR=''
+
+lock_hint() {
+  echo "if no lifecycle command runs, remove $1 by hand and run the command again"
+}
+
+# Succeeds if process $1 runs; fails with 1 only when the process is
+# confirmed missing, and with 2 when the answer is unclear (no valid PID, a
+# permission error, a failing or contradicting probe). Missing means: kill -0
+# reports "No such process" (ESRCH), and a working ps (it lists this shell)
+# does not list the PID. Any other failure of either probe is not "dead"
+pid_alive() {
+  local pid=$1 err out self
+  [[ $pid =~ ^[0-9]+$ ]] && ((10#$pid > 0)) || return 2
+  pid=$((10#$pid))
+  err=$(LC_ALL=C kill -0 "$pid" 2>&1) || {
+    [[ $err == *"No such process"* ]] || return 2
+    out=$(LC_ALL=C ps -p "$pid" -o pid= 2>/dev/null) || out=
+    self=$(LC_ALL=C ps -p "$$" -o pid= 2>/dev/null) || self=
+    [[ ${self//[[:space:]]/} == "$$" ]] || return 2
+    [[ -z ${out//[[:space:]]/} ]] || return 2
+    return 1
+  }
+  return 0
+}
+
+# Takes over the lock $1 of a dead owner. Returns when the caller should try
+# mkdir again; dies when the lock is live or its state is unclear. The claim
+# directory $1.recover lies outside the lock, so one command recovers at a
+# time and the claim outlives the lock it removes
+recover_lock() {
+  local dir=$1 claim=$1.recover pid='' pid2 st=0 i e
+  for ((i = 0; i < 3; i++)); do
+    [ -d "$dir" ] || return 0
+    pid=$(cat "$dir/pid" 2>/dev/null) || pid=
+    [ -z "$pid" ] || break
+    sleep 1
+  done
+  [ -d "$dir" ] || return 0
+  [ -n "$pid" ] || die "lock $dir has no owner PID; $(lock_hint "$dir")"
+  pid_alive "$pid" || st=$?
+  case $st in
+    0) die "another lifecycle command is running (PID $pid); wait until it ends" ;;
+    2) die "cannot tell whether the owner of lock $dir (PID '$pid') still runs; $(lock_hint "$dir")" ;;
+  esac
+  while IFS= read -r e; do
+    [ "$e" = pid ] || die "lock $dir holds the unexpected entry '$e'; $(lock_hint "$dir")"
+  done < <(ls -A "$dir" 2>/dev/null)
+  if ! mkdir "$claim" 2>/dev/null; then
+    for ((i = 0; i < 20; i++)); do
+      [ -d "$claim" ] || return 0
+      sleep 1
+    done
+    die "recovery claim $claim is abandoned; remove it by hand if no lifecycle command runs, then run the command again"
+  fi
+  # the claim is ours: confirm that the owner is still the dead one
+  pid2=$(cat "$dir/pid" 2>/dev/null) || pid2=
+  st=0
+  pid_alive "$pid2" || st=$?
+  if [ "$pid2" = "$pid" ] && [ "$st" -eq 1 ]; then
+    if ! { rm -f "$dir/pid" && rmdir "$dir"; }; then
+      rmdir "$claim" 2>/dev/null || true
+      die "cannot remove the stale lock $dir; $(lock_hint "$dir")"
+    fi
+  fi
+  rmdir "$claim" || die "cannot remove the recovery claim $claim"
+}
+
+# Removes the lock if this process owns it
+release_lock() {
+  local dir=$LOCK_DIR
+  [ -n "$dir" ] || return 0
+  LOCK_DIR=''
+  [ "$(cat "$dir/pid" 2>/dev/null || true)" = "$$" ] || return 0
+  rm -f "$dir/pid"
+  rmdir "$dir" 2>/dev/null ||
+    echo "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")" >&2
+}
+
+# EXIT releases the lock (also after die); a signal ends the command
+lock_traps() {
+  trap release_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+acquire_lock() {
+  local dir=$SBX_DIR/local/.lifecycle.lock i
+  for ((i = 0; i < 5; i++)); do
+    if mkdir "$dir" 2>/dev/null; then
+      if ! echo "$$" >"$dir/pid"; then
+        rmdir "$dir" 2>/dev/null || true
+        die "cannot write $dir/pid"
+      fi
+      LOCK_DIR=$dir
+      lock_traps
+      return 0
+    fi
+    [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local missing"
+    recover_lock "$dir"
+  done
+  die "cannot take the lock $dir; $(lock_hint "$dir")"
+}
+
+# --- broker state and waits (CMD-31, CMD-32) ---
+
+# Reads the state file, the socket, and broker-health in one exec: "<file
+# state> <socket 0|1> <health 0|1>"; a missing state file counts as init
+readonly BROKER_PROBE='s=$(cat /tmp/broker/state 2>/dev/null) || s=init; k=0; [ -S /run/broker/token.sock ] && k=1; h=1; broker-health >/dev/null 2>&1 && h=0; echo "$s $k $h"'
+
+# Sets BSTATE to none, init, waiting, minting, serving, or stale. A failed
+# probe of a running broker is tried three times, then dies with the log hint
+BSTATE=''
+broker_state() {
+  local out s k h i id
+  for ((i = 1; i <= 3; i++)); do
+    if out=$(docker-compose exec -T token-broker sh -c "$BROKER_PROBE" </dev/null 2>/dev/null); then
+      read -r s k h <<<"$out"
+      case $s in
+        init | waiting | minting) BSTATE=$s ;;
+        serving)
+          if [ "${k:-0}" != 1 ]; then BSTATE=minting
+          elif [ "${h:-1}" = 0 ]; then BSTATE=serving
+          else BSTATE=stale
+          fi ;;
+        *) die "the broker reports the unknown state '$s'; see 'podman logs $NAME.token-broker'" ;;
+      esac
+      return 0
+    fi
+    # an empty answer means no running container; a failing ps is an error
+    if id=$(docker-compose ps -q token-broker </dev/null 2>/dev/null) && [ -z "$id" ]; then
+      BSTATE=none
+      return 0
+    fi
+    ((i == 3)) || sleep 1
+  done
+  die "cannot read the broker state; see 'podman logs $NAME.token-broker'; is podman.socket active (systemctl --user start podman.socket)?"
+}
+
+# Stops the broker and dies with the log hint
+broker_wait_failed() {
+  docker-compose stop token-broker || true
+  die "$1; see 'podman logs $NAME.token-broker'"
+}
+
+# Polls (BSTATE is current) until the broker is in state $1, waiting or
+# serving, for at most BR_KEY_TIMEOUT seconds; none means it died
+wait_broker() {
+  local want=$1 deadline
+  deadline=$(($(date +%s) + BR_KEY_TIMEOUT))
+  while :; do
+    [ "$BSTATE" != "$want" ] || return 0
+    [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'"
+    if [ "$want" = waiting ]; then
+      case $BSTATE in
+        minting | serving | stale) die "the broker is $BSTATE and does not wait for a key; see 'podman logs $NAME.token-broker'" ;;
+      esac
+    fi
+    (($(date +%s) < deadline)) ||
+      broker_wait_failed "the broker did not reach $want within ${BR_KEY_TIMEOUT}s"
+    sleep 1
+    broker_state
+  done
+}
+
+# Polls the health of the proxy before the broker starts (start only; up
+# leaves this gate to compose)
+wait_proxy() {
+  local deadline
+  command -v podman >/dev/null || die "podman not found"
+  deadline=$(($(date +%s) + BR_KEY_TIMEOUT))
+  until podman healthcheck run "$NAME.proxy" >/dev/null 2>&1; do
+    (($(date +%s) < deadline)) ||
+      die "the proxy is not healthy within ${BR_KEY_TIMEOUT}s; see 'podman logs $NAME.proxy'"
+    sleep 1
+  done
+}
+
+# Stops the broker on INT or TERM during the key load, then ends the command
+# with 130 or 143; the EXIT trap releases the lock
+key_load_interrupted() {
+  trap '' INT TERM
+  docker-compose stop token-broker >/dev/null 2>&1 || true
+  exit "$1"
 }
 
 # Decrypts the key on the host and pipes it into the broker (KEY-03); on
@@ -1302,10 +1532,101 @@ broker_running_id() {
 load_broker_key() {
   local -a age=(age -d)
   [ -z "$BR_IDENTITY" ] || age+=(-i "$BR_IDENTITY")
+  trap 'key_load_interrupted 130' INT
+  trap 'key_load_interrupted 143' TERM
   if ! "${age[@]}" "$BR_KEY_FILE" | docker-compose exec -T token-broker broker-load-key; then
     docker-compose stop token-broker || true
     die "$1"
   fi
+  lock_traps
+}
+
+# Loads the key into the broker and waits until it serves
+load_key_and_serve() {
+  load_broker_key "$1"
+  broker_state
+  wait_broker serving
+}
+
+# Acts on the broker state BSTATE (not none) as CMD-31 says; $1 is the
+# key-load failure message
+settle_broker() {
+  case $BSTATE in
+    init) wait_broker waiting; load_key_and_serve "$1" ;;
+    waiting) load_key_and_serve "$1" ;;
+    minting) wait_broker serving ;;
+    serving) ;;
+    stale)
+      docker-compose up -d --force-recreate --no-deps token-broker
+      broker_state
+      wait_broker waiting
+      load_key_and_serve "$1" ;;
+  esac
+}
+
+# Warns that explicit run options cannot change a reused broker
+warn_reused_broker() {
+  local o hint=''
+  for o in --max-runtime --revoke-grace; do
+    ! opt_set "$o" || hint+=" $o=${OPTS[$o]}"
+  done
+  [ -z "$hint" ] ||
+    warn "the running broker keeps its settings; to apply${hint}, run: $RUN broker-restart$hint"
+}
+
+# Starts the broker, loads the key when needed, and waits for serving (up)
+broker_up() {
+  local -a build=()
+  ! opt_set --build || build=(--build)
+  docker-compose up -d ${build[@]+"${build[@]}"} token-broker
+  broker_state
+  [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'"
+  case $BSTATE in minting | serving) warn_reused_broker ;; esac
+  settle_broker "key load failed; the agent was not started"
+}
+
+# Starts the proxy, then the broker, loads the key when needed, and waits for
+# serving (start)
+broker_start() {
+  docker-compose start proxy
+  wait_proxy
+  broker_state
+  case $BSTATE in
+    none)
+      if opt_set --max-runtime || opt_set --revoke-grace; then
+        docker-compose up -d --force-recreate --no-deps token-broker
+      else
+        docker-compose start token-broker
+      fi
+      broker_state
+      [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'" ;;
+    stale) ;;
+    *) warn_reused_broker ;;
+  esac
+  settle_broker "key load failed; the agent was not started"
+}
+
+# Recreates only the broker, loads the key, and waits for serving
+broker_restart() {
+  docker-compose up -d --no-deps --force-recreate token-broker
+  broker_state
+  wait_broker waiting
+  load_key_and_serve "key load failed; the broker was stopped"
+}
+
+# Reports the broker state and runs the gh check in the agent; changes nothing
+broker_check() {
+  local rc=0 id
+  broker_state
+  echo "broker: $BSTATE"
+  [ "$BSTATE" = serving ] || rc=1
+  id=$(docker-compose ps -q agent </dev/null 2>/dev/null) || id=
+  if [ -z "$id" ]; then
+    echo "agent not running"
+    exit 1
+  fi
+  docker-compose exec -T agent gh-token-client check "$BR_REPOS" || rc=1
+  exit "$rc"
 }
 
 proxy_restart() {
@@ -1341,14 +1662,23 @@ check_agent_git() {
   fi
 }
 
+# Runs the last command of a run: with a lock held it must return, so that
+# the EXIT trap releases the lock; otherwise it replaces this shell
+run_last() {
+  if [ -n "$LOCK_DIR" ]; then "$@"; else exec "$@"; fi
+}
+
 # Runs pm command $1 with its parsed options in OPTS (load_config and the
 # project lookup come after option parsing, so -h never needs a project)
 pm_exec() {
-  local cmd=$1 before after
+  local cmd=$1
   load_config
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
   require_local_files
+  # the project is known: the lock comes before any preflight, also with the
+  # broker off, so that such a command cannot race a broker-on one
+  case $cmd in up | start | broker-restart | stop | down) acquire_lock ;; esac
   BROKER=off
   case $cmd in
     stop | down)
@@ -1363,6 +1693,13 @@ pm_exec() {
   esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
     die "broker-restart needs broker = \"on\""
+  [[ $cmd != broker-check || $BROKER == on ]] ||
+    die "broker-check needs broker = \"on\""
+  if [ "$BROKER" != on ]; then
+    if opt_set --max-runtime || opt_set --revoke-grace; then
+      warn "--max-runtime and --revoke-grace have no effect with the broker off"
+    fi
+  fi
   if [ "$cmd" = up ]; then
     cf_check_logic
     require_project_dirs
@@ -1372,6 +1709,9 @@ pm_exec() {
       up | start | broker-restart)
         load_broker_settings
         broker_preflight ;;
+      broker-check)
+        load_broker_settings
+        SKIP_SOCKET_START=1 ;;
       *) broker_placeholders ;;
     esac
   fi
@@ -1379,35 +1719,21 @@ pm_exec() {
   case $cmd in
     build) exec docker-compose build ;;
     up)
-      if [ "$BROKER" = on ]; then
-        before=$(broker_running_id) || before=
-        if opt_set --build; then docker-compose up -d --build token-broker
-        else docker-compose up -d token-broker
-        fi
-        after=$(broker_running_id) || after=
-        # an unchanged running broker already holds its key
-        if [ -z "$before" ] || [ "$before" != "$after" ]; then
-          load_broker_key "key load failed; the agent was not started"
-        fi
-      fi
+      if [ "$BROKER" = on ]; then broker_up; fi
       if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
       check_agent_git ;;
     ps) exec docker-compose ps -a ;;
-    stop) exec docker-compose stop ;;
+    stop) run_last docker-compose stop ;;
     start)
       if [ "$BROKER" = on ]; then
-        before=$(broker_running_id) || before=
-        docker-compose start proxy token-broker
-        [ -n "$before" ] ||
-          load_broker_key "key load failed; the agent was not started"
+        broker_start
         docker-compose start
       else
-        exec docker-compose start
+        run_last docker-compose start
       fi ;;
-    broker-restart)
-      docker-compose up -d --no-deps --force-recreate token-broker
-      load_broker_key "key load failed; the broker was stopped" ;;
-    down) exec docker-compose down -v ;;
+    broker-restart) broker_restart ;;
+    broker-check) broker_check ;;
+    down) run_last docker-compose down -v ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
   esac
@@ -1422,7 +1748,7 @@ pm_main() {
   fi
   shift
   case $cmd in
-    build | up | ps | stop | start | down | proxy-restart | broker-restart | test)
+    build | up | ps | stop | start | down | proxy-restart | broker-restart | broker-check | test)
       parse_opts "pm $cmd" pm "$@"
       pm_exec "$cmd" ;;
     *) uerr "unknown command '$cmd'" ;;
@@ -1448,7 +1774,8 @@ CONF_KEYS=(
   "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
   "gh_apps_token_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
   "broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
-  "broker_max_runtime|user,project|container.broker|4h|longest broker run: a number with s, m, h, or d"
+  "broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d"
+  "broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
   "gh_apps_client_id|user,project|container.broker||client ID of the GitHub App"
   "gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App"
   "gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
@@ -1939,12 +2266,18 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart test dk docker -h --help -v --version'
+    _sbxctr_R='init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
     return 0
   fi
   shift
   if (( n > 2 )); then verb=$1; fi
-  while (( $# > 1 )); do _sbxctr_used+="$1 "; prev=$1; shift; done
+  while (( $# > 1 )); do
+    case $1 in
+      --*=*) _sbxctr_used+="${1%%=*} " ;;
+      *) _sbxctr_used+="$1 " ;;
+    esac
+    prev=$1; shift
+  done
   case $sub in
     init)
       case $prev in
@@ -1986,17 +2319,24 @@ _sbxctr_pick() {
       _sbxctr_opt --no-completion --completion
       _sbxctr_opt --force
       _sbxctr_opt --help ;;
-    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --help ;;
+    up|start|broker-restart)
+      case $prev in --max-runtime|--revoke-grace) return 0 ;; esac
+      _sbxctr_K=words
+      if [[ $sub == up ]]; then _sbxctr_opt --build; fi
+      _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
-    build|ps|stop|start|down|proxy-restart|broker-restart|test)
+    build|ps|stop|down|proxy-restart|broker-check|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
-        up) _sbxctr_opt --build; _sbxctr_opt --help ;;
-        build|ps|stop|start|down|proxy-restart|broker-restart|test) _sbxctr_opt --help ;;
+        up|start|broker-restart)
+          case $prev in --max-runtime|--revoke-grace) _sbxctr_K=none; return 0 ;; esac
+          if [[ $verb == up ]]; then _sbxctr_opt --build; fi
+          _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
+        build|ps|stop|down|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='build up ps stop start down proxy-restart broker-restart test --help'
+             _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cf|config)
@@ -2023,11 +2363,11 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart test'
+        _sbxctr_R='init update exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate policy mounts' ;;
-          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart test' ;;
+          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test' ;;
         esac
       fi ;;
   esac
@@ -2585,7 +2925,7 @@ main() {
     dk | docker) dk_main "$@" ;;
     cf | config) cf_main "$@" ;;
     doctor) doctor_main "$@" ;;
-    build | up | ps | stop | start | down | proxy-restart | broker-restart | test) run_runtime "$group" "$@" ;;
+    build | up | ps | stop | start | down | proxy-restart | broker-restart | broker-check | test) run_runtime "$group" "$@" ;;
     install) install_main "$@" ;;
     exec) exec_main "$@" ;;
     update) update_main "$@" ;;

@@ -133,11 +133,17 @@ dm_entry() {
 
 @test "doctor: on Darwin failing GNU tools fail the GNU check" {
   export STUB_UNAME=Darwin
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/stubs/realpath"
-  chmod +x "$TMP/stubs/realpath"
+  # use_gnu_tools puts the gnubin folders of `brew --prefix` first on PATH, so
+  # a runner's real Homebrew folders would hide a stub in $TMP/stubs
+  local prefix=$TMP/brewprefix
+  mkdir -p "$prefix/opt/coreutils/libexec/gnubin"
+  printf '#!/usr/bin/env bash\necho "brew $*" >>"$STUB_LOG"\necho %q\n' "$prefix" >"$TMP/stubs/brew"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$prefix/opt/coreutils/libexec/gnubin/realpath"
+  chmod +x "$TMP/stubs/brew" "$prefix/opt/coreutils/libexec/gnubin/realpath"
   run "$SCRIPT" doctor
   [ "$status" -eq 1 ]
   [[ "$output" == *"failed"*GNU* ]]
+  grep -Fxq 'brew --prefix' "$STUB_LOG"
 }
 
 @test "doctor: colors only on a terminal without NO_COLOR" {

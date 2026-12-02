@@ -57,6 +57,7 @@ Sandbox (see '$p help pm'):
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
   broker-restart restart the GitHub token broker (needs broker = "on")
+  broker-check   check the broker and gh in the agent (needs broker = "on")
   test           run the acceptance tests
 
 Config (see '$p help config'):
@@ -280,7 +281,7 @@ assert_getopt_failure() {
 @test "TL-01 every dispatch word is accepted" {
   local w
   for w in help init update exec doctor completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart broker-restart test; do
+    build up ps stop start down proxy-restart broker-restart broker-check test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -290,7 +291,7 @@ assert_getopt_failure() {
   write_conf '[general]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart broker-restart test; do
+  for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -542,7 +543,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" doctor \
+  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" "pm broker-check" doctor \
     "config keys" "config show" "config path" "config validate" "config policy" \
     "config mounts" "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -600,10 +601,13 @@ Commands:
   down           remove the containers and their volumes
   proxy-restart  check local/squid.conf and restart the proxy
   broker-restart restart the GitHub token broker (needs broker = "on")
+  broker-check   check the broker and gh in the agent (needs broker = "on")
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
+  --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
+  --revoke-grace up, start, broker-restart: old-token grace, seconds
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -821,33 +825,63 @@ EOF
     '--diff|print a diff; write nothing'
 }
 
+# Option lines of H-10 for the broker run options
+RT_OPT='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
+GRACE_OPT='--revoke-grace <sec>|seconds to keep the old token, this run only'
+
+# Checks the help of broker-check (H-08, H-09): usage $2, two description
+# lines, no option but -h, and the exit code footer; $1: the typed words
+check_broker_check_help() {
+  local form
+  for form in "$1 -h" "$1 --help" "help $1"; do
+    run_help $form
+    [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr $2" ] || { echo "$form: $output" >&2; return 1; }
+    output_has_line 'Check the broker, the token, and gh in the agent (needs broker = "on").'
+    output_has_line 'Report only; exit 1 if a check fails.'
+    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 1 ]
+    output_has_line '  -h, --help                show this help'
+    [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
+  done
+}
+
+@test "H-08 H-09 H-10 help of broker-check and pm broker-check" {
+  check_broker_check_help 'pm broker-check' 'pm broker-check'
+  check_broker_check_help broker-check broker-check
+}
+
 @test "H-08 H-09 H-10 help of the pm commands" {
   check_cmd_help 'pm build' 'pm build' 'Build the images.'
-  check_cmd_help 'pm up' 'pm up [--build]' 'Start the sandbox.' \
-    '--build|build the images first'
+  check_cmd_help 'pm up' 'pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Start the sandbox.' '--build|build the images first' "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.'
   check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.'
-  check_cmd_help 'pm start' 'pm start' 'Start stopped containers.'
+  check_cmd_help 'pm start' 'pm start [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm down' 'pm down' 'Remove the containers and their volumes.'
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check local/squid.conf with squid and restart the proxy.'
-  check_cmd_help 'pm broker-restart' 'pm broker-restart' \
-    'Restart the token broker and load the GitHub App key (needs broker = "on").'
+  check_cmd_help 'pm broker-restart' \
+    'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Restart the token broker and load the GitHub App key (needs broker = "on").' \
+    "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
 
 @test "H-08 H-09 the top-level shortcuts show their name without pm" {
   check_cmd_help build build 'Build the images.'
-  check_cmd_help up 'up [--build]' 'Start the sandbox.' \
-    '--build|build the images first'
+  check_cmd_help up 'up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Start the sandbox.' '--build|build the images first' "$RT_OPT" "$GRACE_OPT"
   check_cmd_help ps ps 'List the containers.'
   check_cmd_help stop stop 'Stop the containers.'
-  check_cmd_help start start 'Start stopped containers.'
+  check_cmd_help start 'start [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
   check_cmd_help down down 'Remove the containers and their volumes.'
   check_cmd_help proxy-restart proxy-restart \
     'Check local/squid.conf with squid and restart the proxy.'
-  check_cmd_help broker-restart broker-restart \
-    'Restart the token broker and load the GitHub App key (needs broker = "on").'
+  check_cmd_help broker-restart \
+    'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
+    'Restart the token broker and load the GitHub App key (needs broker = "on").' \
+    "$RT_OPT" "$GRACE_OPT"
   check_cmd_help test test 'Run the acceptance tests.'
 }
 
@@ -857,11 +891,11 @@ EOF
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
@@ -873,7 +907,7 @@ all_help_calls() {
     'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
-  for c in build up ps stop start down proxy-restart broker-restart test; do
+  for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate policy mounts; do
@@ -954,9 +988,11 @@ all_help_calls() {
 @test "H-11 help accepts every valid topic and pair" {
   local t
   for t in init update exec completion install help dk docker config cf pm podman \
-    build up ps stop start down proxy-restart broker-restart test "config show" "config path" \
+    build up ps stop start down proxy-restart broker-restart broker-check test \
+    "config show" "config path" \
     "config gen" "config keys" "config validate" "config policy" "config mounts" \
-    "cf show" "pm up" "podman ps" "pm proxy-restart" "pm broker-restart" doctor; do
+    "cf show" "pm up" "podman ps" "pm proxy-restart" "pm broker-restart" \
+    "pm broker-check" doctor; do
     run_help help $t
   done
 }

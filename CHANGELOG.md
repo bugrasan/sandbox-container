@@ -15,20 +15,29 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 - The app key stays `age`-encrypted on the host and travels over stdin into the broker's memory at `pm up`, `pm start`, and `pm broker-restart`
 - `pm broker-restart` and the top-level `broker-restart`, like `proxy-restart`
 - `exec --service broker` runs a command in the broker container (needs `broker = "on"`)
-- `pm up` and `pm start` do not load the key again (no prompt) when the broker already runs; `pm stop` and `pm down` also stop or remove a broker container after `broker` was switched off
+- `pm up` and `pm start` do not load the key again (no prompt) when the broker is `serving`; `pm stop` and `pm down` also stop or remove a broker container after `broker` was switched off
 - `doctor`: checks host tools and prints swap encryption; no project needed
-- Config keys, all with the files `user,project`: `broker` (`[general]`); `gh_apps_token_repos`, `gh_apps_token_perms`, `broker_refresh`, `broker_max_runtime`, `gh_apps_client_id`, `gh_apps_installation_id`, `gh_apps_key_file`, `age_identity`, `broker_key_timeout` (`[container.broker]`); `git_author`, `git_app_name`, `git_app_email` (`[general]`, `[container]`, `[container.agent]`); environment names `SBXCTR_<KEY>`
+- Config keys, all with the files `user,project`: `broker` (`[general]`); `gh_apps_token_repos`, `gh_apps_token_perms`, `broker_refresh`, `gh_apps_client_id`, `gh_apps_installation_id`, `gh_apps_key_file`, `age_identity`, `broker_key_timeout` (`[container.broker]`); `broker_max_runtime` and `broker_revoke_grace` (`[general]`, `[container]`, `[container.broker]`); `git_author`, `git_app_name`, `git_app_email` (`[general]`, `[container]`, `[container.agent]`); environment names `SBXCTR_<KEY>`
 - A relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file; `gh_apps_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
 - `config validate` warns when a mount target exposes personal `gh` credentials while the broker is on
 - Version `5-toml_conf_broker` (tagged; `install` refuses it)
 - macOS support through Homebrew GNU tools and a Podman machine; untested
 - Tests: `tests/broker.bats`, `tests/mock-github-api.py`, `tests/sbxctr-*.bats`, and acceptance tests AT-B01 to AT-B07; `pm test` exports `SBXI_BROKER=on`
-- Shell completion for `broker-restart` and `doctor`; `-v` and the usage text show `5-toml_conf_broker`
+- Broker lifecycle by state: `pm up` and `pm start` read the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) and load the key only when the broker needs it; the start order is `socket-owner`, healthy proxy, broker, key load, serving broker, agent; every wait is bounded by `broker_key_timeout`; Ctrl-C during the key load stops the broker; `pm broker-restart` always recreates only the broker and loads the key (AD-38, AD-39)
+- One lifecycle command at a time per project: `up`, `start`, `broker-restart`, `stop`, and `down` take a lock that is released on exit, `die`, INT, and TERM
+- Health checks: the broker (`broker-health`: socket exists and the token file is fresh) and, in `cfg-02-broker.yaml` only, the proxy (both egress sockets and both Squid ports); the broker keeps its state and token file in `/tmp/broker` (tmpfs, UID 10015, mode 0700)
+- Fail closed: when no refresh succeeds before the token expires, the broker stops, attempts to revoke, and exits 1; at `broker_max_runtime` it exits 124; both print the recovery command, and compose does not restart it
+- `broker-check` (top level and `pm`): reports the broker state and runs `gh-token-client check` in the agent through `gh`, so it tests the full path agent, socket, token, agent proxy, Squid, API; it shows the token prefix and length only and changes nothing
+- `--max-runtime=<duration>` and `--revoke-grace=<seconds>` on `up`, `start`, and `broker-restart` set the broker run time and the old-token revoke grace for one run; neither is written to a file
+- `broker_revoke_grace` (default 600 s; 60 to 3600 − `broker_refresh` − 60): the old token is revoked in the background after the grace, and the refresh period stays `broker_refresh`
+- Broker keys are named by subject: `broker_`, `gh_apps_`, `gh_apps_token_`, `age_`, and `git_`; `gh_cli_` is reserved for the `gh` tool; the compose variables follow (`SBXI_BROKER*`, `SBXI_GH_APPS_*`)
+- Shell completion for `broker-restart`, `broker-check`, the new options, and `doctor`; `-v` and the usage text show `5-toml_conf_broker`
 - `GH_BROKER_TIMEOUT` (default 10 s) sets how long `gh-token-client` waits for the broker
 - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt
-- `docs/github-app-setup.md`, `docs/spec-gh-token-broker.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-37, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
+- `docs/github-app-setup.md`, `docs/spec-gh-token-broker.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-39, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
 - Manual PR test matrix on GitHub-hosted runners: `/gh-test [<cells>]` in a PR comment or the `gh-test` workflow in the Actions tab runs bats and end-to-end tests on Linux (amd64, arm64; Podman, Docker) and macOS (bats only), and posts one report comment
 - `INSTRUCTIONS.md`: "Testing a pull request on GitHub"; `docs/arch-decisions.md`: AD-26
+- Deferred, not in this version: revoking tokens at a maximum age even when the refresh fails ([issue #7](https://github.com/bugrasan/sandbox-container/issues/7)), and broker end-to-end tests in CI against a mock GitHub API ([issue #8](https://github.com/bugrasan/sandbox-container/issues/8)); the broker stays untested on a container engine
 
 ### Changed
 
@@ -40,6 +49,8 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 - `templates/squid.conf` version 3 makes `config validate`, `pm up`, and `config policy` warn about an outdated `local/squid.conf` for every user, broker on or off; with the broker off, merging is optional; merging adds the `github` group, which widens the agent allowlist for `github.com`, `api.github.com`, and `codeload.github.com` (see "Upgrade to version 5-toml_conf_broker")
 - `sbxctr.sh` prepends the Homebrew GNU tools to `PATH` on macOS
 - `sbxctr.sh` needs Bash 4.3 or later and exits with code 2 and a hint when it is older
+- `pm up` and `pm start` no longer treat a running broker container as one that holds its key: the state decides (see Added)
+- The agent starts only after the broker is `serving`; the broker waits for a healthy proxy (`cfg-02-broker.yaml`)
 
 ### Fixed
 

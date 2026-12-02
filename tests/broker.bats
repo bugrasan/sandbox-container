@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# Tests of the broker scripts (spec sections 3 and 4, TST-02) against the
-# mock GitHub API; no container engine needed. Needs socat, jq, openssl,
-# python3. The RSA key is generated once per run.
+# Tests of the broker scripts (spec sections 3, 4, and 7; TST-02, TST-06,
+# TST-07) against the mock GitHub API; no container engine needed. Needs
+# socat, jq, openssl, python3, and gh (the check runs the real gh against a
+# TLS mock). The RSA key and a throwaway test CA are generated once per run.
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -11,6 +12,19 @@ setup_file() {
   openssl rsa -in "$BATS_FILE_TMPDIR/key.pem" -pubout \
     -out "$BATS_FILE_TMPDIR/pub.pem" 2>/dev/null
   openssl genrsa -out "$BATS_FILE_TMPDIR/key2.pem" 2048 2>/dev/null
+  # Throwaway CA and a server certificate for 127.0.0.1 (TLS mock)
+  local d=$BATS_FILE_TMPDIR
+  printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ca\n[dn]\nCN=sbxctr test CA\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' \
+    > "$d/ca.cnf"
+  printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' \
+    > "$d/srv.ext"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" \
+    -out "$d/ca.pem" -days 2 -config "$d/ca.cnf" 2>/dev/null
+  openssl req -new -newkey rsa:2048 -nodes -keyout "$d/srv.key" \
+    -out "$d/srv.csr" -subj /CN=127.0.0.1 2>/dev/null
+  openssl x509 -req -in "$d/srv.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" \
+    -CAcreateserial -out "$d/srv.pem" -days 2 -extfile "$d/srv.ext" \
+    2>/dev/null
 }
 
 setup() {
@@ -21,21 +35,18 @@ setup() {
   SOCK=$BATS_TEST_TMPDIR/token.sock
   : > "$LOG"
   mkdir -p "$BATS_TEST_TMPDIR/run"
-  python3 "$ROOT/tests/mock-github-api.py" 0 "$LOG" \
-    "$BATS_TEST_TMPDIR/port" 3>&- &
-  MOCK_PID=$!
-  local i
-  for i in $(seq 50); do
-    [ -s "$BATS_TEST_TMPDIR/port" ] && break
-    sleep 0.1
-  done
-  PORT=$(cat "$BATS_TEST_TMPDIR/port")
+  MOCK_PID=""
+  start_mock
   export PATH="$ROOT/broker:$PATH"
-  export GH_API="http://127.0.0.1:$PORT"
   export GH_APP_CLIENT_ID=Iv1.test GH_APP_INSTALLATION_ID=42
   export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   export BROKER_KEY_DIR="$KEYDIR" BROKER_SOCK="$SOCK" BROKER_EGRESS_SOCK=
+  export BROKER_WORKDIR="$BATS_TEST_TMPDIR/broker-work"
+  export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
   unset GH_APP_KEY GH_APP_KEY_FIFO GH_APP_KEY_TIMEOUT GH_TOKEN GITHUB_TOKEN
+  unset GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST
+  unset GH_APP_STATE_FILE GH_APP_WORKDIR BROKER_REVOKE_GRACE
+  unset GH_APP_REFRESH_GRACE GH_APP_REFRESH_MIN BROKER_REFRESH
   BG_PIDS=()
 }
 
@@ -48,6 +59,142 @@ teardown() {
 }
 
 # --- helpers ---
+
+# Start the mock GitHub API (again, when one runs); the options go to
+# mock-github-api.py. --tls adds the test certificate, serves /api/v3 for
+# GH_API like a GitHub Enterprise host, and makes curl and gh trust the CA.
+# Exports PORT and GH_API; a mock that does not start fails the test
+start_mock() {
+  local opts=() scheme=http prefix=""
+  if [ "${1:-}" = --tls ]; then
+    shift
+    opts=(--cert "$BATS_FILE_TMPDIR/srv.pem" --key "$BATS_FILE_TMPDIR/srv.key")
+    scheme=https prefix=/api/v3
+    export SSL_CERT_FILE="$BATS_FILE_TMPDIR/ca.pem"
+    export CURL_CA_BUNDLE="$BATS_FILE_TMPDIR/ca.pem"
+  fi
+  if [ -n "$MOCK_PID" ]; then
+    kill "$MOCK_PID" 2>/dev/null || true
+    wait "$MOCK_PID" 2>/dev/null || true
+  fi
+  rm -f "$BATS_TEST_TMPDIR/port"
+  python3 "$ROOT/tests/mock-github-api.py" "${opts[@]}" "$@" 0 "$LOG" \
+    "$BATS_TEST_TMPDIR/port" 3>&- &
+  MOCK_PID=$!
+  local i
+  for i in $(seq 100); do
+    [ -s "$BATS_TEST_TMPDIR/port" ] && break
+    kill -0 "$MOCK_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ ! -s "$BATS_TEST_TMPDIR/port" ]; then
+    echo "mock GitHub API did not start" >&2
+    return 1
+  fi
+  PORT=$(cat "$BATS_TEST_TMPDIR/port")
+  export GH_API="$scheme://127.0.0.1:$PORT$prefix"
+}
+
+# Mock control endpoint: control <name> [body]
+control() {
+  curl -fsS --noproxy '*' -X POST -d "${2:-}" "$GH_API/_control/$1" > /dev/null
+}
+
+# Wait up to N * 0.1 s for a background process; sets WAIT_RC to its status
+wait_exit() { # pid [tries]
+  local i
+  for i in $(seq "${2:-100}"); do
+    if ! kill -0 "$1" 2>/dev/null; then
+      WAIT_RC=0
+      wait "$1" || WAIT_RC=$?
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "process $1 is still running" >&2
+  return 1
+}
+
+# Environment of a running process, one NAME=value per line: /proc on
+# Linux, ps -E on macOS; the test fails when neither source works
+process_env() {
+  local out
+  if [ -r "/proc/$1/environ" ]; then
+    out=$(tr '\0' '\n' < "/proc/$1/environ")
+  else
+    out=$(ps -E -ww -o command= -p "$1" | tr ' ' '\n')
+  fi
+  [ -n "$out" ] || {
+    echo "cannot read the environment of process $1" >&2
+    return 1
+  }
+  printf '%s\n' "$out"
+}
+
+# Line number of the first line equal to $1 in the mock log
+log_line() {
+  grep -n -x -m1 -- "$1" "$LOG" | cut -d: -f1
+}
+
+# Unix socket file with no listener
+make_socket() {
+  python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$1"
+}
+
+# Make a file N seconds old
+age_file() { # file seconds
+  python3 -c 'import os,sys,time; t=time.time()-int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2"
+}
+
+# The gh shim of Dockerfile.agent: it sets GH_REAL and delegates to
+# gh-token-client gh; the log records each invocation
+install_gh_shim() {
+  local real
+  real=$(command -v gh)
+  SHIM_DIR=$BATS_TEST_TMPDIR/shims
+  SHIM_LOG=$BATS_TEST_TMPDIR/shim.log
+  export SHIM_LOG
+  mkdir -p "$SHIM_DIR"
+  printf '#!/bin/sh\necho "$*" >> "$SHIM_LOG"\nGH_REAL=%s exec gh-token-client gh "$@"\n' \
+    "$real" > "$SHIM_DIR/gh"
+  chmod 755 "$SHIM_DIR/gh"
+  : > "$SHIM_LOG"
+}
+
+# Run the agent-side check as the agent does: the broker socket, the mock as
+# the enterprise host, the gh shim first on PATH (GH_REAL is the shim's)
+run_check() {
+  install_gh_shim
+  PATH=$SHIM_DIR:$PATH GH_BROKER_SOCK=$SOCK GH_TOKEN_HOST=127.0.0.1:$PORT \
+    GH_CONFIG_DIR=$BATS_TEST_TMPDIR/ghcfg GH_NO_UPDATE_NOTIFIER=1 \
+    GH_PROMPT_DISABLED=1 NO_COLOR=1 run gh-token-client check "$@"
+}
+
+# Number of gh-app-token processes below the given pid, from one ps listing
+# that works on Linux and macOS; fails when the pid is not listed
+broker_procs() { # root pid
+  ps -A -o pid=,ppid=,command= | awk -v root="$1" '
+    { ppid[$1] = $2; if (index($0, "gh-app-token")) match_[$1] = 1 }
+    END {
+      if (!(root in ppid)) exit 1
+      for (p in match_) {
+        for (q = p; q != "" && q != root; q = ppid[q]) ;
+        if (q == root) n++
+      }
+      print n + 0
+    }'
+}
+
+# Highest broker_procs of a few samples
+max_procs() { # root pid
+  local i n max=0
+  for i in 1 2 3 4 5 6 7 8; do
+    n=$(broker_procs "$1")
+    [ "$n" -le "$max" ] || max=$n
+    sleep 0.2
+  done
+  echo "$max"
+}
 
 # Create the key FIFO the way broker-entrypoint does
 make_fifo() {
@@ -236,28 +383,31 @@ b64url_decode() {
 
 # --- no key at rest, none in the environment ---
 
-@test "run: key is in no file, no environment, and not in /proc environ" {
-  [ -r /proc/self/environ ] || skip "needs /proc"
+@test "run: key is in no file, no environment, and not in the process environment" {
   make_fifo
   feed_key
-  local out=$BATS_TEST_TMPDIR/child.out
+  local out=$BATS_TEST_TMPDIR/child.out pidf=$BATS_TEST_TMPDIR/child.pid
   GH_APP_KEY_TIMEOUT=10 gh-app-token run my-repo '{"contents":"read"}' -- \
-    sh -c 'env > "$1"; tr "\0" "\n" < /proc/$$/environ >> "$1"; sleep 30' \
-    sh "$out" > /dev/null 2>&1 3>&- &
+    sh -c 'echo $$ > "$2"; env > "$1"; exec sleep 30' sh "$out" "$pidf" \
+    > /dev/null 2>&1 3>&- &
   local pid=$!
   BG_PIDS+=("$pid")
   wait_for MINT "$LOG"
-  # the /proc dump is the last part of the file, so wait for it
-  wait_for 'GH_TOKEN_HOST=.*' "$out"
   wait_for 'PATH=' "$out"
-  sleep 0.5
+  wait_for_files "$pidf"
+  local broker_env child_env
+  broker_env=$(process_env "$pid")
+  child_env=$(process_env "$(cat "$pidf")")
+  # controls: both sources really show the environments
+  grep -q '^GH_APP_KEY_FIFO=' <<< "$broker_env"
+  grep -q '^GH_TOKEN_HOST=' <<< "$child_env"
   # the key and the app variables are absent from the wrapped command
   run ! grep -q 'PRIVATE KEY\|APP_KEY\|GH_APP_' "$out"
-  # and from the broker script's own environment
-  run ! bash -c 'tr "\0" "\n" < "/proc/$1/environ" \
-    | grep -q "PRIVATE KEY\|^GH_APP_KEY="' bash "$pid"
-  # no file in the work or key folders holds the key
-  run ! grep -rl 'PRIVATE KEY' "$XDG_RUNTIME_DIR" "$BATS_TEST_TMPDIR/key"
+  run ! grep -q 'PRIVATE KEY\|APP_KEY\|GH_APP_' <<< "$child_env"
+  # and the key from the broker script's own environment
+  run ! grep -q 'PRIVATE KEY\|^GH_APP_KEY=' <<< "$broker_env"
+  # no file under the test folder (work and key folders) holds the key
+  run ! grep -rl 'PRIVATE KEY' "$BATS_TEST_TMPDIR"
   # the FIFO and its folder are gone
   [ ! -e "$KEYDIR" ]
 }
@@ -522,4 +672,438 @@ time.sleep(30)" "$BATS_TEST_TMPDIR/silent.sock" 3>&- &
     run gh-token-client gh pr list
   [ "$status" -eq 1 ]
   [[ "$output" == *"broker unreachable"* ]]
+}
+
+# --- mock (TST-06) ---
+
+@test "mock: starts without the host-name lookup of http.server (BUG-06)" {
+  local code='import runpy, socket, sys, time
+socket.getfqdn = lambda *a: time.sleep(60)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")'
+  python3 -c "$code" "$ROOT/tests/mock-github-api.py" 0 \
+    "$BATS_TEST_TMPDIR/slow.log" "$BATS_TEST_TMPDIR/slow.port" 3>&- &
+  BG_PIDS+=($!)
+  local i
+  for i in $(seq 30); do
+    [ -s "$BATS_TEST_TMPDIR/slow.port" ] && break
+    sleep 0.1
+  done
+  [ -s "$BATS_TEST_TMPDIR/slow.port" ]
+  run curl -sS --noproxy '*' -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$(cat "$BATS_TEST_TMPDIR/slow.port")/installation/repositories"
+  [ "$output" = 401 ]
+}
+
+# --- gh-token-client gh for a GitHub Enterprise host (BR-69) ---
+
+@test "client: gh for another host sets GH_HOST and GH_ENTERPRISE_TOKEN, not GH_TOKEN" {
+  start_broker
+  printf '#!/bin/sh\necho "TOKEN=${GH_TOKEN-unset} HOST=${GH_HOST-unset} ENT=${GH_ENTERPRISE_TOKEN-unset}"\n' \
+    > "$BATS_TEST_TMPDIR/gh-real"
+  chmod 755 "$BATS_TEST_TMPDIR/gh-real"
+  GH_REAL=$BATS_TEST_TMPDIR/gh-real GH_BROKER_SOCK=$SOCK \
+    GH_TOKEN_HOST=ghe.example.test run gh-token-client gh api /user
+  [ "$status" -eq 0 ]
+  [ "$output" = "TOKEN=unset HOST=ghe.example.test ENT=ghs_1" ]
+}
+
+@test "client: gh for github.com sets GH_TOKEN only" {
+  start_broker
+  printf '#!/bin/sh\necho "TOKEN=${GH_TOKEN-unset} HOST=${GH_HOST-unset} ENT=${GH_ENTERPRISE_TOKEN-unset}"\n' \
+    > "$BATS_TEST_TMPDIR/gh-real"
+  chmod 755 "$BATS_TEST_TMPDIR/gh-real"
+  GH_REAL=$BATS_TEST_TMPDIR/gh-real GH_BROKER_SOCK=$SOCK \
+    GH_TOKEN_HOST=github.com run gh-token-client gh api /user
+  [ "$status" -eq 0 ]
+  [ "$output" = "TOKEN=ghs_1 HOST=unset ENT=unset" ]
+}
+
+# --- gh-token-client check through the real gh (BR-70, CMD-35, TST-07) ---
+
+@test "check: the real gh reaches the enterprise API; reports repos, token prefix and length only" {
+  start_mock --tls --repos acme/my-repo --token-pad 40
+  start_broker
+  local tok
+  tok=$(GH_BROKER_SOCK=$SOCK gh-token-client token)
+  [ "${#tok}" -eq 40 ]
+  run_check my-repo
+  [ "$status" -eq 0 ]
+  grep -Eq 'ghs_.*40|40.*ghs_' <<< "$output"
+  grep -Eiq 'total[^0-9]*1([^0-9]|$)' <<< "$output"
+  [[ "$output" == *"ok acme/my-repo"* ]]
+  # never the token, not even a part longer than the prefix
+  [[ "$output" != *"${tok:0:6}"* ]]
+  # the requests came from gh, with the broker token, to the /api/v3 paths
+  grep -q '^UA GitHub CLI' "$LOG"
+  grep -q '^GET /api/v3/installation/repositories?per_page=100' "$LOG"
+  grep -q "^API 200 $tok /api/v3/repos/acme/my-repo\$" "$LOG"
+}
+
+@test "check: runs gh through the gh shim on PATH, as the agent image installs it" {
+  start_mock --tls --repos acme/my-repo
+  start_broker
+  run_check my-repo
+  # every gh call of the check went through the shim
+  grep -q 'installation/repositories' "$SHIM_LOG"
+  grep -q 'repos/acme/my-repo' "$SHIM_LOG"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok acme/my-repo"* ]]
+  grep -q '^API 200 ghs_[^ ]* /api/v3/repos/acme/my-repo$' "$LOG"
+}
+
+@test "check: follows every page of the installation list" {
+  local list
+  list=$(printf 'acme/r%d,' $(seq 249))acme/my-repo
+  start_mock --tls --repos "$list"
+  start_broker
+  run_check my-repo
+  [ "$status" -eq 0 ]
+  grep -Eiq 'total[^0-9]*250' <<< "$output"
+  local r
+  for r in acme/r1 acme/r100 acme/r101 acme/r249 acme/my-repo; do
+    grep -Fqw -- "$r" <<< "$output"
+  done
+  grep -q '^GET /api/v3/installation/repositories?per_page=100' "$LOG"
+  grep -q 'page=2' "$LOG"
+  grep -q 'page=3' "$LOG"
+  run ! grep -q 'page=4' "$LOG"
+}
+
+@test "check: an empty installation fails; the configured repo is missing and not requested" {
+  start_mock --tls --repos ""
+  start_broker
+  run_check my-repo
+  [ "$status" -eq 1 ]
+  grep -Eiq 'total[^0-9]*0([^0-9]|$)' <<< "$output"
+  grep -Eiq 'my-repo.*missing|missing.*my-repo' <<< "$output"
+  grep -q '^GET /api/v3/installation/repositories' "$LOG"
+  run ! grep -q '^GET /api/v3/repos/' "$LOG"
+}
+
+@test "check: a configured repo missing from the list fails; the others still pass" {
+  start_mock --tls --repos acme/other,acme/spare
+  start_broker
+  run_check other,gone
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ok acme/other"* ]]
+  grep -Eiq 'gone.*missing|missing.*gone' <<< "$output"
+}
+
+@test "check: extra reachable repos are reported and do not fail the check" {
+  start_mock --tls --repos acme/other,acme/spare
+  start_broker
+  run_check other
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok acme/other"* ]]
+  grep -Eiq 'spare.*(extra|beyond|not configured|unconfigured)|(extra|beyond|not configured|unconfigured).*spare' <<< "$output"
+  local flagged
+  flagged=$(grep -Ei 'extra|beyond|not configured|unconfigured' <<< "$output")
+  [[ "$flagged" != *other* ]]
+}
+
+@test "check: a per-repo 401 and a missing response fail only that repo; no token is shown" {
+  start_mock --tls --repos acme/alpha,acme/beta,acme/gamma --token-pad 40
+  start_broker
+  control repo-status '{"repo":"acme/alpha","status":401}'
+  control repo-status '{"repo":"acme/beta","status":"drop"}'
+  local tok
+  tok=$(GH_BROKER_SOCK=$SOCK gh-token-client token)
+  run_check alpha,beta,gamma
+  [ "$status" -eq 1 ]
+  grep -Eq 'alpha.*failed 401|failed 401.*alpha' <<< "$output"
+  grep -Eq 'beta.*failed \(no HTTP response\)|failed \(no HTTP response\).*beta' <<< "$output"
+  [[ "$output" == *"ok acme/gamma"* ]]
+  [[ "$output" != *"ok acme/alpha"* ]]
+  [[ "$output" != *"ok acme/beta"* ]]
+  [[ "$output" != *"${tok:0:6}"* ]]
+}
+
+@test "check: an unreachable broker fails before any API request" {
+  start_mock --tls
+  GH_BROKER_SOCK=$BATS_TEST_TMPDIR/none.sock GH_TOKEN_HOST=127.0.0.1:$PORT \
+    GH_REAL=$(command -v gh) GH_CONFIG_DIR=$BATS_TEST_TMPDIR/ghcfg \
+    run gh-token-client check my-repo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *broker* ]]
+  run ! grep -q '^API\|^GET' "$LOG"
+}
+
+# --- broker-health (BR-71) ---
+
+@test "health: succeeds with the socket and a token younger than refresh + grace + 60 s" {
+  mkdir -p "$BROKER_WORKDIR"
+  printf ghs_1 > "$BROKER_WORKDIR/token"
+  make_socket "$SOCK"
+  age_file "$BROKER_WORKDIR/token" 400
+  BROKER_REFRESH=300 BROKER_REVOKE_GRACE=60 run broker-health
+  [ "$status" -eq 0 ]
+}
+
+@test "health: fails when the token is older than refresh + grace + 60 s" {
+  mkdir -p "$BROKER_WORKDIR"
+  printf ghs_1 > "$BROKER_WORKDIR/token"
+  make_socket "$SOCK"
+  export BROKER_REFRESH=300 BROKER_REVOKE_GRACE=60
+  age_file "$BROKER_WORKDIR/token" 400
+  run broker-health
+  [ "$status" -eq 0 ]
+  age_file "$BROKER_WORKDIR/token" 500
+  run broker-health
+  [ "$status" -ne 0 ]
+}
+
+@test "health: the defaults are refresh 2700 and grace 600" {
+  mkdir -p "$BROKER_WORKDIR"
+  printf ghs_1 > "$BROKER_WORKDIR/token"
+  make_socket "$SOCK"
+  age_file "$BROKER_WORKDIR/token" 3300
+  run broker-health
+  [ "$status" -eq 0 ]
+  age_file "$BROKER_WORKDIR/token" 3500
+  run broker-health
+  [ "$status" -ne 0 ]
+}
+
+@test "health: fails without the socket or without the token file" {
+  mkdir -p "$BROKER_WORKDIR"
+  printf ghs_1 > "$BROKER_WORKDIR/token"
+  make_socket "$SOCK"
+  run broker-health
+  [ "$status" -eq 0 ]
+  rm "$SOCK"
+  run broker-health
+  [ "$status" -ne 0 ]
+  make_socket "$SOCK"
+  rm "$BROKER_WORKDIR/token"
+  run broker-health
+  [ "$status" -ne 0 ]
+}
+
+@test "health: a running broker is healthy until its socket is gone" {
+  start_broker
+  run broker-health
+  [ "$status" -eq 0 ]
+  rm -f "$SOCK"
+  run broker-health
+  [ "$status" -ne 0 ]
+}
+
+# --- state file and work folder (BR-72) ---
+
+@test "state: the broker writes init, waiting, minting, and serving" {
+  start_mock --mint-delay 3
+  # a mkfifo wrapper records the state file at the moment the FIFO is made
+  mkdir "$BATS_TEST_TMPDIR/stubs"
+  printf '#!/bin/sh\ncat "%s/state" > "%s/at-mkfifo" 2>&1\nexec "%s" "$@"\n' \
+    "$BROKER_WORKDIR" "$BATS_TEST_TMPDIR" "$(command -v mkfifo)" \
+    > "$BATS_TEST_TMPDIR/stubs/mkfifo"
+  chmod 755 "$BATS_TEST_TMPDIR/stubs/mkfifo"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" BROKER_REPOS=my-repo \
+    BROKER_PERMS='{"contents":"read"}' broker-entrypoint \
+    > "$BATS_TEST_TMPDIR/broker.out" 2>&1 3>&- &
+  BG_PIDS+=($!)
+  local i
+  for i in $(seq 50); do
+    [ -p "$KEYDIR/key.fifo" ] && break
+    sleep 0.1
+  done
+  [ -p "$KEYDIR/key.fifo" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/at-mkfifo")" = init ]
+  wait_for '^waiting$' "$BROKER_WORKDIR/state" 50
+  feed_key
+  wait_for '^minting$' "$BROKER_WORKDIR/state" 50
+  [ ! -S "$SOCK" ]
+  wait_for '^serving$' "$BROKER_WORKDIR/state" 80
+  wait_for_socket
+}
+
+@test "state: broker mode keeps the token in the private fixed work folder" {
+  start_broker
+  [ "$(ls -ld "$BROKER_WORKDIR" | cut -c1-10)" = drwx------ ]
+  [ "$(cat "$BROKER_WORKDIR/token")" = ghs_1 ]
+  [ "$(cat "$BROKER_WORKDIR/state")" = serving ]
+  run ! compgen -G "$XDG_RUNTIME_DIR/gh-app-token.*"
+}
+
+@test "host mode: GH_APP_WORKDIR and GH_APP_STATE_FILE place the token and the state" {
+  local d=$BATS_TEST_TMPDIR/fixed
+  mkdir -m 700 "$d"
+  GH_APP_KEY=$KEY GH_APP_WORKDIR=$d GH_APP_STATE_FILE=$d/state \
+    run gh-app-token run my-repo '{"contents":"read"}' -- \
+    sh -c 'printf "%s\n" "$(cat "$1")"; echo "$GH_TOKEN_FILE"' sh "$d/state"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = serving ]
+  [ "${lines[1]}" = "$d/token" ]
+}
+
+@test "host mode: parallel runs use separate private folders and write no state" {
+  local n
+  for n in A B; do
+    GH_APP_KEY=$KEY gh-app-token run my-repo '{"contents":"read"}' -- \
+      sh -c 'echo "$GH_TOKEN_FILE" > "$1"; sleep 5' sh "$BATS_TEST_TMPDIR/$n" \
+      > /dev/null 2>&1 3>&- &
+    BG_PIDS+=($!)
+  done
+  wait_for_files "$BATS_TEST_TMPDIR/A" "$BATS_TEST_TMPDIR/B"
+  local da db
+  da=$(dirname "$(cat "$BATS_TEST_TMPDIR/A")")
+  db=$(dirname "$(cat "$BATS_TEST_TMPDIR/B")")
+  [ "$da" != "$db" ]
+  [ "$(dirname "$da")" = "$XDG_RUNTIME_DIR" ]
+  [ "$(dirname "$db")" = "$XDG_RUNTIME_DIR" ]
+  [ "$(ls -ld "$da" | cut -c1-10)" = drwx------ ]
+  [ "$(ls -ld "$db" | cut -c1-10)" = drwx------ ]
+  [ ! -e "$da/state" ]
+  [ ! -e "$db/state" ]
+  [ "$(cat "$da/token")$(cat "$db/token")" = ghs_1ghs_2 ] \
+    || [ "$(cat "$da/token")$(cat "$db/token")" = ghs_2ghs_1 ]
+}
+
+# --- fail closed on expiry (BR-73) and maximum runtime (BR-74) ---
+
+@test "expiry: no refresh by expires_at - 60 s stops the broker, closes the socket, revokes once" {
+  start_mock --token-life 66
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1
+  start_broker
+  control fail-mint
+  wait_exit "$BROKER_PID" 150
+  [ "$WAIT_RC" -eq 1 ]
+  grep -Fq "gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'" \
+    "$BATS_TEST_TMPDIR/broker.out"
+  run ! grep -q 'max runtime' "$BATS_TEST_TMPDIR/broker.out"
+  [ ! -S "$SOCK" ]
+  GH_BROKER_SOCK=$SOCK run gh-token-client token
+  [ "$status" -ne 0 ]
+  run ! pgrep -f "UNIX-LISTEN:$SOCK"
+  [ "$(grep -c '^REVOKE ghs_1$' "$LOG")" -eq 1 ]
+}
+
+@test "expiry: timely refreshes keep the broker serving past the first deadline" {
+  start_mock --token-life 66
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=1
+  start_broker
+  wait_for '^MINT ghs_5$' "$LOG" 200
+  kill -0 "$BROKER_PID"
+  GH_BROKER_SOCK=$SOCK run gh-token-client token
+  [ "$status" -eq 0 ]
+  [ "$output" != ghs_1 ]
+}
+
+@test "max runtime: exit 124 prints the max-runtime message, not the expiry message" {
+  export BROKER_MAX_RUNTIME=2
+  start_broker
+  wait_exit "$BROKER_PID" 100
+  [ "$WAIT_RC" -eq 124 ]
+  grep -Fq "gh-app-token: max runtime 2 reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'" \
+    "$BATS_TEST_TMPDIR/broker.out"
+  run ! grep -q 'token expired' "$BATS_TEST_TMPDIR/broker.out"
+  grep -qx 'REVOKE ghs_1' "$LOG"
+}
+
+# --- revoke grace (BR-75) ---
+
+@test "grace: an invalid BROKER_REVOKE_GRACE exits 2 before any request" {
+  local v
+  for v in abc -5 1.5; do
+    BROKER_REVOKE_GRACE=$v GH_APP_KEY=$KEY run gh-app-token run my-repo \
+      '{"contents":"read"}' -- true
+    [ "$status" -eq 2 ]
+  done
+  [ ! -s "$LOG" ]
+}
+
+@test "grace: the refresh keeps its period when the grace is longer than the period" {
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=5
+  start_broker
+  # a period of refresh + grace would give the fourth token after 20 s
+  wait_for '^MINT ghs_4$' "$LOG" 110
+}
+
+@test "grace: the inherited BROKER_REVOKE_GRACE delays the revoke of old tokens" {
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
+  start_broker
+  wait_for '^MINT ghs_3$' "$LOG" 100
+  run ! grep -q '^REVOKE' "$LOG"
+}
+
+@test "grace: GH_APP_REFRESH_GRACE overrides the inherited BROKER_REVOKE_GRACE" {
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
+  export GH_APP_REFRESH_GRACE=1
+  start_broker
+  wait_for '^REVOKE ghs_1$' "$LOG" 80
+  [ "$(log_line 'MINT ghs_2')" -lt "$(log_line 'REVOKE ghs_1')" ]
+}
+
+@test "grace: a long-running gh keeps its token within the grace and gets 401 after the revoke" {
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=4
+  start_broker
+  # like gh watch: reads the token once at start, then keeps using it
+  printf '#!/bin/sh\nt=${GH_ENTERPRISE_TOKEN:-$GH_TOKEN}\ni=0\nwhile [ $i -lt 60 ]; do\n  curl -s --noproxy "*" -o /dev/null -H "Authorization: token $t" "%s/repos/acme/my-repo"\n  sleep 0.3\n  i=$((i + 1))\ndone\n' \
+    "$GH_API" > "$BATS_TEST_TMPDIR/gh-long"
+  chmod 755 "$BATS_TEST_TMPDIR/gh-long"
+  GH_REAL=$BATS_TEST_TMPDIR/gh-long GH_BROKER_SOCK=$SOCK \
+    gh-token-client gh api x > /dev/null 2>&1 3>&- &
+  BG_PIDS+=($!)
+  wait_for '^API 401 ghs_1 ' "$LOG" 150
+  local minted revoked
+  minted=$(log_line 'MINT ghs_2')
+  revoked=$(log_line 'REVOKE ghs_1')
+  [ "$minted" -lt "$revoked" ]
+  # the old token still worked after the refresh and before the revoke
+  awk -v a="$minted" -v b="$revoked" \
+    'NR > a && NR < b && /^API 200 ghs_1 / { f = 1 } END { exit !f }' "$LOG"
+  awk -v b="$revoked" \
+    'NR > b && /^API 401 ghs_1 / { f = 1 } END { exit !f }' "$LOG"
+}
+
+@test "grace: the revoke of an old token is capped at its expiry minus 60 s" {
+  start_mock --token-life 65
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=300
+  start_broker
+  wait_for '^REVOKE ghs_1$' "$LOG" 100
+  [ "$(log_line 'MINT ghs_2')" -lt "$(log_line 'REVOKE ghs_1')" ]
+}
+
+@test "grace: a near-deadline refresh still revokes the old token by its expiry minus 60 s" {
+  # ghs_1 has 65 s of life, so its deadline is about 5 s after the mint; the
+  # refresh succeeds after 3 s and the 300 s grace must not postpone the revoke
+  start_mock --token-life 65
+  export BROKER_REFRESH=3 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=300
+  start_broker
+  wait_for '^MINT ghs_2$' "$LOG" 100
+  # the deadline is at most 2 s later; 4 s leaves room for scheduling jitter
+  wait_for '^REVOKE ghs_1$' "$LOG" 40
+  [ "$(log_line 'MINT ghs_2')" -lt "$(log_line 'REVOKE ghs_1')" ]
+  run ! grep -q '^REVOKE ghs_2$' "$LOG"
+}
+
+@test "grace: the revoker count does not grow with the number of pending old tokens" {
+  export BROKER_REFRESH=1 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=60
+  start_broker
+  local before after
+  before=$(max_procs "$BROKER_PID")
+  # the count is real: the broker's own processes are found
+  [ "$before" -ge 1 ]
+  wait_for '^MINT ghs_9$' "$LOG" 250
+  # eight old tokens are pending and none is due: nothing revoked yet
+  run ! grep -q '^REVOKE' "$LOG"
+  after=$(max_procs "$BROKER_PID")
+  # a process per pending token would add at least eight; allow the transient
+  # shells of the refresh itself
+  [ "$after" -le $((before + 3)) ]
+}
+
+@test "grace: overlapping old tokens are all revoked once on stop" {
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=20
+  start_broker
+  wait_for '^MINT ghs_4$' "$LOG" 150
+  run ! grep -q '^REVOKE' "$LOG"
+  kill -TERM "$BROKER_PID"
+  wait_exit "$BROKER_PID" 150
+  [ "$WAIT_RC" -eq 143 ]
+  local t
+  for t in $(sed -n 's/^MINT //p' "$LOG"); do
+    [ "$(grep -c "^REVOKE $t\$" "$LOG")" -eq 1 ]
+  done
 }

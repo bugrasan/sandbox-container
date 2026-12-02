@@ -7,6 +7,10 @@
 #   BROKER_PERMS        permissions JSON object, for example {"contents":"read"}
 #   BROKER_REFRESH      refresh interval in s, 300-3300, default 2700
 #   BROKER_MAX_RUNTIME  timeout(1) duration, default 4h
+#   BROKER_REVOKE_GRACE seconds an old token stays valid after a refresh,
+#                       default 600; read by gh-app-token, which checks it
+#   BROKER_WORKDIR      private work folder (token, state), default
+#                       /tmp/broker; created with mode 0700
 #   BROKER_SOCK         socket path, default /run/broker/token.sock
 #   BROKER_MAX_CLIENTS  parallel connections, default 8; each costs about
 #                       4 processes, so keep pids_limit >= 4 * this + 16
@@ -16,6 +20,8 @@
 #   BROKER_KEY_DIR      folder of the key FIFO, default /tmp/key
 #   plus GH_APP_CLIENT_ID and GH_APP_INSTALLATION_ID for gh-app-token
 # The key arrives through broker-load-key; it is never in the environment.
+# broker-health reads BROKER_SOCK, BROKER_WORKDIR, BROKER_REFRESH, and
+# BROKER_REVOKE_GRACE from the same environment.
 set -euo pipefail
 
 if [ -z "${BROKER_REPOS:-}" ] || [ -z "${BROKER_PERMS:-}" ]; then
@@ -23,6 +29,21 @@ if [ -z "${BROKER_REPOS:-}" ] || [ -z "${BROKER_PERMS:-}" ]; then
 fi
 printf '%s' "$BROKER_PERMS" | jq -e 'type == "object"' >/dev/null 2>&1 || {
   echo "broker-entrypoint: BROKER_PERMS must be a JSON object" >&2; exit 2; }
+
+# Private work folder on tmpfs (BR-72); the state file tells the host which
+# phase the broker is in: init, waiting, minting (gh-app-token), serving
+umask 077
+workdir="${BROKER_WORKDIR:-/tmp/broker}"
+mkdir -p "$workdir"
+chmod 700 "$workdir"
+rm -rf "$workdir/token" "$workdir/pending" "$workdir/state"
+export GH_APP_WORKDIR="$workdir" GH_APP_STATE_FILE="$workdir/state"
+# Atomic, so a reader never sees a partial word
+set_state() {
+  printf '%s\n' "$1" > "$GH_APP_STATE_FILE.tmp"
+  mv -f "$GH_APP_STATE_FILE.tmp" "$GH_APP_STATE_FILE"
+}
+set_state init
 
 # Local proxy for curl: TCP on 127.0.0.1 to the proxy's Unix socket (BR-03)
 egress="${BROKER_EGRESS_SOCK-/run/egress-broker/http.sock}"
@@ -34,13 +55,13 @@ if [ -n "$egress" ]; then
 fi
 
 # FIFO for the key (KEY-04): gh-app-token reads it once and removes it
-umask 077
 keydir="${BROKER_KEY_DIR:-/tmp/key}"
 mkdir -p "$keydir"
 chmod 700 "$keydir"
 rm -f "$keydir/key.fifo"
 mkfifo -m 0600 "$keydir/key.fifo"
 export GH_APP_KEY_FIFO="$keydir/key.fifo"
+set_state waiting
 
 # Each connection gets the current token file content, then the socket closes;
 # max-children caps parallel connections so the agent cannot exhaust the broker

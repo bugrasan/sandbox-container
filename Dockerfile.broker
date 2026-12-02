@@ -14,7 +14,7 @@ RUN groupadd --gid 10015 broker \
     && mkdir /run/broker /run/egress-broker \
     && [ "$(id -u broker)" = 10015 ]
 
-COPY --chmod=0755 broker/gh-app-token broker/broker-entrypoint broker/broker-load-key /usr/local/bin/
+COPY --chmod=0755 broker/gh-app-token broker/broker-entrypoint broker/broker-load-key broker/broker-health /usr/local/bin/
 
 USER 10015:10015
 ENTRYPOINT ["/usr/local/bin/broker-entrypoint"]

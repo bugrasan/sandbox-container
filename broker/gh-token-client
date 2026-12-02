@@ -11,8 +11,14 @@
 # Usage:
 #   gh-token-client token              print the current token
 #   gh-token-client credential get     git credential helper
-#   gh-token-client gh <args...>       run the real gh with the current token;
-#                                      without a broker socket, run it unchanged
+#   gh-token-client gh <args...>       run the real gh with the current token
+#                                      (GH_TOKEN for github.com, else GH_HOST and
+#                                      GH_ENTERPRISE_TOKEN); without a broker
+#                                      socket, run it unchanged
+#   gh-token-client check <repo,...>   live check through gh (full path to the
+#                                      API): token prefix and length, the
+#                                      installation's repositories, each given
+#                                      repository; exit 1 on any failure
 set -eu
 
 SOCK="${GH_BROKER_SOCK:-/run/broker/token.sock}"
@@ -45,6 +51,81 @@ credential() {
   printf 'username=x-access-token\npassword=%s\n' "$t"
 }
 
+# Report on stdout only prefix and length of the token, never the token
+# itself. gh runs through the agent's gh shim found on PATH, so the check
+# covers the shim, the socket, the token, the proxy, and the API. There is no
+# fallback: without gh on PATH the check fails.
+# An error text of gh ("... HTTP <code>") is parsed for the code, never printed.
+check() {
+  names="${1:-}"
+  case "$names" in ''|*[!A-Za-z0-9._,-]*|*,,*|,*|*,)
+    echo "usage: gh-token-client check <repo,...>" >&2; exit 2 ;; esac
+  [ -S "$SOCK" ] || {
+    echo "gh-token-client: broker unreachable (no socket $SOCK)" >&2; exit 1; }
+  shim=$(command -v gh 2>/dev/null) || {
+    echo "gh-token-client: gh shim not found on PATH" >&2; exit 1; }
+  t=$(token) || exit 1
+  echo "token: prefix $(printf '%s' "$t" | cut -c1-4), length ${#t}"
+  unset t
+  export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
+  rc=0
+
+  # All pages; gh applies the filter to each page
+  if out=$("$shim" api --paginate --jq \
+    '"T \(.total_count)", (.repositories[] | "R \(.full_name)")' \
+    'installation/repositories?per_page=100' 2>&1); then
+    total=$(printf '%s\n' "$out" | sed -n 's/^T //p' | head -n 1)
+    list=$(printf '%s\n' "$out" | sed -n 's/^R //p')
+    echo "installation repositories: total_count ${total:-0}"
+    printf '%s\n' "$list" | sed '/^$/d; s/^/  /'
+    listed=1
+  else
+    echo "installation repositories: failed $(http_code "$out")"
+    list="" listed=0 rc=1
+  fi
+
+  # Configured repositories: the owner comes from the installation list
+  old_ifs=$IFS
+  IFS=,
+  # shellcheck disable=SC2086
+  set -- $names
+  IFS=$old_ifs
+  configured=" "
+  for name in "$@"; do
+    lower=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+    configured="$configured$lower "
+    if [ "$listed" = 0 ]; then
+      echo "$name: not checked (installation list failed)"
+      continue
+    fi
+    full=$(printf '%s\n' "$list" | awk -F/ -v n="$lower" \
+      'tolower($2) == n { print; exit }')
+    if [ -z "$full" ]; then
+      echo "$name: missing from the installation"
+      rc=1
+    elif out=$("$shim" api "repos/$full" --jq .full_name 2>&1); then
+      echo "ok $full"
+    else
+      echo "failed $(http_code "$out") $full"
+      rc=1
+    fi
+  done
+
+  # Reachable beyond the configured names: reported only
+  for full in $list; do
+    lower=$(printf '%s' "${full#*/}" | tr '[:upper:]' '[:lower:]')
+    case "$configured" in *" $lower "*) ;; *)
+      echo "extra reachable (not configured): $full" ;; esac
+  done
+  exit "$rc"
+}
+
+# "<code>" from the gh error text, or "(no HTTP response)"
+http_code() {
+  code=$(printf '%s\n' "$1" | sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' | head -n 1)
+  printf '%s' "${code:-(no HTTP response)}"
+}
+
 case "${1:-}" in
   token)      token ;;
   credential) shift; credential "$@" ;;
@@ -52,6 +133,15 @@ case "${1:-}" in
   gh)         shift
               # Broker off (no socket): run the real gh unchanged (BR-40)
               [ -S "$SOCK" ] || exec "$GH_REAL" "$@"
-              GH_TOKEN=$(token); export GH_TOKEN; exec "$GH_REAL" "$@" ;;
-  *)          sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+              t=$(token)
+              # gh uses GH_TOKEN for github.com only (BR-69)
+              if [ "$HOST" = github.com ]; then
+                GH_TOKEN=$t; export GH_TOKEN
+              else
+                GH_HOST=$HOST GH_ENTERPRISE_TOKEN=$t
+                export GH_HOST GH_ENTERPRISE_TOKEN
+              fi
+              exec "$GH_REAL" "$@" ;;
+  check)      shift; check "$@" ;;
+  *)          sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

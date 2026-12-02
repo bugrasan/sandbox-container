@@ -155,7 +155,8 @@ age_identity = "~/.config/sbxctr/yubikey-identity.txt"
 ```
 
 - `gh_apps_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
-- `broker_key_timeout` (default 120 s) sets how long the broker waits for the key
+- `broker_key_timeout` (default 120 s) sets how long the broker waits for the key; it also bounds each wait of `pm up`, `pm start`, and `pm broker-restart`
+- `broker_max_runtime` (default `4h`) and `broker_revoke_grace` (default `600` s) also work in `[general]` and `[container]`; set them in the user file for all projects or in a project's `sbxctr.toml` (`INSTRUCTIONS.md`, section 12)
 - A project file may set them too (files `user,project`); it beats the user file (`INSTRUCTIONS.md`, section 1)
 - A relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file; use `~/` or an absolute path to be explicit
 - `broker = "on"` and the per-project keys (`gh_apps_token_repos`, `gh_apps_token_perms`, and others) usually go into the project's `sbxctr.toml` (`broker` in `[general]`, the others in `[container.broker]`); see `INSTRUCTIONS.md`, section 12
@@ -192,6 +193,7 @@ Steps:
 1. `./sbxctr.sh doctor` shows the host tools
 2. `./sbxctr.sh pm up --build` prompts for the key and starts the agent only after the broker holds it
 3. In the agent: `gh-token-client token | cut -c1-4` prints `ghs_`
-4. In the agent: `git ls-remote https://github.com/<owner>/<repo>.git` works for an installed repo (untested)
+4. `./sbxctr.sh broker-check` reports the broker state and tests the token, the installation's repos, and each configured repo through `gh` in the agent
+5. In the agent: `git ls-remote https://github.com/<owner>/<repo>.git` works for an installed repo (untested)
 
 Troubleshooting is in `INSTRUCTIONS.md`, "Troubleshooting".

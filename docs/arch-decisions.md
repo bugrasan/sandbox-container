@@ -723,7 +723,7 @@ Decision:
 - Preserve compose `up` before state inspection; it may recreate a broker when configuration changes.
   Warn if explicit per-run options cannot affect a reused broker.
   After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
-- Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project with a PID-bearing `mkdir` lock, stale-owner recovery, and EXIT and signal cleanup
+- Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)
 - A broker healthcheck requires a socket and a fresh token file; the broker override alone adds proxy healthchecks for both sockets and ports
 - On a missed token refresh deadline, stop serving, revoke during cleanup, and exit without an automatic restart; report a separate recovery message when maximum runtime ends the broker
 - Add `broker-check` to report state and verify the agent's real `gh` path without exposing a token or loading the key

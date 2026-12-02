@@ -25,7 +25,7 @@ The parser accepts exactly these sections:
 | `[container]` | applies to every `[container.<name>]` |
 | `[container.agent]` | the `agent` container |
 | `[container.proxy]` | the `proxy` container |
-| `[container.broker]` | the token broker container (keys `gh_apps_token_repos` to `broker_key_timeout`) |
+| `[container.broker]` | the token broker container (the `broker_*`, `gh_apps_*`, and `age_identity` keys) |
 
 - Sections organize keys; they do not change env names (S5)
 - There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
@@ -57,7 +57,8 @@ Implemented now:
 | `gh_apps_token_repos` | user, project | container.broker | repo name of `origin` | repos the broker token may use |
 | `gh_apps_token_perms` | user, project | container.broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
 | `broker_refresh` | user, project | container.broker | `2700` | seconds before the broker mints a new token, 300 to 3300 |
-| `broker_max_runtime` | user, project | container.broker | `4h` | longest broker run |
+| `broker_max_runtime` | user, project | general, container, container.broker | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d` |
+| `broker_revoke_grace` | user, project | general, container, container.broker | `600` | seconds the broker keeps the old token valid after a refresh, 60 to 3600 − `broker_refresh` − 60 |
 | `gh_apps_client_id` | user, project | container.broker | empty | client ID of the GitHub App |
 | `gh_apps_installation_id` | user, project | container.broker | empty | installation ID of the GitHub App |
 | `gh_apps_key_file` | user, project | container.broker | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
@@ -75,6 +76,9 @@ File scope (the `files` column):
 
 The broker keys (`broker`, the `git_*` keys, the `broker_*` keys, the `gh_apps_*` keys, and `age_identity`; `docs/spec-gh-token-broker.md`, section 8) exist on the branch `feat/gh-auth-token`, version `5-toml_conf_broker`.
 Every one of them has the files `user,project`, and their sections are in the table above (AD-35).
+Names follow the subject (`docs/spec-gh-token-broker.md` CFG-24, AD-38): `broker_` for the broker process, `gh_apps_` for the GitHub App, `gh_apps_token_` for its installation token, `age_` for host age encryption, and `git_` for git in the agent; `gh_cli_` is reserved for the `gh` tool and has no key today.
+`broker_max_runtime` and `broker_revoke_grace` are allowed in `[general]`, `[container]`, and `[container.broker]`; the other broker keys stay in `[container.broker]`.
+`broker_revoke_grace` is checked together with `broker_refresh`: it must be a whole number from 60 through `3600 - broker_refresh - 60`, and the error names both keys.
 
 - Key names are unique across all sections, because the env name drops the section (S5)
 - The key table in `sbxctr.sh` holds name, file scope, allowed sections, default, and explanation in one place; `config gen`, `config keys`, `config show`, `config validate`, the project file template, and the parser all read it
@@ -116,7 +120,7 @@ A relative value of `gh_apps_key_file` or `age_identity` resolves against `~/` w
 
 For a lookup of key `k` for container `c` (or no container):
 
-1. command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
+1. command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`, and for one broker run `--max-runtime` and `--revoke-grace`)
 2. env `SBXCTR_<K>`
 3. project file: `[container.<c>]`, `[container]`, `[general]`; only for keys whose file scope includes the project file
 4. user file: `[container.<c>]`, `[container]`, `[general]`
@@ -125,7 +129,9 @@ For a lookup of key `k` for container `c` (or no container):
 - The file decides first, then the section
 - Empty values count as unset at every level
 - A lookup without a container skips the two container sections
-- On `main`, every key uses `[general]` only; with the broker keys, the `git_*` keys allow `[container]` and `[container.agent]`, and the `broker_*`, `gh_apps_*`, and `age_identity` broker keys allow `[container.broker]`, so the full order applies
+- On `main`, every key uses `[general]` only; with the broker keys, the `git_*` keys allow `[container]` and `[container.agent]`, `broker_max_runtime` and `broker_revoke_grace` allow `[general]`, `[container]`, and `[container.broker]`, and the other `broker_*`, `gh_apps_*`, and `age_identity` keys allow `[container.broker]`, so the full order applies
+- The options `--max-runtime=<duration>` and `--revoke-grace=<seconds>` of `up`, `start`, and `broker-restart` beat everything else for one broker run; they are never written to a file, and they do not change GitHub's one-hour token life
+- The lookup for the broker keys passes the container `broker`, so within one file `[container.broker]` beats `[container]`, which beats `[general]`
 - The container section order is covered by the tests that come with the broker keys
 
 ## S7 – internal compose variables
@@ -137,7 +143,7 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 |---|---|
 | `SBXCTR_NAME` | `SBXI_NAME` |
 | `SBXCTR_MOUNT_TARGETS` | `SBXI_MOUNT_TARGETS` |
-| broker values | `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_BROKER` |
+| broker values | `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_BROKER` |
 
 - `SBXCTR_` is reserved for config keys (S5); `SBXI_` is reserved for internal variables
 - Compose files, `tests/acceptance.sh`, and messages use the new names

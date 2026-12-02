@@ -258,13 +258,14 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   On key-load failure stop the broker and die with `key load failed; the agent was not started`.
   Check `serving` before starting the agent rather than relying only on compose health gating.
   On INT or TERM during the key load, stop the broker so it does not remain waiting without a key
-- **CMD-33** `pm_exec` acquires one project lock at dispatch for `up`, `start`, `broker-restart`, `stop`, and `down`; internal key-load, polling, and recreate helpers never acquire it.
-  The lock is a `mkdir` directory in the project's sandbox folder with its owner PID; take over a stale lock whose PID is dead.
-  A competing command fails with a clear message; a missing PID, an indeterminate liveness check, or an abandoned recovery claim fails closed with a manual-cleanup hint, not automatic deletion.
-  Serialize stale recovery with an atomic child-directory claim, then reread the PID and confirm it is dead before removing it.
-  While holding the claim, remove the confirmed-dead PID; remove the claim, remove the empty lock directory, and acquire the lock through the normal atomic `mkdir`.
-  If another process interferes, do not recursively delete the directory; retry the normal acquisition or fail closed.
-  Release only the owner's lock; wait for an active recovery claim to clear before removing it, and fail closed with a manual-cleanup hint for an abandoned claim.
+- **CMD-33** `pm_exec` acquires one project lock at dispatch for `up`, `start`, `broker-restart`, `stop`, and `down`, regardless of the broker setting; internal key-load, polling, and recreate helpers never acquire it.
+  The lock is the `mkdir` directory `<sandbox>/local/.lifecycle.lock`, with its owner PID in `pid`.
+  A competing command fails with a clear message; a missing PID, an indeterminate liveness check, or an abandoned recovery claim encountered during recovery fails closed with a manual-cleanup hint.
+  Serialize stale recovery with the atomic sibling-directory claim `<lock>.recover`.
+  While holding the claim, reread the PID and confirm it is the same dead owner before removing `pid` and the empty lock directory; then remove the claim and retry normal atomic lock acquisition.
+  If another process interferes, do not recursively delete either directory; retry acquisition or fail closed.
+  A normal acquisition may create an absent lock while the sibling claim exists; the claim serializes recovery, not normal acquisition.
+  Release only the owner's lock.
   The EXIT trap releases the lock on normal exit, `die`, INT, and TERM, and the key-load signal trap chains with it.
   Do not use `flock`, which is not available by default on macOS
 - **CMD-34** Add `broker-check` at top level and under `pm`, with `cmd_info`, git-style help, short help under Sandbox, and bash and zsh completion like `broker-restart`.
@@ -375,5 +376,5 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   Revocation before expiry cannot be guaranteed when a request fails; BR-73 attempts cleanup and LIM-03 states the limit
 - **OPEN-02** Resolved by CMD-31 and CMD-32: a missing socket maps to `minting`, and waits are bounded
 - **OPEN-03** Resolved by CMD-32: inspect the result of compose `up`; warn on reused brokers, and recreate only the broker for `start` with explicit options and no running broker
-- **OPEN-04** Resolved by CMD-33: missing or uncertain ownership fails closed, and a child-directory claim serializes stale recovery
+- **OPEN-04** Resolved by CMD-33: missing or uncertain ownership fails closed, and a sibling-directory claim serializes stale recovery
 - **OPEN-05** Resolved by BR-75 and CMD-35: use the inherited broker grace environment and report failures without an HTTP response

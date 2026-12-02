@@ -13,11 +13,23 @@ services:
     command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]
 
   # Squid gets the broker socket folder; its presence turns on the broker bridge (PRX-06)
+  # Healthy only when both socket files exist and both Squid ports accept a connection (PRX-08)
   proxy:
     volumes:
       - egress-broker:/run/egress-broker
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "[ -S /run/egress/http.sock ] && [ -S /run/egress-broker/http.sock ] && : </dev/tcp/127.0.0.1/3128 && : </dev/tcp/127.0.0.1/3129"
+      interval: 2s
+      timeout: 5s
+      start_period: 30s
+      retries: 15
 
   # Broker: no network; fails closed (restart "no"); stops after the agent and before the proxy (BR-08)
+  # broker-health (BR-71): token socket exists and the token file is fresh
   token-broker:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -40,6 +52,7 @@ services:
       BROKER_PERMS: ${SBXI_GH_APPS_TOKEN_PERMS_JSON:?set SBXI_GH_APPS_TOKEN_PERMS_JSON (see docs/github-app-setup.md)}
       BROKER_REFRESH: ${SBXI_BROKER_REFRESH:-2700}
       BROKER_MAX_RUNTIME: ${SBXI_BROKER_MAX_RUNTIME:-4h}
+      BROKER_REVOKE_GRACE: ${SBXI_BROKER_REVOKE_GRACE:-600}
       GH_APP_KEY_TIMEOUT: ${SBXI_BROKER_KEY_TIMEOUT:-120}
       HTTPS_PROXY: http://127.0.0.1:3128
       https_proxy: http://127.0.0.1:3128
@@ -49,14 +62,14 @@ services:
       - broker-sock:/run/broker
       - egress-broker:/run/egress-broker:ro
     healthcheck:
-      test: ["CMD", "test", "-S", "/run/broker/token.sock"]
+      test: ["CMD", "broker-health"]
       interval: 2s
       start_period: 150s
       retries: 15
     restart: "no"
     depends_on:
       proxy:
-        condition: service_started
+        condition: service_healthy
 
   # Agent: reads the token socket; git identity is required because the token is not a user
   agent:

@@ -11,6 +11,13 @@
 #   GH_APP_INSTALLATION_ID  installation ID (see: installations)
 #   GH_API                  optional, default https://api.github.com
 #                           (GHES, untested: https://HOST/api/v3)
+#   BROKER_REVOKE_GRACE     run: seconds an old token stays valid after a
+#                           refresh, default 600; 60 to 3600 - refresh - 60
+#   GH_APP_WORKDIR          run: fixed private work folder (token, pending
+#                           revocations); default: a new mktemp folder
+#                           under XDG_RUNTIME_DIR for each run
+#   GH_APP_STATE_FILE       run: file that receives the phase: minting after
+#                           the key is read, serving after the first token
 #
 # Usage:
 #   gh-app-token installations
@@ -19,19 +26,26 @@
 #   gh-app-token run [--refresh[=SECONDS]] <repos> '<perms-json>' -- <cmd...>
 #
 # Exit codes: 2 invalid input, 3 key missing, empty, invalid, or late,
-# 1 other failures; run passes the command's code (143 on TERM, 130 on INT).
+# 1 other failures (also a token that expired without refresh); run passes
+# the command's code (143 on TERM, 130 on INT; 124 when a wrapped timeout
+# ends it).
 # Tests only: GH_APP_REFRESH_MIN (default 300) and GH_APP_REFRESH_GRACE
-# (default 60) shorten the refresh limits.
+# (overrides BROKER_REVOKE_GRACE) shorten the refresh limits.
 #
 # run: wires git (credential helper) and gh (shim) to a token file,
-# revokes the token on exit. --refresh re-mints every SECONDS
+# revokes the tokens on exit. --refresh re-mints every SECONDS
 # (default 2700, range 300-3300) so runs can exceed the 1 h token life.
+# A refreshed token's predecessor is revoked in the background after the
+# grace, but at the latest 60 s before it expires. When no refresh succeeds
+# by 60 s before the token expires, run stops the command and exits 1.
 set -euo pipefail
 
 API="${GH_API:-https://api.github.com}"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-WORKDIR="" LOOP_PID="" CHILD_PID="" API_MAX=20
-REFRESH_MIN="${GH_APP_REFRESH_MIN:-300}" GRACE="${GH_APP_REFRESH_GRACE:-60}"
+WORKDIR="" LOOP_PID="" CHILD_PID="" API_MAX=20 OWN_WORKDIR=1 PARENT_PID=""
+REFRESH_MIN="${GH_APP_REFRESH_MIN:-300}" RETRY=60
+# Seconds an old token stays valid after a refresh; validated by run
+GRACE="${GH_APP_REFRESH_GRACE:-${BROKER_REVOKE_GRACE:-600}}"
 # Private key in memory only; never exported, so no child inherits it
 unset APP_KEY
 APP_KEY=""
@@ -107,19 +121,30 @@ check_mint_args() {
     || { echo "gh-app-token: permissions must be a non-empty JSON object" >&2; return 2; }
 }
 
-# Mint an installation token limited to the listed repos and permissions
-mint() {
+# Request an installation token limited to the listed repos and
+# permissions; prints the JSON answer
+mint_request() {
   : "${GH_APP_INSTALLATION_ID:?set GH_APP_INSTALLATION_ID}"
-  local repos="${1:-}" perms="${2:-}" body j
-  check_mint_args "$repos" "$perms" || return 2
-  load_key
+  local body j
   j=$(jwt) || return 1
-  body=$(jq -nc --arg r "$repos" --argjson p "$perms" \
+  body=$(jq -nc --arg r "$1" --argjson p "$2" \
     '{repositories: ($r | split(",")), permissions: $p}') || return 1
   [ -n "$body" ] || return 1
   api -X POST -H "Authorization: Bearer $j" -d "$body" \
-    "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
-    | jq -er .token || return 1
+    "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens"
+}
+
+# Mint a token: prints the token
+mint() {
+  check_mint_args "${1:-}" "${2:-}" || return 2
+  load_key
+  mint_request "$1" "$2" | jq -er .token || return 1
+}
+
+# Mint a token for run: prints "<token> <expires_at as epoch seconds>"
+mint_with_expiry() {
+  mint_request "$1" "$2" \
+    | jq -er '"\(.token) \(.expires_at | fromdateiso8601)"' || return 1
 }
 
 # Revoke the token by authenticating with it; GitHub returns 204
@@ -153,61 +178,227 @@ write_token() {
   mv -f "$WORKDIR/token.tmp" "$WORKDIR/token"
 }
 
-# Background loop: mint new token, swap file, revoke old after 60 s grace.
-# On mint failure retry every 60 s; the old token stays valid meanwhile.
-refresh_loop() {
-  local interval="$1" repos="$2" perms="$3" old new nap_pid="" stop=0
+# Record the broker phase for the host (BR-72); host mode sets no state file
+write_state() {
+  [ -n "${GH_APP_STATE_FILE:-}" ] || return 0
+  printf '%s\n' "$1" > "$GH_APP_STATE_FILE.tmp"
+  mv -f "$GH_APP_STATE_FILE.tmp" "$GH_APP_STATE_FILE"
+}
+
+# Old tokens waiting for revocation (BR-75), kept by the refresh loop: the
+# record file in pending/, the token, the next attempt, and its expiry. One
+# revoker job at a time serves all of them, so the process count does not
+# grow with the number of pending tokens (BR-24, pids_limit).
+PEND_REC=() PEND_TOK=() PEND_DUE=() PEND_EXP=() REVOKER_PID=""
+
+# Stop and reap the revoker job of the refresh loop
+reap_revoker() {
+  [ -z "$REVOKER_PID" ] || kill "$REVOKER_PID" 2>/dev/null || true
+  [ -z "$REVOKER_PID" ] || wait "$REVOKER_PID" 2>/dev/null || true
+  REVOKER_PID=""
+}
+
+# Drop the finished and expired entries; start a revoker job for the entries
+# that are due, unless one is still running. The record in pending/ goes on
+# success or expiry, so cleanup can still revoke every token that is left
+# (BR-73, BR-75). A failed attempt is retried every RETRY s until the expiry.
+service_revokes() {
+  local i now rec=() tok=() due=() exp=() job_rec=() job_tok=()
+  now=$(date +%s)
+  if [ -n "$REVOKER_PID" ] && ! kill -0 "$REVOKER_PID" 2>/dev/null; then
+    wait "$REVOKER_PID" 2>/dev/null || true
+    REVOKER_PID=""
+  fi
+  for ((i = 0; i < ${#PEND_REC[@]}; i++)); do
+    if [ ! -e "${PEND_REC[i]}" ]; then continue; fi
+    if [ "${PEND_EXP[i]}" -le "$now" ]; then rm -f "${PEND_REC[i]}"; continue; fi
+    if [ "${PEND_DUE[i]}" -le "$now" ] && [ -z "$REVOKER_PID" ]; then
+      job_rec+=("${PEND_REC[i]}")
+      job_tok+=("${PEND_TOK[i]}")
+      PEND_DUE[i]=$((now + RETRY))
+      [ "${PEND_DUE[i]}" -le "${PEND_EXP[i]}" ] || PEND_DUE[i]=${PEND_EXP[i]}
+    fi
+    rec+=("${PEND_REC[i]}") tok+=("${PEND_TOK[i]}")
+    due+=("${PEND_DUE[i]}") exp+=("${PEND_EXP[i]}")
+  done
+  PEND_REC=(${rec[@]+"${rec[@]}"}) PEND_TOK=(${tok[@]+"${tok[@]}"})
+  PEND_DUE=(${due[@]+"${due[@]}"}) PEND_EXP=(${exp[@]+"${exp[@]}"})
+  [ "${#job_rec[@]}" -gt 0 ] || return 0
+  (
+    rp=""
+    API_MAX=10
+    trap 'kill $rp 2>/dev/null; exit 0' TERM
+    for ((i = 0; i < ${#job_rec[@]}; i++)); do
+      revoke "${job_tok[i]}" & rp=$!
+      if wait "$rp"; then rm -f "${job_rec[i]}"; fi
+      rp=""
+    done
+  ) &
+  REVOKER_PID=$!
+}
+
+# Background loop: mint a new token every INTERVAL s, swap the file, and
+# queue the old token for revocation (service_revokes). The next refresh
+# stays at INTERVAL, whatever the grace. On a failed mint retry every RETRY s;
+# the current token stays valid meanwhile. When no mint succeeds by 60 s
+# before the current token expires, signal the parent with USR1 (BR-73).
+refresh_loop() { # interval repos perms expires_at
+  local interval="$1" repos="$2" perms="$3" cur_exp="$4"
+  local deadline=$((cur_exp - 60)) old old_exp res new now due left
+  local nap_pid="" stop=0 seq=0
   # TERM only sets a flag, so a token minted at that moment is still
   # written (and revoked by cleanup); nap is a waited child so TERM
   # ends it too, and no orphaned sleep keeps the caller's pipe open
   trap 'stop=1; [ -z "$nap_pid" ] || kill "$nap_pid" 2>/dev/null' TERM
+  trap reap_revoker EXIT
+  # Sleep N s, but never past the deadline; revokes that fall due meanwhile
+  # start at once. Fails when asked to stop
   nap() {
+    local n="$1" target step next
     [ "$stop" = 0 ] || return 1
-    sleep "$1" & nap_pid=$!
-    wait "$nap_pid" || true
-    nap_pid=""
+    target=$(($(date +%s) + n))
+    [ "$target" -le "$deadline" ] || target=$deadline
+    while :; do
+      service_revokes
+      now=$(date +%s)
+      step=$((target - now))
+      [ "$step" -gt 0 ] || break
+      for next in ${PEND_DUE[@]+"${PEND_DUE[@]}"}; do
+        [ $((next - now)) -ge "$step" ] || step=$((next - now))
+      done
+      # A running revoker job is polled; the sleep is at least 1 s
+      [ -z "$REVOKER_PID" ] || [ "$step" -le 2 ] || step=2
+      [ "$step" -ge 1 ] || step=1
+      sleep "$step" & nap_pid=$!
+      wait "$nap_pid" || true
+      nap_pid=""
+      [ "$stop" = 0 ] || return 1
+    done
     [ "$stop" = 0 ]
   }
   while nap "$interval"; do
-    until new=$(mint "$repos" "$perms"); do
-      echo "gh-app-token: refresh failed, retrying in 60s" >&2
-      nap "$GRACE" || exit 0
+    while :; do
+      left=$((deadline - $(date +%s)))
+      if [ "$left" -le 0 ]; then
+        [ "$stop" != 0 ] || kill -USR1 "$PARENT_PID"
+        exit 0
+      fi
+      # A request must not outlast the deadline
+      API_MAX=20
+      [ "$left" -ge "$API_MAX" ] || API_MAX=$left
+      if res=$(mint_with_expiry "$repos" "$perms"); then break; fi
+      echo "gh-app-token: refresh failed, retrying in ${RETRY}s" >&2
+      nap "$RETRY" || exit 0
     done
+    new="${res% *}"
     old=$(cat "$WORKDIR/token")
-    cp "$WORKDIR/token" "$WORKDIR/old"
+    old_exp=$cur_exp
+    seq=$((seq + 1))
+    printf '%s' "$old" > "$WORKDIR/pending/$seq"
     write_token "$new"
-    nap "$GRACE" || exit 0
-    revoke "$old" || true
-    rm -f "$WORKDIR/old"
+    cur_exp="${res#* }"
+    deadline=$((cur_exp - 60))
+    # Revoke after the grace, but 60 s before the old token expires at the latest
+    now=$(date +%s)
+    due=$((now + GRACE))
+    [ "$due" -le $((old_exp - 60)) ] || due=$((old_exp - 60))
+    PEND_REC+=("$WORKDIR/pending/$seq") PEND_TOK+=("$old")
+    PEND_DUE+=("$due") PEND_EXP+=("$old_exp")
+    service_revokes
   done
 }
 
+# Revoke every outstanding token at once: the old ones still recorded in
+# pending/ and the current one, each concurrently, so all fit in the 60 s
+# stop grace period (BR-05)
+revoke_all() {
+  local f t seen=" " pids=() p
+  for f in "$WORKDIR"/pending/* "$WORKDIR/token"; do
+    [ -s "$f" ] || continue
+    t=$(cat "$f")
+    case "$seen" in *" $t "*) continue ;; esac
+    seen="$seen$t "
+    (revoke "$t" \
+      || echo "gh-app-token: revoke failed; token expires within 1h" >&2) &
+    pids+=("$!")
+  done
+  for p in ${pids[@]+"${pids[@]}"}; do wait "$p" 2>/dev/null || true; done
+}
+
+# Runs once, from the EXIT trap only
 cleanup() {
   local rc=$?
-  # Two revokes must fit in the 60 s stop grace period (BR-05)
+  trap '' USR1
   API_MAX=10
   if [ -n "$LOOP_PID" ]; then
     kill "$LOOP_PID" 2>/dev/null || true
     wait "$LOOP_PID" 2>/dev/null || true
   fi
-  if [ -s "$WORKDIR/old" ]; then
-    revoke "$(cat "$WORKDIR/old")" || true
+  if [ -n "$WORKDIR" ]; then
+    revoke_all
+    if [ "$OWN_WORKDIR" = 1 ]; then
+      rm -rf "$WORKDIR"
+    else
+      rm -rf "${WORKDIR:?}/pending" "${WORKDIR:?}/bin" "${WORKDIR:?}/token" \
+        "${WORKDIR:?}/token.tmp"
+    fi
   fi
-  if [ -s "$WORKDIR/token" ]; then
-    revoke "$(cat "$WORKDIR/token")" \
-      || echo "gh-app-token: revoke failed; token expires within 1h" >&2
-  fi
-  rm -rf "$WORKDIR"
   exit "$rc"
 }
 
-# Forward a signal to the command, then exit with 128+signal
-on_signal() {
+# Send a signal to the command and reap it, so its socket is gone on return
+stop_child() {
   if [ -n "$CHILD_PID" ]; then
     kill "-$1" "$CHILD_PID" 2>/dev/null || true
     wait "$CHILD_PID" 2>/dev/null || true
   fi
+}
+
+# Forward a signal to the command, then exit with 128+signal
+on_signal() {
+  trap '' USR1
+  stop_child "$1"
   exit "$2"
+}
+
+# The refresh loop found no new token by 60 s before expiry: fail closed
+on_expired() {
+  trap '' USR1
+  stop_child TERM
+  echo "gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'" >&2
+  exit 1
+}
+
+# Print the duration when the command is timeout(1): its exit 124 then means
+# the maximum runtime ended it
+max_runtime_of() {
+  [ "${1##*/}" = timeout ] || return 1
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -k|-s) [ $# -ge 2 ] || return 1; shift 2 ;;
+      -*) shift ;;
+      *) printf '%s' "$1"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# The revoke grace must be whole seconds; BROKER_REVOKE_GRACE also has to
+# fit the token life with the refresh interval (spec CFG-22). The test
+# override GH_APP_REFRESH_GRACE skips the range.
+check_grace() { # interval or empty
+  case "$GRACE" in ''|*[!0-9]*)
+    echo "gh-app-token: BROKER_REVOKE_GRACE (broker_revoke_grace) must be whole seconds, got '$GRACE'" >&2
+    exit 2 ;; esac
+  GRACE=$((10#$GRACE))
+  if [ -z "${GH_APP_REFRESH_GRACE:-}" ] && [ -n "$1" ]; then
+    local max=$((3600 - $1 - 60))
+    if [ "$GRACE" -lt 60 ] || [ "$GRACE" -gt "$max" ]; then
+      echo "gh-app-token: BROKER_REVOKE_GRACE (broker_revoke_grace) must be 60 to $max s with BROKER_REFRESH (broker_refresh) $1 s" >&2
+      exit 2
+    fi
+  fi
 }
 
 run() {
@@ -230,19 +421,31 @@ run() {
   [ $# -gt 0 ] || { usage; exit 2; }
   # Validate first, so bad input exits 2 without waiting for the key
   check_mint_args "$repos" "$perms" || exit 2
+  check_grace "$interval"
   # Load the key in this shell; the refresh loop and the mint calls inherit it
   load_key
+  write_state minting
 
-  WORKDIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/gh-app-token.XXXXXX")
-  chmod 700 "$WORKDIR"
+  PARENT_PID=$$
+  if [ -n "${GH_APP_WORKDIR:-}" ]; then
+    WORKDIR="$GH_APP_WORKDIR" OWN_WORKDIR=0
+    (umask 077; mkdir -p "$WORKDIR")
+  else
+    WORKDIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/gh-app-token.XXXXXX")
+    chmod 700 "$WORKDIR"
+  fi
   trap cleanup EXIT
   trap 'on_signal INT 130' INT
   trap 'on_signal TERM 143' TERM
+  trap on_expired USR1
   umask 077
-  local tok
-  tok=$(mint "$repos" "$perms") \
+  rm -rf "$WORKDIR/pending"
+  mkdir "$WORKDIR/pending"
+  local res
+  res=$(mint_with_expiry "$repos" "$perms") \
     || { echo "gh-app-token: mint failed" >&2; exit 1; }
-  write_token "$tok"
+  write_token "${res% *}"
+  write_state serving
   export GH_TOKEN_FILE="$WORKDIR/token"
   # git host the token is valid for: github.com, or the GHES host
   local h="${API#https://}"; h="${h%%/*}"
@@ -261,7 +464,7 @@ run() {
   # gh: shim on PATH reads the current token per call
   local real_gh
   if real_gh=$(command -v gh); then
-    mkdir "$WORKDIR/bin"
+    mkdir -p "$WORKDIR/bin"
     # shellcheck disable=SC2016
     printf '#!/bin/sh\nGH_TOKEN=$(cat "%s") exec "%s" "$@"\n' \
       "$GH_TOKEN_FILE" "$real_gh" > "$WORKDIR/bin/gh"
@@ -270,7 +473,7 @@ run() {
   fi
 
   if [ -n "$interval" ]; then
-    refresh_loop "$interval" "$repos" "$perms" &
+    refresh_loop "$interval" "$repos" "$perms" "${res#* }" &
     LOOP_PID=$!
   else
     # Without refresh the token is fixed, so GH_TOKEN is safe to export
@@ -281,12 +484,17 @@ run() {
   # Hide app credentials from the command; the key file itself stays
   # readable to the same user, so isolate it with a separate user or container.
   # Async jobs start with INT/QUIT ignored; the subshell restores them.
+  local maxrt=""
+  maxrt=$(max_runtime_of "$@") || maxrt=""
   (trap - INT QUIT
    exec env -u GH_APP_KEY -u GH_APP_KEY_FIFO -u GH_APP_KEY_TIMEOUT \
      -u GH_APP_CLIENT_ID -u GH_APP_INSTALLATION_ID "$@") <&0 &
   CHILD_PID=$!
   local rc=0
   wait "$CHILD_PID" || rc=$?
+  if [ "$rc" -eq 124 ] && [ -n "$maxrt" ]; then
+    echo "gh-app-token: max runtime $maxrt reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'" >&2
+  fi
   exit "$rc"
 }
 

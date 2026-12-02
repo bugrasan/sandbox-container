@@ -67,7 +67,7 @@ A key in a section that does not allow it prints a warning and is skipped; so do
 | `sandbox_url` | user | `general` | `https://github.com/bugrasan/sandbox-container` | Sandbox repository that `init` clones |
 | `aliases` | user | `general` | empty | Extra command names for `install` and `completion`, comma-separated |
 | `install_dir` | user | `general` | `~/.local/bin` | Folder that `install` copies `sbxctr.sh` to |
-| `runtime` | user, project | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test`: `podman` or `docker` |
+| `runtime` | user, project | `general` | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test`: `podman` or `docker` |
 
 File scope:
 - A user-only key reads from the user file only; `runtime` reads from both files
@@ -142,7 +142,7 @@ The two bodies differ: the user body holds every key, and the project body holds
 ### Precedence
 
 For a key `k` and a container `c` (or no container), the first value that is set wins:
-1. Command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`)
+1. Command-line option, where one exists (`--code-dir`, `--sandbox-url`, `--install-dir`, and for one broker run `--max-runtime` and `--revoke-grace`)
 2. Environment variable `SBXCTR_<K>`
 3. Project file: `[container.<c>]`, `[container]`, `[general]`; only for keys whose file scope includes the project file
 4. User file: `[container.<c>]`, `[container]`, `[general]`
@@ -151,7 +151,7 @@ For a key `k` and a container `c` (or no container), the first value that is set
 - The file decides first, then the section
 - An empty value counts as unset at every level
 - A lookup without a container skips the two container sections
-- `runtime`, `broker`, `git_author`, `git_app_name`, and `git_app_email` are allowed in more than one section (section 12)
+- `runtime`, `broker`, `broker_max_runtime`, `broker_revoke_grace`, `git_author`, `git_app_name`, and `git_app_email` are allowed in more than one section (section 12)
 
 If `init` reports a missing `local/` or `templates/`, the URL points to a repository without the sandbox files; pass `--sandbox-url` with one that has them.
 
@@ -408,12 +408,14 @@ It writes nothing.
 | `./sbxctr.sh pm build` | Build the images |
 | `./sbxctr.sh pm up` | Run the `config validate` checks, start all services, then check Git in the agent; builds missing images only |
 | `./sbxctr.sh pm up --build` | Build the images, then start |
+| `./sbxctr.sh pm up --max-runtime=<duration> --revoke-grace=<seconds>` | With the broker on, set the broker run time or the revoke grace for this run only (section 12); both options are optional |
 | `./sbxctr.sh pm ps` | List all services; `socket-owner` exits with code 0 |
 | `./sbxctr.sh pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
 | `./sbxctr.sh pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
 | `./sbxctr.sh pm down` | Stop and remove everything, including the socket volume (`down -v`) |
 | `./sbxctr.sh pm proxy-restart` | Check `local/squid.conf`, then restart only the proxy |
-| `./sbxctr.sh pm broker-restart` | Only with the broker on: recreate the token broker and load the key again (section 12) |
+| `./sbxctr.sh pm broker-restart [--max-runtime=<duration>] [--revoke-grace=<seconds>]` | Only with the broker on: recreate the token broker and load the key again; the options apply to this broker run only (section 12) |
+| `./sbxctr.sh pm broker-check` | Only with the broker on: report the broker state and test the token and `gh` in the agent; changes nothing (section 12) |
 | `./sbxctr.sh pm test` | Run `tests/acceptance.sh`; expect no `FAIL` lines; `SKIP`, `WARN`, and the `AT-20` note are informational |
 
 - Every `pm` command needs `local/squid.conf` and `local/compose.mounts.yaml`
@@ -422,15 +424,16 @@ It writes nothing.
 - `pm stop` and `pm start` suit a pause: the containers, their writable layers, and the `egress` volume stay
 - `pm start` starts existing containers only; after `pm down`, or after a change of a compose file or a local file that needs new containers, run `pm up`
 - `pm down` deletes the containers and the volume; the next `pm up` creates them again
+- With the broker on, `pm up`, `pm start`, `pm broker-restart`, `pm stop`, and `pm down` take one lock per project; a second one of these commands fails with a message while the first runs (section 12)
 
-With the broker on (section 12), `pm up` and `pm start` also start the token broker and ask for its key on the host terminal.
+With the broker on (section 12), `pm up` and `pm start` also start the token broker, wait until it serves a token, and ask for its key on the host terminal when it needs one; `pm start` and `pm broker-restart` take the same two options as `pm up`.
 
 The first `pm up` can take minutes; see "Troubleshooting".
 
 `sbxctr.sh pm` exports these variables for compose:
 - `SBXI_NAME=<name>`
 - `COMPOSE_FILE`: `cfg-01-compose.yaml`, `cfg-01-compose-podman.yaml`, and `local/compose.mounts.yaml`, as absolute paths joined by `:`; with the broker on, `cfg-02-broker.yaml` comes before the mounts file
-- With the broker on: `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (section 12)
+- With the broker on: `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (section 12)
 - `AGENT_UID=1000` and `AGENT_GID=1000`
 - `DOCKER_HOST` for the Podman socket
 - `SBXI_MOUNT_TARGETS` for `pm test`: the container targets of the mount entries, one per line
@@ -446,7 +449,7 @@ Each group has a long and a short name; both run the same code:
 | `docker` | `dk` | Compose on Docker; not implemented yet, planned after `pm` is stable |
 | `config` | `cf` | Show, write, and check config and policy files; manage mounts |
 
-The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, and `test` also work without a group.
+The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` also work without a group.
 `doctor` is a top-level command with no group; it checks the host tools and needs no project (section 12).
 `./sbxctr.sh up --build` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, `sbxctr.toml`, `config.toml`; default `podman`).
 Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `runtime is '<value>'; use podman or docker`.
@@ -594,9 +597,13 @@ Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `update`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `-h`, `--help`, `-v`, `--version` |
+| Top level | `init`, `update`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options; `--code-dir` and `--dir` complete folders; `--here` hides `--name`, `--dir`, and `--code-dir` |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `policy`, `mounts`, then the options of each command |
+| `pm`, `podman` | `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `--help` |
+| `up`, `pm up` | `--build`, `--max-runtime`, `--revoke-grace`, `--help` |
+| `start`, `broker-restart`, `pm start`, `pm broker-restart` | `--max-runtime`, `--revoke-grace`, `--help` |
+| `broker-check`, `pm broker-check` | `--help` |
 | `exec` | `--service` with the values `agent`, `proxy`, and `broker` |
 | `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
@@ -748,14 +755,15 @@ After you edit `local/squid.conf` (section 9):
 
 The broker gives the agent short-lived GitHub App tokens, limited to named repos and permissions.
 The GitHub App's private key never enters the agent container, not even as a path.
-Behavior in this section follows `docs/spec-gh-token-broker.md`; it is untested on a container engine (see "Limits and status").
+Behavior in this section follows the settled design in `docs/spec-gh-token-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
 
 How it works:
 - A fourth service, `token-broker` (container `<name>.token-broker`), has no network, like the agent
 - It reaches `api.github.com` only through its own listener of the proxy (port 3129) and its own allowlist
 - It serves the current token on a socket that the agent mounts read-only
 - Inside the agent, `git` (HTTPS) and `gh` ask that socket; no token sits in an environment variable
-- The broker refreshes the token before its hour ends, and revokes it on stop and at a maximum runtime (default 4 h)
+- The broker refreshes the token before its hour ends (every `broker_refresh` seconds) and revokes the old token after a grace (`broker_revoke_grace`); it attempts to revoke its tokens on stop
+- When no refresh succeeds before the token expires, or when the maximum runtime (default 4 h) ends, the broker stops by itself and fails closed: the agent gets no token until you run `broker-restart` (see "When the broker stops by itself")
 
 With the broker off (the default), everything behaves as in version 5.
 
@@ -777,13 +785,14 @@ Every key below is allowed in both files (files `user,project`); precedence is i
 | `broker` | `user,project` | `[general]` | `off` | `"on"` turns the broker on |
 | `gh_apps_token_repos` | `user,project` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
 | `gh_apps_token_perms` | `user,project` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
-| `broker_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300 |
-| `broker_max_runtime` | `user,project` | `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` |
+| `broker_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300; checked together with `broker_revoke_grace` |
+| `broker_max_runtime` | `user,project` | `[general]`, `[container]`, `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` (`1.5h` is rejected) |
+| `broker_revoke_grace` | `user,project` | `[general]`, `[container]`, `[container.broker]` | `600` | Seconds the old token stays valid after a refresh; 60 to 3600 − `broker_refresh` − 60 (see "Refresh and revoke grace") |
 | `gh_apps_client_id` | `user,project` | `[container.broker]` | – | Client ID of the app |
 | `gh_apps_installation_id` | `user,project` | `[container.broker]` | – | Installation ID (digits) |
 | `gh_apps_key_file` | `user,project` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
 | `age_identity` | `user,project` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
-| `broker_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600 |
+| `broker_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600; also bounds each wait of `pm up`, `pm start`, and `pm broker-restart` (see "Failures are bounded") |
 | `git_author` | `user,project` | `[general]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
 | `git_app_name` | `user,project` | same as `git_author` | – | Commit name when `git_author = "app"` |
 | `git_app_email` | `user,project` | same as `git_author` | – | Commit email when `git_author = "app"` |
@@ -811,7 +820,25 @@ gh_apps_token_repos = "my-repo"
 - With the broker on, the agent needs a Git identity; `host` reads it from `git -C <name> config user.name` and `user.email`, and the command stops with a hint when one is empty
 - Permissions are per category (for example `contents`), not per API call
 - A key in a section that does not allow it prints `<file>:<n>: key '<key>' is not allowed in [<section>]; allowed: ...` and is skipped
-- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_BROKER=on`; they override the key in both files
+- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_BROKER=on` and `SBXCTR_BROKER_MAX_RUNTIME=2h`; they override the key in both files
+- Key names say what they configure: `broker_` is the broker process, `gh_apps_` the GitHub App, `gh_apps_token_` its installation token, `age_` host encryption, and `git_` git in the agent; `gh_cli_` is reserved for the `gh` tool and has no key today
+- Precedence for each broker key: option (where one exists), `SBXCTR_<KEY>`, project file, user file, default; inside one file, `[container.broker]` beats `[container]`, which beats `[general]`
+- `broker_revoke_grace` must be a whole number from 60 through `3600 - broker_refresh - 60`, so the old token is revoked before GitHub expires it; with the defaults (2700 and 600) the limit is 840; a value outside the range stops the command with a message that names both `broker_revoke_grace` and `broker_refresh`
+
+### Change the runtime or the grace for one run
+
+`pm up`, `pm start`, and `pm broker-restart` (and the top-level forms) take two options for the broker run that the command starts:
+
+| Option | Overrides | Value |
+|---|---|---|
+| `--max-runtime=<duration>` | `broker_max_runtime` | A nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h` or `90m`; `1.5h` is a usage error (exit 2) |
+| `--revoke-grace=<seconds>` | `broker_revoke_grace` | Whole seconds, in the range of the key |
+
+- The option beats `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, the project file, the user file, and the default
+- The option applies to this broker run only; no command writes it to a file
+- A command that reuses a running broker (`pm up` or `pm start` with a `serving` broker) cannot change it: it prints a warning and names `./sbxctr.sh broker-restart` with the options you want
+- `pm start` with an option and no running broker recreates only the broker so the option takes effect
+- The options do not change GitHub's token life: each token lives one hour
 
 ### Update the proxy file once
 
@@ -822,28 +849,108 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 
 ### Start, stop, and restart
 
-`pm up [--build]` with the broker on:
-1. Checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`
-2. Starts the broker (and the proxy)
-3. Decrypts the key on the host and pipes it into the broker; **it prompts on the host terminal**: the passphrase, or the YubiKey PIN and touch
-4. Starts the agent after the broker is healthy
+With the broker on, the services start in this order:
+1. `socket-owner` completes
+2. The proxy becomes healthy (see "Health")
+3. The broker starts
+4. The key loads, when the broker needs it
+5. The broker serves a token
+6. The agent starts
 
-- If the broker already runs, `pm up` and `pm start` do not load the key again and do not prompt
-- If the key load fails, the broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped`
+`pm up [--build]` checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`, then runs `docker-compose up -d [--build] token-broker`, which starts `socket-owner` and the proxy first.
+Compose can recreate the broker when its configuration changed.
+Then `sbxctr.sh` reads the broker state and acts on it (table below), and last it starts the rest, including the agent, after the broker is `serving`.
+`pm start` runs `docker-compose start proxy`, waits until the proxy is healthy, reads the broker state and acts on it, then starts the rest.
+Both commands check that the broker is `serving` before they start the agent; they do not rely only on the compose health gate.
+
+The broker state decides whether a key load is needed; a running container is not enough, because a broker can wait for a key while it runs:
+
+| State | Meaning | `pm up` and `pm start` do |
+|---|---|---|
+| `none` | The broker container does not run | Start it, wait for `waiting`, then load the key |
+| `init` | The entrypoint started; the key pipe does not exist yet | Wait for `waiting`, then load the key |
+| `waiting` | The key pipe exists; the key is not read yet | Load the key |
+| `minting` | The key is read; the first token is not served yet (also while the state file says `serving` but the socket does not exist yet) | Wait for `serving`; send no key; if the broker reaches `none`, stop with a hint and do not start the agent |
+| `serving` | The socket exists and the health check passes | Nothing: no key load and no prompt |
+| `stale` | The socket exists but the health check fails | Recreate the broker, then load the key |
+
+- **The key load prompts on the host terminal**: the passphrase, or the YubiKey PIN and touch
 - The key never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store; it passes through the host `age`, `docker-compose`, and Podman service processes into the broker's memory (the stdin path is untested)
-- `pm start` starts the proxy and the broker, loads the key again, then starts the rest
-- `pm stop` and `pm down` stop the agent first, then the broker (which revokes its token), then the proxy
+- If the state probe fails while the container runs, the command retries three times, then stops with the broker log hint
+- `pm broker-restart` always recreates only the broker and loads the key; it does not recreate the agent, which keeps running and reads the socket on every call
+- `pm stop` and `pm down` stop the agent first, then the broker (which attempts to revoke its tokens), then the proxy
 - After you switch `broker` off, `pm stop` and `pm down` still stop (`down`: remove) an existing broker container
-- Every broker start needs the key again; a stopped broker means no token (`restart: "no"`)
-- `./sbxctr.sh pm broker-restart` recreates only the broker and loads the key again; the agent keeps running and reconnects on the next request
-  - Use it after a change of `gh_apps_token_repos`, `gh_apps_token_perms`, or the client or installation ID
-  - Without the broker on, it stops with an error
+- Every new or recreated broker needs the key again; a stopped broker means no token (`restart: "no"`)
 - The top-level `./sbxctr.sh broker-restart` runs the same command for the default runtime
+
+#### Failures are bounded
+
+Every wait ends; these are the failures and their results:
+
+| Failure | Result |
+|---|---|
+| The broker does not reach `waiting` or `serving` within `broker_key_timeout` seconds (default 120), including the wait after the key load | The broker stops; the command stops with `see 'podman logs <name>.token-broker'` |
+| The proxy is not healthy within `broker_key_timeout` seconds | The command fails and does not start the agent; read `podman logs <name>.proxy` |
+| The key load fails (wrong passphrase, YubiKey PIN or touch, missing plugin, bad key file) | The broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped` |
+| You press Ctrl-C (INT) or send TERM during the key load | The broker stops, so no broker waits for a key; the lock is released |
+| A second lifecycle command runs while one holds the project lock | The second command fails with a message; the first continues |
+| The lock folder has no owner PID, its owner cannot be checked, or a recovery claim is abandoned | The command fails with a hint for manual cleanup; it never deletes the lock by itself |
+
+Restart commands after a failure:
+- Repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`); a stopped broker needs the key again
+- Use `./sbxctr.sh broker-restart` to start only a new broker; add `--max-runtime=<duration>` or `--revoke-grace=<seconds>` to change this run
+- A lock left by a crashed command with a dead owner PID is taken over by the next command
+
+#### Health
+
+- Broker: `broker-health` succeeds only when `/run/broker/token.sock` exists and the token file is younger than `broker_refresh` + `broker_revoke_grace` + 60 seconds; compose checks every 2 s, allows a 150 s start period, and counts 15 retries
+- The broker keeps its token file and state in `/tmp/broker` (tmpfs, owner 10015, mode 0700; the agent cannot read it); the file `state` holds `init`, `waiting`, `minting`, or `serving`, and the app key is never stored there
+- Proxy (in `cfg-02-broker.yaml` only): both egress sockets exist, and both Squid ports (3128 for the agent, 3129 for the broker) accept a connection; the broker waits for a healthy proxy before it starts
+- With the broker off, the proxy keeps its behavior of version 5
+- Nothing restarts a broker whose health check fails: a restart cannot supply the key (only a person at the host can), so `sbxctr.sh` reads the state as `stale` and recreates the broker on the next `pm up` or `pm start`, or you run `pm broker-restart`
+- Whether rootless Podman runs compose health checks on schedule through `docker-compose` is unverified (issue #8 tracks the container-engine tests)
+
+#### When the broker stops by itself
+
+The broker never continues without a valid token, and compose does not restart it.
+The agent keeps running and gets no token until you restart the broker; git and `gh` that need GitHub authentication fail meanwhile.
+- Token expired without refresh: if no refresh succeeds by one minute before the token expires, the broker stops serving, attempts to revoke every token it knows, removes the socket, exits with code 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
+  - Read the log with `podman logs <name>.token-broker`; typical causes are a network or proxy failure, a clock off by more than 60 s, or a revoked app
+- Maximum runtime reached: after `broker_max_runtime` the broker exits with code 124, runs its cleanup, and prints `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
+- Recover with `./sbxctr.sh broker-restart`; it asks for the key, recreates only the broker, and leaves the agent running
+  - Add `--max-runtime=<duration>` (for example `--max-runtime=8h`) to give this run a different limit; without it, the key `broker_max_runtime` applies
+
+#### Refresh and revoke grace
+
+- The broker mints a new token every `broker_refresh` seconds and writes it to the socket at once
+- It revokes the old token at the earlier of two times: `broker_revoke_grace` seconds after it wrote the new token, or one minute before the old token expires
+- The grace exists because the agent's `gh` shim reads the token once when a command starts; a `gh` command that keeps running across a refresh (for example `gh run watch`) needs the old token to stay valid until it ends
+  - With the default grace of 600 s, such a command works for up to 600 s after the refresh and then gets `401`; a long `git fetch` or `git push` can fail the same way (unverified)
+  - Raise `broker_revoke_grace` (up to the limit of its range) when your commands run longer; a larger grace keeps an old token valid for longer
+  - After a delayed refresh, the grace can be shorter than configured, because the old token must be revoked before it expires
+- The revoke runs in the background; the next refresh stays at `broker_refresh` and does not shift by the grace
+- A failed mint retries every 60 s; that retry interval is separate from the grace
+- A stop, `down`, the expiry rule, or the maximum runtime cancels the pending waits and attempts to revoke the current token and every old token at once; revocation is best effort (see "Limits and status")
+
+### Check the broker with `broker-check`
+
+`./sbxctr.sh broker-check` (also `pm broker-check`) tests the whole token path and changes nothing: it loads no key, restarts nothing, and writes no config.
+It needs the broker on, loads the broker settings without the key checks, and prints a hint when the broker is off.
+Run it after `pm up` or `pm start`, and when git or `gh` in the agent fails.
+
+1. Broker state: one of `none`, `init`, `waiting`, `minting`, `serving`, or `stale`
+2. The agent runs `gh-token-client check <repo,…>` through `docker-compose exec -T agent`; it uses the agent's `gh` shim, so the check covers the full path: agent, socket, token, agent proxy, Squid, `api.github.com`
+   - Token: the `ghs_` prefix and the length only; the token itself is never printed
+   - `GET /installation/repositories?per_page=100`, all pages: `total_count` and each `full_name`; the names in `gh_apps_token_repos` that are missing from the list, and reachable repos beyond `gh_apps_token_repos`, are reported
+   - `GET /repos/<owner>/<repo>` for each configured repo: `ok <full_name>`, `failed <HTTP code>`, `failed (no HTTP response)`, or `missing` when the name is not in the installation list
+3. Exit code 0 when every step succeeds; exit 1 when a configured repo is missing or a request fails, or when the agent does not run (`agent not running`)
+
+Extra reachable repos are reported but do not fail the check.
 
 ### Use it in the agent
 
 - `git clone https://github.com/<owner>/<repo>.git` and `git push` work with no token in the URL; the system Git config sets a credential helper
-- `gh` reads the token on every call through a shim (script-tested only)
+- `gh` reads the token once when each command starts, through a shim (script-tested only); a command that outlives a refresh by more than `broker_revoke_grace` gets `401`
 - `gh-token-client token` prints the current token
 - Without the broker, the helper stays silent and `gh` runs unchanged (script-tested only)
 - `gh-token-client` stops waiting for the broker after 10 s; set `GH_BROKER_TIMEOUT` (seconds) in the agent environment to change it
@@ -876,10 +983,15 @@ All macOS behavior is untested.
 
 - Memory of the host pipeline and of the broker can be swapped; `doctor` reports swap encryption
 - The agent can read the current token; it is limited in repos, permissions, and lifetime
-- After a `SIGKILL`, or when the stop takes more than 60 s, tokens stay valid until their hour ends; a stop during a refresh still revokes the new token
+- Revocation is best effort: after a `SIGKILL`, when the stop takes more than 60 s, or when a revoke call fails, tokens stay valid until their hour ends; a stop during a refresh still attempts to revoke the new token, and each revoke call has a 10 s limit
+- During the revoke grace, the previous token stays valid next to the current one; a longer `broker_revoke_grace` lengthens that window, and after a delayed refresh the grace can be cut short by the token's expiry, so a long-running command can lose access before the configured grace ends
+- GitHub fixes the token life at one hour; neither `--max-runtime` nor `--revoke-grace` changes it
+- `/tmp/broker` in the broker holds tokens and state, never the app key; the agent cannot read it; a process running as UID 10015 in the broker could read the broker's memory (unverified under `no-new-privileges`)
+- `broker-check` shows the token prefix and length, repo names, and API results, not the token
 - The token can leave through any host that the agent's allowlist allows
 - `config validate` warns when a mount target is `.config`, `.config/gh`, or below it: personal `gh` credentials in the agent would bypass the broker
 - Not tested on a container engine; the tests of the scripts run against a mock GitHub API
+- Deferred: revoking tokens at a maximum age even when the refresh fails ([issue #7](https://github.com/bugrasan/sandbox-container/issues/7), a future key `broker_token_max_age`), and broker end-to-end tests in CI against a mock GitHub API ([issue #8](https://github.com/bugrasan/sandbox-container/issues/8), status to be decided)
 - Phase B and later (Azure Key Vault, YubiKey signing, broker opt-out) are listed in the README todo
 
 ## Upgrade to version 5-toml_conf
@@ -1025,5 +1137,16 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `404` when minting: wrong installation ID
 - `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
 - A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`config validate` warns)
-- The agent does not start after `pm up`: it waits for a healthy broker; read the broker log with `podman logs <name>.token-broker` (see `docs/dev-faq.md`)
+- The agent does not start after `pm up`: it waits for a serving broker; read the broker log with `podman logs <name>.token-broker` (see `docs/dev-faq.md`)
+- `see 'podman logs <name>.token-broker'`: the broker did not reach `waiting` or `serving` within `broker_key_timeout` seconds, and `sbxctr.sh` stopped it; read the log, fix the cause, and repeat the command
+- The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; check `local/squid.conf` with `pm proxy-restart`
+- `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart ...'`: no refresh succeeded before the token expired, so the broker stopped and revoked its tokens; read `podman logs <name>.token-broker` for the cause (network, proxy, clock, app), fix it, then run `./sbxctr.sh broker-restart`; the agent keeps running and has no token until then
+- `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart ...'`: the broker ran for `broker_max_runtime` and exited with code 124; run `./sbxctr.sh broker-restart`, or `./sbxctr.sh broker-restart --max-runtime=<duration>` for a longer run
+- `broker_revoke_grace` error naming `broker_refresh`: the grace must be a whole number from 60 through `3600 - broker_refresh - 60`; change one of the two keys, or the option `--revoke-grace`
+- `--max-runtime` usage error (exit 2): the value must be a nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h`; `1.5h` is rejected
+- A long `gh` command in the agent fails with `401` after a token refresh: it started before the refresh and ran longer than `broker_revoke_grace`; start the command again, or raise the grace (`broker_revoke_grace` or `--revoke-grace` on `broker-restart`)
+- A lifecycle command (`pm up`, `pm start`, `pm broker-restart`, `pm stop`, `pm down`) fails because another one holds the project lock: wait for the other command; when no command runs, follow the manual-cleanup hint of the message (the lock is a folder in the project's sandbox folder; do not remove it while a command runs)
+- A warning that `--max-runtime` or `--revoke-grace` cannot change a running broker: `pm up` or `pm start` reused a `serving` broker; run `./sbxctr.sh broker-restart` with the options
+- `./sbxctr.sh broker-check` prints `agent not running` (exit 1): start the agent with `pm up` or `pm start`; the check runs inside the agent
+- `./sbxctr.sh broker-check` reports `missing` or `failed <HTTP code>` for a repo: the repo is not in the app's installation selection, or the app lacks a permission (see [`docs/github-app-setup.md`](docs/github-app-setup.md)); `failed (no HTTP response)` points to the proxy or the network; run `pm ps` and read the logs of the proxy and the broker
 - `./sbxctr.sh doctor` shows `failed`: install the named tool; on macOS, also start the Podman machine
