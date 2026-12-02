@@ -22,13 +22,24 @@ setup() {
   : > "$LOG"
   mkdir -p "$BATS_TEST_TMPDIR/run"
   python3 "$ROOT/tests/mock-github-api.py" 0 "$LOG" \
-    "$BATS_TEST_TMPDIR/port" 3>&- &
+    "$BATS_TEST_TMPDIR/port" 3>&- 2>"$BATS_TEST_TMPDIR/mock.err" &
   MOCK_PID=$!
   local i
   for i in $(seq 50); do
     [ -s "$BATS_TEST_TMPDIR/port" ] && break
     sleep 0.1
   done
+  if [ ! -s "$BATS_TEST_TMPDIR/port" ]; then
+    echo "# DIAG t$BATS_TEST_NUMBER no port after 5s;" \
+      "alive=$(kill -0 "$MOCK_PID" 2>/dev/null && echo yes || echo no)" \
+      "err=$(tr '\n' '|' <"$BATS_TEST_TMPDIR/mock.err" | cut -c1-400)" >&3
+    echo "# DIAG procs: $(ps -axo pid,ppid,stat,command | grep -E 'python|socat|gh-app|broker' | grep -v grep | tr '\n' '|' | cut -c1-600)" >&3
+    for i in $(seq 250); do
+      [ -s "$BATS_TEST_TMPDIR/port" ] && break
+      sleep 0.1
+    done
+    echo "# DIAG t$BATS_TEST_NUMBER port after extra wait: $(cat "$BATS_TEST_TMPDIR/port" 2>/dev/null || echo none) waited=$i" >&3
+  fi
   PORT=$(cat "$BATS_TEST_TMPDIR/port")
   export PATH="$ROOT/broker:$PATH"
   export GH_API="http://127.0.0.1:$PORT"
