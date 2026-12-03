@@ -626,6 +626,16 @@ bash_names() {
   done
 }
 
+@test "CO-07 down offers --now once, on pm, podman, and top level" {
+  gen_completion
+  local g
+  for g in "" "pm " "podman "; do
+    check_line "${g}down " --now --help
+    check_line "${g}down --now " --help
+    check_line "${g}down --n" --now
+  done
+}
+
 @test "CO-07 the run options complete no values and stay off other commands" {
   gen_completion
   local c
@@ -633,7 +643,7 @@ bash_names() {
   check_line "start --revoke-grace "
   check_line "broker-restart --max-runtime "
   check_line "pm up --revoke-grace "
-  for c in build ps stop down proxy-restart broker-check test; do
+  for c in build ps stop proxy-restart broker-check test; do
     check_line "$c " --help
     check_line "pm $c " --help
   done

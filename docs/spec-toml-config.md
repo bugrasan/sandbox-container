@@ -64,6 +64,10 @@ Implemented now:
 | `gh_apps_key_file` | user, project | container.broker | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
 | `age_identity` | user, project | container.broker | empty | age identity file for the key (empty: passphrase) |
 | `broker_key_timeout` | user, project | container.broker | `120` | seconds the broker waits for the key, 10 to 600 |
+| `down_now_timeout` | user, project | general | `3` | seconds per container for `down --now`, 1 to 3600 |
+
+`down_now_timeout` follows the generic rules of this spec: env `SBXCTR_DOWN_NOW_TIMEOUT`, then the project file, the user file, and the default `3` (S6); it has no command-line option.
+The value is a whole number of seconds from 1 through 3600; `down --now` checks it before it runs any Compose command, and other commands ignore it (`docs/spec-cli.md`, IM-14).
 
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
@@ -216,6 +220,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 ```
 
 - Each key of the body appears under every section that allows it, commented out, with its explanation and default
+- The user and project bodies list `down_now_timeout` under `[general]` as `# down_now_timeout = "3"` with its explanation
 - Empty sections are still written, so users see the structure
 - There is no `[project]` section
 - `config gen --force` keeps the backup behavior of today; `--dry-run` prints the file to stdout; `--diff` compares (see `docs/spec-cli.md`, CF-30 to CF-37)
@@ -232,3 +237,11 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `install` refuses a tagged version: `install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1
 - `completion --write` refuses it the same way: `completion: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1 (`docs/spec-cli.md`, IM-09)
 - The project-copy check (installed copy older than the project copy) compares only when both versions are plain `<n>`; otherwise it is skipped silently
+
+## S11 – policy template version
+
+- `templates/squid.conf` sets `shutdown_lifetime 15 seconds` and its first line is `# sbxctr-template: 4` (was `3`)
+- `config policy` does not overwrite an existing `local/squid.conf`; a copy with an older template version is reported as `[outdated]` (`docs/spec-cli.md`, line `squid.conf:` of `config show`)
+- To get the new lifetime, merge the line into `local/squid.conf`, update its version line, and run `pm proxy-restart`; a user may keep a custom lifetime
+- The proxy `stop_grace_period` stays above 15 seconds so Squid can exit by itself
+- With the template, an ordinary `down` can take about 16 seconds for Squid, plus the other services; active connections may be cut when the 15 seconds end

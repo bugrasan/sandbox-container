@@ -528,6 +528,39 @@ expect_config_error() {
   [ "$(compose_args)" = build ]
 }
 
+@test "broker on: down --now warns about token revocation and still runs" {
+  broker_fixture
+  run --separate-stderr "$SCRIPT" pm down --now
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "down -v --timeout 3" ]
+  [[ "$stderr" == *"warning: down --now can stop the broker before it revokes its token"* ]]
+  run --separate-stderr "$SCRIPT" down --now
+  [[ "$stderr" == *"warning: down --now can stop the broker before it revokes its token"* ]]
+}
+
+@test "broker on: plain down prints no down --now warning" {
+  broker_fixture
+  run --separate-stderr "$SCRIPT" pm down
+  [ "$(compose_args)" = "down -v" ]
+  [[ "$stderr" != *"down --now"* ]]
+}
+
+@test "broker off: down --now warns when a broker container exists from an earlier run" {
+  export STUB_BROKER_EXISTS=1
+  run --separate-stderr "$SCRIPT" pm down --now
+  [ "$status" -eq 0 ]
+  [[ $(compose_call) == *":$SBX/cfg-02-broker.yaml:"* ]]
+  [ "$(compose_args)" = "down -v --timeout 3" ]
+  [[ "$stderr" == *"warning: down --now can stop the broker before it revokes its token"* ]]
+}
+
+@test "broker off: down --now without a broker container prints no warning" {
+  run --separate-stderr "$SCRIPT" pm down --now
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "down -v --timeout 3" ]
+  [[ "$stderr" != *warning* ]]
+}
+
 @test "broker on: pm test exports SBXI_BROKER=on to the acceptance script" {
   broker_fixture
   printf '#!/usr/bin/env bash\necho "broker=${SBXI_BROKER-}"\n' >"$SBX/tests/acceptance.sh"

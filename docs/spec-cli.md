@@ -135,6 +135,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     --build        up: build the images first
     --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
     --revoke-grace up, start, broker-restart: old-token grace, seconds
+    --now          down: stop fast, per-container timeout (default 3 s)
     -h, --help     show this help
 
   Exit codes: 0 ok, 1 error, 2 usage
@@ -221,7 +222,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `pm ps`, `ps` | `pm ps` | `List the containers.` |
   | `pm stop`, `stop` | `pm stop` | `Stop the containers.` |
   | `pm start`, `start` | `pm start [--max-runtime <dur>] [--revoke-grace <sec>]` | `Start stopped containers.` |
-  | `pm down`, `down` | `pm down` | `Remove the containers and their volumes.` |
+  | `pm down`, `down` | `pm down [--now]` | `Remove the containers and their volumes.` |
   | `pm proxy-restart`, `proxy-restart` | `pm proxy-restart` | `Check local/squid.conf with squid and restart the proxy.` |
   | `pm broker-restart`, `broker-restart` | `pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]` | `Restart the token broker and load the GitHub App key (needs broker = "on").` |
   | `pm broker-check`, `broker-check` | `pm broker-check` | `Check the broker, the token, and gh in the agent (needs broker = "on").` and `Report only; exit 1 if a check fails.` |
@@ -256,6 +257,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `--build` | pm up, up | `build the images first` |
   | `--max-runtime <dur>` | pm up, pm start, pm broker-restart, and their top-level forms | `broker run time, this run only (e.g. 2h)` |
   | `--revoke-grace <sec>` | pm up, pm start, pm broker-restart, and their top-level forms | `seconds to keep the old token, this run only` |
+  | `--now` | pm down, down | `stop fast; per-container timeout, default 3 s` |
 
   - `--force` for `completion` and `install` reads `replace an existing target` instead (no backup is kept there; unchanged)
   - each description is at most 52 characters, so a line stays within 80 columns
@@ -615,8 +617,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
     - `keys`: `--help`
     - `policy`: `--force --diff --help`
     - `mounts`: `--update --force --diff --help`; `--update` and `--force` hide each other
-  - `pm`, `podman`: `build up ps stop start down proxy-restart broker-restart broker-check test --help`; `up` (also top level): `--build --max-runtime --revoke-grace --help`; `start` and `broker-restart` (also top level): `--max-runtime --revoke-grace --help`; `broker-check` (also top level): `--help`
-  - an option already used is not offered again; `--max-runtime` and `--revoke-grace` complete no values
+  - `pm`, `podman`: `build up ps stop start down proxy-restart broker-restart broker-check test --help`; `down` (also top level): `--now --help`; `up` (also top level): `--build --max-runtime --revoke-grace --help`; `start` and `broker-restart` (also top level): `--max-runtime --revoke-grace --help`; `broker-check` (also top level): `--help`
+  - an option already used is not offered again; `--max-runtime` and `--revoke-grace` complete no values; `--now` is offered only for `down`
   - `help`: group and command topics of H-11
   - `-h` is not offered; `--help` is
 - CO-08 Syntax: `completion bash|zsh [--aliases <list>] [--write [--force]]`
@@ -705,7 +707,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 - IM-01 `install` behavior: replaced by IM-04 to IM-12
-- IM-02 The `pm` commands and the top-level shortcuts behave as today, including `pm ps`, `pm down` (runs `docker-compose down -v`), `pm up [--build]`, `pm proxy-restart`, and `pm test`
+- IM-02 The `pm` commands and the top-level shortcuts behave as today, including `pm ps`, `pm down` (runs `docker-compose down -v`; `--now`: IM-14), `pm up [--build]`, `pm proxy-restart`, and `pm test`
   - errors follow ER-01 and ER-02; `pm up --bad` is `pm up: unknown option '--bad'`
   - the policy hints name `config policy`
 - IM-03 `dk` and `docker` exit 1 with `dk (Docker) is not implemented yet; see INSTRUCTIONS.md`; `dk -h` prints the command help (H-09) first
@@ -778,6 +780,16 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - an alias dropped from the list keeps its old link
   - a plain file `<dir>/sbxctr` from an older install counts as existing (IM-09) and is replaced by the symlink only with `--force`
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
+- IM-14 `down --now` (`pm down`, `pm podman down`, `down`, and the aliases of the group)
+  - syntax: `pm down [--now]`; `--now` is a flag without a value; `down` without it runs exactly `docker-compose down -v`, with no `--timeout`; `stop` is unchanged
+  - with `--now` the command runs `docker-compose down -v --timeout <n>`, where `<n>` is the setting `down_now_timeout` (default `3`)
+  - `down_now_timeout` is a whole number of seconds from 1 through 3600 (`docs/spec-toml-config.md`, S3, S6); the check runs only when `--now` is used, before any Compose command, with no numeric overflow for long digit strings
+  - an invalid value dies with exit 1 and the message `down_now_timeout '<value>' is invalid; use whole seconds from 1 to 3600`; no Compose command runs
+  - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `down` without `--now` ignores an invalid `down_now_timeout`
+  - the timeout applies to each container, not to the whole command; it replaces the stop grace periods of all services for this operation, including the broker
+  - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` and the command still runs; a project without a broker prints no warning
+  - `--now` does not promise token revocation or a graceful stop of the proxy; plain `down` keeps the stop grace periods of the compose files
+  - the broker lock of IM-13 applies as for plain `down`
 - IM-13 Broker commands (`docs/spec-gh-token-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
   - with the broker on, `pm up`, `pm start`, `pm broker-restart`, `pm stop`, and `pm down` take one project lock at dispatch; a second lifecycle command fails with a message while it is held, and the lock is released on exit, `die`, INT, and TERM
   - `pm up` and `pm start` decide from the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) whether to load the key; `pm broker-restart` always recreates the broker and loads the key

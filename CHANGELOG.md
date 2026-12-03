@@ -6,6 +6,18 @@ Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
 Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
 
+## [Unreleased]
+
+### Added
+
+- `down --now` (also `pm down --now`, `pm podman down --now`, and the aliases): runs `docker-compose down -v --timeout <n>`; `n` is the new `[general]` key `down_now_timeout` (default 3, 1 to 3600, env `SBXCTR_DOWN_NOW_TIMEOUT`, checked only with `--now`)
+- With `--now` and a broker container present, a warning says the broker can stop before it revokes its token; the timeout is per container and replaces all stop grace periods
+
+### Changed
+
+- `templates/squid.conf` is at version 4 and sets `shutdown_lifetime 15 seconds` (was Squid's 30 s); an ordinary `down` can take about 16 s for Squid, and active connections can be cut when it ends
+- Existing `local/squid.conf` files are not overwritten: merge the line, set `# sbxctr-template: 4`, and run `pm proxy-restart` (`INSTRUCTIONS.md`, "Shorter proxy shutdown")
+
 ## [5-toml_conf_broker] - 2026-12-01
 
 ### Added
