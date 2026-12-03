@@ -4,7 +4,7 @@ All notable changes to `sbxctr.sh` and the sandbox files are listed in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
-Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
+Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket and broker services", "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
 
 ## [Unreleased]
 
@@ -17,12 +17,16 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 
 - `templates/squid.conf` is at version 4 and sets `shutdown_lifetime 15 seconds` (was Squid's 30 s); an ordinary `down` can take about 16 s for Squid, and active connections can be cut when it ends
 - Existing `local/squid.conf` files are not overwritten: merge the line, set `# sbxctr-template: 4`, and run `pm proxy-restart` (`INSTRUCTIONS.md`, "Shorter proxy shutdown")
+- The service and container `socket-owner` is `socket` (`<name>.socket`), and `token-broker` is `broker` (`<name>.broker`)
+- The default broker image is `localhost/broker:1` (was `localhost/token-broker:1`); remove the old image with `podman rmi localhost/token-broker:1`
+- `up`, `start`, `stop`, `down`, and `broker-restart` stop and remove containers with the old names first; the old broker gets 60 s to revoke its token
+- `VERSION` did not change, and tagged builds are not installable: run `./sbxctr.sh` from `sandbox/`; a `sbxctr.sh` on `PATH` that copies or links another checkout fails with `no such service: token-broker` (`INSTRUCTIONS.md`, "Upgrade to the renamed socket and broker services")
 
 ## [5-toml_conf_broker] - 2026-12-01
 
 ### Added
 
-- GitHub token broker sidecar, opt-in with `broker = "on"`: service `broker` (no network, UID 10015) built from `Dockerfile.broker`, compose override `cfg-02-broker.yaml`, scripts in `broker/`
+- GitHub token broker sidecar, opt-in with `broker = "on"`: service `token-broker` (no network, UID 10015) built from `Dockerfile.broker`, compose override `cfg-02-broker.yaml`, scripts in `broker/`
 - Short-lived GitHub App installation tokens for `git` (HTTPS) and `gh` in the agent through `gh-token-client`; tokens refresh before expiry and are revoked on stop and at a maximum runtime
 - The app key stays `age`-encrypted on the host and travels over stdin into the broker's memory at `pm up`, `pm start`, and `pm broker-restart`
 - `pm broker-restart` and the top-level `broker-restart`, like `proxy-restart`
@@ -35,7 +39,7 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 - Version `5-toml_conf_broker` (tagged; `install` refuses it)
 - macOS support through Homebrew GNU tools and a Podman machine; untested
 - Tests: `tests/broker.bats`, `tests/mock-github-api.py`, `tests/sbxctr-*.bats`, and acceptance tests AT-B01 to AT-B07; `pm test` exports `SBXI_BROKER=on`
-- Broker lifecycle by state: `pm up` and `pm start` read the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) and load the key only when the broker needs it; the start order is `socket`, healthy proxy, broker, key load, serving broker, agent; every wait is bounded by `broker_key_timeout`; Ctrl-C during the key load stops the broker; `pm broker-restart` always recreates only the broker and loads the key (AD-38, AD-39)
+- Broker lifecycle by state: `pm up` and `pm start` read the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) and load the key only when the broker needs it; the start order is `socket-owner`, healthy proxy, broker, key load, serving broker, agent; every wait is bounded by `broker_key_timeout`; Ctrl-C during the key load stops the broker; `pm broker-restart` always recreates only the broker and loads the key (AD-38, AD-39)
 - One lifecycle command at a time per project: `up`, `start`, `broker-restart`, `stop`, and `down` take a lock that is released on exit, `die`, INT, and TERM
 - Health checks: the broker (`broker-health`: socket exists and the token file is fresh) and, in `cfg-02-broker.yaml` only, the proxy (both egress sockets and both Squid ports); the broker keeps its state and token file in `/tmp/broker` (tmpfs, UID 10015, mode 0700)
 - Fail closed: when no refresh succeeds before the token expires, the broker stops, attempts to revoke, and exits 1; at `broker_max_runtime` it exits 124; both print the recovery command, and compose does not restart it
@@ -46,7 +50,7 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 - Shell completion for `broker-restart`, `broker-check`, the new options, and `doctor`; `-v` and the usage text show `5-toml_conf_broker`
 - `GH_BROKER_TIMEOUT` (default 10 s) sets how long `gh-token-client` waits for the broker
 - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt
-- `docs/github-app-setup.md`, `docs/spec-gh-broker.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-39, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
+- `docs/github-app-setup.md`, `docs/spec-gh-token-broker.md`, `INSTRUCTIONS.md` section 12, AD-32 to AD-39, TD-07 to TD-09, and broker entries in `docs/dev-faq.md`
 - Manual PR test matrix on GitHub-hosted runners: `/gh-test [<cells>]` in a PR comment or the `gh-test` workflow in the Actions tab runs bats and end-to-end tests on Linux (amd64, arm64; Podman, Docker) and macOS (bats only), and posts one report comment
 - `INSTRUCTIONS.md`: "Testing a pull request on GitHub"; `docs/arch-decisions.md`: AD-26
 - Deferred, not in this version: revoking tokens at a maximum age even when the refresh fails ([issue #7](https://github.com/bugrasan/sandbox-container/issues/7)), and broker end-to-end tests in CI against a mock GitHub API ([issue #8](https://github.com/bugrasan/sandbox-container/issues/8)); the broker stays untested on a container engine
@@ -156,8 +160,8 @@ See `INSTRUCTIONS.md`, "Upgrade to version 5-toml_conf".
 
 - `init` derives the project name from the repo URL; `--interactive` asks for the repo first and offers that name
 - `init --dir` accepts a folder with or without a leading `_`
-- Containers are named `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket`
-- `socket` runs on `debian:trixie-slim` instead of the agent image
+- Containers are named `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+- `socket-owner` runs on `debian:trixie-slim` instead of the agent image
 - `pm` and `cf` read the config file; precedence: option, environment, `.sbxctr`, user config file, default
 - Config warnings print once per run
 

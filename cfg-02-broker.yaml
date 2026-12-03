@@ -34,7 +34,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     container_name: ${SBXI_NAME}.broker
-    image: ${BROKER_IMAGE:-localhost/token-broker:1}
+    image: ${BROKER_IMAGE:-localhost/broker:1}
     build:
       context: .
       dockerfile: Dockerfile.broker

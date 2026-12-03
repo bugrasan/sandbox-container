@@ -26,7 +26,7 @@ broker (network none) ─ /run/egress-broker/http.sock ─> proxy :3129 (broker 
 agent ── /run/broker/token.sock (read-only volume) ──> broker: current token, one per connection
 ```
 
-- **BR-01** New service `broker`, one per compose project, container name `<name>.broker`, image `localhost/token-broker:1` built from `Dockerfile.broker`
+- **BR-01** New service `broker`, one per compose project, container name `<name>.broker`, image `localhost/broker:1` built from `Dockerfile.broker`
 - **BR-02** `network_mode: none`, like the agent; it reaches the proxy only through its own socket (handover DEC-11 and SVC-10: one socket and one Squid port per client, for separate logs and allowlists)
 - **BR-03** Inside the broker, `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress-broker/http.sock` gives `curl` a local proxy; the broker sets `HTTPS_PROXY=http://127.0.0.1:3128`
 - **BR-04** The broker serves the current token on `/run/broker/token.sock` (volume `broker-sock`); the agent mounts that volume read-only
@@ -125,7 +125,7 @@ http_access allow from_broker
 ## 7. Compose override `cfg-02-broker.yaml`
 
 - **BR-60** Added to `COMPOSE_FILE` only when the broker is on, after `cfg-01-compose-podman.yaml` and before the mounts file
-- **BR-61** `broker` service per BR-01 to BR-07; `build: {context: ., dockerfile: Dockerfile.broker}`, `image: ${BROKER_IMAGE:-localhost/token-broker:1}`
+- **BR-61** `broker` service per BR-01 to BR-07; `build: {context: ., dockerfile: Dockerfile.broker}`, `image: ${BROKER_IMAGE:-localhost/broker:1}`
 - **BR-62** Broker environment, from variables `sbxctr.sh` exports (CFG-20):
   - `GH_APP_CLIENT_ID: ${SBXI_GH_APPS_CLIENT_ID:?…}`, `GH_APP_INSTALLATION_ID: ${SBXI_GH_APPS_INSTALLATION_ID:?…}`
   - `BROKER_REPOS: ${SBXI_GH_APPS_TOKEN_REPOS:?…}`, `BROKER_PERMS: ${SBXI_GH_APPS_TOKEN_PERMS_JSON:?…}`, `BROKER_REFRESH: ${SBXI_BROKER_REFRESH:-2700}`, `BROKER_MAX_RUNTIME: ${SBXI_BROKER_MAX_RUNTIME:-4h}`, `GH_APP_KEY_TIMEOUT: ${SBXI_BROKER_KEY_TIMEOUT:-120}`, `BROKER_REVOKE_GRACE: ${SBXI_BROKER_REVOKE_GRACE:-600}`

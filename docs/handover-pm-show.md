@@ -124,7 +124,7 @@ Order follows the user's questions: which project, can I reach the engine, is it
 | P6 | Compose files | the three `COMPOSE_FILE` entries (`sbxctr.sh:1042`) with `[missing]` marks | yes |
 | P7 | Images | names from `docker-compose config --images`; per image `podman image inspect --format '{{.Id}} {{.Created}}' <image>`; `not built` when inspect fails | yes |
 | P8 | Image freshness | `podman container inspect --format '{{.Image}}' <n>.<svc>` against the current ID of the tag; a difference means "image rebuilt; run `pm up`" | yes |
-| P9 | Containers | per service (`socket`, `proxy`, `agent`): `podman container inspect --format '{{.State.Status}}\|{{.State.StartedAt}}\|{{.State.ExitCode}}\|{{.RestartCount}}' <n>.<svc>`; `socket` exited with 0 is normal (`restart: "no"`, `cfg-01-compose.yaml:43`) | yes |
+| P9 | Containers | per service (`socket-owner`, `proxy`, `agent`): `podman container inspect --format '{{.State.Status}}\|{{.State.StartedAt}}\|{{.State.ExitCode}}\|{{.RestartCount}}' <n>.<svc>`; `socket-owner` exited with 0 is normal (`restart: "no"`, `cfg-01-compose.yaml:43`) | yes |
 | P10 | Config drift | label `com.docker.compose.config-hash` of the container against `docker-compose config --hash <svc>` (F10) | later (D5) |
 | P11 | Egress bridge | `podman exec <n>.agent test -S /run/egress/http.sock`, only when the agent runs | yes |
 | P12 | Allowlist file | `local/squid.conf`, template version (`file_version`), mtime; "changed after proxy start" when mtime is later than `State.StartedAt` of `<n>.proxy`, with hint `pm proxy-restart` | yes |
@@ -157,10 +157,10 @@ files:       cfg-01-compose.yaml, cfg-01-compose-podman.yaml, local/compose.moun
 IMAGE                                 BUILT                 USED BY
 localhost/agent:1                     2026-11-30 11:52 UTC  agent (current)
 localhost/squid:1                     2026-11-30 11:50 UTC  proxy (rebuilt; run 'pm up')
-docker.io/library/debian:trixie-slim  2026-11-20 08:01 UTC  socket (current)
+docker.io/library/debian:trixie-slim  2026-11-20 08:01 UTC  socket-owner (current)
 
 SERVICE       CONTAINER          STATE       UP     RESTARTS
-socket  demo.socket  exited (0)  –      0
+socket-owner  demo.socket-owner  exited (0)  –      0
 proxy         demo.proxy         running     2h13m  0
 agent         demo.agent         running     2h13m  0
 
@@ -177,7 +177,7 @@ Hints use the existing wording ("run 'pm up'"); `show` never runs them.
 | ID | Argument | Meaning | Proposal |
 | --- | --- | --- | --- |
 | A1 | `-h`, `--help` | help | yes (OP-06) |
-| A2 | `--service agent\|proxy\|socket` | limit P8, P9, P11–P17 to one service | not in v1 (D6); `exec` already uses `--service` (EX-02) |
+| A2 | `--service agent\|proxy\|socket-owner` | limit P8, P9, P11–P17 to one service | not in v1 (D6); `exec` already uses `--service` (EX-02) |
 | A3 | `--format text\|json`, `--json` | machine output | no: `--json` is out of scope (F9); users can call `podman inspect` or `docker-compose ps --format json` |
 | A4 | `--section <name>` | print one block | no: about 20 lines of output |
 | A5 | `--quick` | skip the `podman exec` probes (P11, P13, P17) | maybe, only if the probes prove slow on a live host |

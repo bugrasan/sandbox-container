@@ -263,7 +263,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - each description is at most 52 characters, so a line stays within 80 columns
   - `--max-runtime` and `--revoke-grace` take one value, as `--max-runtime=2h` or `--max-runtime 2h` (OP-12 style)
     - `--max-runtime`: a nonzero whole number and one of `s`, `m`, `h`, or `d`; `1.5h` and a missing unit are usage errors (exit 2)
-    - `--revoke-grace`: whole seconds; the broker keys' range check (`docs/spec-gh-broker.md`, CFG-22) applies together with `broker_refresh`
+    - `--revoke-grace`: whole seconds; the broker keys' range check (`docs/spec-gh-token-broker.md`, CFG-22) applies together with `broker_refresh`
     - both change the broker run that the command starts, never an existing broker that `up` or `start` reuses; they are not written to a file, and `broker-restart` with them is the way to change a running broker
     - precedence for each: option, `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, project file, user file, default
     - the usage lines use `<dur>` and `<sec>` so they stay within 80 columns (H-03)
@@ -607,7 +607,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - word 1: `init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version` (`dk` and `docker` stay offered; unchanged)
   - `init`: `--here --name --dir --repo --sandbox-url --code-dir --no-relative-worktrees --interactive --help`; options already used are not offered again; `--here` hides `--name`, `--dir`, `--code-dir`, and the reverse
   - `update`: `--dry-run --help`; never `--rebuild`
-  - `exec`: `--service --help`; after `--service` the values `agent proxy broker`; `--service broker` needs `broker = "on"` (see `docs/spec-gh-broker.md`)
+  - `exec`: `--service --help`; after `--service` the values `agent proxy broker`; `--service broker` needs `broker = "on"` (see `docs/spec-gh-token-broker.md`)
   - `doctor`: `--help`
   - `completion`: replaced by CO-12
   - `install`: replaced by CO-12
@@ -790,7 +790,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` and the command still runs; a project without a broker prints no warning
   - `--now` does not promise token revocation or a graceful stop of the proxy; plain `down` keeps the stop grace periods of the compose files
   - the broker lock of IM-13 applies as for plain `down`
-- IM-13 Broker commands (`docs/spec-gh-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
+- IM-13 Broker commands (`docs/spec-gh-token-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
   - with the broker on, `pm up`, `pm start`, `pm broker-restart`, `pm stop`, and `pm down` take one project lock at dispatch; a second lifecycle command fails with a message while it is held, and the lock is released on exit, `die`, INT, and TERM
   - `pm up` and `pm start` decide from the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) whether to load the key; `pm broker-restart` always recreates the broker and loads the key
   - `pm broker-check` and `broker-check` need the broker on, load the broker settings without the key preflight, report the broker state, then run `gh-token-client check` in the running agent; they report `agent not running` and exit 1 when the agent is down, and change nothing
@@ -811,4 +811,4 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 - `status`, `upgrade`, `rm`, `restart`, `ls`, `logs`, squid commands, `config get`, `config set`, `config edit`, `--json`
 
-`doctor`, macOS runtime support, and the git identity keys are no longer out of scope; see `docs/spec-gh-broker.md` and `docs/spec-toml-config.md`
+`doctor`, macOS runtime support, and the git identity keys are no longer out of scope; see `docs/spec-gh-token-broker.md` and `docs/spec-toml-config.md`

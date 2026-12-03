@@ -33,14 +33,14 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - Two project folders with the same `<name>`, for example in two code folders, cannot run at the same time: they share the container names, and the compose project name `<name>`, which also names the network and the volume
 - How compose reports the clash is untested
 - Workaround for the user: give the second project another name (`init --name`)
-- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-image)
+- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
 
 ## TD-05 – `socket` uses an unpinned image tag
 
 - `cfg-01-compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy
 - The container runs as root with `CHOWN`, so a changed image runs with those rights
 - Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
-- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-image)
+- Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
 
 ## TD-06 – `gh-test-install.sh` runs the unpinned Homebrew installer
 
@@ -66,9 +66,9 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - `~/.gitconfig` and `.git/config` in the agent are writable by the agent and can add helpers after the system level
 - A mount of `.config/gh` or `.config` can bring personal `gh` credentials into the agent; `config validate` only warns about it
 - The setup is a convenience, not a control: the real limits are the token's repos, permissions, and lifetime, and the proxy allowlist
-- The agent can also read the token from the socket and use it without any helper (LIM-02 in `spec-gh-broker.md`)
+- The agent can also read the token from the socket and use it without any helper (LIM-02 in `spec-gh-token-broker.md`)
 - Fix: none planned
-- Decision: [AD-33](arch-decisions.md#ad-33--the-broker-runs-without-a-network)
+- Decision: [AD-33](arch-decisions.md#ad-33--the-token-broker-runs-without-a-network)
 
 ## TD-09 – macOS support is untested
 

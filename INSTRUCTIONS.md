@@ -756,7 +756,7 @@ After you edit `local/squid.conf` (section 9):
 
 The broker gives the agent short-lived GitHub App tokens, limited to named repos and permissions.
 The GitHub App's private key never enters the agent container, not even as a path.
-Behavior in this section follows the settled design in `docs/spec-gh-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
+Behavior in this section follows the settled design in `docs/spec-gh-token-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
 
 How it works:
 - A fourth service, `broker` (container `<name>.broker`), has no network, like the agent
@@ -1014,6 +1014,17 @@ The broker can be stopped before it revokes its token, and the proxy before it e
 With a broker container present, `--now` prints `warning: down --now can stop the broker before it revokes its token` and still runs.
 Plain `pm down` and `pm stop` are unchanged.
 
+## Upgrade to the renamed socket and broker services
+
+The services `socket-owner` and `token-broker` are now `socket` and `broker`, and the broker image is `localhost/broker:1`.
+The version stays `5-toml_conf_broker`.
+Tagged builds are not installable, so run `./sbxctr.sh` from `sandbox/`.
+A `sbxctr.sh` on `PATH` that is a copy or link of another checkout still calls the old service names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it.
+
+1. Run `./sbxctr.sh update` in `sandbox/` (or `git pull`).
+2. Run `./sbxctr.sh pm up --build`; the script first stops and removes the old containers, and the old broker gets 60 s to revoke its token.
+3. Optional: run `podman rmi localhost/token-broker:1` to remove the old image.
+
 ## Upgrade to version 5-toml_conf
 
 Version `5-toml_conf` is a hard break: there is no migration, no alias for a removed command, and no support for the old formats or file names.
@@ -1090,7 +1101,7 @@ Version 4 removes these fallbacks.
 
 ## Upgrade a v4 project folder
 
-Version 5 renames the containers, replaces the image of `socket`, adds a template version, adds a project marker, and adds commands and config keys.
+Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds a project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
 The steps below describe version 5; commands, marker, and config file names changed again in `5-toml_conf` (see "Upgrade to version 5-toml_conf"); the template `squid.conf` is at version 3 since `5-toml_conf_broker`.
 
@@ -1098,8 +1109,8 @@ The steps below describe version 5; commands, marker, and config file names chan
 2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
    Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
    `compose.mounts.yaml` has no new template version.
-3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket`.
-   Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket` and rebuilds the images):
+3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
+   Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket-owner` and rebuilds the images):
    ```bash
    ./sbxctr.sh pm down
    ./sbxctr.sh pm up --build

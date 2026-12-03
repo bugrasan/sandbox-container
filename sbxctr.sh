@@ -1697,7 +1697,7 @@ broker_restart() {
 }
 
 # Removes containers left by the old socket-owner and token-broker names.
-# This runs once per command before Compose sees the renamed container names.
+# Compose treats them as orphans and does not remove them itself.
 remove_renamed_containers() {
   local old
   command -v podman >/dev/null || return 0
@@ -1825,7 +1825,7 @@ pm_exec() {
   fi
   export_compose_env
   case $cmd in
-    up | start | stop | down | broker-restart | broker-check)
+    up | start | stop | down | broker-restart)
       remove_renamed_containers ;;
   esac
   case $cmd in

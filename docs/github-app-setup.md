@@ -23,7 +23,7 @@ No GitHub App was registered while this guide was written.
    - organization: `https://github.com/organizations/<org>/settings/apps/new` (replace `<org>`)
 2. Or use the menus: click your profile picture, then **Settings**; for an organization, click **Your organizations**, then **Settings** next to it; then **Developer settings**, **GitHub Apps**, and **New GitHub App** ([Registering a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app))
 3. Fill in the form:
-   - **GitHub App name**: unique on GitHub, at most 34 characters, for example `agent-broker`
+   - **GitHub App name**: unique on GitHub, at most 34 characters, for example `agent-token-broker`
    - **Homepage URL**: any URL you own; the repo URL or your account URL works
    - **Webhook**, **Active**: clear the box; the broker only authenticates
    - **Where can this GitHub App be installed?**: **Only on this account**
@@ -48,7 +48,7 @@ A token can ask for less than this, never more.
 - Leave everything else at **No access**; do not add Workflows (see "Workflows permission")
 - The REST endpoints behind Metadata, Contents, Pull requests, Issues, Actions, Checks, and Commit statuses are listed in [Permissions required for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
 - The default `gh_apps_token_perms` is `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read`
-- Unverified: whether `gh pr checks` and `gh run view` need more than the read permissions above (FUT-07 in [`spec-gh-broker.md`](spec-gh-broker.md))
+- Unverified: whether `gh pr checks` and `gh run view` need more than the read permissions above (FUT-07 in [`spec-gh-token-broker.md`](spec-gh-token-broker.md))
 - GitHub returns `403` when an app calls an endpoint without the needed permission, and the `X-Accepted-GitHub-Permissions` response header names what the endpoint needs ([Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app))
 - Permissions are per category, not per API call: `contents:write` allows every Contents endpoint
 

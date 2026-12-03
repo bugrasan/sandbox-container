@@ -78,9 +78,9 @@ File scope (the `files` column):
 - The env variable (S5) still overrides every key; the file scope limits only the files
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key (warning, skipped), and `SBXCTR_COMPLETE_NAMES` is no longer read
 
-The broker keys (`broker`, the `git_*` keys, the `broker_*` keys, the `gh_apps_*` keys, and `age_identity`; `docs/spec-gh-broker.md`, section 8) exist on the branch `feat/gh-auth-token`, version `5-toml_conf_broker`.
+The broker keys (`broker`, the `git_*` keys, the `broker_*` keys, the `gh_apps_*` keys, and `age_identity`; `docs/spec-gh-token-broker.md`, section 8) exist on the branch `feat/gh-auth-token`, version `5-toml_conf_broker`.
 Every one of them has the files `user,project`, and their sections are in the table above (AD-35).
-Names follow the subject (`docs/spec-gh-broker.md` CFG-24, AD-38): `broker_` for the broker process, `gh_apps_` for the GitHub App, `gh_apps_token_` for its installation token, `age_` for host age encryption, and `git_` for git in the agent; `gh_cli_` is reserved for the `gh` tool and has no key today.
+Names follow the subject (`docs/spec-gh-token-broker.md` CFG-24, AD-38): `broker_` for the broker process, `gh_apps_` for the GitHub App, `gh_apps_token_` for its installation token, `age_` for host age encryption, and `git_` for git in the agent; `gh_cli_` is reserved for the `gh` tool and has no key today.
 `broker_max_runtime` and `broker_revoke_grace` are allowed in `[general]`, `[container]`, and `[container.broker]`; the other broker keys stay in `[container.broker]`.
 `broker_revoke_grace` is checked together with `broker_refresh`: it must be a whole number from 60 through `3600 - broker_refresh - 60`, and the error names both keys.
 

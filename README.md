@@ -18,7 +18,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 4 with a comment above every directive, the `github` group, the broker listener on port 3129, and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
-| `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
 | `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B07 with the broker on |
 | `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
@@ -199,14 +199,14 @@ Untested: the handover marks CFG-01-compose as untested (S-02), and this environ
 Run AT-01 to AT-26 (handover section 12) and AT-L1 to AT-L6 on Docker and on Podman before relying on it.
 Open points that affect this build: IPv6 (OPEN-08) and agent UID without an account (OPEN-15).
 The token broker (`5-toml_conf_broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
-Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-broker.md`).
+Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-token-broker.md`).
 The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
-The lifecycle, health, `broker-check`, and revoke-grace behavior follows the settled spec (`docs/spec-gh-broker.md`, v4); no container-engine run has verified it.
+The lifecycle, health, `broker-check`, and revoke-grace behavior follows the settled spec (`docs/spec-gh-token-broker.md`, v4); no container-engine run has verified it.
 The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; add real hosts in `local/squid.conf`.
 
 ## Todo
 
-- Token broker, later phases (see `docs/spec-gh-broker.md`, section 14)
+- Token broker, later phases (see `docs/spec-gh-token-broker.md`, section 14)
   - Evaluate [`jdx/fnox`](https://github.com/jdx/fnox) (an encrypted and remote secret manager) and [`isometry/ghait`](https://github.com/isometry/ghait) (GitHub App installation tokens) for phase B or C
   - Decide between a one-way socket from the host (T2) and the current stdin pipe (T1)
   - Make the broker opt-out instead of opt-in

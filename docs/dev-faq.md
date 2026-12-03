@@ -1,6 +1,6 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
-Sources: this repository (`sbxctr.sh`, compose files, `templates/`, `broker/`), `handover-secure-container-env.md`, `docs/spec-gh-broker.md`, and the Docker, Podman, and Git docs linked below.
+Sources: this repository (`sbxctr.sh`, compose files, `templates/`, `broker/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
@@ -342,7 +342,7 @@ Statements marked "unverified" or "untested" have not been run.
 - On the host, as an `age`-encrypted file (default `~/.config/sbxctr/gh-app.pem.age`); setup in `github-app-setup.md`
 - When the broker needs a key (state `none`, `init`, `waiting`, or `stale`), `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34, AD-38)
 - In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
-- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-broker.md`)
+- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
 - On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
 - The client `gh-token-client` waits 10 s for the broker; `GH_BROKER_TIMEOUT` overrides it
 - The agent container never gets it, not even a path

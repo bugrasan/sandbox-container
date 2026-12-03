@@ -114,7 +114,7 @@ if [ "${SBXI_BROKER:-}" = on ]; then
   engine=${ENGINE:-podman}
   owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket" 2>&1) ||
     owner_image="inspect failed: $owner_image"
-  broker_image=${BROKER_IMAGE:-localhost/token-broker:1}
+  broker_image=${BROKER_IMAGE:-localhost/broker:1}
   vol="at-b08-$$-$RANDOM"
   # runs inside the container
   # shellcheck disable=SC2016
