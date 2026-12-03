@@ -300,7 +300,7 @@ installed_copy() {
   [ "$output" = "sbxctr.sh version 7-my_tag" ]
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 7-my_tag is a tagged build; tagged builds are not installable"* ]]
+  [[ "$output" == *"install: version 7-my_tag is a tagged build; use --force to continue"* ]]
 }
 
 @test "context: a symlink to the script works from a project folder" {
@@ -810,9 +810,15 @@ runtime_is_podman() {
     { echo "not podman: $status $output" >&2; return 1; }
 }
 
-# Makes the script a plain version, as install refuses tagged builds
+# Makes the script a plain version, as install refuses tagged builds without
+# --force
 plain_version() {
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+}
+
+# Makes the script a tagged build, whatever the repository version is
+tag_version() {
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SBX/sbxctr.sh"
 }
 
 @test "S2 config: every section header is accepted without a warning" {
@@ -1012,12 +1018,12 @@ plain_version() {
 
 # --- install ---
 
-@test "IM-09 install: refuses a tagged version and writes nothing" {
+@test "IM-09 install: refuses a tagged version without --force and writes nothing" {
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 5-toml_conf_broker is a tagged build; tagged builds are not installable"* ]]
+  [[ "$output" == *"install: version 5-toml_conf_broker is a tagged build; use --force to continue"* ]]
   [ ! -e "$HOME/.local/bin" ]
-  run "$SCRIPT" install --install-dir "$TMP/opt" --force
+  run "$SCRIPT" install --install-dir "$TMP/opt"
   [ "$status" -eq 1 ]
   [ ! -e "$TMP/opt" ]
 }
@@ -1433,6 +1439,105 @@ add this line to ~/.zshrc before compinit:
   run --separate-stderr "$SCRIPT" install --aliases
   assert_usage_error "install: --aliases needs a value" install
   [ ! -e "$HOME/.local/bin" ]
+}
+
+# --- install --force on a tagged build (ISSUE-13) ---
+
+@test "ISSUE-13 IM-09 install: --force installs a tagged build with its links and completion" {
+  tag_version
+  local bin=$HOME/.local/bin bd=$XDG_DATA_HOME/bash-completion/completions
+  local zd=$XDG_DATA_HOME/zsh/site-functions
+  run --separate-stderr "$SCRIPT" install --aliases=sc --completion=bash,zsh --force
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: installed $bin/sbxctr.sh"
+  output_has_line "sbxctr.sh: linked $bin/sbxctr"
+  output_has_line "sbxctr.sh: linked $bin/sc"
+  output_has_line "sbxctr.sh: wrote $bd/sbxctr.sh"
+  output_has_line "sbxctr.sh: wrote $zd/_sbxctr"
+  [ -x "$bin/sbxctr.sh" ]
+  [ ! -L "$bin/sbxctr.sh" ]
+  cmp "$SCRIPT" "$bin/sbxctr.sh"
+  [ "$(readlink "$bin/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$bin/sc")" = sbxctr.sh ]
+  [ "$(readlink "$bd/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$bd/sc")" = sbxctr.sh ]
+  [ "$(tail -n 1 "$bd/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sc" ]
+  [ "$(head -n 1 "$zd/_sbxctr")" = "#compdef sbxctr.sh sbxctr sc" ]
+  run "$bin/sbxctr" -v
+  [ "$status" -eq 0 ]
+  [ "$output" = "sbxctr version 7-my_tag" ]
+}
+
+@test "ISSUE-13 IM-09 install: --force on a tagged build replaces every existing target" {
+  tag_version
+  local bd=$XDG_DATA_HOME/bash-completion/completions
+  local zd=$XDG_DATA_HOME/zsh/site-functions
+  mkdir -p "$TMP/bin" "$bd" "$zd"
+  echo old >"$TMP/bin/sbxctr.sh"
+  echo old >"$TMP/bin/sbxctr"
+  ln -s nowhere "$TMP/bin/sc"
+  echo old >"$bd/sbxctr.sh"
+  echo old >"$bd/sc"
+  echo old >"$zd/_sbxctr"
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=bash,zsh --force
+  [ "$status" -eq 0 ]
+  cmp "$SCRIPT" "$TMP/bin/sbxctr.sh"
+  [ "$(readlink "$TMP/bin/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$TMP/bin/sc")" = sbxctr.sh ]
+  [ "$(find "$TMP/bin" -mindepth 1 -printf '%f\n' | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsc' ]
+  [ "$(tail -n 1 "$bd/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sc" ]
+  [ "$(readlink "$bd/sc")" = sbxctr.sh ]
+  [ "$(find "$bd" -mindepth 1 -printf '%f\n' | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsc' ]
+  [ "$(head -n 1 "$zd/_sbxctr")" = "#compdef sbxctr.sh sbxctr sc" ]
+  [ "$(ls -A "$zd")" = _sbxctr ]
+}
+
+@test "ISSUE-13 IM-09 install: a tagged build without --force fails before the config is read and writes nothing" {
+  tag_version
+  mkdir -p "$TMP/bin"
+  echo old >"$TMP/bin/sbxctr.sh"
+  write_conf '[general]' 'bogus = "1"'
+  local before
+  before=$(tree_sum "$TMP")
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=bash,zsh
+  assert_runtime_error "install: version 7-my_tag is a tagged build; use --force to continue"
+  [ -z "$output" ]
+  [ "$(tree_sum "$TMP")" = "$before" ]
+}
+
+@test "ISSUE-13 IM-04 IM-06 install: --force on a tagged build keeps the option, alias, and shell usage errors" {
+  tag_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --force --bogus
+  assert_usage_error "install: unknown option '--bogus'" install
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc,sbxctr --force
+  assert_usage_error "install: alias 'sbxctr' is reserved" install
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=a/b --force
+  assert_usage_error "install: invalid alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" install
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --completion=bash,fish --force
+  assert_usage_error "install: unknown shell 'fish' in --completion (use bash or zsh)" install
+  [ ! -e "$TMP/bin" ]
+  [ ! -e "$XDG_DATA_HOME" ]
+  # Without the error, the same options install the tagged build
+  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion --force
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/bin/sbxctr.sh" ]
+}
+
+@test "ISSUE-13 IM-09 install: --force on a tagged build still refuses a folder and the same file, and writes nothing" {
+  tag_version
+  local zd=$XDG_DATA_HOME/zsh/site-functions
+  mkdir -p "$zd/_sbxctr"
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=zsh --force
+  assert_runtime_error "$zd/_sbxctr is a folder; remove it first"
+  [ ! -e "$TMP/bin" ]
+  [ -z "$(ls -A "$zd/_sbxctr")" ]
+  rm -r "$XDG_DATA_HOME"
+  mkdir -p "$TMP/bin"
+  cp "$SCRIPT" "$TMP/bin/sbxctr.sh"
+  run --separate-stderr "$TMP/bin/sbxctr.sh" install --install-dir "$TMP/bin" --aliases=sc --completion=zsh --force
+  assert_runtime_error "$TMP/bin/sbxctr.sh and $TMP/bin/sbxctr.sh are the same file"
+  [ "$(ls -A "$TMP/bin")" = sbxctr.sh ]
+  [ ! -e "$XDG_DATA_HOME" ]
 }
 
 # --- repo files ---

@@ -428,6 +428,7 @@ Decision:
 - `uc gen`, `init`, and `mark` write every section and every key commented out; `uc keys` prints `<section>.<key>`
   - superseded by AD-29: the project body holds only the keys whose file scope includes the project file
 - The version is `5-toml`; `install` refuses a tagged version, and the project-copy version check compares only plain `<n>` versions
+  - amended by AD-41: `install` and `completion --write` accept a tagged version with `--force`
 - AD-28 supersedes the file names (`config.toml`, `sbxctr.toml`), the `[project]` section, and the version `5-toml` (now `5-toml_conf`)
 
 Consequences:
@@ -563,6 +564,7 @@ Decision:
   - it checks every target before it writes any: tagged version, folder, same file, then existing target; the first failure stops with nothing written
   - it writes each target through a temporary entry in the same folder and `mv -f`, and a trap removes leftovers
   - `--force` replaces targets and keeps no backup
+  - amended by AD-41: `--force` also allows a tagged version, so the tagged-version check fails only without it, and its message now ends `use --force to continue`
 - `complete_names` is renamed `aliases` with comma-separated items (list rules: `docs/spec-cli.md`, OP-12 and IM-06); `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is not read
 - `install` never removes or edits other files, and it never edits shell startup files
 
@@ -572,6 +574,7 @@ Consequences:
 - A dropped alias keeps its old link; the user removes it by hand
 - A plain file `<dir>/sbxctr` from an older install blocks the link until `--force`
 - Tests of the tagged-build guard need a patched `VERSION` (`docs/dev-faq.md`)
+  - amended by AD-41: a tagged build installs with `--force`; tests of the paths without `--force` and of the existing-target check still need a patched plain `VERSION`
 - Supersedes the install target of AD-14 and the completion names of AD-12
 
 ## AD-31 – diffs go from the local file to the template; color only on a terminal
@@ -692,6 +695,7 @@ Consequences:
 - The first draft kept `VERSION=5` and added a separate label for the broker build
 - Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-toml_conf_broker`
 - `install` refuses a tagged build, and the project-copy check skips tagged versions (S10)
+  - amended by AD-41: `install` and `completion --write` accept a tagged build with `--force`
 
 ## AD-37 – macOS runs through Homebrew GNU tools and a Podman machine
 
@@ -778,7 +782,33 @@ Decision:
 
 Consequences:
 - Tagged builds are not installable, so users run `./sbxctr.sh` from `sandbox/`
+  - superseded by AD-41: a tagged build installs with `--force`; users run `./sbxctr.sh` from `sandbox/` or replace the installed copy with `install --force`
 - A `sbxctr.sh` on `PATH` that copies or links another checkout still calls the old names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it
 - The old image stays on the host until `podman rmi localhost/token-broker:1`
 - The removal code and its tests keep the old names on purpose; delete them in v10
 - Text in earlier ADs and released changelog sections keeps the old names
+
+## AD-41 – `--force` allows a tagged build for `install` and `completion --write`
+
+Context:
+- `install` and `completion --write` refused every tagged build (AD-20, AD-30), so a branch build could not install itself; users ran `./sbxctr.sh` from the clone
+- The tagged-version check is the first check of the install helper and runs before config is read
+- Issue #13 asks that `--force` bypasses the tagged-build restriction, that the restriction stays without `--force`, and that overwrite protections and other validation stay
+
+Decision:
+- `install` and `completion bash|zsh --write` accept a tagged build with `--force`
+  - without `--force`, the check still runs first, before config is read, and writes nothing
+  - the message is `<cmd>: version <VERSION> is a tagged build; use --force to continue`, exit 1
+- `--force` keeps its meaning and also allows a tagged build: it replaces only the existing targets selected for this run, without a backup
+  - the targets are the files the run writes (`docs/spec-cli.md`, IM-08 and CO-10): the copy and links in `<dir>`, one link per alias, and the completion files of the chosen shells; `--no-completion` chooses no shell, and `completion --write` writes only the files of its one shell
+  - every other file stays as it is, such as the link of a dropped alias, the completion file of a shell the run does not choose, or a copy in another install directory
+  - one flag serves both purposes; there is no second option
+  - the folder and same-file checks and all other validation still apply
+- The help text of `--force` for both commands is `allow tagged builds and replace existing targets`
+- `completion` without `--write` still prints on any build, and `--force` without `--write` is still a usage error
+- The project-copy version check is unchanged: it compares only plain `<n>` versions (spec-toml-config S10)
+
+Consequences:
+- A tagged build installs only with `--force`, so a run that selects an installed release copy `<dir>/sbxctr.sh` replaces it with the tagged copy
+- `--force` skips the existing-target check, so tests of that check and of the paths without `--force` still patch `VERSION` to a plain number (`docs/dev-faq.md`)
+- Amends the tagged refusal of AD-20, AD-30, and AD-36; supersedes the claim of AD-40 that tagged builds are not installable

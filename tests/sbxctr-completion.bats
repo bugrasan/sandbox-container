@@ -41,7 +41,8 @@ load sbxctr-helpers
 
 setup() {
   setup_fixture
-  # --write refuses a tagged build; the fixture copy is a plain release
+  # --write refuses a tagged build without --force; the fixture copy is a
+  # plain release
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
@@ -135,12 +136,13 @@ completion_help() {
   printf '  %-26s%s\n' \
     '--aliases <list>' 'extra command names, comma-separated (key aliases)' \
     '--write' 'install into the user completion folder' \
-    '--force' 'replace an existing target' \
+    '--force' 'allow tagged builds and replace existing targets' \
     '-h, --help' 'show this help'
   printf '\n%s\n' 'Exit codes: 0 ok, 1 error, 2 usage'
 }
 
 # Makes the script a tagged build, which install and completion --write refuse
+# without --force
 tag_version() {
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SBX/sbxctr.sh"
 }
@@ -1048,16 +1050,13 @@ sbxctr.sh: linked $dir/sbx" ]
   [ -z "$(find "$dir" -mindepth 1 -name '.*')" ]
 }
 
-@test "CO-11 --write refuses a tagged build and writes nothing" {
+@test "CO-11 --write refuses a tagged build without --force and writes nothing" {
   local s
   tag_version
   for s in bash zsh; do
     run --separate-stderr "$SCRIPT" completion $s --write
     assert_runtime_error \
-      "completion: version 7-my_tag is a tagged build; tagged builds are not installable"
-    run --separate-stderr "$SCRIPT" completion $s --write --force --aliases=sx
-    assert_runtime_error \
-      "completion: version 7-my_tag is a tagged build; tagged builds are not installable"
+      "completion: version 7-my_tag is a tagged build; use --force to continue"
   done
   [ ! -e "$XDG_DATA_HOME" ]
 }
@@ -1077,7 +1076,7 @@ sbxctr.sh: linked $dir/sbx" ]
   tag_version
   run --separate-stderr "$SCRIPT" completion bash --write
   assert_runtime_error \
-    "completion: version 7-my_tag is a tagged build; tagged builds are not installable"
+    "completion: version 7-my_tag is a tagged build; use --force to continue"
   [ "$(cat "$dir/sbxctr.sh")" = old ]
 }
 
@@ -1183,6 +1182,106 @@ sbxctr.sh: linked $dir/sbx" ]
   run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   [ -f "$HOME/.local/share/zsh/site-functions/_sbxctr" ]
+}
+
+# --- completion --write --force on a tagged build (ISSUE-13) ---
+
+@test "ISSUE-13 CO-11 bash --write --force: a tagged build writes the file and links, then replaces them" {
+  local dir
+  dir=$(bash_dir)
+  tag_version
+  # A tagged build still prints the code without --write and writes nothing
+  run --separate-stderr "$SCRIPT" completion bash
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  output_has_line "complete -F _sbxctr sbxctr.sh sbxctr"
+  [ ! -e "$XDG_DATA_HOME" ]
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
+  output_has_line "sbxctr.sh: linked $dir/sbxctr"
+  output_has_line "sbxctr.sh: linked $dir/sx"
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
+  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
+  [ "$(tail -n 1 "$dir/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sx" ]
+  bash -n "$dir/sbxctr.sh"
+  echo old >"$dir/sbxctr.sh"
+  rm "$dir/sbxctr" "$dir/sx"
+  echo old >"$dir/sbxctr"
+  ln -s nowhere "$dir/sx"
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
+  [ "$status" -eq 0 ]
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
+  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
+  [ "$(tail -n 1 "$dir/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sx" ]
+}
+
+@test "ISSUE-13 CO-11 zsh --write --force: a tagged build writes the file, then replaces it" {
+  local dir=$XDG_DATA_HOME/zsh/site-functions quoted_dir
+  tag_version
+  # A tagged build still prints the code without --write and writes nothing
+  run --separate-stderr "$SCRIPT" completion zsh
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  output_has_line "  compdef _sbxctr sbxctr.sh sbxctr"
+  [ ! -e "$XDG_DATA_HOME" ]
+  run --separate-stderr "$SCRIPT" completion zsh --write --aliases=sx --force
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "sbxctr.sh: wrote $dir/_sbxctr" ]
+  # The hint prints the folder with printf %q, which escapes spaces
+  printf -v quoted_dir %q "$dir"
+  output_has_line "  fpath=($quoted_dir \$fpath)"
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr sx" ]
+  zsh -n "$dir/_sbxctr"
+  echo old >"$dir/_sbxctr"
+  run --separate-stderr "$SCRIPT" completion zsh --write --aliases=sx --force
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr sx" ]
+  [ "$(ls -A "$dir")" = _sbxctr ]
+}
+
+@test "ISSUE-13 CO-11 --write on a tagged build without --force fails before the config is read and writes nothing" {
+  local s
+  tag_version
+  write_conf '[general]' 'bogus = "1"'
+  for s in bash zsh; do
+    run --separate-stderr "$SCRIPT" completion $s --write --aliases=sx
+    assert_runtime_error \
+      "completion: version 7-my_tag is a tagged build; use --force to continue"
+    [ -z "$output" ]
+  done
+  [ ! -e "$XDG_DATA_HOME" ]
+}
+
+@test "ISSUE-13 CO-05 CO-11 --write --force on a tagged build keeps the usage errors and the target guards" {
+  local dir f=$XDG_DATA_HOME/zsh/site-functions/_sbxctr
+  dir=$(bash_dir)
+  tag_version
+  run --separate-stderr "$SCRIPT" completion bash --force
+  assert_usage_error "completion: --force needs --write" completion
+  run --separate-stderr "$SCRIPT" completion zsh --aliases=sx --force
+  assert_usage_error "completion: --force needs --write" completion
+  run --separate-stderr "$SCRIPT" completion bash --write --force --bogus
+  assert_usage_error "completion: unknown option '--bogus'" completion
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sbxctr --force
+  assert_usage_error "completion: alias 'sbxctr' is reserved" completion
+  run --separate-stderr "$SCRIPT" completion zsh --write --aliases=a/b --force
+  assert_usage_error "completion: invalid alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" completion
+  [ ! -e "$XDG_DATA_HOME" ]
+  mkdir -p "$dir/sx" "$f"
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
+  assert_runtime_error "$dir/sx is a folder; remove it first"
+  [ "$(ls -A "$dir")" = sx ]
+  run --separate-stderr "$SCRIPT" completion zsh --write --force
+  assert_runtime_error "$f is a folder; remove it first"
+  [ -z "$(ls -A "$f")" ]
+  # Without the folders, the same command lines write
+  rmdir "$dir/sx" "$f"
+  run "$SCRIPT" completion bash --write --aliases=sx --force
+  [ "$status" -eq 0 ]
+  [ -L "$dir/sx" ]
 }
 
 # --- aliases key and env (CO-09, IM-06) ---

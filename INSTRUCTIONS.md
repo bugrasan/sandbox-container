@@ -466,7 +466,7 @@ No `pm` command has the name of a group, so a name never means two things.
 ./sbxctr.sh install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
 ./sbxctr.sh install --completion bash,zsh            # completion for both shells
 ./sbxctr.sh install --no-completion                  # no completion
-./sbxctr.sh install --force                          # replace existing targets
+./sbxctr.sh install --force                          # replace existing targets; also allows a tagged build
 ```
 
 Example, with `HOME=/home/u` and `PROG` `sbxctr`:
@@ -492,15 +492,17 @@ add this line to ~/.zshrc before compinit:
 - Completion shells: `--completion` lists them; `--no-completion` installs none; without both, `install` reads the basename of `$SHELL`
   - `bash` and `zsh` install that shell; any other value or an unset `SHELL` installs no completion and prints `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`
 - `install` checks every target before it writes any, and the first failed check stops it with nothing written:
-  1. A tagged version such as `5-toml_conf` is refused: `install: version <VERSION> is a tagged build; tagged builds are not installable`
+  1. A tagged version such as `5-toml_conf` is refused without `--force`: `install: version <VERSION> is a tagged build; use --force to continue`
   2. A target that is a folder, or a link to a folder, fails with `<target> is a folder; remove it first`, also with `--force`
   3. A copy target that is the source script fails with `<target> and <src> are the same file`, also with `--force`
-  4. A target that exists, also as a dangling symlink or a link with the wanted value, fails with `<target> exists; use --force to replace it`
+  4. Without `--force`, a target that exists, also as a dangling symlink or a link with the wanted value, fails with `<target> exists; use --force to replace it`
+- `--force` skips checks 1 and 4 only: it allows a tagged build and replaces existing targets; checks 2 and 3 and all other validation still apply
+- A tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy and selected links, are replaced without a backup
 - It creates missing folders, writes each target through a temporary entry and `mv -f`, and keeps no backup with `--force`
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 - It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
 - A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
-- To test `install` from a tagged build, patch `VERSION` in a copy of the script (`docs/dev-faq.md`, "How do I test `install` or another guard that a tagged build refuses?")
+- To test the plain-version paths of `install`, such as the existing-target check, patch `VERSION` to a plain number in a copy of the script (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
 
 Every copy of the script finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
@@ -509,7 +511,7 @@ Every copy of the script finds its project from the current folder, never from i
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' in the project folder, or create a project with 'init'` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the script, so any copy, newer or older, can work on any project; `init --here` adds the marker to a project folder that has none
 
-- The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project; run `<project folder>/sandbox/sbxctr.sh install --force` to update it
+- The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project, but only when both versions are plain numbers (a tagged version such as `5-toml_conf_broker` skips the check); run `<project folder>/sandbox/sbxctr.sh install --force` to update it
 - The compose files, templates, and `tests/` come from the project's `sandbox/`; the logic of the commands comes from the installed copy
 - The warning checks the `VERSION` line of the project copy; it never runs that copy
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
@@ -613,10 +615,11 @@ Completed words:
   - bash-completion loads these files by command name, so `sbxctr` and each alias get a symlink with the value `sbxctr.sh` in the same folder
 - `--write` for zsh writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`
 - `--write` uses the same checks as `install` and runs them on the file and on each bash symlink before it writes anything
-  - a tagged version is refused with `completion: version <VERSION> is a tagged build; tagged builds are not installable`
+  - a tagged version is refused without `--force`: `completion: version <VERSION> is a tagged build; use --force to continue`
   - an existing target, also a dangling symlink or a link that already points to `sbxctr.sh`, needs `--force`
   - a folder target is refused, also with `--force`
-  - `--force` without `--write` is a usage error
+  - `--force` allows a tagged build and replaces the file and every symlink; no backup is kept
+  - printing without `--write` works on any build; `--force` without `--write` is a usage error
 - After you change `aliases`, rerun the command with `--force`, because the targets already exist
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`, `init --code-dir`, and `install --install-dir`
 - A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
@@ -1018,7 +1021,7 @@ Plain `pm down` and `pm stop` are unchanged.
 
 The services `socket-owner` and `token-broker` are now `socket` and `broker`, and the broker image is `localhost/broker:1`.
 The version stays `5-toml_conf_broker`.
-Tagged builds are not installable, so run `./sbxctr.sh` from `sandbox/`.
+A tagged build installs only with `--force`, which replaces existing targets without a backup; run `./sbxctr.sh` from `sandbox/`, or replace the installed copy with `./sbxctr.sh install --force`.
 A `sbxctr.sh` on `PATH` that is a copy or link of another checkout still calls the old service names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it.
 
 1. Run `./sbxctr.sh update` in `sandbox/` (or `git pull`).
@@ -1131,6 +1134,7 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `<dir>/sbxctr.toml exists; init --here never overwrites it`: `init --here` keeps an existing marker; edit the file by hand
 - `installed sbxctr.sh version <n> is older than the project copy version <m> in <folder>/sandbox/sbxctr.sh`: the installed copy lags behind the project; run the `install --force` command that the warning prints
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
+- `<cmd>: version <VERSION> is a tagged build; use --force to continue`: `install` and `completion --write` refuse a tagged build without `--force`; `--force` allows it and also replaces existing targets, with no backup
 - `<dir> is not on PATH`: `install` wrote its targets, but your shell does not search `<dir>`; add it to `PATH`
 - `<file> exists; use --force to replace it (a backup is kept)`: `config gen` keeps an existing config file; add `--force`, or `--diff` to compare first
 - `runtime is '<value>'; use podman or docker`: fix `runtime` in `config.toml` or `sbxctr.toml`, or `SBXCTR_RUNTIME` in the environment

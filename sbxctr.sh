@@ -223,7 +223,7 @@ cmd_info() {
       CI_DESC='Print the shell completion script, or install it with --write.'
       CI_OPTS=('--aliases <list>|extra command names, comma-separated (key aliases)'
         '--write|install into the user completion folder'
-        '--force|replace an existing target') ;;
+        '--force|allow tagged builds and replace existing targets') ;;
     install)
       CI_USAGE='install [--install-dir <dir>] [--aliases <list>] [options]'
       CI_DESC='Install sbxctr.sh, the sbxctr and alias links, and shell completion.'
@@ -231,7 +231,7 @@ cmd_info() {
         '--aliases <list>|extra command names, comma-separated (key aliases)'
         '--completion <list>|shells for completion, comma-separated: bash, zsh'
         '--no-completion|install no shell completion'
-        '--force|replace an existing target') ;;
+        '--force|allow tagged builds and replace existing targets') ;;
     help)
       CI_USAGE='help [<group> | <command>]'
       CI_DESC='Show the short help, or help for a group or command.' ;;
@@ -2604,7 +2604,7 @@ plan_add() {
 # Dies for a tagged build; command $1 names the message (before config is read)
 check_tagged() {
   [[ $VERSION =~ ^[0-9]+$ ]] ||
-    die "$1: version $VERSION is a tagged build; tagged builds are not installable"
+    die "$1: version $VERSION is a tagged build; use --force to continue"
 }
 
 # Adds the targets of the completion of shell $1 (CO-10); needs ALIASES
@@ -2855,7 +2855,7 @@ install_main() {
     done
   fi
   aliases_from_opt
-  check_tagged install
+  ((force)) || check_tagged install
   load_config
   dir=${OPTS[--install-dir]-}
   [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
@@ -2999,7 +2999,7 @@ completion_main() {
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"
   aliases_from_opt
-  ((!write)) || check_tagged completion
+  ((!write || force)) || check_tagged completion
   load_config
   aliases_from_setting
   if ((write)); then

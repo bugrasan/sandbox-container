@@ -259,7 +259,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `--revoke-grace <sec>` | pm up, pm start, pm broker-restart, and their top-level forms | `seconds to keep the old token, this run only` |
   | `--now` | pm down, down | `stop fast; per-container timeout, default 3 s` |
 
-  - `--force` for `completion` and `install` reads `replace an existing target` instead (no backup is kept there; unchanged)
+  - `--force` for `completion` and `install` reads `allow tagged builds and replace existing targets` instead (no backup is kept there; IM-09)
   - each description is at most 52 characters, so a line stays within 80 columns
   - `--max-runtime` and `--revoke-grace` take one value, as `--max-runtime=2h` or `--max-runtime 2h` (OP-12 style)
     - `--max-runtime`: a nonzero whole number and one of `s`, `m`, `h`, or `d`; `1.5h` and a missing unit are usage errors (exit 2)
@@ -335,7 +335,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `--completion <list>` | install | `shells for completion, comma-separated: bash, zsh` |
   | `--no-completion` | install | `install no shell completion` |
 
-  - `--force` keeps the H-10 text `replace an existing target` for `completion` and `install`; it covers every target of the run (IM-09)
+  - `--force` reads `allow tagged builds and replace existing targets` for `completion` and `install` (H-10 note); it covers every target of the run (IM-09)
 
 ## Top level
 
@@ -639,10 +639,11 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
     - bash: one `<PROG>: linked <link>` per symlink
     - zsh: `add this line to ~/.zshrc before compinit:` and `  fpath=(<dir> $fpath)` (`%q`-quoted, unchanged)
 - CO-11 `--write` runs every guard of IM-09 on the file and on each bash symlink, before it writes anything
-  - a tagged build is refused: `completion: version <VERSION> is a tagged build; tagged builds are not installable`, exit 1
+  - a tagged build is refused without `--force`: `completion: version <VERSION> is a tagged build; use --force to continue`, exit 1; with `--force` the run goes on
+  - without `--write` the code is printed on any build (CO-02), and `--force` alone stays a usage error (CO-05)
   - an existing target, also a dangling symlink or a symlink that already points to `sbxctr.sh`, needs `--force`: `<target> exists; use --force to replace it`, exit 1
   - a folder target is refused also with `--force`: `<target> is a folder; remove it first`, exit 1
-  - `--force` replaces the file and every symlink; no backup is kept (unchanged)
+  - `--force` allows a tagged build and replaces the file and every symlink; no backup is kept
   - this fixes two defects of the v4 logic: `--force` moved the file into a folder of the target name, and a dangling symlink was replaced without `--force`
 - CO-12 Completion offers for `completion` and `install` (replace their CO-07 bullets)
   - `completion`: `bash zsh`; then `--aliases --write --help`; `--force` only when `--write` is already on the line; no candidates after `--aliases`
@@ -716,7 +717,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - `--completion` and `--no-completion` exclude each other (OP-11)
   - `--completion` with no item left after OP-12: `install: --completion needs a value`, exit 2
   - a `--completion` item other than `bash` or `zsh`: `install: unknown shell '<word>' in --completion (use bash or zsh)`, exit 2
-  - order: help, then usage errors (exit 2), then the tagged-build guard (IM-09), then config and the other guards
+  - order: help, then usage errors (exit 2), then the tagged-build guard (IM-09; skipped with `--force`), then config and the other guards
 - IM-05 The install folder `<dir>` is `--install-dir`, else the `install_dir` setting (env `SBXCTR_INSTALL_DIR`, then the user file, never the project file), else `~/.local/bin`; a leading `~` or `~/` expands to `$HOME` (unchanged)
 - IM-06 Aliases (the same rules serve `completion`, CO-09)
   - the list comes from `--aliases` when given, even when empty; else from the `aliases` setting (env `SBXCTR_ALIASES`, then the user file, never the project file); default empty
@@ -747,15 +748,17 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 - IM-09 Install helper, shared by `install` and `completion --write`
   - it checks every target of the run before it writes any; the first failed check dies, exit 1, and nothing is written
   - checks, in this order:
-    1. tagged build: `<cmd>: version <VERSION> is a tagged build; tagged builds are not installable`, before config is read
+    1. tagged build, without `--force`: `<cmd>: version <VERSION> is a tagged build; use --force to continue`, before config is read
     2. folder: a target that is a folder, or a symlink to a folder: `<target> is a folder; remove it first`, also with `--force`
     3. same file (only the copy `<dir>/sbxctr.sh`): when `readlink -f <target>` is the source: `<target> and <src> are the same file`, also with `--force`
     4. existing: a target that exists or is a symlink (also dangling, also one that already has the wanted value): without `--force`, `<target> exists; use --force to replace it`
+  - `--force` skips only check 1 and check 4: it allows a tagged build and replaces existing targets; check 2, check 3, and all other validation still apply
   - then it writes each target in order
     - `mkdir -p` its folder
     - write a temp entry in the same folder (`mktemp "<folder>/.<name>.XXXXXX"`, for a symlink a temp link), then `mv -f` it onto the target
     - a trap removes a temp entry left by a failure
   - `--force` keeps no backup (unchanged)
+  - a tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy `<dir>/sbxctr.sh`, are replaced without a backup
   - output per target on stdout (ER-05): the copy prints `<PROG>: installed <target>`, a completion file `<PROG>: wrote <target>`, each symlink `<PROG>: linked <target>`
 - IM-10 Hints
   - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` (unchanged)
@@ -805,7 +808,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - the `sed` form changes from `\(-[a-z0-9][a-z0-9]*\)` to `\(-[a-z0-9][a-z0-9_]*\)`
 - VE-03 `-v` and the `--version` print `<PROG> version 5-toml_conf_broker`
 - VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `5-toml_conf_broker` is a tag, so no comparison runs
-- VE-05 `install` and `completion --write` refuse the version `5-toml_conf_broker` (IM-09)
+- VE-05 Without `--force`, `install` and `completion --write` refuse the version `5-toml_conf_broker`; with `--force` they accept it (IM-09)
 
 ## Not in scope
 
