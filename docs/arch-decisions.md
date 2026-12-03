@@ -780,5 +780,5 @@ Consequences:
 - Tagged builds are not installable, so users run `./sbxctr.sh` from `sandbox/`
 - A `sbxctr.sh` on `PATH` that copies or links another checkout still calls the old names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it
 - The old image stays on the host until `podman rmi localhost/token-broker:1`
-- The removal code and its tests keep the old names on purpose; delete them in a later version
+- The removal code and its tests keep the old names on purpose; delete them in v10
 - Text in earlier ADs and released changelog sections keeps the old names
