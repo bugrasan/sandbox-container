@@ -6,7 +6,7 @@
 # The private key never enters the agent; the agent mounts only the token socket volume, read-only
 services:
   # Also hands the two new volumes to their users: Squid (13) and the broker (10015)
-  socket-owner:
+  socket:
     volumes:
       - egress-broker:/run/egress-broker
       - broker-sock:/run/broker
@@ -30,10 +30,10 @@ services:
 
   # Broker: no network; fails closed (restart "no"); stops after the agent and before the proxy (BR-08)
   # broker-health (BR-71): token socket exists and the token file is fresh
-  token-broker:
+  broker:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    container_name: ${SBXI_NAME}.token-broker
+    container_name: ${SBXI_NAME}.broker
     image: ${BROKER_IMAGE:-localhost/token-broker:1}
     build:
       context: .
@@ -81,7 +81,7 @@ services:
     volumes:
       - broker-sock:/run/broker:ro
     depends_on:
-      token-broker:
+      broker:
         condition: service_healthy
 
 volumes:

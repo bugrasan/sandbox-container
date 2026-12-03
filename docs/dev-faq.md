@@ -1,6 +1,6 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
-Sources: this repository (`sbxctr.sh`, compose files, `templates/`, `broker/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
+Sources: this repository (`sbxctr.sh`, compose files, `templates/`, `broker/`), `handover-secure-container-env.md`, `docs/spec-gh-broker.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
@@ -127,23 +127,23 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Volumes and the socket
 
-**Why is there a `socket-owner` container?**
+**Why is there a `socket` container?**
 - Squid runs as UID 13 and must create `/run/egress/http.sock` in the `egress` named volume
 - A fresh named volume is root-owned, and Docker has no `:U` volume option
-- `socket-owner` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
+- `socket` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
 - It uses the small `docker.io/library/debian:trixie-slim` image, because it only runs `chown`; before v5 it used the agent image, which `agent` now builds alone (AD-17)
 - `proxy` waits for it through `depends_on` with `service_completed_successfully`
 - On Podman, `:U` may make it unnecessary (unverified, AT-26)
 
-**Is the socket created on the host? How does `socket-owner` touch `proxy`?**
+**Is the socket created on the host? How does `socket` touch `proxy`?**
 - The socket lives in the `egress` named volume, in the engine's storage area, not in the project folder
-- `socket-owner` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
+- `socket` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
 - Containers share the volume, not each other's filesystems
 
 **Can other UID 13 processes write to the socket?**
 - Any process that can reach the socket can connect, because `socat` creates it with `mode=666`
 - Replacing or deleting it needs write access to the directory
-- Only `proxy` and `socket-owner` mount the volume read-write; `agent` mounts it `:ro`
+- Only `proxy` and `socket` mount the volume read-write; `agent` mounts it `:ro`
 - Risk: a future container that mounts `egress` read-write and runs as UID 13
 
 **Named volume vs. bind mount vs. anonymous volume?**
@@ -175,7 +175,7 @@ Statements marked "unverified" or "untested" have not been run.
 ## Containers
 
 **How are the containers named, and why?**
-- `<name>.agent`, `<name>.proxy`, and `<name>.socket-owner`, set with `container_name` in `cfg-01-compose.yaml` (AD-17, AD-21)
+- `<name>.agent`, `<name>.proxy`, and `<name>.socket`, set with `container_name` in `cfg-01-compose.yaml` (AD-17, AD-21)
 - A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.proxy` without `docker-compose` (both untested)
 - The network and the volume keep the compose names: `<name>_default` and `<name>_egress`; `container_name` does not rename them
 - `container_name` allows one container per service, so `--scale` fails ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); see TD-04 in `tech-debt.md`
@@ -251,7 +251,7 @@ Statements marked "unverified" or "untested" have not been run.
 **What does `cfg-01-compose-podman.yaml` override?**
 - Nothing; it adds `userns_mode: keep-id:uid=1000,gid=1000` to `agent`
 - Files the agent writes in `/workspaces/<name>` belong to the host user
-- `socket-owner` and `proxy` keep the default mapping
+- `socket` and `proxy` keep the default mapping
 - `./sbxctr.sh pm` adds it to `COMPOSE_FILE` and sets `AGENT_UID` and `AGENT_GID` to 1000
 - Agent access to a socket owned by a subuid is untested (AT-26, OPEN-21)
 
@@ -342,7 +342,7 @@ Statements marked "unverified" or "untested" have not been run.
 - On the host, as an `age`-encrypted file (default `~/.config/sbxctr/gh-app.pem.age`); setup in `github-app-setup.md`
 - When the broker needs a key (state `none`, `init`, `waiting`, or `stale`), `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34, AD-38)
 - In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
-- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
+- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-broker.md`)
 - On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
 - The client `gh-token-client` waits 10 s for the broker; `GH_BROKER_TIMEOUT` overrides it
 - The agent container never gets it, not even a path
@@ -357,11 +357,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why does the broker run as UID 10015?**
 - The agent is 1000 and Squid is 13; a different UID keeps files and log lines on shared volumes attributable to one service (BR-06)
-- `socket-owner` sets the owner of `/run/broker` to 10015:10015
+- `socket` sets the owner of `/run/broker` to 10015:10015
 
 **How do I see the broker logs?**
-- `podman logs <name>.token-broker` (untested)
-- `docker-compose logs token-broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*`, `SBXI_GH_APPS_*`, and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
+- `podman logs <name>.broker` (untested)
+- `docker-compose logs broker` needs the full environment of `pm` with the broker on: `cfg-02-broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*`, `SBXI_GH_APPS_*`, and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
 - The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
 - The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
 

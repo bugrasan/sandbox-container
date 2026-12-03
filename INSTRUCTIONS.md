@@ -409,7 +409,7 @@ It writes nothing.
 | `./sbxctr.sh pm up` | Run the `config validate` checks, start all services, then check Git in the agent; builds missing images only |
 | `./sbxctr.sh pm up --build` | Build the images, then start |
 | `./sbxctr.sh pm up --max-runtime=<duration> --revoke-grace=<seconds>` | With the broker on, set the broker run time or the revoke grace for this run only (section 12); both options are optional |
-| `./sbxctr.sh pm ps` | List all services; `socket-owner` exits with code 0 |
+| `./sbxctr.sh pm ps` | List all services; `socket` exits with code 0 |
 | `./sbxctr.sh pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
 | `./sbxctr.sh pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
 | `./sbxctr.sh pm down` | Stop and remove everything, including the socket volume (`down -v`) |
@@ -517,8 +517,8 @@ Every copy of the script finds its project from the current folder, never from i
 
 ## 8. Open a shell or an agent session
 
-The services are `socket-owner`, `proxy`, and `agent`.
-Their containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` (`container_name` in `cfg-01-compose.yaml`).
+The services are `socket`, `proxy`, and `agent`.
+Their containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` (`container_name` in `cfg-01-compose.yaml`).
 The network and the volume keep the compose names `<name>_default` and `<name>_egress`.
 `podman exec -it <name>.agent claude` should therefore work as well (untested).
 
@@ -649,7 +649,7 @@ Compose reads `name:` from `cfg-01-compose.yaml`, so you need no `-p` option.
    ```bash
    docker compose -f cfg-01-compose.yaml -f local/compose.mounts.yaml up -d --build
    ```
-4. Check that all services run (`socket-owner` exits with code 0):
+4. Check that all services run (`socket` exits with code 0):
    ```bash
    docker compose -f cfg-01-compose.yaml -f local/compose.mounts.yaml ps -a
    ```
@@ -756,10 +756,10 @@ After you edit `local/squid.conf` (section 9):
 
 The broker gives the agent short-lived GitHub App tokens, limited to named repos and permissions.
 The GitHub App's private key never enters the agent container, not even as a path.
-Behavior in this section follows the settled design in `docs/spec-gh-token-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
+Behavior in this section follows the settled design in `docs/spec-gh-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
 
 How it works:
-- A fourth service, `token-broker` (container `<name>.token-broker`), has no network, like the agent
+- A fourth service, `broker` (container `<name>.broker`), has no network, like the agent
 - It reaches `api.github.com` only through its own listener of the proxy (port 3129) and its own allowlist
 - It serves the current token on a socket that the agent mounts read-only
 - Inside the agent, `git` (HTTPS) and `gh` ask that socket; no token sits in an environment variable
@@ -852,15 +852,15 @@ The new `github` group in the allowlist lets the agent reach `github.com`, `api.
 ### Start, stop, and restart
 
 With the broker on, the services start in this order:
-1. `socket-owner` completes
+1. `socket` completes
 2. The proxy becomes healthy (see "Health")
 3. The broker starts
 4. The key loads, when the broker needs it
 5. The broker serves a token
 6. The agent starts
 
-`pm up [--build]` checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`, then runs `docker-compose up -d [--build] proxy`, which also runs `socket-owner`, and waits at most `broker_key_timeout` seconds for the proxy to become healthy.
-Only then it runs `docker-compose up -d --no-deps [--build] token-broker`, so that compose does not wait for the proxy health again; compose can recreate the broker when its configuration changed.
+`pm up [--build]` checks the settings, the key file, `age` on `PATH`, and `local/squid.conf`, then runs `docker-compose up -d [--build] proxy`, which also runs `socket`, and waits at most `broker_key_timeout` seconds for the proxy to become healthy.
+Only then it runs `docker-compose up -d --no-deps [--build] broker`, so that compose does not wait for the proxy health again; compose can recreate the broker when its configuration changed.
 Then `sbxctr.sh` reads the broker state and acts on it (table below), and last it starts the rest, including the agent, after the broker is `serving`.
 `pm start` runs `docker-compose start proxy`, waits at most `broker_key_timeout` seconds for the proxy to become healthy, reads the broker state and acts on it, then starts the rest.
 Both commands check that the broker is `serving` before they start the agent; they do not rely only on the compose health gate.
@@ -891,7 +891,7 @@ Every wait ends; these are the failures and their results:
 
 | Failure | Result |
 |---|---|
-| The broker does not reach `waiting` or `serving` within `broker_key_timeout` seconds (default 120), including the wait after the key load | The broker stops; the command stops with `see 'podman logs <name>.token-broker'` |
+| The broker does not reach `waiting` or `serving` within `broker_key_timeout` seconds (default 120), including the wait after the key load | The broker stops; the command stops with `see 'podman logs <name>.broker'` |
 | The proxy is not healthy within `broker_key_timeout` seconds | The command fails and does not start the agent; read `podman logs <name>.proxy` |
 | The key load fails (wrong passphrase, YubiKey PIN or touch, missing plugin, bad key file) | The broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped` |
 | You press Ctrl-C (INT) or send TERM during the key load | The broker stops, so no broker waits for a key; the lock is released |
@@ -917,7 +917,7 @@ Restart commands after a failure:
 The broker never continues without a valid token, and compose does not restart it.
 The agent keeps running and gets no token until you restart the broker; git and `gh` that need GitHub authentication fail meanwhile.
 - Token expired without refresh: if no refresh succeeds by one minute before the token expires, the broker stops serving, attempts to revoke every token it knows, removes the socket, exits with code 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
-  - Read the log with `podman logs <name>.token-broker`; typical causes are a network or proxy failure, a clock off by more than 60 s, or a revoked app
+  - Read the log with `podman logs <name>.broker`; typical causes are a network or proxy failure, a clock off by more than 60 s, or a revoked app
 - Maximum runtime reached: after `broker_max_runtime` the broker exits with code 124, runs its cleanup, and prints `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
 - Recover with `./sbxctr.sh broker-restart`; it asks for the key, recreates only the broker, and leaves the agent running
   - Add `--max-runtime=<duration>` (for example `--max-runtime=8h`) to give this run a different limit; without it, the key `broker_max_runtime` applies
@@ -1090,7 +1090,7 @@ Version 4 removes these fallbacks.
 
 ## Upgrade a v4 project folder
 
-Version 5 renames the containers, replaces the image of `socket-owner`, adds a template version, adds a project marker, and adds commands and config keys.
+Version 5 renames the containers, replaces the image of `socket`, adds a template version, adds a project marker, and adds commands and config keys.
 Your local files, `mounts/`, and the repo stay.
 The steps below describe version 5; commands, marker, and config file names changed again in `5-toml_conf` (see "Upgrade to version 5-toml_conf"); the template `squid.conf` is at version 3 since `5-toml_conf_broker`.
 
@@ -1098,8 +1098,8 @@ The steps below describe version 5; commands, marker, and config file names chan
 2. Run `./sbxctr.sh config policy --diff` and read the change of `squid.conf`: version 2 adds a comment above every directive and the "Open up the proxy" examples.
    Merge it into `local/squid.conf` by hand and set line 1 to `# sbxctr-template: 2`, or run `./sbxctr.sh config policy --force` and copy your hosts back from the backup.
    `compose.mounts.yaml` has no new template version.
-3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`.
-   Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket-owner` and rebuilds the images):
+3. The containers get new names: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket`.
+   Compose finds the old containers through its project labels, so this removes and recreates them (the second command pulls the `debian:trixie-slim` image for `socket` and rebuilds the images):
    ```bash
    ./sbxctr.sh pm down
    ./sbxctr.sh pm up --build
@@ -1157,10 +1157,10 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `404` when minting: wrong installation ID
 - `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
 - A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`config validate` warns)
-- The agent does not start after `pm up`: it waits for a serving broker; read the broker log with `podman logs <name>.token-broker` (see `docs/dev-faq.md`)
-- `see 'podman logs <name>.token-broker'`: the broker did not reach `waiting` or `serving` within `broker_key_timeout` seconds, and `sbxctr.sh` stopped it; read the log, fix the cause, and repeat the command
+- The agent does not start after `pm up`: it waits for a serving broker; read the broker log with `podman logs <name>.broker` (see `docs/dev-faq.md`)
+- `see 'podman logs <name>.broker'`: the broker did not reach `waiting` or `serving` within `broker_key_timeout` seconds, and `sbxctr.sh` stopped it; read the log, fix the cause, and repeat the command
 - The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; check `local/squid.conf` with `pm proxy-restart`
-- `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart ...'`: no refresh succeeded before the token expired, so the broker stopped and revoked its tokens; read `podman logs <name>.token-broker` for the cause (network, proxy, clock, app), fix it, then run `./sbxctr.sh broker-restart`; the agent keeps running and has no token until then
+- `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart ...'`: no refresh succeeded before the token expired, so the broker stopped and revoked its tokens; read `podman logs <name>.broker` for the cause (network, proxy, clock, app), fix it, then run `./sbxctr.sh broker-restart`; the agent keeps running and has no token until then
 - `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart ...'`: the broker ran for `broker_max_runtime` and exited with code 124; run `./sbxctr.sh broker-restart`, or `./sbxctr.sh broker-restart --max-runtime=<duration>` for a longer run
 - `broker_revoke_grace` error naming `broker_refresh`: the grace must be a whole number from 60 through `3600 - broker_refresh - 60`; change one of the two keys, or the option `--revoke-grace`
 - `--max-runtime` usage error (exit 2): the value must be a nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h`; `1.5h` is rejected

@@ -331,25 +331,25 @@ Consequences:
 - Two repos with the same last part get the same name; the second `init` stops because the folder exists
 - Names of the form `<digits>` or other names without letters cannot be derived
 
-## AD-17 – containers named `<name>.<service>`, and a minimal `socket-owner` image
+## AD-17 – containers named `<name>.<service>`, and a minimal `socket` image
 
 Context:
 - Compose generates default container names from the project, the service, and a number, so a name is hard to type and hard to predict
-- `socket-owner` built the agent image only to run `chown`, so the first `pm up` built that image for a helper
+- `socket` built the agent image only to run `chown`, so the first `pm up` built that image for a helper
 
 Decision:
-- Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+- Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket`
   - superseded by AD-21: the proxy container is `<name>.proxy`
 - The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
-- `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
-- The hardening of `socket-owner` stays: only `CHOWN`, no network
+- `socket` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
+- The hardening of `socket` stays: only `CHOWN`, no network
 
 Consequences:
 - Tools find a container by a stable name, for example `podman exec -it <name>.agent claude` (untested)
 - `container_name` prevents scaling a service beyond one container ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); TD-04 in `tech-debt.md`
 - v4 projects get new names: `pm down`, then `pm up --build`
-- The first `pm up` pulls the `debian` image from a registry; `socket-owner` no longer depends on the agent build
-- `socket-owner` no longer shares the agent image, so an agent image change cannot break it
+- The first `pm up` pulls the `debian` image from a registry; `socket` no longer depends on the agent build
+- `socket` no longer shares the agent image, so an agent image change cannot break it
 
 ## AD-18 – `templates/squid.conf` version 2 with open-up examples
 
@@ -620,7 +620,7 @@ Context:
 - A broker with a normal network could send the key or tokens to any host
 
 Decision:
-- `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
+- `broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
 - Inside the container, `socat` listens on `127.0.0.1:3128` and forwards to that socket, so `curl` gets `HTTPS_PROXY=http://127.0.0.1:3128`
 - Hardening: user `10015:10015` (different from the agent's 1000 and Squid's 13), `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `restart: "no"`
 - The broker serves the current token on `/run/broker/token.sock` in the volume `broker-sock`; the agent mounts it read-only
@@ -640,7 +640,7 @@ Context:
 - Decrypting needs a person at the host (passphrase, or YubiKey PIN and touch)
 
 Decision:
-- The key sits on the host as an `age`-encrypted file; `sbxctr.sh` runs `age -d [-i <identity>] <file> | docker-compose exec -T token-broker broker-load-key`
+- The key sits on the host as an `age`-encrypted file; `sbxctr.sh` runs `age -d [-i <identity>] <file> | docker-compose exec -T broker broker-load-key`
 - `broker-entrypoint` creates a FIFO `/tmp/key/key.fifo` (mode 0600, folder 0700); `gh-app-token` reads it once into the unexported shell variable `APP_KEY`, then removes the FIFO
 - `gh-app-token` signs with `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file
 - Every broker start repeats the load: `pm up`, `pm start`, and `pm broker-restart`
@@ -667,7 +667,7 @@ Context:
 
 Decision:
 - The original broker enable key used `[general]`; the other broker keys used `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` used `[general]`, `[container]`, and `[container.agent]`
-  - superseded by AD-38 and `spec-gh-token-broker.md` CFG-22 to CFG-24: the broker keys are renamed, `broker_max_runtime` and `broker_revoke_grace` also allow `[general]` and `[container]`, and revoke grace is new
+  - superseded by AD-38 and `spec-gh-broker.md` CFG-22 to CFG-24: the broker keys are renamed, `broker_max_runtime` and `broker_revoke_grace` also allow `[general]` and `[container]`, and revoke grace is new
 - Every broker key has the files `user,project` (AD-29): both files may set it
 - The encrypted key and age identity settings take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
 - The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
@@ -718,10 +718,10 @@ Context:
 - Only a person at the host can supply the key, so an automatic broker restart cannot recover it
 
 Decision:
-- Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
-- Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
+- Use S1 in `spec-gh-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
+- Start in order: completed `socket`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
 - For `up`, start the proxy and its dependencies with `docker-compose up -d [--build] proxy`, then wait at most `broker_key_timeout` seconds for proxy health.
-  Only then run `docker-compose up -d --no-deps [--build] token-broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
+  Only then run `docker-compose up -d --no-deps [--build] broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
   Warn if explicit per-run options cannot affect a reused broker.
   After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
 - Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)

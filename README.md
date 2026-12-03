@@ -8,9 +8,9 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | File | Purpose |
 |---|---|
 | `sbxctr.sh` | Sandbox control (version 5-toml_conf_broker; needs util-linux `getopt`): `init` creates a project folder (`init --here` uses the current one); `update` pulls the sandbox repo and shows template changes; `exec` runs a command in a container (`--service agent|proxy|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config and policy files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (it refuses a tagged version such as `5-toml_conf_broker`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `./sbxctr.sh help` and `./sbxctr.sh help <group>` |
-| `cfg-01-compose.yaml` | Compose project: `socket-owner` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket-owner`, `<name>.proxy`, and `<name>.agent` |
+| `cfg-01-compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy`, `agent` (built from `Dockerfile.agent`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `cfg-01-compose-podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
-| `cfg-02-broker.yaml` | Override for the token broker (`broker = "on"`): adds the `token-broker` service (`<name>.token-broker`, no network), its socket volumes, the agent's read-only mount of the token socket, and the health checks of the broker and (in this file only) the proxy; untested on a container engine |
+| `cfg-02-broker.yaml` | Override for the token broker (`broker = "on"`): adds the `broker` service (`<name>.broker`, no network), its socket volumes, the agent's read-only mount of the token socket, and the health checks of the broker and (in this file only) the proxy; untested on a container engine |
 | `Dockerfile.agent` | `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
 | `Dockerfile.broker` | `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015 |
 | `broker/` | Scripts of the token broker: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), `broker-health` (health check), and `gh-token-client` (agent side: git credential helper, `gh` shim, and `check` for `broker-check`) |
@@ -18,7 +18,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 4 with a comment above every directive, the `github` group, the broker listener on port 3129, and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
-| `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
 | `tests/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B07 with the broker on |
 | `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
@@ -142,9 +142,9 @@ It never looks at its own location, and it warns if its version is older than th
 Without a marker it stops with `no project root found`; add one to an existing project with `./sbxctr.sh init --here` in the project folder.
 `sbxctr.toml` also holds project settings and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
-The containers are named `<name>.agent`, `<name>.proxy`, and `<name>.socket-owner`.
+The containers are named `<name>.agent`, `<name>.proxy`, and `<name>.socket`.
 The network and the volume keep the compose names (`<name>_default`, `<name>_egress`).
-`socket-owner` runs `docker.io/library/debian:trixie-slim` and only changes an owner; the `agent` service builds `Dockerfile.agent`.
+`socket` runs `docker.io/library/debian:trixie-slim` and only changes an owner; the `agent` service builds `Dockerfile.agent`.
 The first `pm up` can take minutes (see `INSTRUCTIONS.md`, "Troubleshooting").
 
 `./sbxctr.sh config show` prints the config file paths, the local files, and the effective value of every key.
@@ -199,14 +199,14 @@ Untested: the handover marks CFG-01-compose as untested (S-02), and this environ
 Run AT-01 to AT-26 (handover section 12) and AT-L1 to AT-L6 on Docker and on Podman before relying on it.
 Open points that affect this build: IPv6 (OPEN-08) and agent UID without an account (OPEN-15).
 The token broker (`5-toml_conf_broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
-Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-token-broker.md`).
+Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-broker.md`).
 The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
-The lifecycle, health, `broker-check`, and revoke-grace behavior follows the settled spec (`docs/spec-gh-token-broker.md`, v4); no container-engine run has verified it.
+The lifecycle, health, `broker-check`, and revoke-grace behavior follows the settled spec (`docs/spec-gh-broker.md`, v4); no container-engine run has verified it.
 The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; add real hosts in `local/squid.conf`.
 
 ## Todo
 
-- Token broker, later phases (see `docs/spec-gh-token-broker.md`, section 14)
+- Token broker, later phases (see `docs/spec-gh-broker.md`, section 14)
   - Evaluate [`jdx/fnox`](https://github.com/jdx/fnox) (an encrypted and remote secret manager) and [`isometry/ghait`](https://github.com/isometry/ghait) (GitHub App installation tokens) for phase B or C
   - Decide between a one-way socket from the host (T2) and the current stdin pipe (T1)
   - Make the broker opt-out instead of opt-in
@@ -217,7 +217,7 @@ The `project` and `lan` ACLs in `templates/squid.conf` are commented examples; a
   - Phase B: Azure Key Vault signing, so the key never reaches the host
   - Phase B or C: YubiKey PIV signing, so the key never reaches memory
 - Phase 2: test the `egress` volume as a tmpfs-backed named volume (SVC-14) via `driver_opts` `type: tmpfs`, `device: tmpfs`, `o: uid=13,gid=13`
-  - Goal: no stale `http.sock` after `down` without `-v`, and possibly no need for `socket-owner`
+  - Goal: no stale `http.sock` after `down` without `-v`, and possibly no need for `socket`
   - Check on Docker and on rootless Podman: Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless tmpfs volumes may fail (unverified)
   - Check that docker-compose passes the options through Podman's API socket (AT-26, OPEN-21)
 - Phase 2: implement the `dk` group of `sbxctr.sh` for Docker

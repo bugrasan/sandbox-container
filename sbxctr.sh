@@ -1461,7 +1461,7 @@ BSTATE=''
 broker_state() {
   local out s k h i id
   for ((i = 1; i <= 3; i++)); do
-    if out=$(docker-compose exec -T token-broker sh -c "$BROKER_PROBE" </dev/null 2>/dev/null); then
+    if out=$(docker-compose exec -T broker sh -c "$BROKER_PROBE" </dev/null 2>/dev/null); then
       read -r s k h <<<"$out"
       case $s in
         init | waiting | minting) BSTATE=$s ;;
@@ -1470,24 +1470,24 @@ broker_state() {
           elif [ "${h:-1}" = 0 ]; then BSTATE=serving
           else BSTATE=stale
           fi ;;
-        *) die "the broker reports the unknown state '$s'; see 'podman logs $NAME.token-broker'" ;;
+        *) die "the broker reports the unknown state '$s'; see 'podman logs $NAME.broker'" ;;
       esac
       return 0
     fi
     # an empty answer means no running container; a failing ps is an error
-    if id=$(docker-compose ps -q token-broker </dev/null 2>/dev/null) && [ -z "$id" ]; then
+    if id=$(docker-compose ps -q broker </dev/null 2>/dev/null) && [ -z "$id" ]; then
       BSTATE=none
       return 0
     fi
     ((i == 3)) || sleep 1
   done
-  die "cannot read the broker state; see 'podman logs $NAME.token-broker'; is podman.socket active (systemctl --user start podman.socket)?"
+  die "cannot read the broker state; see 'podman logs $NAME.broker'; is podman.socket active (systemctl --user start podman.socket)?"
 }
 
 # Stops the broker and dies with the log hint
 broker_wait_failed() {
-  docker-compose stop token-broker || true
-  die "$1; see 'podman logs $NAME.token-broker'"
+  docker-compose stop broker || true
+  die "$1; see 'podman logs $NAME.broker'"
 }
 
 # Polls (BSTATE is current) until the broker is in state $1, waiting or
@@ -1497,10 +1497,10 @@ wait_broker() {
   deadline=$(($(date +%s) + BR_KEY_TIMEOUT))
   while :; do
     [ "$BSTATE" != "$want" ] || return 0
-    [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'"
+    [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
     if [ "$want" = waiting ]; then
       case $BSTATE in
-        minting | serving | stale) die "the broker is $BSTATE and does not wait for a key; see 'podman logs $NAME.token-broker'" ;;
+        minting | serving | stale) die "the broker is $BSTATE and does not wait for a key; see 'podman logs $NAME.broker'" ;;
       esac
     fi
     (($(date +%s) < deadline)) ||
@@ -1584,8 +1584,8 @@ end_key_transfer() {
 key_load_interrupted() {
   trap '' INT TERM
   term_key_transfer
-  docker-compose stop token-broker >/dev/null ||
-    warn "cannot stop the broker; it may still wait for a key; see 'podman logs $NAME.token-broker' and run: $RUN stop"
+  docker-compose stop broker >/dev/null ||
+    warn "cannot stop the broker; it may still wait for a key; see 'podman logs $NAME.broker' and run: $RUN stop"
   end_key_transfer || true
   exit "$1"
 }
@@ -1606,14 +1606,14 @@ load_broker_key() {
   # <&0 keeps the terminal for age; an async command would get /dev/null
   (trap - INT; exec "${age[@]}" "$BR_KEY_FILE" >"$KEY_DIR/key") <&0 &
   KEY_PIDS=($!)
-  docker-compose exec -T token-broker broker-load-key <"$KEY_DIR/key" &
+  docker-compose exec -T broker broker-load-key <"$KEY_DIR/key" &
   KEY_PIDS+=($!)
   wait "${KEY_PIDS[0]}" || ok=0
   wait "${KEY_PIDS[1]}" || ok=0
   KEY_PIDS=()
   end_key_transfer || ok=0
   if ((!ok)); then
-    docker-compose stop token-broker || true
+    docker-compose stop broker || true
     die "$1"
   fi
   lock_traps
@@ -1635,7 +1635,7 @@ settle_broker() {
     minting) wait_broker serving ;;
     serving) ;;
     stale)
-      docker-compose up -d --force-recreate --no-deps token-broker
+      docker-compose up -d --force-recreate --no-deps broker
       broker_state
       wait_broker waiting
       load_key_and_serve "$1" ;;
@@ -1660,9 +1660,9 @@ broker_up() {
   # and bound that wait here; --no-deps keeps compose from waiting again
   docker-compose up -d ${build[@]+"${build[@]}"} proxy
   wait_proxy
-  docker-compose up -d --no-deps ${build[@]+"${build[@]}"} token-broker
+  docker-compose up -d --no-deps ${build[@]+"${build[@]}"} broker
   broker_state
-  [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'"
+  [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
   case $BSTATE in minting | serving) warn_reused_broker ;; esac
   settle_broker "key load failed; the agent was not started"
 }
@@ -1676,12 +1676,12 @@ broker_start() {
   case $BSTATE in
     none)
       if opt_set --max-runtime || opt_set --revoke-grace; then
-        docker-compose up -d --force-recreate --no-deps token-broker
+        docker-compose up -d --force-recreate --no-deps broker
       else
-        docker-compose start token-broker
+        docker-compose start broker
       fi
       broker_state
-      [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.token-broker'" ;;
+      [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'" ;;
     stale) ;;
     *) warn_reused_broker ;;
   esac
@@ -1690,10 +1690,28 @@ broker_start() {
 
 # Recreates only the broker, loads the key, and waits for serving
 broker_restart() {
-  docker-compose up -d --no-deps --force-recreate token-broker
+  docker-compose up -d --no-deps --force-recreate broker
   broker_state
   wait_broker waiting
   load_key_and_serve "key load failed; the broker was stopped"
+}
+
+# Removes containers left by the old socket-owner and token-broker names.
+# This runs once per command before Compose sees the renamed container names.
+remove_renamed_containers() {
+  local old
+  command -v podman >/dev/null || return 0
+  for old in "$NAME.socket-owner" "$NAME.token-broker"; do
+    podman container exists "$old" 2>/dev/null || continue
+    if [ "$old" = "$NAME.token-broker" ]; then
+      podman stop --time 60 "$old" >/dev/null 2>&1 || true
+    else
+      podman stop "$old" >/dev/null 2>&1 || true
+    fi
+    podman rm "$old" >/dev/null 2>&1 || {
+      die "cannot remove old container $old; stop and remove it, then retry"
+    }
+  done
 }
 
 # Reports the broker state and runs the gh check in the agent; changes nothing
@@ -1777,7 +1795,7 @@ pm_exec() {
       [ "$(setting broker off)" = off ] || BROKER=on
       # a broker started earlier keeps its key in memory until stopped
       [ "$BROKER" = on ] || ! command -v podman >/dev/null ||
-        ! podman container exists "$NAME.token-broker" 2>/dev/null ||
+        ! podman container exists "$NAME.broker" 2>/dev/null ||
         BROKER=on ;;
     *) ! broker_is_on || BROKER=on ;;
   esac
@@ -1806,6 +1824,10 @@ pm_exec() {
     esac
   fi
   export_compose_env
+  case $cmd in
+    up | start | stop | down | broker-restart | broker-check)
+      remove_renamed_containers ;;
+  esac
   case $cmd in
     build) exec docker-compose build ;;
     up)
@@ -2868,10 +2890,10 @@ exec_main() {
   ! opt_set --service || svc=${OPTS[--service]}
   [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
     uerr "--service must be agent, proxy, or broker, got '$svc'"
-  # The broker service is named token-broker in cfg-02-broker.yaml
-  [ "$svc" != broker ] || svc=token-broker
+  # The broker service is named broker in cfg-02-broker.yaml
+  [ "$svc" != broker ] || svc=broker
   find_root
-  if [ "$svc" = token-broker ]; then
+  if [ "$svc" = broker ]; then
     load_config
     broker_is_on || die "the broker is off; set broker = \"on\" in sbxctr.toml or config.toml"
   fi
