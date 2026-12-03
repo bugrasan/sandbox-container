@@ -285,7 +285,7 @@ expected_gen() {
     'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
-    'validate|config validate [--user|--project]|Check the config files, and in a project the policy files and mounts.'
+    'validate|config validate [--user|--project]|Check the config files; in a project also policy, mounts, and broker.'
     'policy|config policy [--force|--diff]|Create or compare the local policy files (squid.conf, mounts).'
     'mounts|config mounts [--update|--force] [--diff]|Generate or merge local/compose.mounts.yaml from ../mounts/.'
   )
@@ -342,7 +342,7 @@ expected_gen() {
   output_has_line "  user     $USER_CFG"
   output_has_line '  project  <project>/sbxctr.toml (also marks the project root)'
   [[ "$output" == *"Precedence: option > env SBXCTR_<KEY> > project file > user file > default"* ]]
-  output_has_line "$(printf '  %-10s%s' validate 'check the config files, policy files, and mounts')"
+  output_has_line "$(printf '  %-10s%s' validate 'check the config files, policy files, mounts, and broker settings')"
   [[ "$output" != *"[project]"* && "$output" != *sbxctr.conf* ]]
 }
 

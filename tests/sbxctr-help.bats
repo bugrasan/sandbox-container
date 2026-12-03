@@ -634,7 +634,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config files, policy files, and mounts
+  validate  check the config files, policy files, mounts, and broker settings
   policy    create or compare the local policy files
   mounts    generate or merge local/compose.mounts.yaml
 
@@ -827,7 +827,7 @@ EOF
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.'
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
-    'Check the config files, and in a project the policy files and mounts.' \
+    'Check the config files; in a project also policy, mounts, and broker.' \
     "$user" "$project"
   check_cmd_help 'config policy' 'config policy [--force|--diff]' \
     'Create or compare the local policy files (squid.conf, mounts).' \

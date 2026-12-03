@@ -65,6 +65,9 @@ Keep every behavior of SCR-01 v5, and change:
 - **BR-13** The wrapped command loses `GH_APP_KEY`, `GH_APP_KEY_FIFO`, `GH_APP_KEY_TIMEOUT`, `GH_APP_CLIENT_ID`, and `GH_APP_INSTALLATION_ID`
 - **BR-14** Exit codes: 2 invalid input (repos, permissions, refresh, or revoke grace), 3 key missing, empty, invalid, or not delivered in time, 1 other failures; `run` passes the command's code through, 143 on TERM, 130 on INT; BR-73 and BR-74 specify expiry and maximum runtime
 - **BR-15** Update the usage header for the new variables
+- **BR-76** `api()` does not use `curl -f`; on a non-2xx status it prints `gh-app-token: <METHOD> <path>: HTTP <status>[: <message>]` to stderr and returns 1; `<path>` has no host, query, or credential; the message is `.message` plus each `.errors[]` entry joined with `; `; a body that is not JSON or has no message adds only `HTTP <status>`; transport errors keep curl's own message; exit codes, retries, `mint failed`, and `refresh failed, retrying` stay as before
+- **BR-77** The message is one line, has no control characters, is capped at 300 characters, and replaces GitHub tokens (`gh[opsur]_…`, `github_pat_…`), JWT-like strings, and everything from `-----BEGIN` with `[redacted]`; the broker never prints a JWT, token, or private key from a request or response
+- **BR-78** After HTTP 422 on a mint (`mint`, first mint of `run`, refresh mints), the broker reads `GET /app/installations/<id>` with a new JWT and prints `gh-app-token: installation <id> lacks permission <name>:<level> (has: <level|none>)` for each requested permission that is missing or lower (read < write < admin), and `gh-app-token: installation <id> is suspended` when `suspended_at` is set; the diagnosis prints nothing else, and its failure prints only the BR-76 line and changes neither exit status nor retries
 
 ### 4.2 `broker/broker-entrypoint` (bash; `/usr/local/bin/broker-entrypoint`)
 
@@ -322,6 +325,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   Check both runtime and revoke-grace options, their precedence and validation, their compose exports, the warning when reusing a running broker, `up` recreation after a configuration change, and broker-only recreation by `start` with explicit options and no running broker.
   Check the `restart: "no"` policy, no agent recreation on `broker-restart`, and `broker-check` output and failures.
   In the Darwin GNU-tool failure test, stub `brew --prefix` to a test folder and place a failing `realpath` in its `opt/coreutils/libexec/gnubin`; do not rely on a stub hidden behind the runner's real Homebrew path
+- **TST-10** Cover BR-76 to BR-78 with the mock: `/_control/fail-mint` accepts `{"status": N, "body": …}`, `GET /app/installations/<id>` returns the permissions set by `--installation-perms`; test the HTTP line with the GitHub message, the missing-permission diagnosis, no diagnosis for other statuses, redaction of tokens, JWTs, PEM text, the request JWT, and the private key, the one-line cap, a non-JSON body, a transport error, and `run` exiting 1 with `mint failed` after the HTTP line
 - **TST-09** Do not hide a missing or incorrect test setup with a skip.
   The three existing `docker-compose not installed` skips in `tests/sbxctr*.bats` are fixed separately on main, not in this change.
   Run the GitHub-hosted `gh-test` workflow on all cells, including macOS; the expected result is zero failures.

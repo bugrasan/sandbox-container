@@ -167,7 +167,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config files, policy files, and mounts
+  validate  check the config files, policy files, mounts, and broker settings
   policy    create or compare the local policy files
   mounts    generate or merge local/compose.mounts.yaml
 
@@ -261,7 +261,7 @@ Exit 1 if a required check fails.' ;;
       CI_DESC='List every key with sections, default, and explanation.' ;;
     'config validate')
       CI_USAGE='config validate [--user|--project]'
-      CI_DESC='Check the config files, and in a project the policy files and mounts.'
+      CI_DESC='Check the config files; in a project also policy, mounts, and broker.'
       CI_OPTS=("$user" "$project") ;;
     'config policy')
       CI_USAGE='config policy [--force|--diff]'
@@ -1101,6 +1101,19 @@ cf_gen() {
   echo "$PROG: wrote $target"
 }
 
+# With the broker on, runs the checks of up and start (settings and preflight)
+# in a subshell, so the first problem is reported as an error and validate
+# goes on; fails if there is one. Exit 2 in the subshell means broker off.
+check_broker_config() {
+  local out rc=0
+  out=$( { broker_is_on || exit 2; load_broker_settings; broker_preflight; } 2>&1 ) || rc=$?
+  case $rc in
+    0) echo "$PROG: broker settings OK" ;;
+    2) ;;
+    *) out=${out%%$'\n'*}; echo "$PROG: error: ${out#"$PROG": }" >&2; return 1 ;;
+  esac
+}
+
 cf_validate() {
   local scope=both f rc=0 before i map
   local -a files=() scopes=()
@@ -1134,6 +1147,7 @@ cf_validate() {
     PCONF_LOADED=1
     load_context
     cf_check_logic
+    check_broker_config || rc=1
   fi
   exit "$rc"
 }
@@ -1270,7 +1284,7 @@ load_broker_settings() {
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
     die "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
-  [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo)
+  [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo) || exit 1
   [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
     ,$BR_REPOS, != *,..,* ]] ||
     die "gh_apps_token_repos '$BR_REPOS' is invalid; use repo names separated by ','"
