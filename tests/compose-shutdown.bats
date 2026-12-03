@@ -117,9 +117,11 @@ children_termed() {
   service_block agent | grep -qx '    init: true'
 }
 
-@test "proxy grace period exceeds squid's default 30 s shutdown_lifetime" {
+@test "proxy grace period exceeds the template's 15 s shutdown_lifetime" {
+  l=$(sed -n 's/^shutdown_lifetime \([0-9]*\) seconds$/\1/p' "$BATS_TEST_DIRNAME/../templates/squid.conf")
+  [ "$l" -eq 15 ]
   g=$(service_block proxy | sed -n 's/^    stop_grace_period: \([0-9]*\)s$/\1/p')
-  [ "${g:-0}" -gt 30 ]
+  [ "${g:-0}" -gt "$l" ]
 }
 
 @test "proxy: TERM reaches squid and socat, all children end, exit 0" {

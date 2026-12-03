@@ -77,7 +77,7 @@ services:
         wait -n
         trap '' TERM INT
         stopall; wait; exit 1
-    # Longer than Squid's shutdown_lifetime (default 30 s), else the engine kills Squid first
+    # Longer than the template shutdown_lifetime (15 s), else the engine kills Squid first
     stop_grace_period: 45s
     restart: unless-stopped
     depends_on:

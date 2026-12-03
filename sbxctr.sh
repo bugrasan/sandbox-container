@@ -143,6 +143,7 @@ Options:
   --build        up: build the images first
   --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
   --revoke-grace up, start, broker-restart: old-token grace, seconds
+  --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -282,7 +283,10 @@ Exit 1 if a required check fails.' ;;
       CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
       CI_DESC='Start stopped containers.'
       CI_OPTS=("$rt" "$grace") ;;
-    down | 'pm down') CI_USAGE=$1 CI_DESC='Remove the containers and their volumes.' ;;
+    down | 'pm down')
+      CI_USAGE="$1 [--now]"
+      CI_DESC='Remove the containers and their volumes.'
+      CI_OPTS=('--now|stop fast; per-container timeout, default 3 s') ;;
     proxy-restart | 'pm proxy-restart')
       CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
     broker-restart | 'pm broker-restart')
@@ -1758,6 +1762,14 @@ pm_exec() {
   # broker off, so that such a command cannot race a broker-on one
   case $cmd in up | start | broker-restart | stop | down) acquire_lock ;; esac
   BROKER=off
+  # checked before any Compose command; plain down ignores the setting
+  if [ "$cmd" = down ] && opt_set --now; then
+    local v
+    v=$(setting down_now_timeout 3 general)
+    in_range "$v" 1 3600 ||
+      die "down_now_timeout '$v' is invalid; use whole seconds from 1 to 3600"
+    DOWN_NOW_TIMEOUT=$((10#$v))
+  fi
   case $cmd in
     stop | down)
       # a broker must stay stoppable (it revokes its token), so an invalid
@@ -1811,7 +1823,14 @@ pm_exec() {
       fi ;;
     broker-restart) broker_restart ;;
     broker-check) broker_check ;;
-    down) run_last docker-compose down -v ;;
+    down)
+      if opt_set --now; then
+        [ "$BROKER" != on ] ||
+          warn "down --now can stop the broker before it revokes its token"
+        run_last docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
+      else
+        run_last docker-compose down -v
+      fi ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
   esac
@@ -1859,6 +1878,7 @@ CONF_KEYS=(
   "gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
   "age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
   "broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
+  "down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600"
 )
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
@@ -2403,7 +2423,8 @@ _sbxctr_pick() {
       if [[ $sub == up ]]; then _sbxctr_opt --build; fi
       _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
-    build|ps|stop|down|proxy-restart|broker-check|test)
+    down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --help ;;
+    build|ps|stop|proxy-restart|broker-check|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
@@ -2412,7 +2433,8 @@ _sbxctr_pick() {
           case $prev in --max-runtime|--revoke-grace) _sbxctr_K=none; return 0 ;; esac
           if [[ $verb == up ]]; then _sbxctr_opt --build; fi
           _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
-        build|ps|stop|down|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
+        down) _sbxctr_opt --now; _sbxctr_opt --help ;;
+        build|ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
            else _sbxctr_K=none; fi ;;

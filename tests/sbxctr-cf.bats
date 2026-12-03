@@ -72,7 +72,8 @@ default_rows() {
     'gh_apps_installation_id|""|default'
     "gh_apps_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
     'age_identity|""|default'
-    'broker_key_timeout|120|default')
+    'broker_key_timeout|120|default'
+    'down_now_timeout|3|default')
 }
 
 # The broker keys of the key table: name|files|sections|default|help
@@ -91,6 +92,8 @@ BROKER_KEYS=(
   'gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
   'age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
   'broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
+  # not a broker key; kept here as the last row of the key table
+  'down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600'
 )
 
 # Prints the broker keys that belong to section $1 as commented-out lines
@@ -774,11 +777,11 @@ expected_gen() {
     file_lacks "$PROJ_CFG" "# $k = "
   done
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  # one line per key and allowed section: general 11, container 5,
+  # one line per key and allowed section: general 12, container 5,
   # container.agent 3, container.broker 10; the project file lacks the 4
   # user-only keys
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 29 ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 25 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 30 ]
+  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 26 ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {

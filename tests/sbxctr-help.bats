@@ -608,6 +608,7 @@ Options:
   --build        up: build the images first
   --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
   --revoke-grace up, start, broker-restart: old-token grace, seconds
+  --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -828,6 +829,7 @@ EOF
 # Option lines of H-10 for the broker run options
 RT_OPT='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
 GRACE_OPT='--revoke-grace <sec>|seconds to keep the old token, this run only'
+NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 
 # Checks the help of broker-check (H-08, H-09): usage $2, two description
 # lines, no option but -h, and the exit code footer; $1: the typed words
@@ -857,7 +859,8 @@ check_broker_check_help() {
   check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.'
   check_cmd_help 'pm start' 'pm start [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help 'pm down' 'pm down' 'Remove the containers and their volumes.'
+  check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
+    "$NOW_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check local/squid.conf with squid and restart the proxy.'
   check_cmd_help 'pm broker-restart' \
@@ -875,7 +878,8 @@ check_broker_check_help() {
   check_cmd_help stop stop 'Stop the containers.'
   check_cmd_help start 'start [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help down down 'Remove the containers and their volumes.'
+  check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
+    "$NOW_OPT"
   check_cmd_help proxy-restart proxy-restart \
     'Check local/squid.conf with squid and restart the proxy.'
   check_cmd_help broker-restart \

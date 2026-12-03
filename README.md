@@ -15,7 +15,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `Dockerfile.broker` | `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015 |
 | `broker/` | Scripts of the token broker: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), `broker-health` (health check), and `gh-token-client` (agent side: git credential helper, `gh` shim, and `check` for `broker-check`) |
 | `Dockerfile.proxy` | `mcr.microsoft.com/devcontainers/base:trixie` plus `squid` and `socat`; runs as UID 13 |
-| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 3 with a comment above every directive, the `github` group, the broker listener on port 3129, and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
+| `templates/` | Committed baselines with commented examples: `squid.conf` (egress allowlist, CFG-00-squid; template version 4 with a comment above every directive, the `github` group, the broker listener on port 3129, and commented examples to open up the proxy) and `compose.mounts.yaml` (home mounts); do not edit them for one project |
 | `local/` | Per-project copies of the templates; only `local/.gitkeep` is committed, Git ignores the rest |
 | `.gitignore` | `/local/*` and `!/local/.gitkeep` |
 | `docs/` | `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
@@ -120,6 +120,7 @@ Start and stop:
 ./sbxctr.sh pm stop               # stop the containers; keep them and the socket volume
 ./sbxctr.sh pm start              # start them again
 ./sbxctr.sh pm down               # stop and remove everything, including the socket volume
+./sbxctr.sh pm down --now         # same, with a short per-container stop timeout (`down_now_timeout`, default 3 s); can skip token revocation
 ```
 
 Aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`.
@@ -159,6 +160,7 @@ Open a shell or start an agent session in a running container from any folder of
 Upgrading from version 4: see `INSTRUCTIONS.md`, "Upgrade a v4 project folder".
 Version `5-toml_conf` has no migration: see "Upgrade to version 5-toml_conf".
 Version `5-toml_conf_broker` needs a merge of the new `squid.conf` template: see "Upgrade to version 5-toml_conf_broker".
+The `squid.conf` template version 4 sets `shutdown_lifetime 15 seconds`; an existing `local/squid.conf` is not changed: see "Shorter proxy shutdown" in `INSTRUCTIONS.md`.
 
 Shell completion for `sbxctr.sh`, `sbxctr`, and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
 

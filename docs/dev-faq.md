@@ -328,6 +328,14 @@ Statements marked "unverified" or "untested" have not been run.
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
 - The guard runs before config is read, so the refusal does not depend on any config file
 
+## Shutdown time
+
+**Why does `pm down` take about 16 seconds, and what does `--now` change?**
+- Squid waits for `shutdown_lifetime`; the template sets 15 seconds (Squid's default is 30), so `down` takes about 16 seconds for the proxy, plus the other services
+- The proxy `stop_grace_period` (45 s) must stay above the lifetime, or the engine kills Squid first
+- Existing `local/squid.conf` files keep their old value until you merge the line, set `# sbxctr-template: 4`, and run `pm proxy-restart`
+- `pm down --now` runs `down -v --timeout <n>` (`down_now_timeout`, default 3); the timeout is per container and replaces every stop grace period, including the broker's, so token revocation and a graceful Squid exit are not guaranteed
+
 ## Token broker
 
 **Where is the GitHub App key?**

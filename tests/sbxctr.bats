@@ -632,6 +632,100 @@ EOF
   [ "$(compose_args)" = "down -v" ]
 }
 
+# --- down --now (IM-14) ---
+
+@test "IM-14 down --now runs compose down -v --timeout 3 by default" {
+  local c
+  for c in "pm down" "podman down" "down"; do
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" $c --now
+    [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
+    [ "$(compose_args)" = "down -v --timeout 3" ] || { echo "$c: $(compose_args)" >&2; return 1; }
+    [ -z "$stderr" ]
+  done
+}
+
+@test "IM-14 plain down and stop are unchanged, even with a bad down_now_timeout" {
+  SBXCTR_DOWN_NOW_TIMEOUT=bogus run "$SCRIPT" pm down
+  [ "$status" -eq 0 ]
+  [ "$(compose_args)" = "down -v" ]
+  SBXCTR_DOWN_NOW_TIMEOUT=7 run "$SCRIPT" down
+  [ "$(compose_args)" = "down -v" ]
+  SBXCTR_DOWN_NOW_TIMEOUT=7 run "$SCRIPT" pm stop
+  [ "$(compose_args)" = stop ]
+}
+
+@test "IM-14 down_now_timeout: env beats the project file, which beats the user file" {
+  write_conf '[general]' 'down_now_timeout = "5"'
+  run "$SCRIPT" down --now
+  [ "$(compose_args)" = "down -v --timeout 5" ]
+  write_proj '[general]' 'down_now_timeout = "7"'
+  run "$SCRIPT" down --now
+  [ "$(compose_args)" = "down -v --timeout 7" ]
+  SBXCTR_DOWN_NOW_TIMEOUT=9 run "$SCRIPT" pm down --now
+  [ "$(compose_args)" = "down -v --timeout 9" ]
+  SBXCTR_DOWN_NOW_TIMEOUT= run "$SCRIPT" down --now
+  [ "$(compose_args)" = "down -v --timeout 7" ]
+}
+
+@test "IM-14 down_now_timeout accepts 1 and 3600" {
+  local v
+  for v in 1 3600; do
+    SBXCTR_DOWN_NOW_TIMEOUT=$v run "$SCRIPT" pm down --now
+    [ "$status" -eq 0 ] || { echo "$v: $output" >&2; return 1; }
+    [ "$(compose_args)" = "down -v --timeout $v" ] || { echo "$v: $(compose_args)" >&2; return 1; }
+  done
+}
+
+@test "IM-14 an invalid down_now_timeout dies before any compose command" {
+  local v
+  for v in 0 3601 -1 1.5 abc ' 5' 5s 99999999999999999999999999; do
+    SBXCTR_DOWN_NOW_TIMEOUT=$v run --separate-stderr "$SCRIPT" pm down --now
+    [ "$status" -eq 1 ] || { echo "'$v': status $status" >&2; return 1; }
+    [[ "$stderr" == *"down_now_timeout '$v' is invalid; use whole seconds from 1 to 3600"* ]] || { echo "'$v': $stderr" >&2; return 1; }
+    no_compose_call
+  done
+}
+
+@test "IM-14 an invalid down_now_timeout from a file dies too" {
+  write_proj '[general]' 'down_now_timeout = "0"'
+  run --separate-stderr "$SCRIPT" down --now
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"down_now_timeout '0' is invalid; use whole seconds from 1 to 3600"* ]]
+  no_compose_call
+}
+
+@test "IM-14 --now takes no value and is not repeatable" {
+  run --separate-stderr "$SCRIPT" pm down --now=1
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$SCRIPT" pm down --now --now
+  assert_usage_error "pm down: --now given twice" pm
+  run --separate-stderr "$SCRIPT" down --now extra
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"unexpected argument 'extra'"* ]]
+  no_compose_call
+}
+
+@test "IM-14 --now belongs to down only" {
+  local c
+  for c in stop start ps build; do
+    run --separate-stderr "$SCRIPT" pm "$c" --now
+    [ "$status" -eq 2 ]
+    [[ "$stderr" == *"unknown option '--now'"* ]]
+  done
+  no_compose_call
+}
+
+@test "IM-14 config show lists down_now_timeout with its source" {
+  run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^down_now_timeout +3 +default$' <<<"$output"
+  write_proj '[general]' 'down_now_timeout = "8"'
+  run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^down_now_timeout +8 +project$' <<<"$output"
+  SBXCTR_DOWN_NOW_TIMEOUT=9 run --separate-stderr "$SCRIPT" config show
+  grep -Eq '^down_now_timeout +9 +env$' <<<"$output"
+}
+
 @test "OP-10 pm stop and start reject operands" {
   local c
   for c in stop start; do
@@ -1387,10 +1481,15 @@ add this line to ~/.zshrc before compinit:
 @test "templates: both start with the version and copy lines" {
   local f v
   for f in squid.conf compose.mounts.yaml; do
-    v=1; [ "$f" = squid.conf ] && v=3
+    v=1; [ "$f" = squid.conf ] && v=4
     [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
     [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file" ]
   done
+}
+
+@test "templates: squid.conf sets shutdown_lifetime to 15 seconds" {
+  [ "$(grep -c '^shutdown_lifetime ' "$TEMPLATES/squid.conf")" -eq 1 ]
+  grep -qx 'shutdown_lifetime 15 seconds' "$TEMPLATES/squid.conf"
 }
 
 @test "templates: squid.conf has a comment above every directive and open-up examples" {

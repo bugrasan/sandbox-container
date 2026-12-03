@@ -299,7 +299,7 @@ cd <project folder>/sandbox
 Edit the files in `local/`, never in `templates/`.
 `pm` fails if a local file is missing and names `./sbxctr.sh config policy`.
 
-Line 1 of each template holds its version, for example `# sbxctr-template: 3`; `templates/squid.conf` is at version 3 and `templates/compose.mounts.yaml` at version 1.
+Line 1 of each template holds its version, for example `# sbxctr-template: 3`; `templates/squid.conf` is at version 4 and `templates/compose.mounts.yaml` at version 1.
 A local file is outdated when its version is lower than the template's, or when the line is missing.
 `config validate`, `pm up`, and `config policy` then warn:
 
@@ -413,6 +413,7 @@ It writes nothing.
 | `./sbxctr.sh pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
 | `./sbxctr.sh pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
 | `./sbxctr.sh pm down` | Stop and remove everything, including the socket volume (`down -v`) |
+| `./sbxctr.sh pm down --now` | Like `pm down`, but `docker-compose down -v --timeout <n>` with `n` = `down_now_timeout` (default 3 s per container, not a total limit); the timeout replaces the stop grace periods, including the broker's, so a container can be killed before it finishes; see "Shorter proxy shutdown" |
 | `./sbxctr.sh pm proxy-restart` | Check `local/squid.conf`, then restart only the proxy |
 | `./sbxctr.sh pm broker-restart [--max-runtime=<duration>] [--revoke-grace=<seconds>]` | Only with the broker on: recreate the token broker and load the key again; the options apply to this broker run only (section 12) |
 | `./sbxctr.sh pm broker-check` | Only with the broker on: report the broker state and test the token and `gh` in the agent; changes nothing (section 12) |
@@ -793,6 +794,7 @@ Every key below is allowed in both files (files `user,project`); precedence is i
 | `gh_apps_key_file` | `user,project` | `[container.broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
 | `age_identity` | `user,project` | `[container.broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
 | `broker_key_timeout` | `user,project` | `[container.broker]` | `120` | Seconds the broker waits for the key; 10 to 600; also bounds each wait of `pm up`, `pm start`, and `pm broker-restart` (see "Failures are bounded") |
+| `down_now_timeout` | `user,project` | `[general]` | `3` | Seconds per container for `pm down --now`; whole number, 1 to 3600; checked only when `--now` is used; env `SBXCTR_DOWN_NOW_TIMEOUT` |
 | `git_author` | `user,project` | `[general]`, `[container]`, `[container.agent]` | `host` | `host` uses your Git `user.name` and `user.email`; `app` uses the two app keys below |
 | `git_app_name` | `user,project` | same as `git_author` | – | Commit name when `git_author = "app"` |
 | `git_app_email` | `user,project` | same as `git_author` | – | Commit email when `git_author = "app"` |
@@ -993,6 +995,24 @@ All macOS behavior is untested.
 - Not tested on a container engine; the tests of the scripts run against a mock GitHub API
 - Deferred: revoking tokens at a maximum age even when the refresh fails ([issue #7](https://github.com/bugrasan/sandbox-container/issues/7), a future key `broker_token_max_age`), and broker end-to-end tests in CI against a mock GitHub API ([issue #8](https://github.com/bugrasan/sandbox-container/issues/8), status to be decided)
 - Phase B and later (Azure Key Vault, YubiKey signing, broker opt-out) are listed in the README todo
+
+## Shorter proxy shutdown
+
+`templates/squid.conf` (template version 4) sets `shutdown_lifetime 15 seconds`; Squid's default is 30 seconds.
+`pm down` and `pm stop` can take about 16 seconds for Squid, plus the other services; active connections can be cut when the 15 seconds end.
+The proxy `stop_grace_period` (45 s) stays above the lifetime so Squid can exit by itself.
+An existing `local/squid.conf` is not overwritten and keeps its lifetime.
+To use the new value:
+
+1. Add `shutdown_lifetime 15 seconds` to `local/squid.conf` (see `./sbxctr.sh config policy --diff`), or keep your own value.
+2. Set line 1 to `# sbxctr-template: 4`.
+3. Run `./sbxctr.sh pm proxy-restart`.
+
+`pm down --now` runs `docker-compose down -v --timeout <n>` with `n` from `down_now_timeout` (default 3).
+The timeout applies to each container, not to the whole command, and replaces the stop grace periods of all services, including the broker.
+The broker can be stopped before it revokes its token, and the proxy before it exits gracefully; neither is guaranteed.
+With a broker container present, `--now` prints `warning: down --now can stop the broker before it revokes its token` and still runs.
+Plain `pm down` and `pm stop` are unchanged.
 
 ## Upgrade to version 5-toml_conf
 
