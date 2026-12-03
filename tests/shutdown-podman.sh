@@ -75,7 +75,7 @@ prepare() { # project, source (old|new), broker (on|off)
   {
     echo "services:"
     if [ "$3" = on ]; then
-      printf '  socket-owner:\n    volumes: [egress-broker:/run/egress-broker]\n'
+      printf '  socket:\n    volumes: [egress-broker:/run/egress-broker]\n'
       printf '    command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker"]\n'
       printf '  proxy:\n    volumes: [egress-broker:/run/egress-broker]\n'
       printf 'volumes:\n  egress-broker: {}\n'

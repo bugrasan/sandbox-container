@@ -1580,11 +1580,22 @@ compose_config() {
 
 @test "compose: containers are named <name>.<service>; agent builds the image" {
   f=$BATS_TEST_DIRNAME/../cfg-01-compose.yaml
-  for s in agent proxy socket-owner; do
+  for s in agent proxy socket; do
     grep -qF "container_name: \${SBXI_NAME}.$s" "$f"
   done
   grep -q 'image: docker.io/library/debian:trixie-slim' "$f"
   [ "$(grep -c 'dockerfile: Dockerfile.agent' "$f")" = 1 ]
+}
+
+@test "lifecycle removes containers using the old names safely" {
+  cd "$DEMO/demo"
+  STUB_OLD_CONTAINERS=1 run "$SCRIPT" pm down </dev/null
+  [ "$status" -eq 0 ]
+  grep -Fq 'podman container exists demo.socket-owner' "$STUB_LOG"
+  grep -Fq 'podman container exists demo.token-broker' "$STUB_LOG"
+  grep -Fq 'podman stop --time 60 demo.token-broker' "$STUB_LOG"
+  grep -Fq 'podman rm demo.socket-owner' "$STUB_LOG"
+  grep -Fq 'podman rm demo.token-broker' "$STUB_LOG"
 }
 
 # --- user and project file names (S1) ---

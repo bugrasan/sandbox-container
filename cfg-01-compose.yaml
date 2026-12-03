@@ -30,11 +30,11 @@ x-proxy-env: &proxy-env
 
 services:
   # One-shot: hand the socket volume to Squid's UID 13; Docker has no :U volume option
-  socket-owner:
+  socket:
     <<: *hardening
     # Minimal image: it only runs chown
     image: docker.io/library/debian:trixie-slim
-    container_name: ${SBXI_NAME}.socket-owner
+    container_name: ${SBXI_NAME}.socket
     user: "0"
     cap_add: [CHOWN]
     network_mode: none
@@ -81,7 +81,7 @@ services:
     stop_grace_period: 45s
     restart: unless-stopped
     depends_on:
-      socket-owner:
+      socket:
         condition: service_completed_successfully
 
   # Agent: no network at all; socat turns its local proxy port into the socket file

@@ -303,13 +303,13 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   no_podman_call
 }
 
-@test "EX-02 --service broker selects <name>.token-broker" {
+@test "EX-02 --service broker selects <name>.broker" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
   printf '[general]\nbroker = "on"\n' >sbxctr.toml
   run "$SCRIPT" exec --service broker </dev/null
   [ "$status" -eq 0 ]
-  assert_podman_call 'podman|exec|-i|proj.token-broker|bash'
+  assert_podman_call 'podman|exec|-i|proj.broker|bash'
 }
 
 @test "OP-07 ER-02 --service without a value exits 2" {

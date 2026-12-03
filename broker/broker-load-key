@@ -1,6 +1,6 @@
 #!/bin/sh
 # broker-load-key – hand the app key to the broker through its FIFO.
-# Usage: age -d key.age | docker-compose exec -T token-broker broker-load-key
+# Usage: age -d key.age | docker-compose exec -T broker broker-load-key
 # Env:
 #   BROKER_KEY_DIR   folder of the FIFO, default /tmp/key
 #   BROKER_LOAD_WAIT seconds to wait for the FIFO, default 30

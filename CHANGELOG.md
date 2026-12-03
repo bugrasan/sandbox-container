@@ -4,7 +4,7 @@ All notable changes to `sbxctr.sh` and the sandbox files are listed in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
-Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
+Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket and broker services", "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
 
 ## [Unreleased]
 
@@ -17,6 +17,10 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade a v3 project folder", 
 
 - `templates/squid.conf` is at version 4 and sets `shutdown_lifetime 15 seconds` (was Squid's 30 s); an ordinary `down` can take about 16 s for Squid, and active connections can be cut when it ends
 - Existing `local/squid.conf` files are not overwritten: merge the line, set `# sbxctr-template: 4`, and run `pm proxy-restart` (`INSTRUCTIONS.md`, "Shorter proxy shutdown")
+- The service and container `socket-owner` is `socket` (`<name>.socket`), and `token-broker` is `broker` (`<name>.broker`)
+- The default broker image is `localhost/broker:1` (was `localhost/token-broker:1`); remove the old image with `podman rmi localhost/token-broker:1`
+- `up`, `start`, `stop`, `down`, and `broker-restart` stop and remove containers with the old names first; the old broker gets 60 s to revoke its token
+- `VERSION` did not change, and tagged builds are not installable: run `./sbxctr.sh` from `sandbox/`; a `sbxctr.sh` on `PATH` that copies or links another checkout fails with `no such service: token-broker` (`INSTRUCTIONS.md`, "Upgrade to the renamed socket and broker services")
 
 ## [5-toml_conf_broker] - 2026-12-01
 

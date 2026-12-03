@@ -339,10 +339,13 @@ Context:
 
 Decision:
 - Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
+  - service name superseded by AD-40
   - superseded by AD-21: the proxy container is `<name>.proxy`
 - The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
 - `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
+  - service name superseded by AD-40
 - The hardening of `socket-owner` stays: only `CHOWN`, no network
+  - service name superseded by AD-40
 
 Consequences:
 - Tools find a container by a stable name, for example `podman exec -it <name>.agent claude` (untested)
@@ -621,6 +624,7 @@ Context:
 
 Decision:
 - `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
+  - service name superseded by AD-40
 - Inside the container, `socat` listens on `127.0.0.1:3128` and forwards to that socket, so `curl` gets `HTTPS_PROXY=http://127.0.0.1:3128`
 - Hardening: user `10015:10015` (different from the agent's 1000 and Squid's 13), `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `restart: "no"`
 - The broker serves the current token on `/run/broker/token.sock` in the volume `broker-sock`; the agent mounts it read-only
@@ -641,6 +645,7 @@ Context:
 
 Decision:
 - The key sits on the host as an `age`-encrypted file; `sbxctr.sh` runs `age -d [-i <identity>] <file> | docker-compose exec -T token-broker broker-load-key`
+  - service name superseded by AD-40
 - `broker-entrypoint` creates a FIFO `/tmp/key/key.fifo` (mode 0600, folder 0700); `gh-app-token` reads it once into the unexported shell variable `APP_KEY`, then removes the FIFO
 - `gh-app-token` signs with `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file
 - Every broker start repeats the load: `pm up`, `pm start`, and `pm broker-restart`
@@ -720,10 +725,12 @@ Context:
 Decision:
 - Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
 - Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
+  - service name superseded by AD-40
 - For `up`, start the proxy and its dependencies with `docker-compose up -d [--build] proxy`, then wait at most `broker_key_timeout` seconds for proxy health.
   Only then run `docker-compose up -d --no-deps [--build] token-broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
   Warn if explicit per-run options cannot affect a reused broker.
   After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
+  - service name superseded by AD-40
 - Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)
 - A broker healthcheck requires a socket and a fresh token file; the broker override alone adds proxy healthchecks for both sockets and ports
 - On a missed token refresh deadline, stop serving, revoke during cleanup, and exit without an automatic restart; report a separate recovery message when maximum runtime ends the broker
@@ -753,3 +760,25 @@ Decision:
 Consequences:
 - S2 would require a person to supply the key on every `up` and `start`, even when the previous broker was serving
 - The selected design remains S1 under AD-38 until a later decision changes it
+
+## AD-40 – rename the services `socket-owner` and `token-broker`
+
+Context:
+- The names `socket-owner` and `token-broker` are long and repeat the role in the container name
+- The old containers carry service labels that no longer exist in the Compose files, so Compose treats them as orphans
+- Neither `up` nor plain `down` removes them; plain `down` removes orphans only with `--remove-orphans`
+- `VERSION` stays `5-toml_conf_broker`, so version checks do not flag the rename
+
+Decision:
+- Rename the service and container `socket-owner` to `socket` (`<name>.socket`) and `token-broker` to `broker` (`<name>.broker`)
+- Rename the default image `localhost/token-broker:1` to `localhost/broker:1`
+- Before `up`, `start`, `stop`, `down`, and `broker-restart`, `sbxctr.sh` stops and removes containers with the old names
+  - the old broker gets a 60 s grace period so it can revoke its token
+- Keep `VERSION` unchanged; the file names `spec-gh-token-broker.md` and `Dockerfile.broker` stay
+
+Consequences:
+- Tagged builds are not installable, so users run `./sbxctr.sh` from `sandbox/`
+- A `sbxctr.sh` on `PATH` that copies or links another checkout still calls the old names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it
+- The old image stays on the host until `podman rmi localhost/token-broker:1`
+- The removal code and its tests keep the old names on purpose; delete them in v10
+- Text in earlier ADs and released changelog sections keeps the old names

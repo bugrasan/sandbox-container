@@ -33,7 +33,7 @@ setup_fixture() {
     STUB_BROKER_ADVANCE STUB_BROKER_UP_RECREATES STUB_UP_BROKER_RC \
     STUB_PROBE_FAIL STUB_PROXY_HEALTH STUB_AGENT_RUNNING STUB_CHECK_OUT \
     STUB_CHECK_RC STUB_HOLD SBXCTR_BROKER_REVOKE_GRACE SBXI_BROKER_MAX_RUNTIME \
-    SBXI_BROKER_REVOKE_GRACE SBXCTR_DOWN_NOW_TIMEOUT
+    SBXI_BROKER_REVOKE_GRACE SBXCTR_DOWN_NOW_TIMEOUT STUB_OLD_CONTAINERS
 
   DEMO=$TMP/_demo
   SBX=$DEMO/sandbox
@@ -78,12 +78,12 @@ seed_local() {
 #                       n probes in <state> sees <next> (default: init to
 #                       waiting, minting to serving); a state without a word
 #                       never advances
-#   STUB_BROKER_UP_RECREATES=1  `up ... token-broker` recreates a running
+#   STUB_BROKER_UP_RECREATES=1  `up ... broker` recreates a running
 #                       broker, as compose does after a configuration change
 #   STUB_UP_BROKER_RC   `up` that includes the broker fails with this status
-#   STUB_BROKER_RC      status of `exec -T token-broker broker-load-key`
+#   STUB_BROKER_RC      status of `exec -T broker broker-load-key`
 #   STUB_PROBE_FAIL     number of state probes that fail with exit 1, or
-#                       "always"; a probe is any other `exec -T token-broker`
+#                       "always"; a probe is any other `exec -T broker`
 #   STUB_PROXY_HEALTH   words consumed one per proxy health check (starting,
 #                       unhealthy, healthy); the last one repeats; default
 #                       healthy; checks: `podman healthcheck run|inspect
@@ -222,7 +222,7 @@ if [ "$sub" = ps ] && [[ " $* " == *" -q "* ]]; then
   echo "docker-compose $*" >>"$STUB_LOG"
   svc=${*: -1}
   case $svc in
-    token-broker) [ "$(ctr_state)" = none ] || echo id1 ;;
+    broker) [ "$(ctr_state)" = none ] || echo id1 ;;
     agent) [ "${STUB_AGENT_RUNNING:-1}" = 0 ] || echo agent1 ;;
     *) echo "$svc-1" ;;
   esac
@@ -248,7 +248,7 @@ for a in "${@:2}"; do
   esac
 done
 broker_targeted() {
-  ((${#targets[@]} == 0)) || [[ " ${targets[*]} " == *" token-broker "* ]]
+  ((${#targets[@]} == 0)) || [[ " ${targets[*]} " == *" broker "* ]]
 }
 fresh=${STUB_BROKER_FRESH:-waiting}
 state=$(ctr_state)
@@ -300,9 +300,9 @@ shift || true
 cmd=("$@")
 log_call exec -T "$service" "${cmd[@]}"
 case $service in
-  token-broker)
+  broker)
     if [ "$state" = none ]; then
-      echo 'service "token-broker" is not running' >&2
+      echo 'service "broker" is not running' >&2
       exit 1
     fi
     if [ "${cmd[0]-}" = broker-load-key ]; then
@@ -332,7 +332,7 @@ case $service in
     state=$(ctr_state)
     if [ "$state" = none ]; then
       echo "broker-probe: none" >>"$STUB_LOG"
-      echo 'service "token-broker" is not running' >&2
+      echo 'service "broker" is not running' >&2
       exit 1
     fi
     echo $(($(<"$ctr/seen") + 1)) >"$ctr/seen"
@@ -373,7 +373,13 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
-[ "${1-} ${2-}" != "container exists" ] || [ "${STUB_BROKER_EXISTS:-0}" = 1 ] || exit 1
+if [ "${1-} ${2-}" = "container exists" ]; then
+  name=${3-}
+  case "$name" in
+    *.socket-owner|*.token-broker) [ "${STUB_OLD_CONTAINERS:-0}" = 1 ] || exit 1 ;;
+    *.broker) [ "${STUB_BROKER_EXISTS:-0}" = 1 ] || exit 1 ;;
+  esac
+fi
 if [ "${1-} ${2-}" = "machine inspect" ]; then
   case $* in
     *State*) printf '%s\n' "${STUB_MACHINE_STATE-running}" ;;
@@ -692,10 +698,12 @@ add_broker_listener() {
 # and without the broker probes, proxy health checks, and ps -q lookups
 call_log() {
   awk '
-    /^docker-compose (exec -T (agent|proxy) |exec -T token-broker true|ps -q)/ { next }
-    /^docker-compose exec -T token-broker/ && !/broker-load-key/ { next }
+    /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
+    /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
     /^(broker-probe|proxy-health): / { next }
     /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }
+    /^podman container exists .*\.(socket-owner|token-broker)$/ { next }
+    /^podman (stop|rm)( --time 60)? .*\.(socket-owner|token-broker)$/ { next }
     { print }' "$STUB_LOG" | sed 's/ | COMPOSE_FILE=.*//'
 }
 

@@ -86,7 +86,7 @@ check AT-L6 /home/vscode "$(grep '^HOME=' <<< "$env_out" | cut -d= -f2-)"
 
 # Broker checks (TST-04): run only when the token broker is on
 if [ "${SBXI_BROKER:-}" = on ]; then
-  broker() { dc exec -T token-broker "$@"; }
+  broker() { dc exec -T broker "$@"; }
 
   check AT-B01 "" "$(agent bash -c 'ls /run/secrets 2>/dev/null; env | grep "^GH_APP_"')"
   check AT-B02 ghs_ "$(agent gh-token-client token | cut -c1-4)"
@@ -107,14 +107,14 @@ if [ "${SBXI_BROKER:-}" = on ]; then
   check AT-B07-parallel "" "$fails"
   check AT-B07-token ghs_ "$(agent gh-token-client token | cut -c1-4)"
 
-  # AT-B08: a fresh volume chowned to 10015 by the socket-owner image must stay owned by 10015
+  # AT-B08: a fresh volume chowned to 10015 by the socket image must stay owned by 10015
   # and writable once the broker image mounts it; Podman copies the owner of the image
-  # directory onto a new volume, so the first mount must use the socket-owner image, which
+  # directory onto a new volume, so the first mount must use the socket image, which
   # has no /run/broker (the broker image would set the state first and mask the regression)
   engine=${ENGINE:-podman}
-  owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket-owner" 2>&1) ||
+  owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket" 2>&1) ||
     owner_image="inspect failed: $owner_image"
-  broker_image=${BROKER_IMAGE:-localhost/token-broker:1}
+  broker_image=${BROKER_IMAGE:-localhost/broker:1}
   vol="at-b08-$$-$RANDOM"
   # runs inside the container
   # shellcheck disable=SC2016

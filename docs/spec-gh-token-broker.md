@@ -19,27 +19,27 @@ IDs: BR (broker design), KEY (key custody), CFG (configuration), CMD (`sbxctr.sh
 ## 2. Topology
 
 ```text
-host: age -d key.age ──stdin──> docker-compose exec -T token-broker broker-load-key ──FIFO──> gh-app-token (memory only)
+host: age -d key.age ──stdin──> docker-compose exec -T broker broker-load-key ──FIFO──> gh-app-token (memory only)
 
 agent (network none) ── /run/egress/http.sock ────────> proxy :3128 (agent rules)  ──> internet
 broker (network none) ─ /run/egress-broker/http.sock ─> proxy :3129 (broker rules) ──> api.github.com only
 agent ── /run/broker/token.sock (read-only volume) ──> broker: current token, one per connection
 ```
 
-- **BR-01** New service `token-broker`, one per compose project, container name `<name>.token-broker`, image `localhost/token-broker:1` built from `Dockerfile.broker`
+- **BR-01** New service `broker`, one per compose project, container name `<name>.broker`, image `localhost/broker:1` built from `Dockerfile.broker`
 - **BR-02** `network_mode: none`, like the agent; it reaches the proxy only through its own socket (handover DEC-11 and SVC-10: one socket and one Squid port per client, for separate logs and allowlists)
 - **BR-03** Inside the broker, `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress-broker/http.sock` gives `curl` a local proxy; the broker sets `HTTPS_PROXY=http://127.0.0.1:3128`
 - **BR-04** The broker serves the current token on `/run/broker/token.sock` (volume `broker-sock`); the agent mounts that volume read-only
 - **BR-05** Hardening: user `10015:10015`, `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `stop_grace_period: 60s`, `restart: "no"` (fail closed: a stopped broker means no token)
 - **BR-06** UID 10015 differs from the agent (1000) and Squid (13), so files and log lines on shared volumes stay attributable
-- **BR-07** Health check: `broker-health` per BR-71; interval 2s, `start_period` 150s, retries 15; the agent `depends_on` `token-broker: condition: service_healthy`, and `sbxctr.sh` also checks `serving` before starting it (CMD-31)
+- **BR-07** Health check: `broker-health` per BR-71; interval 2s, `start_period` 150s, retries 15; the agent `depends_on` `broker: condition: service_healthy`, and `sbxctr.sh` also checks `serving` before starting it (CMD-31)
 - **BR-08** Stop order: compose stops the agent, then the broker, then the proxy, so the revoke call still has its proxy (compose stops in dependency order)
 
 ## 3. Key custody (phase A: T1)
 
 - **KEY-01** At rest: an age-encrypted PEM file on the host, default `~/.config/sbxctr/gh-app.pem.age`, encrypted to a passphrase or to an `age-plugin-yubikey` identity
 - **KEY-02** The key is decrypted on the host only, by `age -d`, which prompts on the host terminal (passphrase, or YubiKey PIN and touch)
-- **KEY-03** Delivery: `age -d [-i <age_identity>] <gh_apps_key_file> | docker-compose exec -T token-broker broker-load-key`
+- **KEY-03** Delivery: `age -d [-i <age_identity>] <gh_apps_key_file> | docker-compose exec -T broker broker-load-key`
 - **KEY-04** In the broker, `broker-entrypoint` creates `/tmp/key/` (mode 0700) and a FIFO `/tmp/key/key.fifo` (mode 0600) before it starts `gh-app-token`; a FIFO stores no data on the filesystem
 - **KEY-05** `gh-app-token` reads the FIFO once into the unexported shell variable `APP_KEY`, with a time limit `GH_APP_KEY_TIMEOUT` (default 120 s), then removes the FIFO and its folder
 - **KEY-06** `gh-app-token` checks the key with `openssl pkey -noout -in <(printf '%s\n' "$APP_KEY")`; a missing, empty, or invalid key exits with 3 and no request
@@ -125,15 +125,15 @@ http_access allow from_broker
 ## 7. Compose override `cfg-02-broker.yaml`
 
 - **BR-60** Added to `COMPOSE_FILE` only when the broker is on, after `cfg-01-compose-podman.yaml` and before the mounts file
-- **BR-61** `token-broker` service per BR-01 to BR-07; `build: {context: ., dockerfile: Dockerfile.broker}`, `image: ${BROKER_IMAGE:-localhost/token-broker:1}`
+- **BR-61** `broker` service per BR-01 to BR-07; `build: {context: ., dockerfile: Dockerfile.broker}`, `image: ${BROKER_IMAGE:-localhost/broker:1}`
 - **BR-62** Broker environment, from variables `sbxctr.sh` exports (CFG-20):
   - `GH_APP_CLIENT_ID: ${SBXI_GH_APPS_CLIENT_ID:?…}`, `GH_APP_INSTALLATION_ID: ${SBXI_GH_APPS_INSTALLATION_ID:?…}`
   - `BROKER_REPOS: ${SBXI_GH_APPS_TOKEN_REPOS:?…}`, `BROKER_PERMS: ${SBXI_GH_APPS_TOKEN_PERMS_JSON:?…}`, `BROKER_REFRESH: ${SBXI_BROKER_REFRESH:-2700}`, `BROKER_MAX_RUNTIME: ${SBXI_BROKER_MAX_RUNTIME:-4h}`, `GH_APP_KEY_TIMEOUT: ${SBXI_BROKER_KEY_TIMEOUT:-120}`, `BROKER_REVOKE_GRACE: ${SBXI_BROKER_REVOKE_GRACE:-600}`
   - `HTTPS_PROXY`, `https_proxy`: `http://127.0.0.1:3128`; `NO_PROXY`, `no_proxy`: `localhost,127.0.0.1,::1`
 - **BR-63** Broker volumes: `broker-sock:/run/broker`, `egress-broker:/run/egress-broker:ro`; `depends_on: proxy: condition: service_healthy`
 - **BR-64** `proxy` gets `egress-broker:/run/egress-broker`
-- **BR-65** `socket-owner` gets both volumes and the command `["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]`
-- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: token-broker: condition: service_healthy`; environment `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` from `${SBXI_GIT_NAME:?…}` and `${SBXI_GIT_EMAIL:?…}`
+- **BR-65** `socket` gets both volumes and the command `["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]`
+- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: broker: condition: service_healthy`; environment `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` from `${SBXI_GIT_NAME:?…}` and `${SBXI_GIT_EMAIL:?…}`
 - **BR-67** Top-level `volumes: {broker-sock: {}, egress-broker: {}}`
 - **BR-68** Header comments in the style of `cfg-01-compose.yaml`; mark the file untested on a container engine
 - **BR-71** `broker-health` succeeds only if `/run/broker/token.sock` exists and the broker token file is younger than `broker_refresh + broker_revoke_grace + 60` seconds; otherwise it fails
@@ -205,13 +205,13 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 
 - **CMD-01** `pm up [--build]` with the broker on performs CFG-21, follows CMD-31 and CMD-32, runs `docker-compose up -d [--build]` for the rest, then runs `check_agent_git` as before
 - **CMD-02** `pm start` with the broker on performs CFG-21 and follows CMD-31 and CMD-32 before `docker-compose start` for the rest
-- **CMD-03** `pm broker-restart` needs the broker on; it always runs `docker-compose up -d --no-deps --force-recreate token-broker`, then loads the key and waits for `serving` per CMD-32.
+- **CMD-03** `pm broker-restart` needs the broker on; it always runs `docker-compose up -d --no-deps --force-recreate broker`, then loads the key and waits for `serving` per CMD-32.
   It does not recreate the agent; the agent reconnects on each request, and the old broker attempts to revoke its outstanding tokens on stop
 - **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior except the lock in CMD-33; they skip the settings checks of CFG-21 and export placeholder values, so `cfg-02-broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `broker` as `on`; with the broker on, `pm test` exports `SBXI_BROKER=on` for `tests/acceptance.sh`
 - **CMD-05** Top-level `broker-restart` forwards to the runtime group, like `up`; completion (bash and zsh) and `usage` list it
 - **CMD-06** With the broker off, all commands behave exactly as in version 5, except the cleanup of CMD-08
 - **CMD-07** `pm up` and `pm start` decide whether to load a key from the state table in CMD-31, not from whether the container is running
-- **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `token-broker` container after `broker` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
+- **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `broker` container after `broker` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
   - required: `bash` 4.3 or later (the bash running the script), `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
   - required on Linux: `systemctl` present, `XDG_RUNTIME_DIR` set
@@ -229,7 +229,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker; the warning appears once per run
 - **CMD-21** `config validate` loads `broker` with the other keys; with `--project` it also considers `broker` from the user file, so a broker turned on there still triggers the CMD-20 warning
 - **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
-- **CMD-31** `broker_state` reads `/tmp/broker/state` and runs `broker-health` in one `docker-compose exec -T token-broker` call.
+- **CMD-31** `broker_state` reads `/tmp/broker/state` and runs `broker-health` in one `docker-compose exec -T broker` call.
   It reports:
   - `none`: container not running
   - `init`: entrypoint started, FIFO not yet created
@@ -240,22 +240,22 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 
   If exec fails while the container is running, retry three times, then die with the broker log hint.
   With the CMD-33 lock held, act on the state:
-  - `none`: start the broker with `up -d --no-deps [--build] token-broker` or `start`, poll for `waiting`, then load the key; `start` with explicit per-run options uses the recreation in CMD-32 instead
+  - `none`: start the broker with `up -d --no-deps [--build] broker` or `start`, poll for `waiting`, then load the key; `start` with explicit per-run options uses the recreation in CMD-32 instead
   - `init`: poll for `waiting`, then load the key
   - `waiting`: load the key
   - `minting`: poll until `serving` or `none`; do not send a key; if it reaches `none`, fail with the broker log hint without starting the agent
   - `serving`: do not load a key or prompt
-  - `stale`: recreate using `up -d --force-recreate --no-deps token-broker`, then load the key
-- **CMD-32** Start order with the broker on: `socket-owner` completed, proxy healthy, broker started, key loaded when needed, broker `serving`, then agent.
-  `up` first runs `docker-compose up -d [--build] proxy`, which starts `socket-owner`, then waits for proxy health for at most `broker_key_timeout` seconds.
-  Only after the proxy is healthy, it runs `docker-compose up -d --no-deps [--build] token-broker`; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when its configuration changes.
+  - `stale`: recreate using `up -d --force-recreate --no-deps broker`, then load the key
+- **CMD-32** Start order with the broker on: `socket` completed, proxy healthy, broker started, key loaded when needed, broker `serving`, then agent.
+  `up` first runs `docker-compose up -d [--build] proxy`, which starts `socket`, then waits for proxy health for at most `broker_key_timeout` seconds.
+  Only after the proxy is healthy, it runs `docker-compose up -d --no-deps [--build] broker`; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when its configuration changes.
   Inspect the resulting state and apply CMD-31, including a key load if needed, before the existing `docker-compose up -d [--build]` for the rest.
   `start` starts `proxy`, waits for healthy, then inspects the broker.
-  If no broker is running and either per-run option was explicitly supplied, recreate only the broker with `docker-compose up -d --force-recreate --no-deps token-broker` so the options take effect; poll for `waiting` and load the key.
+  If no broker is running and either per-run option was explicitly supplied, recreate only the broker with `docker-compose up -d --force-recreate --no-deps broker` so the options take effect; poll for `waiting` and load the key.
   Otherwise start or reuse the broker according to CMD-31, then run `docker-compose start` for the rest.
   If either command reuses a running broker instead of recreating it, warn when explicit per-run options were supplied: they cannot change that run; use `sbxctr.sh broker-restart` with the desired options.
   Bound each wait for proxy health, `waiting`, or `serving` by `broker_key_timeout` seconds, including the wait after key loading.
-  On a broker wait timeout stop the broker and die with `see 'podman logs <name>.token-broker'`; on proxy timeout fail without starting the agent and point to `podman logs <name>.proxy`.
+  On a broker wait timeout stop the broker and die with `see 'podman logs <name>.broker'`; on proxy timeout fail without starting the agent and point to `podman logs <name>.proxy`.
   On key-load failure stop the broker and die with `key load failed; the agent was not started`.
   Check `serving` before starting the agent rather than relying only on compose health gating.
   On INT or TERM during the key load, stop the broker so it does not remain waiting without a key
