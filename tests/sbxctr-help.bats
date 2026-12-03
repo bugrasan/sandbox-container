@@ -372,7 +372,7 @@ see 'sbxctr.sh help config'" ]
 
 # --- OP: option parsing ---
 
-# Plain-version copy of the script as sbxctr, so install is allowed
+# Plain-version copy of the script as sbxctr, so install needs no --force
 plain_installed() {
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
 }
@@ -758,7 +758,7 @@ Print the shell completion script, or install it with --write.
 Options:
   --aliases <list>          extra command names, comma-separated (key aliases)
   --write                   install into the user completion folder
-  --force                   replace an existing target
+  --force                   allow tagged builds and replace existing targets
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -780,12 +780,26 @@ Options:
   --aliases <list>          extra command names, comma-separated (key aliases)
   --completion <list>       shells for completion, comma-separated: bash, zsh
   --no-completion           install no shell completion
-  --force                   replace an existing target
+  --force                   allow tagged builds and replace existing targets
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
 EOF
   done
+}
+
+@test "ISSUE-13 H-13 H-14 the --force help of completion and install allows tagged builds" {
+  local c form want
+  want=$(printf '  %-26s%s' --force 'allow tagged builds and replace existing targets')
+  for c in completion install; do
+    for form in "$c -h" "help $c"; do
+      run_help $form
+      output_has_line "$want" || { echo "form: $form" >&2; return 1; }
+    done
+  done
+  # The --force of the config commands keeps its own text
+  run_help config gen -h
+  output_has_line "$(printf '  %-26s%s' --force 'overwrite an existing target; keep a backup')"
 }
 
 @test "H-13 with PROG sbxctr.sh the completion and install usage lines have 75 columns" {

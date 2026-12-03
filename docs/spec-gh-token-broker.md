@@ -228,7 +228,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **CMD-12** `exec --service broker [--] [<command>...]` runs a command in the broker container, like `--service agent|proxy`; it needs the broker on and stops with a hint when it is off; the help line reads `exec [--service agent|proxy|broker]` and the option text `service: agent (default), proxy, or broker`
 - **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker; the warning appears once per run
 - **CMD-21** `config validate` loads `broker` with the other keys; with `--project` it also considers `broker` from the user file, so a broker turned on there still triggers the CMD-20 warning
-- **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` refuses the tagged build
+- **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` and `completion --write` refuse the tagged build unless `--force` is given (`docs/spec-cli.md`, IM-09)
 - **CMD-31** `broker_state` reads `/tmp/broker/state` and runs `broker-health` in one `docker-compose exec -T broker` call.
   It reports:
   - `none`: container not running

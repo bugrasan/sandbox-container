@@ -234,8 +234,8 @@ Project body; it holds only the keys whose file scope includes the project file:
 - Version format: `<n>` or `<n>-<tag>`, with `<tag>` matching `[a-z0-9][a-z0-9_]*` (the underscore is new; a tag may not start with it)
 - The version reader accepts the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` (`docs/spec-cli.md`, VE-02)
 - `-v` and `--version` print the full string
-- `install` refuses a tagged version: `install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1
-- `completion --write` refuses it the same way: `completion: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1 (`docs/spec-cli.md`, IM-09)
+- `install` refuses a tagged version without `--force`: `install: version 5-toml_conf is a tagged build; use --force to continue`, exit 1; with `--force` it installs and replaces existing targets without a backup
+- `completion --write` refuses it the same way: `completion: version 5-toml_conf is a tagged build; use --force to continue`, exit 1; with `--force` it writes and replaces existing targets (`docs/spec-cli.md`, IM-09)
 - The project-copy check (installed copy older than the project copy) compares only when both versions are plain `<n>`; otherwise it is skipped silently
 
 ## S11 – policy template version

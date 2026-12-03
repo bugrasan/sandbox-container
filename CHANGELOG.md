@@ -20,7 +20,10 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket 
 - The service and container `socket-owner` is `socket` (`<name>.socket`), and `token-broker` is `broker` (`<name>.broker`)
 - The default broker image is `localhost/broker:1` (was `localhost/token-broker:1`); remove the old image with `podman rmi localhost/token-broker:1`
 - `up`, `start`, `stop`, `down`, and `broker-restart` stop and remove containers with the old names first; the old broker gets 60 s to revoke its token
-- `VERSION` did not change, and tagged builds are not installable: run `./sbxctr.sh` from `sandbox/`; a `sbxctr.sh` on `PATH` that copies or links another checkout fails with `no such service: token-broker` (`INSTRUCTIONS.md`, "Upgrade to the renamed socket and broker services")
+- `VERSION` did not change; a tagged build installs only with `--force`, so run `./sbxctr.sh` from `sandbox/` or replace the installed copy with `install --force`; a `sbxctr.sh` on `PATH` that copies or links another checkout fails with `no such service: token-broker` (`INSTRUCTIONS.md`, "Upgrade to the renamed socket and broker services")
+- `install --force` and `completion bash|zsh --write --force` accept a tagged build ([issue #13](https://github.com/bugrasan/sandbox-container/issues/13)); without `--force` they refuse before config is read and write nothing, and the message now ends `is a tagged build; use --force to continue` (was `is a tagged build; tagged builds are not installable`)
+- `--force` still replaces only the existing targets selected for the run (by install directory, aliases, and completion shells), without a backup; the folder and same-file checks and all other validation still apply
+- The `--force` help text of `install` and `completion` is `allow tagged builds and replace existing targets` (was `replace an existing target`)
 
 ## [5-toml_conf_broker] - 2026-12-01
 

@@ -19,7 +19,7 @@ Statements marked "unverified" or "untested" have not been run.
 - It never uses the location of the script, so `./sbxctr.sh` in one project's `sandbox/` works on project B when the current folder is inside B
 - It then uses that project's compose files, templates, and tests; the code of the commands is its own
 - Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
-- It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower
+- It reads the `VERSION` line of the project copy (never runs it) and warns `installed sbxctr.sh version <n> is older than the project copy version <m> ...` when its own version is lower and both versions are plain numbers; tagged versions are not compared
 - Fix: run `<project folder>/sandbox/sbxctr.sh install --force`
 - The installed copy `<dir>/sbxctr.sh` is a copy, not a link, so `git pull` in `sandbox/` does not update it; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
@@ -313,8 +313,10 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Testing `sbxctr.sh`
 
-**How do I test `install` or another guard that a tagged build refuses?**
-- The repository script has the tag `5-toml_conf`, and `install` and `completion --write` refuse a tagged version (`install: version 5-toml_conf is a tagged build; tagged builds are not installable`, exit 1)
+**How do I test `install` and `completion --write` with a plain or a tagged version?**
+- The repository script has the tag `5-toml_conf_broker`; without `--force`, `install` and `completion --write` refuse a tagged version and write nothing (`install: version 5-toml_conf_broker is a tagged build; use --force to continue`, exit 1)
+- With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
+- `--force` also skips the existing-target check (`<target> exists; use --force to replace it`), so that check and the install paths without `--force` need a copy patched to a plain version
 - Patch the version in a copy, never in the repository script:
   ```bash
   mkdir -p "$TMP/src"
@@ -323,10 +325,10 @@ Statements marked "unverified" or "untested" have not been run.
   HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
   ```
 - The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
-- Use `VERSION=5` for the install paths; use a tagged value such as `7-my_tag` to test the refusal
+- Use `VERSION=5` for the install paths without `--force` and for the existing-target check; use a tagged value such as `7-my_tag` to test the refusal and the forced install
 - Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
-- The guard runs before config is read, so the refusal does not depend on any config file
+- Without `--force`, the tagged guard runs before config is read, so the refusal does not depend on any config file
 
 ## Shutdown time
 
