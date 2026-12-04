@@ -85,6 +85,7 @@ TD-10 is a workaround for an upstream defect and links it.
 - The Linux cells of `gh-test` therefore install `coreutils-from-gnu` (`docs/spec-gh-test.md`, G4)
 - Upstream fix: [uutils/coreutils#15448](https://github.com/uutils/coreutils/pull/15448), first in uutils 0.13.0; Ubuntu 26.04 has not shipped it
 - Fix: drop `coreutils-from-gnu` once the runner image ships uutils 0.13.0 or later
+- Tracked in [#44](https://github.com/bugrasan/sandbox-container/issues/44); revisit on 2027-01-04
 - Decision: [AD-44](arch-decisions.md#ad-44--gnu-coreutils-on-the-linux-test-runners)
 
 ## TD-11 – bats does not run on linux-arm64
