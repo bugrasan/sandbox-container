@@ -135,7 +135,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
 
 - `<src>`: the PR head checkout; `<out>`: the folder for the cell result (it may already hold the doctor files of G7)
 - Time limits (`docs/arch-decisions.md`, AD-46): the recent average of the "Run tests" step plus 20 %, rounded up to full minutes
-  - run budget per cell: 13 min for macOS, 7 min for the Linux unit cell, 3 min for podman, 1 min for docker (from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
+  - run budget per cell: 13 min for macOS, 7 min for the Linux unit cell, 4 min for podman (at least 4 min; average plus 20 % is 3 min, too close to the 165 s measured), 1 min for docker (from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
   - each phase runs under `timeout -k 30s <seconds left of the budget>`; `down` runs under `timeout -k 10s 120s`, so cleanup still runs after a timeout
   - `BATS_TEST_TIMEOUT=60` (unless set) limits each test to 60 s; the slowest test took 24 s
   - a timeout (exit 124, or 137 after the KILL) fails the phase and appends `gh-test: ... timed out` to `bats.tap` or `e2e.log`; a phase that cannot start because the budget is used up fails the same way
