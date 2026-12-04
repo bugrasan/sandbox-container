@@ -15,6 +15,9 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket 
 
 ### Changed
 
+- `gh-app-token` reports HTTP errors of GitHub API calls as `gh-app-token: <METHOD> <path>: HTTP <status>: <message>` instead of only `curl: (22)` ([issue #11](https://github.com/bugrasan/sandbox-container/issues/11)); the message comes from the GitHub error body, with tokens, JWTs, and PEM text redacted
+- After a failed mint with HTTP 422, `gh-app-token` names each requested permission the installation lacks (`installation <id> lacks permission <name>:<level> (has: <level|none>)`) and reports a suspended installation; exit codes and retries do not change
+- `up`, `start`, `broker-restart`, and `config validate` report all broker setting problems in one run, from one shared check, instead of only the first
 - `templates/squid.conf` is at version 4 and sets `shutdown_lifetime 15 seconds` (was Squid's 30 s); an ordinary `down` can take about 16 s for Squid, and active connections can be cut when it ends
 - Existing `local/squid.conf` files are not overwritten: merge the line, set `# sbxctr-template: 4`, and run `pm proxy-restart` (`INSTRUCTIONS.md`, "Shorter proxy shutdown")
 - The service and container `socket-owner` is `socket` (`<name>.socket`), and `token-broker` is `broker` (`<name>.broker`)

@@ -160,7 +160,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
     path      print the config file paths
     gen       write a commented config template
     keys      list every key with sections, default, and explanation
-    validate  check the config files, policy files, and mounts
+    validate  check the config files, policy files, mounts, and broker settings
     policy    create or compare the local policy files
     mounts    generate or merge local/compose.mounts.yaml
 
@@ -214,7 +214,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   | `config path` | `config path [--user\|--project]` | `Print the config file paths.` |
   | `config gen` | `config gen --user\|--project [--dry-run\|--diff\|--force]` | `Write a commented config template.` |
   | `config keys` | `config keys` | `List every key with sections, default, and explanation.` |
-  | `config validate` | `config validate [--user\|--project]` | `Check the config files, and in a project the policy files and mounts.` |
+  | `config validate` | `config validate [--user\|--project]` | `Check the config files; in a project also policy, mounts, and broker.` |
   | `config policy` | `config policy [--force\|--diff]` | `Create or compare the local policy files (squid.conf, mounts).` |
   | `config mounts` | `config mounts [--update\|--force] [--diff]` | `Generate or merge local/compose.mounts.yaml from ../mounts/.` |
   | `pm build`, `build` | `pm build` | `Build the images.` |
@@ -509,6 +509,15 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 - CF-54 `--user` never reads the policy files and needs no project
 - CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
   - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
+- CF-56 Broker check, when `P` is in scope and the broker is on (setting from `U` and `P`), after the policy check: runs the settings checks and preflight of `up` and `start` (CFG-10 to CFG-12, CFG-21)
+  - uses the one shared function that `up`, `start`, `broker-restart`, and `broker-check` use, so the rules exist once
+  - reports every problem, each as its own line `<PROG>: error: <reason>` on stderr, and `validate` goes on with its other checks and exits 1
+  - a value that another check needs is checked once: an invalid `broker_refresh` does not add a `broker_revoke_grace` error, and a failed repo default does not add a repo name error
+  - an invalid `broker` value dies with its own message (`broker is '<v>'; use "on" or "off"`) in the policy check, exit 1
+  - the checks read the config only: `--max-runtime` and `--revoke-grace` do not exist for `validate`
+- CF-57 Success prints `<PROG>: broker settings OK` on stdout; with the broker off the check prints nothing
+- CF-58 `--user` skips the broker check: the repo default and `local/squid.conf` need a project
+- CF-59 `up`, `start`, and `broker-restart` print every broker problem from the same function as `<PROG>: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
 
 ### `config policy [--force|--diff]`
 

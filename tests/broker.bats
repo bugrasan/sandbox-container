@@ -1190,3 +1190,119 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
     [ "$(grep -c "^REVOKE $t\$" "$LOG")" -eq 1 ]
   done
 }
+
+# --- HTTP errors of the mint (BR-76 to BR-78, TST-10) ---
+
+GH_422='{"message":"The permissions requested are not granted to this installation.","documentation_url":"https://docs.github.com/rest/apps/apps#create-an-installation-access-token-for-an-app"}'
+
+@test "mint error: HTTP status and GitHub message, exit 1" {
+  export GH_APP_KEY=$KEY
+  control fail-mint "{\"status\":422,\"body\":$GH_422}"
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"gh-app-token: POST /app/installations/42/access_tokens: HTTP 422: The permissions requested are not granted to this installation."* ]]
+  [[ "$stderr" != *"curl: (22)"* ]]
+}
+
+@test "mint error: 422 names the permissions the installation lacks" {
+  start_mock --installation-perms '{"contents":"read","metadata":"read"}'
+  export GH_APP_KEY=$KEY
+  control fail-mint "{\"status\":422,\"body\":$GH_422}"
+  run --separate-stderr gh-app-token mint my-repo \
+    '{"contents":"write","workflows":"write","metadata":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"gh-app-token: installation 42 lacks permission contents:write (has: read)"* ]]
+  [[ "$stderr" == *"gh-app-token: installation 42 lacks permission workflows:write (has: none)"* ]]
+  [[ "$stderr" != *"permission metadata"* ]]
+}
+
+@test "mint error: 422 on a suspended installation says so" {
+  start_mock --suspended
+  export GH_APP_KEY=$KEY
+  control fail-mint "{\"status\":422,\"body\":$GH_422}"
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"gh-app-token: installation 42 is suspended"* ]]
+}
+
+@test "mint error: 422 with all permissions granted adds no diagnosis" {
+  export GH_APP_KEY=$KEY
+  control fail-mint "{\"status\":422,\"body\":$GH_422}"
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" != *"lacks permission"* ]]
+  [[ "$stderr" != *"suspended"* ]]
+}
+
+@test "mint error: no diagnosis for other statuses" {
+  start_mock --installation-perms '{"metadata":"read"}'
+  export GH_APP_KEY=$KEY
+  control fail-mint '{"status":500}'
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"write"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"HTTP 500: mint failed"* ]]
+  [[ "$stderr" != *"lacks permission"* ]]
+}
+
+@test "mint error: tokens, JWTs, and PEM lines in the body are redacted" {
+  export GH_APP_KEY=$KEY
+  local jwt='eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJ4In0.c2lnbmF0dXJl'
+  local msg="bad ghs_SECRET123 and ghp_abc_DEF github_pat_11AAA_bbb $jwt"
+  control fail-mint "$(jq -nc --arg m "$msg" \
+    '{status: 401, body: {message: $m, errors: ["ghs_ERRTOKEN9", {message: "m1", code: "invalid", field: "f"}, "-----BEGIN RSA PRIVATE KEY----- MIIE"]}}')"
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"HTTP 401: "*"[redacted]"* ]]
+  [[ "$stderr" == *"m1"* ]]
+  local s
+  for s in ghs_SECRET123 ghp_abc_DEF github_pat_11AAA "$jwt" ghs_ERRTOKEN9 \
+    "-----BEGIN" MIIE; do
+    [[ "$stderr" != *"$s"* ]]
+  done
+  # The request's own JWT and the private key never reach the log
+  local sent
+  sent=$(sed -n 's/^JWT //p' "$LOG" | head -1)
+  [ -n "$sent" ]
+  [[ "$stderr" != *"$sent"* ]]
+  [[ "$stderr" != *"$(sed -n 2p "$KEY")"* ]]
+  [ "$(printf '%s\n' "$stderr" | wc -l)" -le 3 ]
+}
+
+@test "mint error: long and multi-line messages become one capped line" {
+  export GH_APP_KEY=$KEY
+  control fail-mint "$(jq -nc --arg m "$(printf 'line1\nline2\t%0500d' 0)" \
+    '{status: 400, body: {message: $m}}')"
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [ "$(printf '%s\n' "$stderr" | wc -l)" -eq 1 ]
+  [[ "$stderr" == *"HTTP 400: line1"* ]]
+  [ "${#stderr}" -lt 450 ]
+}
+
+@test "mint error: a non-JSON body prints the status without the body" {
+  export GH_APP_KEY=$KEY
+  control fail-mint '{"status":502,"body":"<html><body>Bad Gateway</body></html>"}'
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"gh-app-token: POST /app/installations/42/access_tokens: HTTP 502"* ]]
+  [[ "$stderr" != *"<html>"* ]]
+  [[ "$stderr" != *"Bad Gateway"* ]]
+}
+
+@test "mint error: a transport error keeps curl's message and exit 1" {
+  export GH_APP_KEY=$KEY
+  kill "$MOCK_PID"; wait "$MOCK_PID" 2>/dev/null || true
+  run --separate-stderr gh-app-token mint my-repo '{"contents":"read"}'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"curl: (7)"* ]]
+  [[ "$stderr" != *"HTTP "* ]]
+}
+
+@test "mint error: run still exits 1 with mint failed after the HTTP line" {
+  export GH_APP_KEY=$KEY
+  control fail-mint "{\"status\":422,\"body\":$GH_422}"
+  run --separate-stderr gh-app-token run my-repo '{"contents":"read"}' -- true
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"HTTP 422: The permissions requested"*"gh-app-token: mint failed"* ]]
+}

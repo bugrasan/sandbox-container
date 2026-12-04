@@ -11,16 +11,23 @@ Options (all optional):
   --token-life SECONDS     token life for expires_at (default 3600)
   --token-pad LENGTH       pad minted tokens with "x" to this length
   --mint-delay SECONDS     wait before a mint answers (default 0)
+  --installation-perms JSON  permissions of the installation, answered by
+                           GET /app/installations/<id> (default: contents,
+                           pull_requests, issues write; actions, checks,
+                           statuses, metadata read)
 
 Paths work with and without the /api/v3 prefix (GitHub Enterprise style).
-JWT routes (/app/...): GET /app/installations, POST
+JWT routes (/app/...): GET /app/installations, GET /app/installations/<id>
+(permissions, suspended_at; --suspended sets a timestamp), POST
 /app/installations/<id>/access_tokens, mint -> ghs_<n>.
 Token routes (any non-revoked minted token authorizes; others get 401):
 GET /installation/repositories?per_page=&page= (Link header, total_count),
 GET /repos/<owner>/<repo> (404 when not in the installation),
 DELETE /installation/token (revoke).
 Control routes (POST, no authorization):
-  /_control/fail-mint        mints fail; JSON {"status": N} optional (500)
+  /_control/fail-mint        mints fail; JSON {"status": N, "body": X}
+                             optional (500, {"message": "mint failed"});
+                             a string body is sent as is, text/html
   /_control/mint-ok          mints work again
   /_control/token-life       body: whole seconds for later mints
   /_control/repo-status      JSON {"repo": "o/r", "status": 401 | "drop"}
@@ -50,10 +57,15 @@ parser.add_argument("portfile", nargs="?")
 parser.add_argument("--cert")
 parser.add_argument("--key")
 parser.add_argument("--repos", default="acme/my-repo")
+parser.add_argument("--suspended", action="store_true")
 parser.add_argument("--max-per-page", type=int, default=100)
 parser.add_argument("--token-life", type=int, default=3600)
 parser.add_argument("--token-pad", type=int, default=0)
 parser.add_argument("--mint-delay", type=float, default=0)
+parser.add_argument("--installation-perms", default=json.dumps({
+    "contents": "write", "pull_requests": "write", "issues": "write",
+    "actions": "read", "checks": "read", "statuses": "read",
+    "metadata": "read"}))
 args = parser.parse_args()
 
 log = open(args.logfile, "a")
@@ -61,7 +73,7 @@ lock = threading.Lock()
 count = [0]
 valid = set()
 repos = [r for r in args.repos.split(",") if r]
-state = {"fail_mint": None, "life": args.token_life, "repo_status": {}}
+state = {"fail_mint": None, "fail_body": None, "life": args.token_life, "repo_status": {}}
 tls = None
 if args.cert:
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -97,7 +109,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         note("ISS " + str(claims.get("iss")))
 
     def reply(self, code, obj=None, headers=()):
-        body = json.dumps(obj).encode() if obj is not None else b""
+        if isinstance(obj, str):
+            body = obj.encode()
+            headers = list(headers) + [("Content-Type", "text/html")]
+        else:
+            body = json.dumps(obj).encode() if obj is not None else b""
         self.send_response(code)
         self.send_header("Content-Length", str(len(body)))
         for k, v in headers:
@@ -128,6 +144,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.list_repositories(path, query)
         elif path.startswith("/repos/"):
             self.get_repository(path)
+        elif path.startswith("/app/installations/"):
+            self.note_jwt()
+            self.reply(200, {"id": int(path.rsplit("/", 1)[1]),
+                             "permissions": json.loads(
+                                 args.installation_perms),
+                             "suspended_at": "2026-01-01T00:00:00Z"
+                             if args.suspended else None})
         else:
             self.note_jwt()
             self.reply(200, [{"id": 42, "account": {"login": "acme"},
@@ -184,7 +207,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         note("BODY " + body.decode())
         if state["fail_mint"]:
             note("MINTFAIL %d" % state["fail_mint"])
-            self.reply(state["fail_mint"], {"message": "mint failed"})
+            body = state["fail_body"]
+            self.reply(state["fail_mint"],
+                       {"message": "mint failed"} if body is None else body)
             return
         time.sleep(args.mint_delay)
         with lock:
@@ -201,10 +226,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def control(self, path, body):
         note("CONTROL %s %s" % (path, body))
         if path == "/_control/fail-mint":
-            status = json.loads(body).get("status", 500) if body else 500
-            state["fail_mint"] = status
+            opts = json.loads(body) if body else {}
+            state["fail_mint"] = opts.get("status", 500)
+            state["fail_body"] = opts.get("body")
         elif path == "/_control/mint-ok":
             state["fail_mint"] = None
+            state["fail_body"] = None
         elif path == "/_control/token-life":
             state["life"] = int(body)
         elif path == "/_control/repo-status":

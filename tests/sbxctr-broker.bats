@@ -626,7 +626,7 @@ expect_config_error() {
 }
 
 @test "config validate --project sees broker from the user file (F3)" {
-  write_conf '[general]' 'broker = "on"'
+  broker_fixture
   mkdir -p "$DEMO/mounts/.config/gh"
   write_mounts_file .config/gh
   run "$SCRIPT" config validate --project
@@ -635,7 +635,9 @@ expect_config_error() {
 }
 
 @test "config validate --project does not count or print user file problems (F3)" {
-  write_conf '[general]' 'broker = "on"' 'bogus_key = "x"'
+  broker_fixture
+  write_conf '[general]' 'broker = "on"' 'bogus_key = "x"' \
+    '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [[ "$output" != *bogus_key* ]]
@@ -666,6 +668,120 @@ expect_config_error() {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [[ "$output" != *"warning"* ]]
+}
+
+# --- config validate broker check (CF-56 to CF-58) ---
+
+@test "config validate: the broker on with a missing client ID is an error (CF-56)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sbxctr.sh: error: gh_apps_client_id is not set"* ]]
+  [[ "$output" != *"broker settings OK"* ]]
+}
+
+@test "config validate: the broker on with a missing key file is an error (CF-56)" {
+  broker_fixture
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+}
+
+@test "config validate: an invalid broker_refresh exits 1 (CF-56)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' \
+    'gh_apps_installation_id = "12345"' 'broker_refresh = "5"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: broker_refresh '5' is invalid"* ]]
+}
+
+@test "config validate: no origin reports exactly one error with the hint (CF-56)" {
+  broker_fixture
+  git -C "$DEMO/demo" remote remove origin
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [ "$(grep -c 'error:' <<<"$output")" -eq 1 ]
+}
+
+@test "config validate: every broker problem is its own error line (D3)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"' \
+    'broker_refresh = "5"'
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: gh_apps_client_id is not set"* ]]
+  [[ "$output" == *"error: broker_refresh '5' is invalid"* ]]
+  [[ "$output" == *"error: key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  [[ "$output" != *"broker_revoke_grace"* ]]
+  [[ "$output" != *"broker settings OK"* ]]
+}
+
+@test "config validate: broker problems do not stop the other checks (D3)" {
+  broker_fixture
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  write_proj '[general]' 'broker = "on"' 'bogus_key = "x"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *bogus_key* ]]
+  [[ "$output" == *"error: key file"* ]]
+}
+
+@test "broker on: up and start report all broker problems in one run (D4)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  local c
+  for c in up start broker-restart; do
+    run "$SCRIPT" pm "$c"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"gh_apps_client_id is not set; set it in [container.broker] of $CONF"* ]]
+    [[ "$output" == *"key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  done
+  no_compose_call
+}
+
+@test "broker on: no origin and invalid permissions are both reported (D3)" {
+  broker_fixture
+  git -C "$DEMO/demo" remote remove origin
+  SBXCTR_GH_APPS_TOKEN_PERMS='contents:owner' run "$SCRIPT" pm up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"gh_apps_token_perms entry 'contents:owner' is invalid"* ]]
+  [ "$(grep -c 'gh_apps_token_repos' <<<"$output")" -eq 1 ]
+}
+
+@test "config validate: complete broker settings print broker settings OK (CF-57)" {
+  broker_fixture
+  run "$SCRIPT" config validate
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: broker settings OK"
+}
+
+@test "config validate: the broker off prints no broker line (CF-57)" {
+  run "$SCRIPT" config validate
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"broker settings"* ]]
+}
+
+@test "config validate --user: the broker on skips the broker check (CF-58)" {
+  write_conf '[general]' 'broker = "on"'
+  run "$SCRIPT" config validate --user
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"broker settings"* && "$output" != *gh_apps_client_id* ]]
+}
+
+@test "broker config: start with a missing key file dies before compose" {
+  broker_fixture
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  run "$SCRIPT" pm start
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  no_compose_call
 }
 
 # --- version label (CMD-30) ---

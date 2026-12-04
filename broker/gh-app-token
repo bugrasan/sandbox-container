@@ -98,10 +98,50 @@ jwt() {
   printf '%s.%s' "$unsigned" "$sig"
 }
 
-# Bounded calls: a hung proxy must not outlast the stop grace period
+# One-line, credential-free text of a GitHub error body: .message and each
+# .errors[] entry; empty for non-JSON bodies. Control characters go, token,
+# JWT, and PEM text is redacted, and the result is capped (BR-77).
+error_text() {
+  printf '%s' "$1" | jq -r '
+    [.message?, (.errors? | if type == "array" then .[] else empty end
+      | if type == "string" then . else
+        ([.message?, .code?, .field?] | map(select(type == "string")) | join(" "))
+        end)]
+    | map(select(type == "string" and . != "")) | join("; ")' 2>/dev/null \
+    | tr -d '\000-\037\177' \
+    | sed -E -e 's/gh[opsur]_[A-Za-z0-9_]+/[redacted]/g' \
+      -e 's/github_pat_[A-Za-z0-9_]+/[redacted]/g' \
+      -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/[redacted]/g' \
+      -e 's/-----BEGIN.*/[redacted]/' \
+    | cut -c1-300 || true
+}
+
+# Bounded calls: a hung proxy must not outlast the stop grace period.
+# No -f: a 2xx prints the body; any other status prints one line with the
+# method, path, status, and GitHub message to stderr, returns 1, and leaves
+# the status in API_STATUS (BR-76). Transport errors keep curl's message.
+API_STATUS=""
 api() {
-  curl -fsS --connect-timeout 10 --max-time "$API_MAX" \
-    -H "Accept: application/vnd.github+json" "$@"
+  local out rc=0 body code method=GET url="" prev="" a
+  # The URL is the last argument; the method follows -X
+  for a in "$@"; do
+    [ "$prev" != -X ] || method=$a
+    prev=$a url=$a
+  done
+  API_STATUS=""
+  out=$(curl -sS --connect-timeout 10 --max-time "$API_MAX" \
+    -H "Accept: application/vnd.github+json" -w '\n%{http_code}' "$@") \
+    || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  code="${out##*$'\n'}" body="${out%$'\n'*}"
+  API_STATUS=$code
+  case "$code" in
+    2??) printf '%s\n' "$body"; return 0 ;;
+  esac
+  url="${url#*://}"; url="/${url#*/}"; url="${url%%\?*}"
+  local msg; msg=$(error_text "$body")
+  echo "gh-app-token: $method $url: HTTP $code${msg:+: $msg}" >&2
+  return 1
 }
 
 # List installations of the app: id, account, repo selection
@@ -121,6 +161,25 @@ check_mint_args() {
     || { echo "gh-app-token: permissions must be a non-empty JSON object" >&2; return 2; }
 }
 
+# After a 422 on the mint: name the requested permissions the installation
+# lacks (or has at a lower level) and report a suspension (BR-78). Only
+# prints; its own failures show the api() line and change nothing else.
+diagnose_422() {
+  local j inst
+  j=$(jwt) || return 0
+  inst=$(api -H "Authorization: Bearer $j" \
+    "$API/app/installations/$GH_APP_INSTALLATION_ID") || return 0
+  jq -r --arg id "$GH_APP_INSTALLATION_ID" --argjson want "$1" '
+    def lvl: {"read": 1, "write": 2, "admin": 3}[.] // 0;
+    (.permissions // {}) as $has
+    | ($want | to_entries[]
+      | select((.value | lvl) > (($has[.key] // "none") | lvl))
+      | "gh-app-token: installation \($id) lacks permission \(.key):\(.value) (has: \($has[.key] // "none"))"),
+      (select(.suspended_at != null)
+        | "gh-app-token: installation \($id) is suspended")' \
+    <<<"$inst" >&2 || true
+}
+
 # Request an installation token limited to the listed repos and
 # permissions; prints the JSON answer
 mint_request() {
@@ -131,7 +190,8 @@ mint_request() {
     '{repositories: ($r | split(",")), permissions: $p}') || return 1
   [ -n "$body" ] || return 1
   api -X POST -H "Authorization: Bearer $j" -d "$body" \
-    "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens"
+    "$API/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
+    || { [ "$API_STATUS" != 422 ] || diagnose_422 "$2"; return 1; }
 }
 
 # Mint a token: prints the token

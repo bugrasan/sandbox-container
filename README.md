@@ -114,7 +114,7 @@ Start and stop:
 ```bash
 ./sbxctr.sh config mounts         # optional: enable or add the entries of ../mounts/ in local/compose.mounts.yaml;
                                   # for .config and .cache it enables only the template lines .config/gh and .cache/uv
-./sbxctr.sh config validate       # check the config files, the local files, and the mounts
+./sbxctr.sh config validate       # check the config files, the local files, the mounts, and the broker settings
 ./sbxctr.sh pm up --build
 ./sbxctr.sh pm test               # acceptance tests
 ./sbxctr.sh pm stop               # stop the containers; keep them and the socket volume
