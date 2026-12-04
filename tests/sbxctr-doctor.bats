@@ -118,7 +118,7 @@ dm_entry() {
   hide_command timeout
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *"failed timeout is not GNU coreutils 9"* ]]
+  [[ "$output" == *$'\nfailed timeout is not GNU coreutils 9\n'* ]]
 }
 
 @test "doctor: shellcheck prints its version on the second line" {
