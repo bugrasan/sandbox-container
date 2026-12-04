@@ -767,7 +767,7 @@ How it works:
 - It serves the current token on a socket that the agent mounts read-only
 - Inside the agent, `git` (HTTPS) and `gh` ask that socket; no token sits in an environment variable
 - The broker refreshes the token before its hour ends (every `broker_refresh` seconds) and revokes the old token after a grace (`broker_revoke_grace`); it attempts to revoke its tokens on stop
-- When no refresh succeeds before the token expires, or when the maximum runtime (default 4 h) ends, the broker stops by itself and fails closed: the agent gets no token until you run `broker-restart` (see "When the broker stops by itself")
+- When no refresh succeeds before the token expires, or when the maximum runtime (default 4 h; `0` turns the limit off) ends, the broker stops by itself and fails closed: the agent gets no token until you run `broker-restart` (see "When the broker stops by itself")
 
 With the broker off (the default), everything behaves as in version 5.
 
@@ -790,7 +790,7 @@ Every key below is allowed in both files (files `user,project`); precedence is i
 | `gh_apps_token_repos` | `user,project` | `[container.broker]` | repo name of `origin` | Repos the token may reach, comma-separated names with no owner |
 | `gh_apps_token_perms` | `user,project` | `[container.broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
 | `broker_refresh` | `user,project` | `[container.broker]` | `2700` | Seconds between new tokens; 300 to 3300; checked together with `broker_revoke_grace` |
-| `broker_max_runtime` | `user,project` | `[general]`, `[container]`, `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` (`1.5h` is rejected) |
+| `broker_max_runtime` | `user,project` | `[general]`, `[container]`, `[container.broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` (`1.5h` is rejected); `0` (exactly, not `0h` or `00`) turns the limit off and the broker warns at start |
 | `broker_revoke_grace` | `user,project` | `[general]`, `[container]`, `[container.broker]` | `600` | Seconds the old token stays valid after a refresh; 60 to 3600 − `broker_refresh` − 60 (see "Refresh and revoke grace") |
 | `gh_apps_client_id` | `user,project` | `[container.broker]` | – | Client ID of the app |
 | `gh_apps_installation_id` | `user,project` | `[container.broker]` | – | Installation ID (digits) |
@@ -836,7 +836,7 @@ gh_apps_token_repos = "my-repo"
 
 | Option | Overrides | Value |
 |---|---|---|
-| `--max-runtime=<duration>` | `broker_max_runtime` | A nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h` or `90m`; `1.5h` is a usage error (exit 2) |
+| `--max-runtime=<duration>` | `broker_max_runtime` | A nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h` or `90m`, or exactly `0` for no limit; `1.5h` and `0h` are usage errors (exit 2) |
 | `--revoke-grace=<seconds>` | `broker_revoke_grace` | Whole seconds, in the range of the key |
 
 - The option beats `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, the project file, the user file, and the default
@@ -924,6 +924,7 @@ The agent keeps running and gets no token until you restart the broker; git and 
 - Maximum runtime reached: after `broker_max_runtime` the broker exits with code 124, runs its cleanup, and prints `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
 - Recover with `./sbxctr.sh broker-restart`; it asks for the key, recreates only the broker, and leaves the agent running
   - Add `--max-runtime=<duration>` (for example `--max-runtime=8h`) to give this run a different limit; without it, the key `broker_max_runtime` applies
+  - With `broker_max_runtime = 0` or `--max-runtime=0` this stop never happens: the broker keeps minting and refreshing tokens until you stop it, and prints a warning (orange on a color terminal) when it starts; the expiry rule above still applies
 
 #### Refresh and revoke grace
 
@@ -1178,7 +1179,7 @@ The steps below describe version 5; commands, marker, and config file names chan
 - `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart ...'`: no refresh succeeded before the token expired, so the broker stopped and revoked its tokens; read `podman logs <name>.broker` for the cause (network, proxy, clock, app), fix it, then run `./sbxctr.sh broker-restart`; the agent keeps running and has no token until then
 - `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart ...'`: the broker ran for `broker_max_runtime` and exited with code 124; run `./sbxctr.sh broker-restart`, or `./sbxctr.sh broker-restart --max-runtime=<duration>` for a longer run
 - `broker_revoke_grace` error naming `broker_refresh`: the grace must be a whole number from 60 through `3600 - broker_refresh - 60`; change one of the two keys, or the option `--revoke-grace`
-- `--max-runtime` usage error (exit 2): the value must be a nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h`; `1.5h` is rejected
+- `--max-runtime` usage error (exit 2): the value must be a nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h`, or exactly `0` for no limit; `1.5h` and `0h` are rejected
 - A long `gh` command in the agent fails with `401` after a token refresh: it started before the refresh and ran longer than `broker_revoke_grace`; start the command again, or raise the grace (`broker_revoke_grace` or `--revoke-grace` on `broker-restart`)
 - A lifecycle command (`pm up`, `pm start`, `pm broker-restart`, `pm stop`, `pm down`) fails because another one holds the project lock: wait for the other command; when no command runs, follow the manual-cleanup hint of the message (the lock is a folder in the project's sandbox folder; do not remove it while a command runs)
 - A warning that `--max-runtime` or `--revoke-grace` cannot change a running broker: `pm up` or `pm start` reused a `serving` broker; run `./sbxctr.sh broker-restart` with the options

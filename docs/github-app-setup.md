@@ -156,7 +156,7 @@ age_identity = "~/.config/sbxctr/yubikey-identity.txt"
 
 - `gh_apps_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
 - `broker_key_timeout` (default 120 s) sets how long the broker waits for the key; it also bounds each wait of `pm up`, `pm start`, and `pm broker-restart`
-- `broker_max_runtime` (default `4h`) and `broker_revoke_grace` (default `600` s) also work in `[general]` and `[container]`; set them in the user file for all projects or in a project's `sbxctr.toml` (`INSTRUCTIONS.md`, section 12)
+- `broker_max_runtime` (default `4h`; `0` for no limit) and `broker_revoke_grace` (default `600` s) also work in `[general]` and `[container]`; set them in the user file for all projects or in a project's `sbxctr.toml` (`INSTRUCTIONS.md`, section 12)
 - A project file may set them too (files `user,project`); it beats the user file (`INSTRUCTIONS.md`, section 1)
 - A relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file; use `~/` or an absolute path to be explicit
 - `broker = "on"` and the per-project keys (`gh_apps_token_repos`, `gh_apps_token_perms`, and others) usually go into the project's `sbxctr.toml` (`broker` in `[general]`, the others in `[container.broker]`); see `INSTRUCTIONS.md`, section 12

@@ -182,7 +182,7 @@ GitHub token broker (optional, off by default): short-lived GitHub App tokens fo
 ```
 
 - Broker keys (`broker`, `broker_*`, `gh_apps_*`, `age_identity`, `git_*`) go into `config.toml` or `sbxctr.toml`; `gh_apps_key_file` and `age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
-- `broker_max_runtime` (default `4h`) and `broker_revoke_grace` (default `600` s, range 60 to 3600 − `broker_refresh` − 60) also work in `[general]` and `[container]`; the options `--max-runtime` and `--revoke-grace` of `up`, `start`, and `broker-restart` beat the keys for one run
+- `broker_max_runtime` (default `4h`; `0` for no limit) and `broker_revoke_grace` (default `600` s, range 60 to 3600 − `broker_refresh` − 60) also work in `[general]` and `[container]`; the options `--max-runtime` and `--revoke-grace` of `up`, `start`, and `broker-restart` beat the keys for one run
 - Lifecycle: `pm up` and `pm start` read the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) and load the key only when the broker needs it; every wait is bounded; one lifecycle command at a time per project
 - The broker stops by itself (fail closed) when no refresh succeeds before the token expires, or at `broker_max_runtime`; it prints the recovery command, and `broker-restart` brings it back with a new key load
 - One-time setup: [`docs/github-app-setup.md`](docs/github-app-setup.md); settings and troubleshooting: `INSTRUCTIONS.md`, section 12

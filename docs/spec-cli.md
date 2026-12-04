@@ -88,7 +88,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - exclusion: `<cmd>: <a> and <b> exclude each other`
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
 - ER-03 Runtime errors (exit 1) print one line `<PROG>: <message>` to stderr, with no `see` line
-- ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code (unchanged)
+- ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
 - ER-05 Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
@@ -262,7 +262,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
   - `--force` for `completion` and `install` reads `allow tagged builds and replace existing targets` instead (no backup is kept there; IM-09)
   - each description is at most 52 characters, so a line stays within 80 columns
   - `--max-runtime` and `--revoke-grace` take one value, as `--max-runtime=2h` or `--max-runtime 2h` (OP-12 style)
-    - `--max-runtime`: a nonzero whole number and one of `s`, `m`, `h`, or `d`; `1.5h` and a missing unit are usage errors (exit 2)
+    - `--max-runtime`: a nonzero whole number and one of `s`, `m`, `h`, or `d`, or exactly `0` for no limit; `1.5h`, `0h`, and a missing unit are usage errors (exit 2)
     - `--revoke-grace`: whole seconds; the broker keys' range check (`docs/spec-gh-token-broker.md`, CFG-22) applies together with `broker_refresh`
     - both change the broker run that the command starts, never an existing broker that `up` or `start` reuses; they are not written to a file, and `broker-restart` with them is the way to change a running broker
     - precedence for each: option, `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, project file, user file, default
