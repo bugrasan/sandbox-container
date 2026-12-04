@@ -1191,7 +1191,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   done
 }
 
-# --- HTTP errors of the mint (BR-76 to BR-79, TST-10) ---
+# --- HTTP errors of the mint (BR-76 to BR-78, TST-10) ---
 
 GH_422='{"message":"The permissions requested are not granted to this installation.","documentation_url":"https://docs.github.com/rest/apps/apps#create-an-installation-access-token-for-an-app"}'
 

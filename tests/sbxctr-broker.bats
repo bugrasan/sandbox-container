@@ -707,6 +707,54 @@ expect_config_error() {
   [ "$(grep -c 'error:' <<<"$output")" -eq 1 ]
 }
 
+@test "config validate: every broker problem is its own error line (D3)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"' \
+    'broker_refresh = "5"'
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: gh_apps_client_id is not set"* ]]
+  [[ "$output" == *"error: broker_refresh '5' is invalid"* ]]
+  [[ "$output" == *"error: key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  [[ "$output" != *"broker_revoke_grace"* ]]
+  [[ "$output" != *"broker settings OK"* ]]
+}
+
+@test "config validate: broker problems do not stop the other checks (D3)" {
+  broker_fixture
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  write_proj '[general]' 'broker = "on"' 'bogus_key = "x"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *bogus_key* ]]
+  [[ "$output" == *"error: key file"* ]]
+}
+
+@test "broker on: up and start report all broker problems in one run (D4)" {
+  broker_fixture
+  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  local c
+  for c in up start broker-restart; do
+    run "$SCRIPT" pm "$c"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"gh_apps_client_id is not set; set it in [container.broker] of $CONF"* ]]
+    [[ "$output" == *"key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  done
+  no_compose_call
+}
+
+@test "broker on: no origin and invalid permissions are both reported (D3)" {
+  broker_fixture
+  git -C "$DEMO/demo" remote remove origin
+  SBXCTR_GH_APPS_TOKEN_PERMS='contents:owner' run "$SCRIPT" pm up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"gh_apps_token_perms entry 'contents:owner' is invalid"* ]]
+  [ "$(grep -c 'gh_apps_token_repos' <<<"$output")" -eq 1 ]
+}
+
 @test "config validate: complete broker settings print broker settings OK (CF-57)" {
   broker_fixture
   run "$SCRIPT" config validate

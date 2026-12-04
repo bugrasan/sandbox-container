@@ -1101,17 +1101,19 @@ cf_gen() {
   echo "$PROG: wrote $target"
 }
 
-# With the broker on, runs the checks of up and start (settings and preflight)
-# in a subshell, so the first problem is reported as an error and validate
-# goes on; fails if there is one. Exit 2 in the subshell means broker off.
+# With the broker on, reports every broker problem as an error and fails if
+# there is one. A broker value that is neither on nor off is one such error;
+# exit 2 in the subshell means broker off.
 check_broker_config() {
   local out rc=0
-  out=$( { broker_is_on || exit 2; load_broker_settings; broker_preflight; } 2>&1 ) || rc=$?
+  out=$( { broker_is_on || exit 2; } 2>&1 ) || rc=$?
   case $rc in
-    0) echo "$PROG: broker settings OK" ;;
-    2) ;;
-    *) out=${out%%$'\n'*}; echo "$PROG: error: ${out#"$PROG": }" >&2; return 1 ;;
+    0) ;;
+    2) return 0 ;;
+    *) echo "$PROG: error: ${out#"$PROG": }" >&2; return 1 ;;
   esac
+  check_broker_settings all 'error: ' || return 1
+  echo "$PROG: broker settings OK"
 }
 
 cf_validate() {
@@ -1247,7 +1249,7 @@ default_broker_repo() {
   echo "$url"
 }
 
-# Sets BR_PERMS_JSON from the list $1 of name:level pairs
+# Prints the permissions JSON for the list $1 of name:level pairs
 parse_perms() {
   local list=$1 item seen_perm=,
   local -a items
@@ -1263,8 +1265,8 @@ parse_perms() {
     seen_perm+=${BASH_REMATCH[1]},
   done
   command -v jq >/dev/null || die "jq not found"
-  BR_PERMS_JSON=$(jq -nc '$ARGS.positional | map(split(":") | {(.[0]): .[1]}) | add' \
-    --args "${items[@]}")
+  jq -nc '$ARGS.positional | map(split(":") | {(.[0]): .[1]}) | add' \
+    --args "${items[@]}"
 }
 
 # Succeeds if $1 is a number from $2 to $3; the length test comes first so a
@@ -1274,60 +1276,92 @@ in_range() {
   [[ $1 =~ ^[0-9]+$ ]] && ((${#n} <= 5)) && ((10#${n:-0} >= $2 && 10#${n:-0} <= $3))
 }
 
-# Sets the BR_* variables from the settings; dies on the first invalid value
+# The broker problems found by load_broker_settings and broker_preflight
+BR_PROBLEMS=()
+
+# Records problem $1; the text is the message that die would print
+br_problem() { BR_PROBLEMS+=("$1"); }
+
+# Runs the command in a subshell, since it may die; on success its output goes
+# to BR_OUT, on failure its message (without the program name) is a problem
+br_try() {
+  local out
+  if out=$("$@" 2>&1); then BR_OUT=$out; return 0; fi
+  br_problem "${out#"$PROG": }"
+  return 1
+}
+
+# Sets the BR_* variables from the settings; records every invalid value in
+# BR_PROBLEMS and goes on with a default for it
 load_broker_settings() {
-  local v
+  local v refresh_ok=1 repo_ok=1
   BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
-    die "gh_apps_client_id is not set; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_client_id is not set; set it in [container.broker] of $(user_config_path)"
   BR_INSTALL_ID=$(setting gh_apps_installation_id '' broker)
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
-    die "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
-  [ -n "$BR_REPOS" ] || BR_REPOS=$(default_broker_repo) || exit 1
-  [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
-    ,$BR_REPOS, != *,..,* ]] ||
-    die "gh_apps_token_repos '$BR_REPOS' is invalid; use repo names separated by ','"
-  parse_perms "$(setting gh_apps_token_perms "$DEFAULT_GH_PERMS" broker)"
-  v=$(setting broker_refresh 2700 broker)
-  if ! in_range "$v" 300 3300; then
-    die "broker_refresh '$v' is invalid; use a number of seconds from 300 to 3300"
+  if [ -z "$BR_REPOS" ]; then
+    if br_try default_broker_repo; then BR_REPOS=$BR_OUT; else repo_ok=0; fi
   fi
-  BR_REFRESH=$((10#$v))
+  if ((repo_ok)) && ! [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
+    ,$BR_REPOS, != *,..,* ]]; then
+    br_problem "gh_apps_token_repos '$BR_REPOS' is invalid; use repo names separated by ','"
+  fi
+  BR_PERMS_JSON='{}'
+  if br_try parse_perms "$(setting gh_apps_token_perms "$DEFAULT_GH_PERMS" broker)"; then
+    BR_PERMS_JSON=$BR_OUT
+  fi
+  v=$(setting broker_refresh 2700 broker)
+  if in_range "$v" 300 3300; then
+    BR_REFRESH=$((10#$v))
+  else
+    br_problem "broker_refresh '$v' is invalid; use a number of seconds from 300 to 3300"
+    BR_REFRESH=2700 refresh_ok=0
+  fi
   if opt_set --max-runtime; then BR_MAX_RUNTIME=${OPTS[--max-runtime]}
   else BR_MAX_RUNTIME=$(setting broker_max_runtime 4h broker)
   fi
   [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
-    die "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
+    br_problem "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
   if opt_set --revoke-grace; then v=${OPTS[--revoke-grace]}
   else v=$(setting broker_revoke_grace 600 broker)
   fi
-  if ! in_range "$v" 60 $((3600 - BR_REFRESH - 60)); then
-    die "broker_revoke_grace '$v' is invalid; use whole seconds from 60 to $((3600 - BR_REFRESH - 60)) (3600 - broker_refresh - 60, with broker_refresh $BR_REFRESH)"
+  BR_REVOKE_GRACE=600
+  # The upper bound depends on broker_refresh; skip it when that is invalid
+  if ((refresh_ok)); then
+    if in_range "$v" 60 $((3600 - BR_REFRESH - 60)); then
+      BR_REVOKE_GRACE=$((10#$v))
+    else
+      br_problem "broker_revoke_grace '$v' is invalid; use whole seconds from 60 to $((3600 - BR_REFRESH - 60)) (3600 - broker_refresh - 60, with broker_refresh $BR_REFRESH)"
+    fi
   fi
-  BR_REVOKE_GRACE=$((10#$v))
   v=$(setting broker_key_timeout 120 broker)
-  if ! in_range "$v" 10 600; then
-    die "broker_key_timeout '$v' is invalid; use a number of seconds from 10 to 600"
+  if in_range "$v" 10 600; then
+    BR_KEY_TIMEOUT=$((10#$v))
+  else
+    br_problem "broker_key_timeout '$v' is invalid; use a number of seconds from 10 to 600"
+    BR_KEY_TIMEOUT=120
   fi
-  BR_KEY_TIMEOUT=$((10#$v))
   BR_KEY_FILE=$(setting gh_apps_key_file "$HOME/.config/sbxctr/gh-app.pem.age" broker)
   BR_IDENTITY=$(setting age_identity '' broker)
+  BR_GIT_NAME='-' BR_GIT_EMAIL='-'
   v=$(setting git_author host agent)
   case $v in
     host)
       BR_GIT_NAME=$(git -C "$PROJECT_DIR/$NAME" config user.name || true)
       [ -n "$BR_GIT_NAME" ] ||
-        die "git user.name is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\""
+        br_problem "git user.name is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\""
       BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$NAME" config user.email || true)
       [ -n "$BR_GIT_EMAIL" ] ||
-        die "git user.email is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\"" ;;
+        br_problem "git user.email is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\"" ;;
     app)
       BR_GIT_NAME=$(setting git_app_name '' agent)
-      [ -n "$BR_GIT_NAME" ] || die "git_app_name is not set; git_author = \"app\" needs it"
+      [ -n "$BR_GIT_NAME" ] || br_problem "git_app_name is not set; git_author = \"app\" needs it"
       BR_GIT_EMAIL=$(setting git_app_email '' agent)
-      [ -n "$BR_GIT_EMAIL" ] || die "git_app_email is not set; git_author = \"app\" needs it" ;;
-    *) die "git_author is '$v'; use \"host\" or \"app\"" ;;
+      [ -n "$BR_GIT_EMAIL" ] || br_problem "git_app_email is not set; git_author = \"app\" needs it" ;;
+    *) br_problem "git_author is '$v'; use \"host\" or \"app\"" ;;
   esac
 }
 
@@ -1338,21 +1372,38 @@ broker_placeholders() {
   BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
 }
 
-# Checks before up, start, and broker-restart (CFG-21, PRX-07)
+# Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
+# problem in BR_PROBLEMS
 broker_preflight() {
   grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
-    die "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN config policy --diff'"
+    br_problem "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN config policy --diff'"
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
-    die "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [container.broker] (see docs/github-app-setup.md)"
+    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [container.broker] (see docs/github-app-setup.md)"
   fi
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
-    die "age identity $BR_IDENTITY is not a readable file; check age_identity in [container.broker]"
-  command -v age >/dev/null || die "age not found; install it to decrypt the GitHub App key"
-  if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY"; then
+    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [container.broker]"
+  command -v age >/dev/null || br_problem "age not found; install it to decrypt the GitHub App key"
+  if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY" 2>/dev/null; then
     command -v age-plugin-yubikey >/dev/null ||
-      die "age-plugin-yubikey not found; $BR_IDENTITY needs it to decrypt the GitHub App key"
+      br_problem "age-plugin-yubikey not found; $BR_IDENTITY needs it to decrypt the GitHub App key"
   fi
 }
+
+# The one check of the broker settings, used by up, start, broker-restart,
+# broker-check, and config validate. Mode "all" adds the preflight checks.
+# Prints each problem as its own line, with the optional label $2 after the
+# program name, and fails if there is one. The BR_* variables are set.
+check_broker_settings() {
+  local p
+  BR_PROBLEMS=()
+  load_broker_settings
+  [ "$1" != all ] || broker_preflight
+  for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
+    echo "$PROG: ${2:-}$p" >&2
+  done
+  [ "${#BR_PROBLEMS[@]}" -eq 0 ]
+}
+
 
 # --- lifecycle lock (CMD-33) ---
 
@@ -1830,10 +1881,9 @@ pm_exec() {
   if [ "$BROKER" = on ]; then
     case $cmd in
       up | start | broker-restart)
-        load_broker_settings
-        broker_preflight ;;
+        check_broker_settings all || exit 1 ;;
       broker-check)
-        load_broker_settings
+        check_broker_settings settings || exit 1
         SKIP_SOCKET_START=1 ;;
       *) broker_placeholders ;;
     esac
