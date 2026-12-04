@@ -10,7 +10,6 @@ Options (all optional):
   --max-per-page N         cap of per_page on listings (default 100)
   --token-life SECONDS     token life for expires_at (default 3600)
   --token-pad LENGTH       pad minted tokens with "x" to this length
-  --mint-delay SECONDS     wait before a mint answers (default 0)
   --installation-perms JSON  permissions of the installation, answered by
                            GET /app/installations/<id> (default: contents,
                            pull_requests, issues write; actions, checks,
@@ -29,6 +28,8 @@ Control routes (POST, no authorization):
                              optional (500, {"message": "mint failed"});
                              a string body is sent as is, text/html
   /_control/mint-ok          mints work again
+  /_control/hold-mint        later mints wait (at most 60 s) before they answer
+  /_control/release-mint     waiting and later mints proceed
   /_control/token-life       body: whole seconds for later mints
   /_control/repo-status      JSON {"repo": "o/r", "status": 401 | "drop"}
                              forces the status of GET /repos/o/r; "drop"
@@ -61,7 +62,6 @@ parser.add_argument("--suspended", action="store_true")
 parser.add_argument("--max-per-page", type=int, default=100)
 parser.add_argument("--token-life", type=int, default=3600)
 parser.add_argument("--token-pad", type=int, default=0)
-parser.add_argument("--mint-delay", type=float, default=0)
 parser.add_argument("--installation-perms", default=json.dumps({
     "contents": "write", "pull_requests": "write", "issues": "write",
     "actions": "read", "checks": "read", "statuses": "read",
@@ -70,6 +70,10 @@ args = parser.parse_args()
 
 log = open(args.logfile, "a")
 lock = threading.Lock()
+# Cleared by /_control/hold-mint; a mint waits for it, bounded so that a
+# forgotten release cannot hang a mint forever
+mint_gate = threading.Event()
+mint_gate.set()
 count = [0]
 valid = set()
 repos = [r for r in args.repos.split(",") if r]
@@ -211,7 +215,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(state["fail_mint"],
                        {"message": "mint failed"} if body is None else body)
             return
-        time.sleep(args.mint_delay)
+        mint_gate.wait(60)
         with lock:
             count[0] += 1
             n = count[0]
@@ -232,6 +236,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/_control/mint-ok":
             state["fail_mint"] = None
             state["fail_body"] = None
+        elif path == "/_control/hold-mint":
+            mint_gate.clear()
+        elif path == "/_control/release-mint":
+            mint_gate.set()
         elif path == "/_control/token-life":
             state["life"] = int(body)
         elif path == "/_control/repo-status":

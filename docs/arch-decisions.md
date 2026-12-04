@@ -956,3 +956,27 @@ Decision:
 Consequences:
 - Each cell finishes sooner, and bats runs on 2 runners instead of 5 for `all`
 - An arm64-only defect in the stubbed code paths stays unseen (TD-11)
+
+## AD-52 – Faster bats tests without narrower timing windows
+
+Context:
+- A serial run of all 11 test files took 552 s for 1,017 tests
+- `tests/broker.bats` took 115.7 s wall time but only 37.8 s CPU, so it waits on sleeps
+- Each `tests/sbxctr*.bats` test copied the sandbox folder with `rsync` and wrote the stubs in `setup_fixture`; tests that call `init_fixture` also built two git repos (about 300 ms)
+- Four help tests ran the same help calls (about 95) one after another
+- Many tests ran a shared code path once per command form (`X`, `pm X`)
+
+Decision:
+- Per-file template: `setup_file` in each `tests/sbxctr*.bats` file calls `fixture_template`, which builds `$BATS_FILE_TMPDIR/fixture` (`sbx/`, `stubs/`, and `repos/` with `project.git` and `sandbox.git`); `setup_fixture` and `init_fixture` copy it with `cp -a`; the build sets `HOME` and `XDG_CONFIG_HOME` to hide the user's git config
+- One pass over the same inputs: one test (H-01, H-03, H-04, H-11) runs every call of `all_help_calls` once in a child `bash` and reports all violations; `check_cmd_help` checks the layout once on `help <words>`, and `<words> -h` and `<words> --help` must give the same text
+- One test form per shared code path: in `tests/sbxctr-broker.bats`, the lock, run option, reuse, and broker-restart tests run each command in one form, mixing `X` and `pm X`, because both reach `pm_exec` and share `parse_opts` and `check_run_opts`; every option form and every bad `--max-runtime` value runs on `pm up` only; the CFG-22 test of `broker_revoke_grace` uses spot checks, because CFG-23 keeps the full ladder and both keys use the same resolver; CO-07 checks the run options without the `podman` group, because `pm` and `podman` share one completion branch
+- Faster polling in `tests/broker.bats`: loops sleep 0.02 s with five times the tries, so every bound stays the same; some tests wait for fewer refresh cycles at the same slack (for example `MINT ghs_8` in the revoker-count test and `--token-life 64` with a 2 s refresh in the near-deadline test)
+- The mock API has `/_control/hold-mint` and `/_control/release-mint` (a mint waits at most 60 s); they replace `--mint-delay`
+- Unchanged on purpose: real-time windows that detect a defect – "max runtime 0 sets no limit" (4 s), the expiry tests, the refresh-period tests, the long-running gh test, the "capped at its expiry" test, and the CFG-22 range and `--revoke-grace` range tests
+
+Consequences:
+- A new `tests/sbxctr*.bats` file must define `setup_file() { fixture_template; }`, or each test fails in setup with "setup_fixture: setup_file must call fixture_template"
+- Tests of one file share the template, so the commit hashes in `project.git` and `sandbox.git` are the same across tests; no test may change `$BATS_FILE_TMPDIR/fixture`
+- A speedup must not shorten a timing window that detects a defect; a test may poll faster or wait for fewer cycles when the detection margin stays the same
+- A command form that shares a code path needs one test form, not every form
+- The serial time of the 9 changed files dropped from 538 s to about 405 s; the suite has 1,014 tests

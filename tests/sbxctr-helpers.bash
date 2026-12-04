@@ -2,11 +2,35 @@
 # bats-assert); $output, $stderr, and $status are set by bats `run`
 # shellcheck shell=bash disable=SC2034,SC2154
 
-# Copies this sandbox folder to $TMP/_demo/sandbox with local/ seeded from
-# templates/ and the sbxctr.toml marker in $TMP/_demo; stubs docker-compose,
-# systemctl, and podman; HOME and XDG_* point into the test's temp dir; the
-# test starts in the project's sandbox/ folder, where detection finds the root
+# Builds the per-file template $BATS_FILE_TMPDIR/fixture: sbx/ (a copy of this
+# sandbox folder), stubs/, and repos/ (project.git, sandbox.git); each test
+# copies it; call it from setup_file
+fixture_template() {
+  local tpl=$BATS_FILE_TMPDIR/fixture wip=$BATS_FILE_TMPDIR/fixture.wip
+  mkdir -p "$wip/sbx" "$wip/stubs" "$wip/repos"
+  # local/ as in a fresh clone: only .gitkeep; /.git exists when this folder
+  # is the root of the sandbox-container repo and must not be copied
+  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
+    "$BATS_TEST_DIRNAME/../" "$wip/sbx/"
+  write_stubs "$wip/stubs"
+  # HOME and XDG_CONFIG_HOME hide the user's git config, as in the tests
+  HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg \
+    make_repo "$wip/repos/project.git"
+  HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg \
+    make_repo "$wip/repos/sandbox.git" "$wip/sbx"
+  mv "$wip" "$tpl"
+}
+
+# Copies $BATS_FILE_TMPDIR/fixture to $TMP/_demo/sandbox with local/ seeded
+# from templates/ and the sbxctr.toml marker in $TMP/_demo; stubs
+# docker-compose, systemctl, and podman; HOME and XDG_* point into the test's
+# temp dir; the test starts in the project's sandbox/ folder, where detection
+# finds the root
 setup_fixture() {
+  [ -d "$BATS_FILE_TMPDIR/fixture" ] || {
+    echo "setup_fixture: setup_file must call fixture_template" >&2
+    return 1
+  }
   REAL_COMPOSE=$(command -v docker-compose || true)
   REAL_GIT=$(command -v git)
   TMP=$(readlink -f "$BATS_TEST_TMPDIR")
@@ -38,10 +62,7 @@ setup_fixture() {
   DEMO=$TMP/_demo
   SBX=$DEMO/sandbox
   mkdir -p "$SBX"
-  # local/ as in a fresh clone: only .gitkeep; /.git exists when this folder
-  # is the root of the sandbox-container repo and must not be copied
-  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
-    "$BATS_TEST_DIRNAME/../" "$SBX/"
+  cp -a "$BATS_FILE_TMPDIR/fixture/sbx/." "$SBX/"
   mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
   PROJFILE=$DEMO/sbxctr.toml
   printf '# test marker\n' >"$PROJFILE"
@@ -55,7 +76,7 @@ setup_fixture() {
   export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$TMP/xdg
   : >"$STUB_LOG"
   mkdir -p "$XDG_RUNTIME_DIR" "$TMP/stubs"
-  write_stubs "$TMP/stubs"
+  cp -a "$BATS_FILE_TMPDIR/fixture/stubs/." "$TMP/stubs/"
   export PATH="$TMP/stubs:$PATH"
   cd "$SBX" || return 1
 }
@@ -600,11 +621,11 @@ make_repo() {
   git -C "$work" push -q "$bare" main
 }
 
-# Project repo and a sandbox repo made from the fixture copy (its .gitignore
-# keeps only local/.gitkeep); env defaults for init
+# Copies the template repos: project.git and sandbox.git, made from the
+# fixture copy (its .gitignore keeps only local/.gitkeep); env defaults for init
 init_fixture() {
-  make_repo "$TMP/repos/project.git"
-  make_repo "$TMP/repos/sandbox.git" "$SBX"
+  mkdir -p "$TMP/repos"
+  cp -a "$BATS_FILE_TMPDIR/fixture/repos/." "$TMP/repos/"
   REPO=$TMP/repos/project.git
   export SBXCTR_CODE_DIR=$TMP/code SBXCTR_SANDBOX_URL=$TMP/repos/sandbox.git
   PROJ=$SBXCTR_CODE_DIR/_demo

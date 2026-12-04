@@ -6,6 +6,10 @@
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
+setup_file() {
+  fixture_template
+}
+
 setup() {
   setup_fixture
 }
@@ -1406,12 +1410,14 @@ pid_gone() {
 
 # --- project lock (CMD-33) ---
 
+# Both forms of a command reach pm_exec, which takes the lock: one form per
+# command is enough, mixed so that both dispatch paths stay covered
 @test "lock: up, start, broker-restart, stop, and down hold a lock until they end" {
   broker_fixture
   local spec lock
   local -a args
-  for spec in "up:pm up" "start:pm start" "up:pm broker-restart" "stop:pm stop" \
-    "stop:pm down" "up:up" "start:start" "up:broker-restart" "stop:stop" "stop:down"; do
+  for spec in "up:pm up" "start:start" "up:pm broker-restart" "stop:stop" \
+    "stop:pm down"; do
     read -ra args <<<"${spec#*:}"
     start_held "${spec%%:*}" "${args[@]}"
     lock=$(held_lock_dir)
@@ -1442,8 +1448,7 @@ pid_gone() {
   start_held up pm up
   lock=$(held_lock_dir)
   before=$(wc -l <"$STUB_LOG")
-  for cmd in "pm up" "pm start" "pm broker-restart" "pm stop" "pm down" "up" \
-    "start" "broker-restart" "stop" "down"; do
+  for cmd in "pm up" "start" "pm broker-restart" "stop" "pm down"; do
     read -ra args <<<"$cmd"
     run_sbx "${args[@]}"
     [ "$status" -eq 1 ] || { echo "$cmd: status $status: $output" >&2; return 1; }
@@ -1471,8 +1476,7 @@ lifecycle_calls() {
 @test "lock: with the broker off, up, start, stop, and down hold a lock until they end" {
   local spec lock
   local -a args
-  for spec in "up:pm up" "start:pm start" "stop:pm stop" "stop:pm down" \
-    "up:up" "start:start" "stop:stop" "stop:down"; do
+  for spec in "up:pm up" "start:start" "stop:pm stop" "stop:down"; do
     read -ra args <<<"${spec#*:}"
     start_held "${spec%%:*}" "${args[@]}"
     lock=$(held_lock_dir)
@@ -1491,7 +1495,7 @@ lifecycle_calls() {
   start_held up pm up
   lock=$(held_lock_dir)
   before=$(lifecycle_calls)
-  for cmd in "pm up" "pm start" "pm stop" "pm down" "up" "start" "stop" "down"; do
+  for cmd in "pm up" "start" "pm stop" "down"; do
     read -ra args <<<"$cmd"
     SBXCTR_BROKER=off run_sbx "${args[@]}"
     [ "$status" -eq 1 ] || { echo "$cmd: status $status: $output" >&2; return 1; }
@@ -1544,8 +1548,7 @@ lifecycle_calls() {
   local cmd
   local -a args
   start_held up pm up
-  for cmd in "pm ps" "pm build" "pm proxy-restart" "ps" "build" "proxy-restart" \
-    "pm broker-check" "broker-check"; do
+  for cmd in "pm ps" "build" "pm proxy-restart" "broker-check"; do
     read -ra args <<<"$cmd"
     run_sbx "${args[@]}"
     [ "$status" -eq 0 ] || { echo "$cmd: status $status: $output" >&2; return 1; }
@@ -1709,8 +1712,11 @@ expect_export() {
   local c form e
   local -a cmd
   for c in "pm up" "up" "pm start" "start" "pm broker-restart" "broker-restart"; do
-    for form in "--max-runtime=2h --revoke-grace=120" \
-      "--max-runtime 2h --revoke-grace 120" "--revoke-grace 120 --max-runtime=2h"; do
+    # the option parser is shared: every form on pm up, one form on the others
+    local -a forms=("--max-runtime=2h --revoke-grace=120")
+    [ "$c" != "pm up" ] || forms+=("--max-runtime 2h --revoke-grace 120" \
+      "--revoke-grace 120 --max-runtime=2h")
+    for form in "${forms[@]}"; do
       read -ra cmd <<<"$c $form"
       rm -f "$STUB_LOG.env"
       run_sbx "${cmd[@]}"
@@ -1746,17 +1752,24 @@ expect_export() {
   for v in 30s 90m 2h 1d 10h 0; do
     expect_export SBXI_BROKER_MAX_RUNTIME "$v" --max-runtime "$v"
   done
+  # one check (check_run_opts) serves all six commands: every value on one
+  # command, one bad value and the missing value on each command
+  for v in 0h 00 00m 0s 0d 1.5h 2 h -1h 2w 2hh ""; do
+    : >"$STUB_LOG"
+    run --separate-stderr "$SCRIPT" pm up --max-runtime="$v"
+    [ "$status" -eq 2 ] || { echo "pm up --max-runtime='$v': status $status" >&2; return 1; }
+    [[ $stderr == *"--max-runtime"* ]]
+    no_compose_call
+  done
   local c
   local -a cmd
   for c in "pm up" "pm start" "pm broker-restart" "up" "start" "broker-restart"; do
-    for v in 0h 00 00m 0s 0d 1.5h 2 h -1h 2w 2hh ""; do
-      : >"$STUB_LOG"
-      read -ra cmd <<<"$c"
-      run --separate-stderr "$SCRIPT" "${cmd[@]}" --max-runtime="$v"
-      [ "$status" -eq 2 ] || { echo "$c --max-runtime='$v': status $status" >&2; return 1; }
-      [[ $stderr == *"--max-runtime"* ]]
-      no_compose_call
-    done
+    : >"$STUB_LOG"
+    read -ra cmd <<<"$c"
+    run --separate-stderr "$SCRIPT" "${cmd[@]}" --max-runtime=0h
+    [ "$status" -eq 2 ] || { echo "$c --max-runtime=0h: status $status" >&2; return 1; }
+    [[ $stderr == *"--max-runtime"* ]]
+    no_compose_call
     run --separate-stderr "$SCRIPT" "${cmd[@]}" --max-runtime
     [ "$status" -eq 2 ]
     no_compose_call
@@ -1794,8 +1807,8 @@ expect_export() {
   broker_fixture
   local c o
   local -a cmd
-  for c in "pm stop" "pm down" "pm ps" "pm build" "pm proxy-restart" "pm broker-check" \
-    "stop" "down" "ps" "build" "proxy-restart" "broker-check"; do
+  # both forms share the parser: one form per command, mixed
+  for c in "pm stop" "down" "pm ps" "build" "pm proxy-restart" "broker-check"; do
     for o in --max-runtime=2h --revoke-grace=120; do
       : >"$STUB_LOG"
       read -ra cmd <<<"$c"
@@ -1879,10 +1892,20 @@ check_precedence() {
     SBXI_BROKER_MAX_RUNTIME 4h 11m 12m 13m 14m 15m 16m 17m 18m
 }
 
-@test "CFG-22 precedence of broker_revoke_grace: option, variable, project, user, default" {
+@test "CFG-22 precedence of broker_revoke_grace: default, project, variable, option" {
   broker_fixture
-  check_precedence broker_revoke_grace SBXCTR_BROKER_REVOKE_GRACE --revoke-grace \
-    SBXI_BROKER_REVOKE_GRACE 600 101 102 103 104 105 106 107 108
+  local -a app=('gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"')
+  export STUB_BROKER_STATE=serving
+  write_conf '[container.broker]' "${app[@]}"
+  # the resolver is shared with CFG-23: spot checks show each source is wired
+  expect_export SBXI_BROKER_REVOKE_GRACE 600
+  write_proj '[general]' 'broker = "on"' '[container.broker]' 'broker_revoke_grace = "104"'
+  expect_export SBXI_BROKER_REVOKE_GRACE 104
+  export SBXCTR_BROKER_REVOKE_GRACE=106
+  expect_export SBXI_BROKER_REVOKE_GRACE 106
+  expect_export SBXI_BROKER_REVOKE_GRACE 108 --revoke-grace 108
+  unset SBXCTR_BROKER_REVOKE_GRACE
+  expect_export SBXI_BROKER_REVOKE_GRACE 104
 }
 
 @test "run options: an empty SBXCTR variable counts as unset" {
@@ -1911,7 +1934,8 @@ check_precedence() {
   export STUB_BROKER_STATE=serving
   local c o
   local -a cmd
-  for c in "pm up" "pm start" "up" "start"; do
+  # both forms share the warning code: one form per command
+  for c in "pm up" "start"; do
     for o in --max-runtime=2h --revoke-grace=120; do
       read -ra cmd <<<"$c $o"
       run_sbx "${cmd[@]}"
@@ -1968,20 +1992,22 @@ check_precedence() {
   broker_fixture
   local st c
   local -a cmd
+  local -A form=([serving]="pm broker-restart" [stale]=broker-restart
+    [waiting]="pm broker-restart" [minting]=broker-restart)
+  # both forms share pm_exec: alternate them across the states
   for st in serving stale waiting minting; do
-    for c in "pm broker-restart" "broker-restart"; do
-      rm -rf "$STUB_LOG.ctr"
-      : >"$STUB_LOG"
-      read -ra cmd <<<"$c"
-      STUB_BROKER_STATE=$st run_sbx "${cmd[@]}"
-      [ "$status" -eq 0 ] || { echo "$st $c: $output" >&2; return 1; }
-      [ "$(log_count '^docker-compose up -d --no-deps --force-recreate broker$')" -eq 1 ]
-      [ "$(call_log | grep -cE '^docker-compose (up|start|stop|down|build)')" -eq "$(call_log | grep -cE '^docker-compose (up|start|stop|down|build) .*broker$')" ] || {
-        echo "$st $c: a call without broker: $(call_log)" >&2
-        return 1
-      }
-      [ "$(log_count "$REST_UP|$REST_START")" -eq 0 ]
-    done
+    c=${form[$st]}
+    rm -rf "$STUB_LOG.ctr"
+    : >"$STUB_LOG"
+    read -ra cmd <<<"$c"
+    STUB_BROKER_STATE=$st run_sbx "${cmd[@]}"
+    [ "$status" -eq 0 ] || { echo "$st $c: $output" >&2; return 1; }
+    [ "$(log_count '^docker-compose up -d --no-deps --force-recreate broker$')" -eq 1 ]
+    [ "$(call_log | grep -cE '^docker-compose (up|start|stop|down|build)')" -eq "$(call_log | grep -cE '^docker-compose (up|start|stop|down|build) .*broker$')" ] || {
+      echo "$st $c: a call without broker: $(call_log)" >&2
+      return 1
+    }
+    [ "$(log_count "$REST_UP|$REST_START")" -eq 0 ]
   done
 }
 

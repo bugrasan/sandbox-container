@@ -39,6 +39,10 @@
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
+setup_file() {
+  fixture_template
+}
+
 setup() {
   setup_fixture
   # --write refuses a tagged build without --force; the fixture copy is a
@@ -613,7 +617,8 @@ bash_names() {
 @test "CO-07 the run options of up, start, and broker-restart (CMD-32)" {
   gen_completion
   local g c
-  for g in "" "pm " "podman "; do
+  # pm and podman share one completion branch; the test above covers podman
+  for g in "" "pm "; do
     check_line "${g}up " --build --max-runtime --revoke-grace --help
     check_line "${g}up --max-runtime 2h " --build --revoke-grace --help
     check_line "${g}up --build --revoke-grace 600 " --max-runtime --help
