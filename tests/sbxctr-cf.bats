@@ -8,6 +8,10 @@
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
+setup_file() {
+  fixture_template
+}
+
 # The shared fixture still carries the old marker name until the helpers
 # change; the files here follow the spec: marker sbxctr.toml, user file
 # config.toml

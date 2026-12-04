@@ -365,6 +365,13 @@ Statements marked "unverified" or "untested" have not been run.
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
 - Without `--force`, the tagged guard runs before config is read, so the refusal does not depend on any config file
 
+**How do I keep a new bats test fast?**
+- In a `tests/sbxctr*.bats` file, define `setup_file() { fixture_template; }`; `setup_fixture` and `init_fixture` then copy a per-file template instead of building it per test (AD-52)
+- Poll in 0.02 s steps and multiply the tries, so the bound stays the same
+- Never shorten a window that detects a defect (an expiry, a refresh period, a "no limit" wait); a test may wait for fewer cycles only when the detection margin stays the same
+- Test one form per command when the forms share a code path (`X` and `pm X` both reach `pm_exec`)
+- Run many calls of a read-only check in one child `bash`, not with `run` in a loop; see the help test H-01 H-03 H-04 H-11
+
 ## Shutdown time
 
 **Why does `pm down` take about 16 seconds, and what does `--now` change?**

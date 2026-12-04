@@ -82,10 +82,10 @@ start_mock() {
     "$BATS_TEST_TMPDIR/port" 3>&- &
   MOCK_PID=$!
   local i
-  for i in $(seq 100); do
+  for i in $(seq 500); do
     [ -s "$BATS_TEST_TMPDIR/port" ] && break
     kill -0 "$MOCK_PID" 2>/dev/null || break
-    sleep 0.1
+    sleep 0.02
   done
   if [ ! -s "$BATS_TEST_TMPDIR/port" ]; then
     echo "mock GitHub API did not start" >&2
@@ -101,15 +101,15 @@ control() {
 }
 
 # Wait up to N * 0.1 s for a background process; sets WAIT_RC to its status
-wait_exit() { # pid [tries]
+wait_exit() { # pid [tries of 0.1 s]
   local i
-  for i in $(seq "${2:-100}"); do
+  for i in $(seq $(( ${2:-100} * 5 ))); do
     if ! kill -0 "$1" 2>/dev/null; then
       WAIT_RC=0
       wait "$1" || WAIT_RC=$?
       return 0
     fi
-    sleep 0.1
+    sleep 0.02
   done
   echo "process $1 is still running" >&2
   return 1
@@ -217,11 +217,12 @@ feed_key() {
   BG_PIDS+=($!)
 }
 
+# Poll every 0.02 s for at most N * 0.1 s
 wait_for() { # pattern file [tries of 0.1 s]
   local i
-  for i in $(seq "${3:-100}"); do
+  for i in $(seq $(( ${3:-100} * 5 ))); do
     grep -q -- "$1" "$2" 2>/dev/null && return 0
-    sleep 0.1
+    sleep 0.02
   done
   echo "timeout waiting for '$1' in $2" >&2
   return 1
@@ -230,20 +231,20 @@ wait_for() { # pattern file [tries of 0.1 s]
 # Wait until every given file has content
 wait_for_files() {
   local i f ok
-  for i in $(seq 100); do
+  for i in $(seq 500); do
     ok=1
     for f in "$@"; do [ -s "$f" ] || ok=0; done
     [ "$ok" = 1 ] && return 0
-    sleep 0.1
+    sleep 0.02
   done
   return 1
 }
 
 wait_for_socket() {
   local i
-  for i in $(seq 100); do
+  for i in $(seq 500); do
     [ -S "$SOCK" ] && return 0
-    sleep 0.1
+    sleep 0.02
   done
   echo "socket $SOCK did not appear" >&2
   return 1
@@ -256,9 +257,9 @@ start_broker() {
   BROKER_PID=$!
   BG_PIDS+=("$BROKER_PID")
   local i
-  for i in $(seq 100); do
+  for i in $(seq 500); do
     [ -p "$KEYDIR/key.fifo" ] && break
-    sleep 0.1
+    sleep 0.02
   done
   feed_key
   wait_for_socket
@@ -562,12 +563,12 @@ b64url_decode() {
   BG_PIDS+=($!)
   # the entrypoint waits for a key; the bridge listens meanwhile
   local i up=0
-  for i in $(seq 50); do
+  for i in $(seq 250); do
     if socat -u /dev/null "TCP:127.0.0.1:$port" 2> /dev/null; then
       up=1
       break
     fi
-    sleep 0.1
+    sleep 0.02
   done
   [ "$up" = 1 ]
   # the bridge outlives gh-app-token in a test; stop it
@@ -678,9 +679,9 @@ s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1)
 time.sleep(30)" "$BATS_TEST_TMPDIR/silent.sock" 3>&- &
   BG_PIDS+=($!)
   local i
-  for i in $(seq 50); do
+  for i in $(seq 250); do
     [ -S "$BATS_TEST_TMPDIR/silent.sock" ] && break
-    sleep 0.1
+    sleep 0.02
   done
   GH_BROKER_TIMEOUT=1 GH_BROKER_SOCK=$BATS_TEST_TMPDIR/silent.sock \
     run timeout 5 gh-token-client token
@@ -708,9 +709,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
     "$BATS_TEST_TMPDIR/slow.log" "$BATS_TEST_TMPDIR/slow.port" 3>&- &
   BG_PIDS+=($!)
   local i
-  for i in $(seq 30); do
+  for i in $(seq 150); do
     [ -s "$BATS_TEST_TMPDIR/slow.port" ] && break
-    sleep 0.1
+    sleep 0.02
   done
   [ -s "$BATS_TEST_TMPDIR/slow.port" ]
   run curl -sS --noproxy '*' -o /dev/null -w '%{http_code}' \
@@ -941,7 +942,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
 # --- state file and work folder (BR-72) ---
 
 @test "state: the broker writes init, waiting, minting, and serving" {
-  start_mock --mint-delay 3
+  # the mint waits at the gate, so the minting state stays visible
+  control hold-mint
   # a mkfifo wrapper records the state file at the moment the FIFO is made
   mkdir "$BATS_TEST_TMPDIR/stubs"
   printf '#!/bin/sh\ncat "%s/state" > "%s/at-mkfifo" 2>&1\nexec "%s" "$@"\n' \
@@ -953,9 +955,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
     > "$BATS_TEST_TMPDIR/broker.out" 2>&1 3>&- &
   BG_PIDS+=($!)
   local i
-  for i in $(seq 50); do
+  for i in $(seq 250); do
     [ -p "$KEYDIR/key.fifo" ] && break
-    sleep 0.1
+    sleep 0.02
   done
   [ -p "$KEYDIR/key.fifo" ]
   [ "$(cat "$BATS_TEST_TMPDIR/at-mkfifo")" = init ]
@@ -963,6 +965,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   feed_key
   wait_for '^minting$' "$BROKER_WORKDIR/state" 50
   [ ! -S "$SOCK" ]
+  control release-mint
   wait_for '^serving$' "$BROKER_WORKDIR/state" 80
   wait_for_socket
 }
@@ -1067,8 +1070,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   GH_APP_KEY=$KEY new_session gh-app-token run --refresh=900 my-repo \
     '{"contents":"read"}' -- true > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- &
   local pid=$! n=0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do
-    sleep 0.1
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 500 ]; do
+    sleep 0.02
     n=$((n + 1))
   done
   if kill -0 "$pid" 2>/dev/null; then
@@ -1126,14 +1129,14 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
 }
 
 @test "grace: the inherited BROKER_REVOKE_GRACE delays the revoke of old tokens" {
-  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
+  export BROKER_REFRESH=1 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
   start_broker
   wait_for '^MINT ghs_3$' "$LOG" 100
   run ! grep -q '^REVOKE' "$LOG"
 }
 
 @test "grace: GH_APP_REFRESH_GRACE overrides the inherited BROKER_REVOKE_GRACE" {
-  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
+  export BROKER_REFRESH=1 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
   export GH_APP_REFRESH_GRACE=1
   start_broker
   wait_for '^REVOKE ghs_1$' "$LOG" 80
@@ -1171,10 +1174,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
 }
 
 @test "grace: a near-deadline refresh still revokes the old token by its expiry minus 60 s" {
-  # ghs_1 has 65 s of life, so its deadline is about 5 s after the mint; the
-  # refresh succeeds after 3 s and the 300 s grace must not postpone the revoke
-  start_mock --token-life 65
-  export BROKER_REFRESH=3 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=300
+  # ghs_1 has 64 s of life, so its deadline is about 4 s after the mint; the
+  # refresh succeeds after 2 s and the 300 s grace must not postpone the revoke
+  start_mock --token-life 64
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=300
   start_broker
   wait_for '^MINT ghs_2$' "$LOG" 100
   # the deadline is at most 2 s later; 4 s leaves room for scheduling jitter
@@ -1190,19 +1193,20 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   before=$(max_procs "$BROKER_PID")
   # the count is real: the broker's own processes are found
   [ "$before" -ge 1 ]
-  wait_for '^MINT ghs_9$' "$LOG" 250
-  # eight old tokens are pending and none is due: nothing revoked yet
+  wait_for '^MINT ghs_8$' "$LOG" 250
+  # seven old tokens are pending and none is due: nothing revoked yet
   run ! grep -q '^REVOKE' "$LOG"
   after=$(max_procs "$BROKER_PID")
-  # a process per pending token would add at least eight; allow the transient
-  # shells of the refresh itself
+  # a process per pending token would add at least seven; up to three
+  # transient shells may sit in before, and 7 - 3 = 4 still exceeds the
+  # allowance of three (ghs_7 would not)
   [ "$after" -le $((before + 3)) ]
 }
 
 @test "grace: overlapping old tokens are all revoked once on stop" {
   export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 GH_APP_REFRESH_GRACE=20
   start_broker
-  wait_for '^MINT ghs_4$' "$LOG" 150
+  wait_for '^MINT ghs_3$' "$LOG" 150
   run ! grep -q '^REVOKE' "$LOG"
   kill -TERM "$BROKER_PID"
   wait_exit "$BROKER_PID" 150

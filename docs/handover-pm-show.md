@@ -229,7 +229,7 @@ D1 asks whether a non-running sandbox should give a non-zero exit.
 
 ## 8. Test strategy (fake podman)
 
-Base: `setup_fixture` (`tests/sbxctr-helpers.bash:9`) and `write_stubs` (`tests/sbxctr-helpers.bash:61`); new tests go to `tests/sbxctr.bats` next to the `pm` tests.
+Base: `setup_fixture` (`tests/sbxctr-helpers.bash:29`) and `write_stubs` (`tests/sbxctr-helpers.bash:133`); new tests go to `tests/sbxctr.bats` next to the `pm` tests.
 
 Stub changes:
 

@@ -10,6 +10,10 @@
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
+setup_file() {
+  fixture_template
+}
+
 setup() {
   setup_fixture
 }

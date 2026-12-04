@@ -8,6 +8,10 @@
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
+setup_file() {
+  fixture_template
+}
+
 setup() {
   setup_fixture
   # Copy named sbxctr outside any project, as installed in ~/.local/bin
@@ -672,11 +676,13 @@ EOF
   config_group_help "$TMP/other/sbxctr/config.toml" | assert_output_is
 }
 
-# Runs the installed copy for help and compares with the layout of H-08;
-# args: typed words, usage, description, then one "spec|description" per
-# option; the order of the option lines is free, -h, --help is last
+# Compares the layout of H-08 once, on "help <words>"; the forms
+# "<words> -h" and "<words> --help" share print_cmd_help and must give the
+# same text, exit 0, and empty stderr; args: typed words, usage, description,
+# then one "spec|description" per option; the order of the option lines is
+# free, -h, --help is last
 check_cmd_help() {
-  local words=$1 usage=$2 desc=$3 o form want got
+  local words=$1 usage=$2 desc=$3 o form want got ref
   shift 3
   want=$(
     printf 'Usage: sbxctr %s\n\n%s\n\nOptions:\n' "$usage" "$desc"
@@ -684,19 +690,26 @@ check_cmd_help() {
     printf '%-28s%s\n' '  -h, --help' 'show this help'
     printf '\nExit codes: 0 ok, 1 error, 2 usage\n'
   )
-  for form in "$words -h" "$words --help" "help $words"; do
+  run_help help $words
+  got=$output
+  ref=$output
+  [ "$(wc -l <<<"$got")" -eq "$(wc -l <<<"$want")" ] || {
+    diff -u <(echo "$want") <(echo "$got") >&2
+    echo "form: help $words" >&2
+    return 1
+  }
+  [ "$(sed -n 1,5p <<<"$got")" = "$(sed -n 1,5p <<<"$want")" ] &&
+    [ "$(tail -n 3 <<<"$got")" = "$(tail -n 3 <<<"$want")" ] &&
+    [ "$(sed 1,5d <<<"$got" | head -n -3 | LC_ALL=C sort)" = \
+      "$(sed 1,5d <<<"$want" | head -n -3 | LC_ALL=C sort)" ] || {
+    diff -u <(echo "$want") <(echo "$got") >&2
+    echo "form: help $words" >&2
+    return 1
+  }
+  for form in "$words -h" "$words --help"; do
     run_help $form
-    got=$output
-    [ "$(wc -l <<<"$got")" -eq "$(wc -l <<<"$want")" ] || {
-      diff -u <(echo "$want") <(echo "$got") >&2
-      echo "form: $form" >&2
-      return 1
-    }
-    [ "$(sed -n 1,5p <<<"$got")" = "$(sed -n 1,5p <<<"$want")" ] &&
-      [ "$(tail -n 3 <<<"$got")" = "$(tail -n 3 <<<"$want")" ] &&
-      [ "$(sed 1,5d <<<"$got" | head -n -3 | LC_ALL=C sort)" = \
-        "$(sed 1,5d <<<"$want" | head -n -3 | LC_ALL=C sort)" ] || {
-      diff -u <(echo "$want") <(echo "$got") >&2
+    [ "$output" = "$ref" ] || {
+      diff -u <(echo "$ref") <(echo "$output") >&2
       echo "form: $form" >&2
       return 1
     }
@@ -923,7 +936,7 @@ all_help_calls() {
   local c
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
     'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
-    'help pm' 'help podman' 'help config' 'help cf' pm podman config cf \
+    'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
@@ -933,19 +946,36 @@ all_help_calls() {
   done
 }
 
-@test "H-03 every help line has at most 80 columns, also with PROG sbxctr.sh" {
-  local call line n=0
-  while IFS= read -r call; do
-    run --separate-stderr "$SCRIPT" $call
-    [ "$status" -eq 0 ] || { echo "call: '$call': $stderr" >&2; return 1; }
-    while IFS= read -r line; do
-      # The two path lines of the config group help depend on $HOME and XDG
-      [[ $line == "  user "* || $line == "  project "* ]] && continue
-      ((${#line} <= 80)) || { echo "call '$call': ${#line} columns: $line" >&2; return 1; }
-    done <<<"$output"
-    n=$((n + 1))
-  done < <(all_help_calls)
-  ((n > 50))
+# One child bash runs every help call (a DEBUG trap in the test body would
+# slow each line); prints one line per violation, then "COUNT <n>"
+@test "H-01 H-03 H-04 H-11 every help call: stdout only, exit 0, at most 80 columns, no --rebuild" {
+  local out
+  out=$(SCRIPT=$SCRIPT CALLS=$(all_help_calls) ERRF=$TMP/help-stderr bash <<'CHILD'
+n=0
+while IFS= read -r call; do
+  # shellcheck disable=SC2086
+  stdout=$("$SCRIPT" $call 2>"$ERRF")
+  st=$?
+  n=$((n + 1))
+  [ "$st" -eq 0 ] || echo "call '$call': exit status $st"
+  [ ! -s "$ERRF" ] || echo "call '$call': stderr: $(cat "$ERRF")"
+  [[ $stdout == "Usage: sbxctr.sh "* ]] ||
+    echo "call '$call': stdout does not start with 'Usage: sbxctr.sh ': $stdout"
+  [[ $stdout != *rebuild* ]] || echo "call '$call': mentions rebuild"
+  while IFS= read -r line; do
+    # The two path lines of the config group help depend on $HOME and XDG
+    [[ $line == "  user "* || $line == "  project "* ]] && continue
+    ((${#line} <= 80)) ||
+      echo "call '$call': ${#line} columns: $line"
+  done <<<"$stdout"
+done <<<"$CALLS"
+echo "COUNT $n"
+CHILD
+  )
+  local count=${out##*$'\n'}
+  out=${out%"$count"}
+  [ -z "$out" ] || { printf '%s' "$out" >&2; return 1; }
+  [[ $count == "COUNT "* ]] && ((${count#COUNT } > 50))
 }
 
 @test "H-03 the exempt path lines of the config help may exceed 80 columns" {
@@ -957,25 +987,6 @@ all_help_calls() {
     [[ $line == "  user "* ]] && continue
     ((${#line} <= 80)) || { echo "$line" >&2; return 1; }
   done <<<"$output"
-}
-
-@test "H-04 no help text mentions the hidden option --rebuild" {
-  local call
-  while IFS= read -r call; do
-    run --separate-stderr "$SCRIPT" $call
-    [[ "$output" != *rebuild* ]] || { echo "call: '$call'" >&2; return 1; }
-  done < <(all_help_calls)
-}
-
-@test "H-01 every help form writes to stdout, exits 0, and leaves stderr empty" {
-  local call
-  while IFS= read -r call; do
-    run --separate-stderr "$SCRIPT" $call
-    [ "$status" -eq 0 ] || { echo "call: '$call': $status" >&2; return 1; }
-    [ -z "$stderr" ] || { echo "call: '$call': stderr: $stderr" >&2; return 1; }
-    [[ "$output" == "Usage: sbxctr.sh "* ]] ||
-      { echo "call: '$call': $output" >&2; return 1; }
-  done < <(all_help_calls)
 }
 
 @test "H-01 help forms of a group command and of the command are the same text" {
@@ -1002,18 +1013,6 @@ all_help_calls() {
 }
 
 # --- H-11: help topics ---
-
-@test "H-11 help accepts every valid topic and pair" {
-  local t
-  for t in init update exec completion install help dk docker config cf pm podman \
-    build up ps stop start down proxy-restart broker-restart broker-check test \
-    "config show" "config path" \
-    "config gen" "config keys" "config validate" "config policy" "config mounts" \
-    "cf show" "pm up" "podman ps" "pm proxy-restart" "pm broker-restart" \
-    "pm broker-check" doctor; do
-    run_help help $t
-  done
-}
 
 @test "H-11 an unknown topic fails with 'help: unknown topic'" {
   run --separate-stderr "$SCRIPT" help bogus
