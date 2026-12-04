@@ -6,7 +6,7 @@
 #   BROKER_REPOS        comma-separated repo names, for example my-repo
 #   BROKER_PERMS        permissions JSON object, for example {"contents":"read"}
 #   BROKER_REFRESH      refresh interval in s, 300-3300, default 2700
-#   BROKER_MAX_RUNTIME  timeout(1) duration, default 4h
+#   BROKER_MAX_RUNTIME  timeout(1) duration, default 4h; 0 = no limit
 #   BROKER_REVOKE_GRACE seconds an old token stays valid after a refresh,
 #                       default 600; read by gh-app-token, which checks it
 #   BROKER_WORKDIR      private work folder (token, state), default

@@ -153,7 +153,7 @@ http_access allow from_broker
   Retain outstanding-token records until successful revocation or expiry so cleanup can attempt them; the records live in the private work directory.
   Print `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`; the socket must be gone and client reads fail.
   The container does not restart automatically
-- **BR-74** When the wrapped `timeout` ends the broker with exit 124, print `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`; retain exit 124 and cleanup
+- **BR-74** When the wrapped `timeout` ends the broker with exit 124, print `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`; retain exit 124 and cleanup; with `BROKER_MAX_RUNTIME=0`, GNU `timeout` sets no limit and this exit never occurs
 - **BR-75** After a successful refresh, write the new token and schedule revocation of the old token in the background at the earlier of the new token's write time plus `broker_revoke_grace` or the old token's `expires_at - 60 s`; if the latter has passed, schedule it immediately.
   Track every outstanding old token independently, including overlapping grace periods; the next refresh remains scheduled at `broker_refresh`, not refresh plus grace.
   `gh-app-token run` reads the inherited broker environment variable `BROKER_REVOKE_GRACE`; `GH_APP_REFRESH_GRACE` is a test-only override.
@@ -192,8 +192,9 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (internal compose variables, spec-toml-config S7), and adds `cfg-02-broker.yaml` to `COMPOSE_FILE` (BR-60)
 - **CFG-21** Checks of CFG-10 to CFG-12, CFG-22, CFG-23, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`; `broker-check` loads broker settings without the key preflight
 - **CFG-22** `broker_revoke_grace` is an integer number of seconds from 60 through `3600 - broker_refresh - 60`, inclusive; validate it together with `broker_refresh` and name both keys in the error
-- **CFG-23** `broker_max_runtime` retains its existing check, `^[0-9]+[smhd]?$`, not 0.
-  `--max-runtime=<duration>` takes a nonzero whole number followed by `s`, `m`, `h`, or `d`; an invalid option value is a usage error, exit 2.
+- **CFG-23** `broker_max_runtime` accepts exactly `0` (no time limit) or a nonzero number matching `^[0-9]+[smhd]?$`; `0h`, `00`, `0s`, and `0d` are errors (a typo such as a missing digit of `10h` must not turn the limit off).
+  `--max-runtime=<duration>` takes exactly `0` or a nonzero whole number followed by `s`, `m`, `h`, or `d`; an invalid option value is a usage error, exit 2.
+  When a started broker run has `0`, the command prints the warning `broker_max_runtime is 0: the broker runs without a time limit until it is stopped` (not when it reuses a running broker); the value goes to the broker unchanged.
   The option overrides the key for the current broker run only on `pm up`, `pm start`, `pm broker-restart`, and top-level `broker-restart`; it is not written to a file.
   `--revoke-grace=<seconds>` overrides `broker_revoke_grace` for the same commands and run; neither option changes an existing broker that `up` or `start` reuses.
   When explicit per-run options cannot affect a reused broker, warn and direct the user to `sbxctr.sh broker-restart` with the desired options (CMD-32).

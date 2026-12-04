@@ -177,8 +177,10 @@ expect_config_error() {
   expect_config_error SBXCTR_BROKER_REFRESH 299
   expect_config_error SBXCTR_BROKER_REFRESH 3301
   expect_config_error SBXCTR_BROKER_REFRESH x
-  expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0
   expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0h
+  expect_config_error SBXCTR_BROKER_MAX_RUNTIME 00
+  expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0s
+  expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0d
   expect_config_error SBXCTR_BROKER_MAX_RUNTIME 4w
   expect_config_error SBXCTR_GIT_AUTHOR bot
   expect_config_error SBXCTR_GH_APPS_INSTALLATION_ID 12a
@@ -1737,17 +1739,17 @@ expect_export() {
   grep -Fq 'up -d --no-deps --force-recreate broker :: runtime=3h grace=90 ' "$STUB_LOG.calls"
 }
 
-@test "run options: --max-runtime takes a nonzero whole number and s, m, h, or d" {
+@test "run options: --max-runtime takes 0 or a nonzero whole number and s, m, h, or d" {
   broker_fixture
   export STUB_BROKER_STATE=serving
   local v
-  for v in 30s 90m 2h 1d 10h; do
+  for v in 30s 90m 2h 1d 10h 0; do
     expect_export SBXI_BROKER_MAX_RUNTIME "$v" --max-runtime "$v"
   done
   local c
   local -a cmd
   for c in "pm up" "pm start" "pm broker-restart" "up" "start" "broker-restart"; do
-    for v in 0 0h 00m 1.5h 2 h -1h 2w 2hh ""; do
+    for v in 0h 00 00m 0s 0d 1.5h 2 h -1h 2w 2hh ""; do
       : >"$STUB_LOG"
       read -ra cmd <<<"$c"
       run --separate-stderr "$SCRIPT" "${cmd[@]}" --max-runtime="$v"
@@ -2159,4 +2161,37 @@ check_precedence() {
   [ "$(script_version "$SCRIPT")" = 5-toml_conf_broker ]
   printf 'readonly VERSION=4\n' >"$TMP/plain.sh"
   [ "$(script_version "$TMP/plain.sh")" = 4 ]
+}
+
+@test "max runtime 0: the key reaches compose and a new broker run warns" {
+  broker_fixture
+  export STUB_BROKER_STATE=stale SBXCTR_BROKER_MAX_RUNTIME=0
+  run_sbx pm broker-restart
+  [ "$status" -eq 0 ]
+  [[ $(env_of_compose) == *$'\nSBXI_BROKER_MAX_RUNTIME=0\n'* ]]
+  [[ $output == *"warning: broker_max_runtime is 0: the broker runs without a time limit"* ]]
+}
+
+@test "max runtime 0: no warning for a limited run or a reused broker" {
+  broker_fixture
+  export STUB_BROKER_STATE=serving
+  run_sbx pm broker-restart --max-runtime 2h
+  [[ $output != *"without a time limit"* ]]
+  export SBXCTR_BROKER_MAX_RUNTIME=0
+  run_sbx pm up
+  [[ $output != *"without a time limit"* ]]
+}
+
+@test "warnings: orange on a terminal, plain with NO_COLOR or when redirected" {
+  broker_fixture
+  export STUB_BROKER_STATE=stale SBXCTR_BROKER_MAX_RUNTIME=0
+  local out=$BATS_TEST_TMPDIR/tty.out
+  unset NO_COLOR
+  script -qec "$SCRIPT pm broker-restart" "$out" >/dev/null || true
+  grep -q $'\e\[38;5;208m.*broker_max_runtime is 0' "$out"
+  NO_COLOR=1 script -qec "$SCRIPT pm broker-restart" "$out" >/dev/null || true
+  grep -q 'broker_max_runtime is 0' "$out"
+  ! grep -q $'\e\[38;5;208m' "$out"
+  run_sbx pm broker-restart
+  [[ $output != *$'\e['* ]]
 }

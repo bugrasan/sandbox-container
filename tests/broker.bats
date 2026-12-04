@@ -532,6 +532,18 @@ b64url_decode() {
   [ "$status" -ne 0 ]
 }
 
+@test "entrypoint: max runtime 0 sets no limit" {
+  export BROKER_MAX_RUNTIME=0
+  start_broker
+  sleep 4
+  kill -0 "$BROKER_PID"
+  kill -TERM "$BROKER_PID"
+  local rc=0
+  wait "$BROKER_PID" || rc=$?
+  [ "$rc" -eq 143 ]
+  grep -qx 'REVOKE ghs_1' "$LOG"
+}
+
 @test "entrypoint: egress bridge sets the proxy for the broker" {
   export BROKER_EGRESS_SOCK=$BATS_TEST_TMPDIR/egress.sock
   export BROKER_PROXY_PORT=39128 GH_APP_KEY_TIMEOUT=2

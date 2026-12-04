@@ -407,8 +407,8 @@ check_run_opts() {
   local v
   if opt_set --max-runtime; then
     v=${OPTS[--max-runtime]}
-    [[ $v =~ ^[0-9]+[smhd]$ && ! $v =~ ^0+[smhd]$ ]] ||
-      uerr "--max-runtime '$v' is invalid; use a nonzero whole number with s, m, h, or d (e.g. 2h)"
+    [[ $v == 0 || ( $v =~ ^[0-9]+[smhd]$ && ! $v =~ ^0+[smhd]$ ) ]] ||
+      uerr "--max-runtime '$v' is invalid; use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit"
   fi
   if opt_set --revoke-grace; then
     v=${OPTS[--revoke-grace]}
@@ -470,8 +470,13 @@ die() { echo "$PROG: $*" >&2; exit 1; }
 # config validate sets WARN_AS=error to report TOML problems as errors
 WARN_AS=warning WARN_COUNT=0
 warn() {
+  local line="$PROG: $WARN_AS: $*"
   WARN_COUNT=$((WARN_COUNT + 1))
-  echo "$PROG: $WARN_AS: $*" >&2
+  if [ "$WARN_AS" = warning ] && [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
+  else
+    printf '%s\n' "$line" >&2
+  fi
 }
 
 is_reserved() {
@@ -1341,8 +1346,8 @@ load_broker_settings() {
   if opt_set --max-runtime; then BR_MAX_RUNTIME=${OPTS[--max-runtime]}
   else BR_MAX_RUNTIME=$(setting broker_max_runtime 4h broker)
   fi
-  [[ $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ]] ||
-    br_problem "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a number with s, m, h, or d, not 0"
+  [[ $BR_MAX_RUNTIME == 0 || ( $BR_MAX_RUNTIME =~ ^[0-9]+[smhd]?$ && ! $BR_MAX_RUNTIME =~ ^0+[smhd]?$ ) ]] ||
+    br_problem "broker_max_runtime '$BR_MAX_RUNTIME' is invalid; use a nonzero number with optional s, m, h, or d, or 0 for no limit"
   if opt_set --revoke-grace; then v=${OPTS[--revoke-grace]}
   else v=$(setting broker_revoke_grace 600 broker)
   fi
@@ -1746,6 +1751,12 @@ settle_broker() {
   esac
 }
 
+# Warns when a new broker run has no time limit
+warn_no_runtime_limit() {
+  [ "$BR_MAX_RUNTIME" != 0 ] ||
+    warn "broker_max_runtime is 0: the broker runs without a time limit until it is stopped"
+}
+
 # Warns that explicit run options cannot change a reused broker
 warn_reused_broker() {
   local o hint=''
@@ -1765,7 +1776,10 @@ broker_up() {
   docker-compose up -d --no-deps ${build[@]+"${build[@]}"} broker
   broker_state
   [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
-  case $BSTATE in minting | serving) warn_reused_broker ;; esac
+  case $BSTATE in
+    minting | serving) warn_reused_broker ;;
+    *) warn_no_runtime_limit ;;
+  esac
   settle_broker "key load failed; the agent was not started"
 }
 
@@ -1778,6 +1792,7 @@ broker_start() {
     none)
       if opt_set --max-runtime || opt_set --revoke-grace; then
         docker-compose up -d --force-recreate --no-deps broker
+        warn_no_runtime_limit
       else
         docker-compose start broker
       fi
@@ -1792,6 +1807,7 @@ broker_start() {
 # Recreates only the broker, loads the key, and waits for serving
 broker_restart() {
   docker-compose up -d --no-deps --force-recreate broker
+  warn_no_runtime_limit
   broker_state
   wait_broker waiting
   load_key_and_serve "key load failed; the broker was stopped"
@@ -1998,7 +2014,7 @@ CONF_KEYS=(
   "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
   "gh_apps_token_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
   "broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
-  "broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d"
+  "broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
   "broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
   "gh_apps_client_id|user,project|container.broker||client ID of the GitHub App"
   "gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App"

@@ -57,7 +57,7 @@ Implemented now:
 | `gh_apps_token_repos` | user, project | container.broker | repo name of `origin` | repos the broker token may use |
 | `gh_apps_token_perms` | user, project | container.broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
 | `broker_refresh` | user, project | container.broker | `2700` | seconds before the broker mints a new token, 300 to 3300 |
-| `broker_max_runtime` | user, project | general, container, container.broker | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d` |
+| `broker_max_runtime` | user, project | general, container, container.broker | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d`; `0` for no limit |
 | `broker_revoke_grace` | user, project | general, container, container.broker | `600` | seconds the broker keeps the old token valid after a refresh, 60 to 3600 − `broker_refresh` − 60 |
 | `gh_apps_client_id` | user, project | container.broker | empty | client ID of the GitHub App |
 | `gh_apps_installation_id` | user, project | container.broker | empty | installation ID of the GitHub App |

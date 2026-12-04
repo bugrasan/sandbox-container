@@ -10,6 +10,8 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket 
 
 ### Added
 
+- `broker_max_runtime = 0` and `--max-runtime=0` turn the broker time limit off; only the exact value `0` does (`0h`, `00`, `0s`, and `0d` stay errors), and starting a broker run without a limit prints a warning
+- Warnings print in orange on a terminal on stderr when `NO_COLOR` is not set; redirected output stays plain
 - `down --now` (also `pm down --now`, `pm podman down --now`, and the aliases): runs `docker-compose down -v --timeout <n>`; `n` is the new `[general]` key `down_now_timeout` (default 3, 1 to 3600, env `SBXCTR_DOWN_NOW_TIMEOUT`, checked only with `--now`)
 - With `--now` and a broker container present, a warning says the broker can stop before it revokes its token; the timeout is per container and replaces all stop grace periods
 - The proxy in `cfg-01-compose.yaml` has a healthcheck (socket file and port 3128), and `up` and `start` wait for it with the broker off too ([issue #37](https://github.com/bugrasan/sandbox-container/issues/37)); before, the first request after `up` could fail with `000`
