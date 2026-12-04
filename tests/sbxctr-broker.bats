@@ -1028,7 +1028,7 @@ assert_broker_wait_failed() {
 
 @test "start order: a proxy that never gets healthy fails; the agent does not start" {
   broker_fixture
-  export SBXCTR_BROKER_KEY_TIMEOUT=10 STUB_BROKER_STATE=serving STUB_PROXY_HEALTH=unhealthy
+  export SBXCTR_PROXY_TIMEOUT=10 STUB_BROKER_STATE=serving STUB_PROXY_HEALTH=unhealthy
   run_sbx pm start
   [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
   [[ $output == *"podman logs $(sbxi_name).proxy"* ]]
@@ -1046,13 +1046,13 @@ assert_broker_wait_failed() {
   [ "$(log_count '^docker-compose start')" -eq 0 ]
 }
 
-@test "start order: up bounds the proxy health wait by broker_key_timeout" {
+@test "start order: up bounds the proxy health wait by proxy_timeout" {
   broker_fixture
-  export SBXCTR_BROKER_KEY_TIMEOUT=10 STUB_COMPOSE_GATE=1 STUB_BROKER_STATE=none \
+  export SBXCTR_PROXY_TIMEOUT=10 STUB_COMPOSE_GATE=1 STUB_BROKER_STATE=none \
     STUB_PROXY_HEALTH=unhealthy
   run_sbx pm up
   [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
-  [[ $output == *"podman logs $(sbxi_name).proxy"* ]]
+  [[ $output == *"the proxy is not healthy within 10s"*"podman logs $(sbxi_name).proxy"*"proxy_timeout"* ]]
   assert_waited 10
   [ "$(log_count "^docker-compose up -d (--no-deps )?broker$|^age |$REST_UP")" -eq 0 ]
 }
@@ -1074,6 +1074,139 @@ assert_broker_wait_failed() {
   [ "$status" -ne 0 ]
   [ "$(log_count '^age |broker-load-key|^key-stdin')" -eq 0 ]
   [ "$(log_count "$REST_UP")" -eq 0 ]
+}
+
+@test "start order: broker_key_timeout does not bound the proxy health wait" {
+  broker_fixture
+  export SBXCTR_BROKER_KEY_TIMEOUT=10 SBXCTR_PROXY_TIMEOUT=30 STUB_COMPOSE_GATE=1 \
+    STUB_BROKER_STATE=none STUB_PROXY_HEALTH=unhealthy
+  run_sbx pm up
+  [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
+  [[ $output == *"the proxy is not healthy within 30s"* ]]
+  assert_waited 30
+}
+
+# --- proxy health with the broker off (issue #37) ---
+
+@test "proxy wait: broker off, up starts the proxy, waits for health, then the rest" {
+  export STUB_PROXY_HEALTH="starting starting healthy"
+  run_sbx pm up
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  assert_order '^docker-compose up -d proxy$' '^proxy-health: starting$' \
+    '^proxy-health: starting$' '^proxy-health: healthy$' "$REST_UP"
+  [ "$(sleep_total)" -ge 2 ]
+  log_lacks age
+}
+
+@test "proxy wait: broker off, up --build builds the proxy first" {
+  export STUB_PROXY_HEALTH="starting healthy"
+  run_sbx pm up --build
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  assert_order '^docker-compose up -d --build proxy$' '^proxy-health: healthy$' \
+    '^docker-compose up -d --build$'
+}
+
+@test "proxy wait: broker off, start starts the proxy, waits for health, then the rest" {
+  export STUB_PROXY_HEALTH="starting healthy"
+  run_sbx pm start
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  assert_order '^docker-compose start proxy$' '^proxy-health: starting$' \
+    '^proxy-health: healthy$' "$REST_START"
+}
+
+@test "proxy wait: broker off, a proxy that never gets healthy fails; the agent does not start" {
+  export SBXCTR_PROXY_TIMEOUT=10 STUB_PROXY_HEALTH=unhealthy
+  local c
+  for c in up start; do
+    : >"$STUB_LOG"
+    run_sbx pm "$c"
+    [ "$status" -eq 1 ] || { echo "$c: $status $output" >&2; return 1; }
+    [[ $output == *"the proxy is not healthy within 10s; see 'podman logs $(sbxi_name).proxy', or raise proxy_timeout"* ]]
+    [ "$(log_count "$REST_UP|$REST_START")" -eq 0 ]
+  done
+}
+
+@test "proxy wait: the default bound is 60 s" {
+  export STUB_PROXY_HEALTH=unhealthy
+  run_sbx pm up
+  [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
+  [[ $output == *"within 60s"* ]]
+  assert_waited 60
+}
+
+@test "proxy wait: proxy_timeout is read from [container.proxy]" {
+  write_proj '[container.proxy]' 'proxy_timeout = "20"'
+  export STUB_PROXY_HEALTH=unhealthy
+  run_sbx pm start
+  [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
+  assert_waited 20
+}
+
+@test "proxy_timeout: an invalid value fails up and start before any compose call" {
+  local v c
+  for v in 9 601 abc; do
+    for c in up start; do
+      : >"$STUB_LOG"
+      SBXCTR_PROXY_TIMEOUT=$v run --separate-stderr "$SCRIPT" pm "$c"
+      [ "$status" -eq 1 ] || { echo "$v $c: $status" >&2; return 1; }
+      [[ $stderr == *"proxy_timeout '$v' is invalid; use a number of seconds from 10 to 600"* ]]
+      no_compose_call
+    done
+  done
+}
+
+@test "proxy_timeout: accepts 10 and 600" {
+  local v
+  for v in 10 600; do
+    SBXCTR_PROXY_TIMEOUT=$v run_sbx pm up
+    [ "$status" -eq 0 ] || { echo "$v: $output" >&2; return 1; }
+  done
+}
+
+@test "proxy_timeout: other commands ignore an invalid value" {
+  export SBXCTR_PROXY_TIMEOUT=0
+  run "$SCRIPT" pm stop
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(compose_args)" = stop ]
+}
+
+@test "proxy_timeout: with the broker on, it is reported with the broker problems" {
+  broker_fixture
+  export SBXCTR_PROXY_TIMEOUT=5 SBXCTR_BROKER_REFRESH=1
+  local c
+  for c in up start; do
+    run "$SCRIPT" pm "$c"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"proxy_timeout '5' is invalid"* ]]
+    [[ "$output" == *"broker_refresh '1' is invalid"* ]]
+  done
+  no_compose_call
+}
+
+@test "config validate: an invalid proxy_timeout is an error with the broker off" {
+  write_proj '[container]' 'proxy_timeout = "700"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sbxctr.sh: error: proxy_timeout '700' is invalid; use a number of seconds from 10 to 600"* ]]
+}
+
+@test "config validate: proxy_timeout and broker problems are reported in one run" {
+  broker_fixture
+  write_proj '[general]' 'broker = "on"' '[container.proxy]' 'proxy_timeout = "1"'
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: proxy_timeout '1' is invalid"* ]]
+  [[ "$output" == *"error: key file"* ]]
+  [[ "$output" != *"broker settings OK"* ]]
+}
+
+@test "config validate: an invalid broker value does not hide a proxy_timeout problem" {
+  write_proj '[general]' 'broker = "maybe"' '[container]' 'proxy_timeout = "x"'
+  run "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: broker is 'maybe'"* ]]
+  [[ "$output" == *"error: proxy_timeout 'x' is invalid"* ]]
 }
 
 # --- key-load failure and interrupts (CMD-32) ---
@@ -1848,6 +1981,15 @@ check_precedence() {
       [ "$(log_count "$REST_UP|$REST_START")" -eq 0 ]
     done
   done
+}
+
+@test "cfg-01-compose.yaml: the proxy has a healthcheck; the agent needs only a started proxy" {
+  local agent proxy
+  agent=$(awk '/^  agent:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-01-compose.yaml")
+  proxy=$(awk '/^  proxy:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-01-compose.yaml")
+  grep -q 'healthcheck:' <<<"$proxy"
+  grep -Fq '[ -S /run/egress/http.sock ] && : </dev/tcp/127.0.0.1/3128' <<<"$proxy"
+  grep -A2 '^      proxy:' <<<"$agent" | grep -Fq 'condition: service_started'
 }
 
 @test "cfg-02-broker.yaml: the broker never restarts and waits for a healthy proxy" {

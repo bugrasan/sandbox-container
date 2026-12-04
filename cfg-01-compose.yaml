@@ -77,6 +77,18 @@ services:
         wait -n
         trap '' TERM INT
         stopall; wait; exit 1
+    # Healthy only when the socket file exists and Squid accepts a connection;
+    # up and start wait for it (bounded by proxy_timeout); cfg-02 adds the broker port
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "[ -S /run/egress/http.sock ] && : </dev/tcp/127.0.0.1/3128"
+      interval: 2s
+      timeout: 5s
+      start_period: 30s
+      retries: 15
     # Longer than the template shutdown_lifetime (15 s), else the engine kills Squid first
     stop_grace_period: 45s
     restart: unless-stopped
