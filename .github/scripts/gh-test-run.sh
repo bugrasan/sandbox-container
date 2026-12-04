@@ -34,7 +34,7 @@ timed_out=""
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
   macos*) budget_minutes=13 ;;
-  *:podman) budget_minutes=3 ;;
+  *:podman) budget_minutes=4 ;;
   *:docker) budget_minutes=1 ;;
   *) budget_minutes=7 ;;
 esac

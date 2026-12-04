@@ -1750,3 +1750,16 @@ compose_config() {
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
 }
+
+# --- test helper hide_command ---
+
+@test "helper: hide_command hides the tool, keeps the rest, and is fast" {
+  stub_tool_fake() { printf '#!/usr/bin/env bash\necho stub\n' >"$TMP/stubs/$1"; chmod +x "$TMP/stubs/$1"; }
+  stub_tool_fake jq
+  local start=$EPOCHREALTIME
+  hide_command jq
+  local ms=$(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 ))
+  ! command -v jq
+  command -v bash sed awk git
+  [ "$ms" -lt 1000 ] || { echo "hide_command took ${ms} ms" >&2; return 1; }
+}

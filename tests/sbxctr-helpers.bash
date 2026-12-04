@@ -643,21 +643,16 @@ log_lacks() {
   fi
 }
 
-# Sets PATH to a folder with links to all commands on PATH except $1; the
-# stubs stay first, so a stubbed command is hidden as well
+# Sets PATH to one folder with links to all commands on PATH except $1, so
+# the stub and the host copy of $1 are both hidden. One GNU cp -s per folder;
+# -n keeps the first match, as a PATH lookup does
 hide_command() {
-  local farm=$TMP/path-without-$1 d f name
+  local farm=$TMP/path-without-$1 d
   local -a dirs
   mkdir -p "$farm"
   IFS=: read -ra dirs <<<"$PATH"
-  for d in "${dirs[@]}"; do
-    for f in "$d"/*; do
-      [[ -x $f && ! -d $f ]] || continue
-      name=${f##*/}
-      [[ $name == "$1" || -e $farm/$name || -L $farm/$name ]] && continue
-      ln -s "$f" "$farm/$name"
-    done
-  done
+  for d in "${dirs[@]}"; do cp -sn -- "$d"/* "$farm"/ 2>/dev/null || true; done
+  rm -f -- "$farm/$1"
   export PATH=$farm
 }
 

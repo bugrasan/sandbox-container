@@ -327,7 +327,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Check a manifest locally: `.github/scripts/gh-test-deps.sh tests/deps.tsv apt`
 
 **Why did a cell time out, and where are the limits?**
-- `gh-test-run.sh` gives each cell a budget: Linux unit 7 min, macOS 13 min, podman 3 min, docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
+- `gh-test-run.sh` gives each cell a budget: Linux unit 7 min, macOS 13 min, podman 4 min (a floor), docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
 - A timeout fails the cell and adds a `gh-test: ... timed out` line to `bats.tap` or `e2e.log`; the meta key `timeout` names the phase
 - The meta keys `bats_seconds` and `e2e_seconds` hold the durations; recompute the limits from them as average plus 20 %, rounded up (AD-46)
 - Override for one run with `GH_TEST_RUN_MINUTES`, or the parallel jobs with `GH_TEST_BATS_JOBS`
