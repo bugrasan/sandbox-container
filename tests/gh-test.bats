@@ -8,6 +8,8 @@ DEPS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-deps.sh"
 RUN="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-run.sh"
 
 L4="linux-amd64:podman linux-amd64:docker linux-arm64:podman linux-arm64:docker"
+L5="linux-amd64:unit $L4"
+DEF="linux-amd64:unit linux-amd64:podman linux-arm64:podman"
 
 # Needs jq; skips the test when it is missing
 need_jq() {
@@ -56,23 +58,29 @@ state() {
 
 # --- gh-test-cells.sh ------------------------------------------------
 
-@test "cells: empty selection gives the four Linux cells" {
+@test "cells: empty selection gives the default cells" {
   run bash "$CELLS" ""
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L4" ]
+  [ "$(out_val cells)" = "$DEF" ]
 }
 
-@test "cells: default gives the four Linux cells in table order" {
+@test "cells: default gives Linux unit and the podman cells, no docker" {
   run bash "$CELLS" default
   [ "$status" -eq 0 ]
   [ "$(out_val run)" = "true" ]
-  [ "$(out_val cells)" = "$L4" ]
+  [ "$(out_val cells)" = "$DEF" ]
 }
 
-@test "cells: all gives five cells" {
+@test "cells: all gives six cells" {
   run bash "$CELLS" all
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L4 macos" ]
+  [ "$(out_val cells)" = "$L5 macos" ]
+}
+
+@test "cells: unit gives the Linux unit cell and macos" {
+  run bash "$CELLS" unit
+  [ "$status" -eq 0 ]
+  [ "$(out_val cells)" = "linux-amd64:unit macos" ]
 }
 
 @test "cells: a cell id selects that cell" {
@@ -84,7 +92,7 @@ state() {
 @test "cells: a platform selects its cells" {
   run bash "$CELLS" linux-amd64
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "linux-amd64:podman linux-amd64:docker" ]
+  [ "$(out_val cells)" = "linux-amd64:unit linux-amd64:podman linux-amd64:docker" ]
 }
 
 @test "cells: a runtime selects its cells" {
@@ -93,23 +101,23 @@ state() {
   [ "$(out_val cells)" = "linux-amd64:docker linux-arm64:docker" ]
 }
 
-@test "cells: linux gives the four Linux cells" {
+@test "cells: linux gives the five Linux cells" {
   run bash "$CELLS" linux
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L4" ]
+  [ "$(out_val cells)" = "$L5" ]
 }
 
 @test "cells: union keeps table order without duplicates" {
-  run bash "$CELLS" "macos podman linux-amd64:podman docker"
+  run bash "$CELLS" "macos podman linux-amd64:podman docker unit"
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L4 macos" ]
+  [ "$(out_val cells)" = "$L5 macos" ]
 }
 
 @test "cells: unknown word exits 2 with the exact message" {
   run bash "$CELLS" bogus
   [ "$status" -eq 2 ]
   msg="gh-test-cells.sh: unknown cell 'bogus'; use default, all, linux, "
-  msg+="linux-amd64, linux-arm64, macos, podman, docker, or a cell id"
+  msg+="unit, linux-amd64, linux-arm64, macos, podman, docker, or a cell id"
   [[ "$output" == *"$msg"* ]]
 }
 
@@ -143,7 +151,7 @@ state() {
 @test "cells: exactly 10 words are accepted" {
   run bash "$CELLS" "linux linux linux linux linux linux linux linux linux linux"
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L4" ]
+  [ "$(out_val cells)" = "$L5" ]
 }
 
 @test "cells: --comment selects from the first line" {
@@ -185,12 +193,14 @@ state() {
   run bash "$CELLS" all
   [ "$status" -eq 0 ]
   m=$(out_val matrix)
-  [ "$(jq -r '.include | length' <<<"$m")" = "5" ]
+  [ "$(jq -r '.include | length' <<<"$m")" = "6" ]
   [ "$(jq -c '.include[0]' <<<"$m")" = \
+    '{"cell":"linux-amd64:unit","slug":"linux-amd64-unit","platform":"linux-amd64","runtime":"none","runner":"ubuntu-26.04"}' ]
+  [ "$(jq -c '.include[1]' <<<"$m")" = \
     '{"cell":"linux-amd64:podman","slug":"linux-amd64-podman","platform":"linux-amd64","runtime":"podman","runner":"ubuntu-26.04"}' ]
-  [ "$(jq -c '.include[2]' <<<"$m")" = \
+  [ "$(jq -c '.include[3]' <<<"$m")" = \
     '{"cell":"linux-arm64:podman","slug":"linux-arm64-podman","platform":"linux-arm64","runtime":"podman","runner":"ubuntu-26.04-arm"}' ]
-  [ "$(jq -c '.include[4]' <<<"$m")" = \
+  [ "$(jq -c '.include[5]' <<<"$m")" = \
     '{"cell":"macos","slug":"macos","platform":"macos","runtime":"none","runner":"macos-26"}' ]
   # compact: a single line without spaces after separators
   [[ "$m" != *": "* ]]
@@ -215,6 +225,17 @@ state() {
   p=$(grep -n '^| linux-amd64:podman ' <<<"$output" | cut -d: -f1)
   [ -n "$m" ] && [ -n "$p" ]
   [ "$m" -lt "$p" ]
+}
+
+@test "report: unit cells show – for e2e, e2e cells – for the test counts" {
+  make_cell linux-amd64-unit pass
+  echo "kind=unit" >>"$BATS_TEST_TMPDIR/res/linux-amd64-unit/meta"
+  make_cell linux-amd64-podman pass
+  echo "kind=e2e" >>"$BATS_TEST_TMPDIR/res/linux-amd64-podman/meta"
+  run_report "linux-amd64:unit linux-amd64:podman"
+  [ "$status" -eq 0 ]
+  grep -qx '| linux-amd64:unit | pass | 10 | 0 | 0 | – |' <<<"$output"
+  grep -qx '| linux-amd64:podman | pass | – | – | – | pass |' <<<"$output"
 }
 
 @test "report: missing meta shows no result and state failure" {
@@ -482,9 +503,44 @@ meta_val() {
   GH_TEST_RUN_SECONDS=3 run_cell podman 'printf "1..1\nok 1 a\n"'
   [ "$status" -eq 1 ]
   [ "$(meta_val status)" = fail ]
-  [ "$(meta_val bats)" = pass ]
+  [ "$(meta_val bats)" = skipped ]
   [ "$(meta_val e2e)" = fail ]
   [ "$(meta_val timeout)" = e2e ]
   [ "$(meta_val e2e_seconds)" -lt 15 ]
   grep -q '^gh-test: e2e step timed out' "$BATS_TEST_TMPDIR/out/e2e.log"
+}
+
+@test "run: a unit cell runs bats only and has kind unit" {
+  run_cell none 'printf "1..1\nok 1 a\n"'
+  [ "$status" -eq 0 ]
+  [ "$(meta_val kind)" = unit ]
+  [ "$(meta_val bats)" = pass ]
+  [ "$(meta_val e2e)" = skipped ]
+  [ ! -e "$BATS_TEST_TMPDIR/out/e2e.log" ]
+}
+
+@test "run: an e2e cell runs no bats and has kind e2e" {
+  local src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$src"
+  printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/sbxctr.sh"
+  chmod +x "$src/sbxctr.sh"
+  run_cell podman 'exit 1'
+  [ "$(meta_val kind)" = e2e ]
+  [ "$(meta_val bats)" = skipped ]
+  [ "$(meta_val tests)" = 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/out/bats.tap" ]
+  grep -q '^+ .*sbxctr.sh init ' "$BATS_TEST_TMPDIR/out/e2e.log"
+}
+
+@test "run: budgets per kind and runtime" {
+  local f=$BATS_TEST_TMPDIR/budget
+  # print the budget instead of running; the case sits before any step
+  sed -n '/^case \$cell:\$runtime in/,/^esac/p' "$RUN" >"$f"
+  b() { cell=$1 runtime=$2; source "$f"; echo "$budget_minutes"; }
+  [ "$(b linux-amd64:unit none)" = 6 ]
+  [ "$(b macos none)" = 11 ]
+  [ "$(b linux-amd64:podman podman)" = 4 ]
+  [ "$(b linux-arm64:podman podman)" = 4 ]
+  [ "$(b linux-amd64:docker docker)" = 1 ]
 }

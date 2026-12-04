@@ -40,20 +40,27 @@ The cell table lives only in `gh-test-cells.sh`:
 
 | id | slug | platform | runtime | runner |
 |---|---|---|---|---|
+| `linux-amd64:unit` | `linux-amd64-unit` | `linux-amd64` | `none` | `ubuntu-26.04` |
 | `linux-amd64:podman` | `linux-amd64-podman` | `linux-amd64` | `podman` | `ubuntu-26.04` |
 | `linux-amd64:docker` | `linux-amd64-docker` | `linux-amd64` | `docker` | `ubuntu-26.04` |
 | `linux-arm64:podman` | `linux-arm64-podman` | `linux-arm64` | `podman` | `ubuntu-26.04-arm` |
 | `linux-arm64:docker` | `linux-arm64-docker` | `linux-arm64` | `docker` | `ubuntu-26.04-arm` |
 | `macos` | `macos` | `macos` | `none` | `macos-26` |
 
+Cell kind (`docs/arch-decisions.md`, AD-51):
+- runtime `none` is a unit cell: bats only (`linux-amd64:unit`, `macos`)
+- runtime `podman` or `docker` is an e2e cell: the runtime install and the e2e test only, no bats
+- the bats tests stub every runtime tool, so they run once per OS; linux-arm64 has no unit cell (`docs/tech-debt.md`, TD-11)
+
 Selection words, combined as a union, in table order, without duplicates:
-- empty selection or `default` → the four Linux cells
-- `all` → all five cells
+- empty selection or `default` → `linux-amd64:unit`, `linux-amd64:podman`, and `linux-arm64:podman`; docker cells only on request while `dk` is not implemented
+- `all` → all six cells
+- `unit` → the unit cells: `linux-amd64:unit` and `macos`
 - a cell id → that cell
 - a platform (`linux-amd64`, `linux-arm64`, `macos`) → its cells
 - a runtime (`podman`, `docker`) → its cells; the macOS runtime `none` is not a selection word
-- `linux` → the four Linux cells
-- any other word → error `gh-test-cells.sh: unknown cell 'x'; use default, all, linux, linux-amd64, linux-arm64, macos, podman, docker, or a cell id`, exit 2
+- `linux` → the five Linux cells
+- any other word → error `gh-test-cells.sh: unknown cell 'x'; use default, all, linux, unit, linux-amd64, linux-arm64, macos, podman, docker, or a cell id`, exit 2
 - a word that does not match `^[a-z0-9:-]{1,32}$` is an unknown cell; at most 10 words are accepted, more is an error
 - the error echoes the word with characters outside `[a-z0-9:-]` removed, cut to 32 characters
 
@@ -128,15 +135,15 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
 
 - `<src>`: the PR head checkout; `<out>`: the folder for the cell result (it may already hold the doctor files of G7)
 - Time limits (`docs/arch-decisions.md`, AD-46): the recent average of the "Run tests" step plus 20 %, rounded up to full minutes
-  - run budget per cell: 18 min for macOS, 15 min for podman, 12 min for docker, 15 min otherwise; `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
+  - run budget per cell: 11 min for macOS, 6 min for the Linux unit cell, 4 min for podman, 1 min for docker (from run 47330900652); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
   - each phase runs under `timeout -k 30s <seconds left of the budget>`; `down` runs under `timeout -k 10s 120s`, so cleanup still runs after a timeout
   - `BATS_TEST_TIMEOUT=60` (unless set) limits each test to 60 s; the slowest test took 24 s
   - a timeout (exit 124, or 137 after the KILL) fails the phase and appends `gh-test: ... timed out` to `bats.tap` or `e2e.log`; a phase that cannot start because the budget is used up fails the same way
   - the job limit of 30 min (G7) stays as the backstop; the budget leaves time to upload the result
-- Steps:
-  1. bats: in `<src>`, `bats --jobs <n> --formatter tap tests` → `<out>/bats.tap`; exit code kept
+- Steps (G3 cell kind):
+  1. bats, only on unit cells: in `<src>`, `bats --jobs <n> --formatter tap tests` → `<out>/bats.tap`; exit code kept
      - `<n>` is `GH_TEST_BATS_JOBS`, else the CPU count (`nproc`, else `getconf _NPROCESSORS_ONLN`), else 1
-  2. e2e, only when runtime is `podman` or `docker`, with group `pm` for podman and `dk` for docker:
+  2. e2e, only on e2e cells (runtime `podman` or `docker`), with group `pm` for podman and `dk` for docker:
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
      - `git -C <src> checkout -B gh-test` so the PR head can be cloned as the sandbox repo
      - `<src>/sbxctr.sh init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --sandbox-url <src>`
@@ -144,14 +151,14 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
-  - `cell`, `runner`, `status`, `bats` (`pass`, `fail`, or `error`), `e2e` (`pass`, `fail`, `not-implemented`, `skipped`, or `error`), `tests`, `failed`, `skipped`
+  - `cell`, `kind` (`unit` or `e2e`), `runner`, `status`, `bats` (`pass`, `fail`, `error`, or `skipped` on e2e cells), `e2e` (`pass`, `fail`, `not-implemented`, `skipped`, or `error`), `tests`, `failed`, `skipped`
   - `bats_seconds` and `e2e_seconds` (the duration of each phase), `bats_jobs`, and `timeout` (`bats`, `e2e`, or empty: the first phase that timed out)
   - `versions` lines copied from `gh-test-versions.txt`, each prefixed `version.`
 - Cell `status`:
   - `error` when the install step failed or bats did not produce TAP
   - `fail` when bats or e2e failed
-  - `not-implemented` when bats passed and e2e is `not-implemented`
-  - `pass` otherwise (bats passed, e2e passed or skipped)
+  - `not-implemented` when e2e is `not-implemented` (e2e cells run no bats)
+  - `pass` otherwise (a unit cell's bats passed, or an e2e cell's e2e passed)
 - Exit code: 0 for `pass` and `not-implemented`, 1 otherwise; `meta` is always written
 
 ## G6 – report (`gh-test-report.sh`)
@@ -165,6 +172,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - heading `gh-test results` and a line with short SHA (7 chars), trigger, and run link
   - a table `| cell | status | tests | failed | skipped | e2e |`, one row per expected cell in `--cells` order; a cell without `meta` shows status `no result`
   - status words shown as `pass`, `fail`, `not implemented`, `error`, `no result`
+  - a column that does not apply to the cell kind shows `–`: e2e on unit cells; tests, failed, and skipped on e2e cells
   - per cell whose `bats.tap` has failing tests, whatever its status, a `<details>` block with up to 20 failing test names from `bats.tap` (`not ok <n> <name>` lines, the name only), then `and <k> more` when there are more
   - a `<details>` block "tool versions" with one sub-list per cell
   - `|` in names is escaped as `\|`; names are cut to 200 characters

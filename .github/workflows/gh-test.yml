@@ -9,7 +9,7 @@ on:
         required: true
         type: number
       cells:
-        description: Cell selection (default, all, linux, a platform, a runtime, or cell ids)
+        description: Cell selection (default, all, linux, unit, a platform, a runtime, or cell ids)
         required: false
         default: default
         type: string

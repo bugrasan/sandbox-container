@@ -114,6 +114,11 @@ for id in "${ids[@]}"; do
     skipped=$(clean "$(meta_get "$meta" skipped)")
     e2e=$(clean "$(meta_get "$meta" e2e)")
     : "${tests:=-}" "${failed:=-}" "${skipped:=-}" "${e2e:=-}"
+    # A column that does not apply to the cell kind shows an en dash
+    case "$(meta_get "$meta" kind)" in
+      unit) e2e="–" ;;
+      e2e) tests="–" failed="–" skipped="–" ;;
+    esac
   fi
   case "$status" in
     pass | "not implemented") ;;
