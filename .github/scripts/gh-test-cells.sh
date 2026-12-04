@@ -3,8 +3,11 @@
 # Prints run, cells, and matrix as key=value lines for $GITHUB_OUTPUT.
 set -euo pipefail
 
-# Cell table: id|platform|runtime|runner, in table order
+# Cell table: id|platform|runtime|runner, in table order. Runtime none is a
+# unit cell (bats only); podman and docker are e2e cells (no bats). bats is
+# runtime-independent, so it runs once per OS; linux-arm64 has no unit cell
 CELLS=(
+  "linux-amd64:unit|linux-amd64|none|ubuntu-26.04"
   "linux-amd64:podman|linux-amd64|podman|ubuntu-26.04"
   "linux-amd64:docker|linux-amd64|docker|ubuntu-26.04"
   "linux-arm64:podman|linux-arm64|podman|ubuntu-26.04-arm"
@@ -60,7 +63,11 @@ for word in "${words[@]}"; do
     IFS='|' read -r id platform runtime _ <<<"${CELLS[i]}"
     case "$word" in
       "") ;;
-      default | linux) [[ "$platform" == linux-* ]] && matched=1 && selected[i]=1 ;;
+      # docker cells only on request while dk is not implemented
+      default) matched=1
+        [[ "$platform" == linux-* && "$runtime" != docker ]] && selected[i]=1 ;;
+      linux) [[ "$platform" == linux-* ]] && matched=1 && selected[i]=1 ;;
+      unit) [[ "$runtime" == none ]] && matched=1 && selected[i]=1 ;;
       all) matched=1 selected[i]=1 ;;
       "$id" | "$platform") matched=1 selected[i]=1 ;;
       podman | docker) [[ "$word" == "$runtime" ]] && matched=1 && selected[i]=1 ;;
@@ -69,7 +76,7 @@ for word in "${words[@]}"; do
   if [[ $matched -eq 0 ]]; then
     # Echo a sanitized, shortened word so logs stay safe
     shown=$(printf '%s' "$raw" | tr -cd 'a-z0-9:-' | cut -c1-32)
-    die "unknown cell '$shown'; use default, all, linux, linux-amd64, linux-arm64, macos, podman, docker, or a cell id"
+    die "unknown cell '$shown'; use default, all, linux, unit, linux-amd64, linux-arm64, macos, podman, docker, or a cell id"
   fi
 done
 

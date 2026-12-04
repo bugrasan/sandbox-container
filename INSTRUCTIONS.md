@@ -1070,8 +1070,9 @@ Your local files, `mounts/`, and the repo stay.
 
 Comment `/gh-test <cells>` on a pull request, or start the workflow `gh-test` in the Actions tab with the inputs `pr` and `cells`.
 The words in `<cells>` combine as a union:
-- empty or `default` – the four Linux cells
-- `all` – the four Linux cells and macOS
+- empty or `default` – `linux-amd64:unit` (bats), `linux-amd64:podman`, and `linux-arm64:podman` (end-to-end)
+- `all` – all six cells, including docker and macOS
+- `unit` – the bats cells: `linux-amd64:unit` and `macos`
 - `linux`, `linux-amd64`, `linux-arm64`, `macos` – the cells of that platform
 - `podman`, `docker` – the cells of that runtime
 - a cell id such as `linux-arm64:podman`

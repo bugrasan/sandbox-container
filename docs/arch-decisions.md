@@ -939,3 +939,20 @@ Decision:
 Consequences:
 - A new test must not rely on a fixed port, path, or the timing of concurrent processes
 - A file that cannot run in parallel sets `BATS_NO_PARALLELIZE_WITHIN_FILE=true`
+
+## AD-51 – `gh-test` splits cells into unit and e2e cells
+
+Context:
+- The bats tests stub every runtime tool (`podman`, `docker-compose`, `systemctl`), so their result does not depend on the runtime
+- In run 47330900652, every Linux cell ran the full bats suite (235–328 s), and the docker cells only ran bats, as `dk` is not implemented
+
+Decision:
+- Runtime `none` marks a unit cell, which runs bats only: `linux-amd64:unit` and `macos`
+- The podman and docker cells are e2e cells: the runtime install and the e2e test only
+- No unit cell on linux-arm64: bats runs once per OS
+- `default` is `linux-amd64:unit`, `linux-amd64:podman`, and `linux-arm64:podman`; docker cells run only through `all`, `docker`, `linux`, a platform, or a cell id while `dk` is not implemented; macOS stays outside `default`
+- The kind follows from the runtime, so the matrix and the script interfaces stay unchanged
+
+Consequences:
+- Each cell finishes sooner, and bats runs on 2 runners instead of 5 for `all`
+- An arm64-only defect in the stubbed code paths stays unseen (TD-11)

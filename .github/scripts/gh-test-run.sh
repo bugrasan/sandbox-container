@@ -17,6 +17,8 @@ out=$4
 runner=${GH_TEST_RUNNER:-${RUNNER_NAME:-unknown}}
 tmp=${RUNNER_TEMP:-/tmp}
 install_failed=${GH_TEST_INSTALL_FAILED:-false}
+# A unit cell (no runtime) runs bats only; an e2e cell runs the e2e test only
+if [[ $runtime == none ]]; then kind=unit; else kind=e2e; fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
@@ -31,10 +33,10 @@ timed_out=""
 
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
-  macos*) budget_minutes=18 ;;
-  *:podman) budget_minutes=15 ;;
-  *:docker) budget_minutes=12 ;;
-  *) budget_minutes=15 ;;
+  macos*) budget_minutes=11 ;;
+  *:podman) budget_minutes=4 ;;
+  *:docker) budget_minutes=1 ;;
+  *) budget_minutes=6 ;;
 esac
 budget=${GH_TEST_RUN_SECONDS:-$((${GH_TEST_RUN_MINUTES:-$budget_minutes} * 60))}
 deadline=$((SECONDS + budget))
@@ -71,6 +73,7 @@ write_meta() {
   fi
   {
     echo "cell=$cell"
+    echo "kind=$kind"
     echo "runner=$runner"
     echo "status=$status"
     echo "bats=$bats_status"
@@ -215,7 +218,11 @@ run_e2e_timed() {
 # meta is written on every exit path, including unexpected errors
 trap 'write_meta || exit 1' EXIT
 
-run_bats
-run_e2e_timed
+if [[ $kind == unit ]]; then
+  run_bats
+else
+  bats_status=skipped
+  run_e2e_timed
+fi
 trap - EXIT
 write_meta

@@ -86,3 +86,11 @@ TD-10 is a workaround for an upstream defect and links it.
 - Upstream fix: [uutils/coreutils#15448](https://github.com/uutils/coreutils/pull/15448), first in uutils 0.13.0; Ubuntu 26.04 has not shipped it
 - Fix: drop `coreutils-from-gnu` once the runner image ships uutils 0.13.0 or later
 - Decision: [AD-44](arch-decisions.md#ad-44--gnu-coreutils-on-the-linux-test-runners)
+
+## TD-11 – bats does not run on linux-arm64
+
+- `gh-test` runs bats once per OS: on `linux-amd64:unit` and `macos`; the arm64 cells run the e2e test only
+- A defect in a code path that only bats covers and that depends on the CPU architecture stays unseen
+- The risk is low: `sbxctr.sh` is Bash, and the bats tests stub the runtime tools
+- Fix: add a `linux-arm64:unit` cell when an arm64-only defect shows up
+- Decision: [AD-51](arch-decisions.md#ad-51--gh-test-splits-cells-into-unit-and-e2e-cells)
