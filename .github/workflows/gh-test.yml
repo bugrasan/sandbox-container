@@ -196,13 +196,25 @@ jobs:
           path: ci
           persist-credentials: false
 
+      - name: Doctor before install
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/gh-test-out"
+          src/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-before.txt" 2>&1
+
       - name: Install tools
         id: install
         continue-on-error: true
         env:
           GH_TEST_API_TOKEN: ${{ github.token }}
+          GH_TEST_DEPS_FILE: src/tests/deps.tsv
           RUNTIME: ${{ matrix.runtime }}
         run: ci/.github/scripts/gh-test-install.sh "$RUNTIME"
+
+      - name: Doctor after install
+        continue-on-error: true
+        run: |
+          src/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-after.txt" 2>&1
 
       - name: Run tests
         env:

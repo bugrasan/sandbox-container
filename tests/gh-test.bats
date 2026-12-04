@@ -1,8 +1,11 @@
 #!/usr/bin/env bats
-# Tests of gh-test-cells.sh (spec G3) and gh-test-report.sh (spec G6)
+# Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
+# gh-test-deps.sh, and the run budget of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
+DEPS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-deps.sh"
+RUN="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-run.sh"
 
 L4="linux-amd64:podman linux-amd64:docker linux-arm64:podman linux-arm64:docker"
 
@@ -346,4 +349,133 @@ state() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"0123456"* ]]
   [[ "$output" != *"01234567"* ]]
+}
+
+# --- gh-test-deps.sh -------------------------------------------------
+
+# write_deps <line>...: writes the lines to the manifest; \t is a tab
+write_deps() {
+  printf '%b\n' "$@" >"$BATS_TEST_TMPDIR/deps.tsv"
+}
+
+@test "deps: prints the apt or brew column, skips comments, blanks, and -" {
+  write_deps '# comment' '' 'jq\tjq\tjq' 'ssl\tlibssl-dev\topenssl@3' \
+    'ykman\t-\tykman'
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 0 ]
+  [ "$output" = $'jq\nlibssl-dev' ]
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" brew
+  [ "$status" -eq 0 ]
+  [ "$output" = $'jq\nopenssl@3\nykman' ]
+}
+
+@test "deps: the shipped manifest is valid" {
+  run bash "$DEPS" "$BATS_TEST_DIRNAME/deps.tsv" apt
+  [ "$status" -eq 0 ]
+}
+
+@test "deps: a missing manifest gives no packages" {
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/none.tsv" apt
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "deps: a wrong field count fails with file and line" {
+  write_deps 'jq\tjq\tjq' 'jq\tjq'
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"deps.tsv:2: expected 3 tab-separated fields"* ]]
+  [[ "$output" != *$'\njq'* ]]
+}
+
+@test "deps: invalid names fail and nothing is printed" {
+  local bad
+  # shellcheck disable=SC2016 # a literal $(id) must be rejected
+  for bad in 'jq;rm' '-rf' 'JQ' 'a b' 'x$(id)' '-'; do
+    write_deps 'ok\tok\tok' "$bad\\tjq\\tjq"
+    run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+    [ "$status" -eq 1 ] || { echo "accepted: $bad" >&2; return 1; }
+    [[ "$output" == *"deps.tsv:2: invalid name field"* ]]
+    [[ "$output" != ok* ]]
+  done
+  write_deps 'jq\tjq;id\t-rf'
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" brew
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid apt, brew field"* ]]
+}
+
+@test "deps: more than 100 entries fail, 100 pass" {
+  local i
+  for i in $(seq 100); do printf 'p%s\tp%s\tp%s\n' "$i" "$i" "$i"; done \
+    >"$BATS_TEST_TMPDIR/deps.tsv"
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 0 ]
+  printf 'p101\tp101\tp101\n' >>"$BATS_TEST_TMPDIR/deps.tsv"
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"101 entries, at most 100 allowed"* ]]
+}
+
+@test "deps: a wrong column argument exits 2" {
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" yum
+  [ "$status" -eq 2 ]
+}
+
+# --- gh-test-run.sh run budget ---------------------------------------
+
+# run_cell <runtime> <bats-stub-body>: runs gh-test-run.sh with a stub
+# bats and a git checkout as src; the result folder is $BATS_TEST_TMPDIR/out
+run_cell() {
+  local runtime=$1 body=$2 src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$src/tests"
+  printf '#!/usr/bin/env bash\necho "$*" >"%s/bats.args"\n%s\n' \
+    "$BATS_TEST_TMPDIR" "$body" >"$BATS_TEST_TMPDIR/bin/bats"
+  chmod +x "$BATS_TEST_TMPDIR/bin/bats"
+  git init -q "$src"
+  git -C "$src" -c user.name=t -c user.email=t@example.test \
+    commit -q --allow-empty -m init
+  PATH=$BATS_TEST_TMPDIR/bin:$PATH RUNNER_TEMP=$BATS_TEST_TMPDIR \
+    run bash "$RUN" "linux-amd64:$runtime" "$runtime" "$src" \
+    "$BATS_TEST_TMPDIR/out"
+}
+
+meta_val() {
+  sed -n "s/^$1=//p" "$BATS_TEST_TMPDIR/out/meta"
+}
+
+@test "run: meta has phase seconds, jobs, and no timeout; bats gets --jobs" {
+  GH_TEST_BATS_JOBS=3 run_cell none 'printf "1..1\nok 1 a\n"'
+  [ "$status" -eq 0 ]
+  [ "$(meta_val status)" = pass ]
+  [ "$(meta_val bats_jobs)" = 3 ]
+  [ "$(meta_val timeout)" = "" ]
+  [[ "$(meta_val bats_seconds)" =~ ^[0-9]+$ ]]
+  [[ "$(meta_val e2e_seconds)" =~ ^[0-9]+$ ]]
+  [[ "$(cat "$BATS_TEST_TMPDIR/bats.args")" == "--jobs 3 --formatter tap tests" ]]
+}
+
+@test "run: bats over the run budget is killed and the cell fails" {
+  GH_TEST_RUN_SECONDS=2 run_cell none 'echo "1..2"; echo "ok 1 a"; exec sleep 60'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val status)" = fail ]
+  [ "$(meta_val bats)" = fail ]
+  [ "$(meta_val timeout)" = bats ]
+  [ "$(meta_val tests)" = 1 ]
+  [ "$(meta_val bats_seconds)" -lt 10 ]
+  grep -q '^gh-test: bats timed out after ' "$BATS_TEST_TMPDIR/out/bats.tap"
+}
+
+@test "run: an e2e step over the run budget is killed and the cell fails" {
+  local src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$src"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$src/sbxctr.sh"
+  chmod +x "$src/sbxctr.sh"
+  GH_TEST_RUN_SECONDS=3 run_cell podman 'printf "1..1\nok 1 a\n"'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val status)" = fail ]
+  [ "$(meta_val bats)" = pass ]
+  [ "$(meta_val e2e)" = fail ]
+  [ "$(meta_val timeout)" = e2e ]
+  [ "$(meta_val e2e_seconds)" -lt 15 ]
+  grep -q '^gh-test: e2e step timed out' "$BATS_TEST_TMPDIR/out/e2e.log"
 }

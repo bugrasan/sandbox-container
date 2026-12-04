@@ -10,13 +10,15 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 | `.github/workflows/gh-test.yml` | triggers, jobs, permissions |
 | `.github/scripts/gh-test-cells.sh` | turns a cell selection into the matrix |
 | `.github/scripts/gh-test-install.sh` | installs the tools of one cell on its runner |
+| `.github/scripts/gh-test-deps.sh` | prints the apt or brew packages of the dependency manifest |
 | `.github/scripts/gh-test-run.sh` | runs the tests of one cell and writes its result |
 | `.github/scripts/gh-test-report.sh` | builds the PR comment from all cell results |
-| `tests/gh-test.bats` | tests of `gh-test-cells.sh` and `gh-test-report.sh` |
+| `tests/deps.tsv` | extra test dependencies that a PR declares (G4) |
+| `tests/gh-test.bats` | tests of `gh-test-cells.sh`, `gh-test-report.sh`, `gh-test-deps.sh`, and the time limits of `gh-test-run.sh` |
 
 - All scripts are bash, start with `#!/usr/bin/env bash` and `set -euo pipefail`, and pass `shellcheck`
 - `gh-test-cells.sh` and `gh-test-report.sh` run on Linux only (setup and report jobs) and need no tool beyond bash and coreutils; no `jq`
-- `gh-test-install.sh` and `gh-test-run.sh` run on Linux and macOS; on macOS they run with the Homebrew bash after install
+- `gh-test-install.sh`, `gh-test-deps.sh`, and `gh-test-run.sh` run on Linux and macOS; on macOS they run with the Homebrew bash after install
 - The setup and report jobs and the install step run the scripts from the default branch (trusted); only `gh-test-run.sh` executes code from the PR head, and it is also taken from the default branch
 
 ## G2 – triggers
@@ -70,13 +72,17 @@ Runtime is `podman`, `docker`, or `none`.
 Every run installs the latest versions, never the image or distro defaults.
 
 Linux (all cells):
-- apt: `bats`, `uidmap`, `age`, `zsh`, `nftables`, `socat`, `jq`, `openssl`, `python3` (macOS ships zsh)
+- GNU coreutils first, right after `apt-get update`: `apt-get install -y coreutils-from-gnu coreutils-from-uutils- --allow-remove-essential`
+  - the reason: Ubuntu 26.04 ships uutils 0.10.0 by default, and its `timeout 0` does not forward TERM, so a test of `broker-entrypoint` hangs (BUG-01); fixed upstream in uutils 0.13.0 ([uutils/coreutils#15448](https://github.com/uutils/coreutils/pull/15448)); tracked in `docs/tech-debt.md` (TD-10)
+- apt: `bats`, `parallel`, `uidmap`, `age`, `zsh`, `nftables`, `socat`, `jq`, `openssl`, `python3` (macOS ships zsh); GNU `parallel` lets bats run tests in parallel (G5)
+- then the apt column of the dependency manifest (see below)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
 - the token reaches only the `gh api` call of `docker-compose` (passed as `GH_TEST_API_TOKEN`, not `GH_TOKEN`), never Homebrew or apt
 - `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
 
 Linux podman cells:
 - Homebrew on Linux: installed when `brew` is missing; then `brew install podman` (latest; Ubuntu ships an older one)
+  - the reason: podman publishes no official `.deb`, and Ubuntu 26.04 ships podman 5.7.0 while upstream is at 6.x; the tests need the latest podman (`docs/arch-decisions.md`, AD-42)
 - the Homebrew `bin` folder is put first on `PATH` for later steps (`$GITHUB_PATH`); this happens only on podman and macOS cells
 - rootless setup:
   - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` when the key exists (Ubuntu limits user namespaces for binaries without a profile)
@@ -95,7 +101,7 @@ Linux docker cells:
 - check: `sudo docker info` succeeds
 
 macOS (`none`):
-- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core docker-compose age socat jq openssl@3 python3`
+- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core parallel docker-compose age socat jq openssl@3 python3`, then the brew column of the dependency manifest
 - the install puts the Homebrew `bin` folder, the `gnu-getopt` and `openssl@3` `bin` folders, and the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, `$(brew --prefix openssl@3)/bin`, `$(brew --prefix gnu-getopt)/bin`, Homebrew `bin`, system folders
 - `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` on `PATH`, ahead of the Homebrew `bin`, so `getopt -T` exits 4 as `sbxctr.sh` requires (`docs/spec-cli.md`, PR-03)
 - `openssl@3` is keg-only: the install also puts `$(brew --prefix openssl@3)/bin` on `PATH`, ahead of the Homebrew `bin`, so `openssl` is version 3 even when Homebrew links another version
@@ -104,15 +110,32 @@ macOS (`none`):
 - the install fails with a clear message when a `gnubin` folder, the `getopt` binary, or the `openssl@3` binary is missing
 - the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`), and the output of `getopt --version`
 
-Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, and, where installed, podman and docker.
-On every cell (Linux and macOS), only when the install succeeded, the script then checks in the parent shell, after Homebrew and the GNU tools are back on `PATH`, that `bats`, `age`, `socat`, `jq`, `openssl`, and `python3` are on `PATH`; a missing tool fails the install with `required tool missing: <name>`.
+Dependency manifest (all cells):
+- a PR declares extra test tools in `tests/deps.tsv`, so a PR whose new tests need a new tool can be tested before it merges
+- the workflow passes the PR's file as `GH_TEST_DEPS_FILE=src/tests/deps.tsv`; the install script on the default branch reads it with `gh-test-deps.sh <file> <apt|brew>`, as data only: never sourced or run
+- format: one tool per line, `name<TAB>apt<TAB>brew`; `-` means no package on that platform; blank lines and lines that start with `#` are ignored
+- each field must match `^[a-z0-9][a-z0-9+.@-]{0,63}$`, a line needs exactly three fields, and at most 100 entries are allowed; there is no allowlist (`docs/arch-decisions.md`, AD-47)
+- an invalid file prints one `<file>:<line>: <reason>` line per error to stderr and exits 1; nothing is printed for a file with any error, so nothing is installed and the install fails before it installs any package
+- a missing file prints nothing and exits 0 (branches from before the manifest)
+- Linux installs the apt column with `apt-get install -y`; macOS installs the brew column with `brew install`; each after the fixed list
+
+Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, parallel, and, where installed, podman and docker.
+On Linux it also records `coreutils` (the installed `coreutils-from-*` package), `timeout` (the first line of `timeout --version`), and `timeout-path` (`readlink -f` of `timeout`), so a report shows whether GNU or uutils ran the tests.
+On every cell (Linux and macOS), only when the install succeeded, the script then checks in the parent shell, after Homebrew and the GNU tools are back on `PATH`, that `bats`, `parallel`, `timeout`, `age`, `socat`, `jq`, `openssl`, and `python3` are on `PATH`; a missing tool fails the install with `required tool missing: <name>`.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
 
 ## G5 – run (`gh-test-run.sh <cell> <runtime> <src> <out>`)
 
-- `<src>`: the PR head checkout; `<out>`: an empty folder for the cell result
+- `<src>`: the PR head checkout; `<out>`: the folder for the cell result (it may already hold the doctor files of G7)
+- Time limits (`docs/arch-decisions.md`, AD-46): the recent average of the "Run tests" step plus 20 %, rounded up to full minutes
+  - run budget per cell: 18 min for macOS, 15 min for podman, 12 min for docker, 15 min otherwise; `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
+  - each phase runs under `timeout -k 30s <seconds left of the budget>`; `down` runs under `timeout -k 10s 120s`, so cleanup still runs after a timeout
+  - `BATS_TEST_TIMEOUT=60` (unless set) limits each test to 60 s; the slowest test took 24 s
+  - a timeout (exit 124, or 137 after the KILL) fails the phase and appends `gh-test: ... timed out` to `bats.tap` or `e2e.log`; a phase that cannot start because the budget is used up fails the same way
+  - the job limit of 30 min (G7) stays as the backstop; the budget leaves time to upload the result
 - Steps:
-  1. bats: in `<src>`, `bats --formatter tap tests` → `<out>/bats.tap`; exit code kept
+  1. bats: in `<src>`, `bats --jobs <n> --formatter tap tests` → `<out>/bats.tap`; exit code kept
+     - `<n>` is `GH_TEST_BATS_JOBS`, else the CPU count (`nproc`, else `getconf _NPROCESSORS_ONLN`), else 1
   2. e2e, only when runtime is `podman` or `docker`, with group `pm` for podman and `dk` for docker:
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
      - `git -C <src> checkout -B gh-test` so the PR head can be cloned as the sandbox repo
@@ -122,6 +145,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
   - `cell`, `runner`, `status`, `bats` (`pass`, `fail`, or `error`), `e2e` (`pass`, `fail`, `not-implemented`, `skipped`, or `error`), `tests`, `failed`, `skipped`
+  - `bats_seconds` and `e2e_seconds` (the duration of each phase), `bats_jobs`, and `timeout` (`bats`, `e2e`, or empty: the first phase that timed out)
   - `versions` lines copied from `gh-test-versions.txt`, each prefixed `version.`
 - Cell `status`:
   - `error` when the install step failed or bats did not produce TAP
@@ -161,7 +185,9 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - Job `test` (`needs: setup`, `if: run == 'true'`, matrix from setup, `fail-fast: false`, `runs-on: ${{ matrix.runner }}`, 30 min; `contents: read`)
   - checks out the PR head SHA into `src` with `persist-credentials: false`
   - checks out the default branch into `ci` for the scripts
-  - runs `ci/.github/scripts/gh-test-install.sh <runtime>` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
+  - runs `src/sbxctr.sh doctor` into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49)
+  - runs `ci/.github/scripts/gh-test-install.sh <runtime>` with `GH_TEST_DEPS_FILE=src/tests/deps.tsv` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
+  - runs `src/sbxctr.sh doctor` again into `doctor-after.txt` (`continue-on-error`)
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
 - Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)

@@ -318,6 +318,33 @@ Statements marked "unverified" or "untested" have not been run.
 - The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
 - `sbxctr.sh` has no macOS support yet (out of scope of the spec)
 
+**How does a PR add a tool its new tests need?**
+- Add one line to `tests/deps.tsv`: `name<TAB>apt package<TAB>brew formula`, with `-` for a platform without a package, for example `shellcheck	shellcheck	shellcheck`
+- `/gh-test` installs it from the PR's file, so the PR is testable before it merges; the install script itself stays on the default branch
+- Only apt and brew packages; each field must match `^[a-z0-9][a-z0-9+.@-]{0,63}$` (AD-45, AD-47)
+- An invalid line fails the install with `tests/deps.tsv:<line>: <reason>` before any package is installed
+- Check a manifest locally: `.github/scripts/gh-test-deps.sh tests/deps.tsv apt`
+
+**Why did a cell time out, and where are the limits?**
+- `gh-test-run.sh` gives each cell a budget: podman 15 min, docker 12 min, macOS 18 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
+- A timeout fails the cell and adds a `gh-test: ... timed out` line to `bats.tap` or `e2e.log`; the meta key `timeout` names the phase
+- The meta keys `bats_seconds` and `e2e_seconds` hold the durations; recompute the limits from them as average plus 20 %, rounded up (AD-46)
+- Override for one run with `GH_TEST_RUN_MINUTES`, or the parallel jobs with `GH_TEST_BATS_JOBS`
+
+**Why do the tests run in parallel, and what must a new test respect?**
+- bats runs with `--jobs <CPU count>` through GNU `parallel` (AD-50)
+- Use a free port, a temporary folder under `$BATS_TEST_TMPDIR`, and no fixed timing between concurrent processes
+- Locally: `TMPDIR=/tmp/bt bats --jobs "$(nproc)" tests`; a short `TMPDIR` keeps socket paths under the length limit
+- A file that cannot run its tests in parallel sets `BATS_NO_PARALLELIZE_WITHIN_FILE=true`
+
+**What do `doctor-before.txt` and `doctor-after.txt` show?**
+- The output of `sbxctr.sh doctor` on the runner before and after the install, in each cell artifact (AD-49)
+- They never fail the cell; compare them when the install breaks
+
+**Why do the Linux cells install GNU coreutils?**
+- Ubuntu 26.04's uutils `timeout 0` does not forward TERM, so a broker test hangs (TD-10, AD-44)
+- The report's tool versions show `coreutils`, `timeout`, and `timeout-path` for each Linux cell
+
 ## Testing `sbxctr.sh`
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**

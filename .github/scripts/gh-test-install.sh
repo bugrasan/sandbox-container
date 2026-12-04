@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the tools of one gh-test cell on its runner (Linux or macOS).
 # Usage: gh-test-install.sh <podman|docker|none>
+# Env: GH_TEST_DEPS_FILE is the PR's dependency manifest (tests/deps.tsv)
 set -euo pipefail
 
 runtime=${1:-}
@@ -17,6 +18,14 @@ os=$(uname -s)
 arch=$(uname -m)
 versions=${RUNNER_TEMP:-/tmp}/gh-test-versions.txt
 brew_bin=""
+script_dir=$(cd "$(dirname "$0")" && pwd)
+deps_file=${GH_TEST_DEPS_FILE:-}
+
+# Extra apt or brew packages the PR declares; the manifest is data only
+extra_deps() {
+  [[ -n $deps_file ]] || return 0
+  "$script_dir/gh-test-deps.sh" "$deps_file" "$1"
+}
 
 # Puts a folder first on PATH now and for later workflow steps
 path_first() {
@@ -234,7 +243,7 @@ bash_version() {
 # Fails when a tool the tests need is not on PATH
 check_tools() {
   local tool rc=0
-  for tool in bats age socat jq openssl python3; do
+  for tool in bats parallel timeout age socat jq openssl python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
       echo "required tool missing: $tool" >&2
       rc=1
@@ -262,6 +271,19 @@ write_versions() {
     echo "bats: ${v:-unknown}"
     v=$(docker-compose version --short 2>/dev/null) || true
     echo "docker-compose: ${v:-unknown}"
+    v=$(parallel --version 2>/dev/null | awk 'NR == 1 {print $3}') || true
+    echo "parallel: ${v:-unknown}"
+    if [[ $os == Linux ]]; then
+      # Which coreutils provide timeout: GNU or uutils (Ubuntu 26.04 default)
+      v=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' \
+        'coreutils-from-*' 2>/dev/null | awk '$1 == "ii" {print $2}' |
+        paste -sd, -) || true
+      echo "coreutils: ${v:-unknown}"
+      v=$(timeout --version 2>/dev/null | head -1) || true
+      echo "timeout: ${v:-unknown}"
+      v=$(readlink -f "$(command -v timeout)" 2>/dev/null) || true
+      echo "timeout-path: ${v:-unknown}"
+    fi
     if command -v podman >/dev/null 2>&1; then
       echo "podman: $(podman --version | awk '{print $3}')"
     fi
@@ -274,16 +296,33 @@ write_versions() {
 }
 
 install_all() {
+  local extra p
+  local -a pkgs=()
   if [[ $os == Darwin ]]; then
+    # An invalid manifest fails the install before anything is installed
+    extra=$(extra_deps brew)
     find_brew || { echo "Homebrew not found" >&2; return 1; }
     brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
-      docker-compose age socat jq openssl@3 python3
+      parallel docker-compose age socat jq openssl@3 python3
+    if [[ -n $extra ]]; then
+      while IFS= read -r p; do pkgs+=("$p"); done <<<"$extra"
+      brew install "${pkgs[@]}"
+    fi
     path_first "$brew_bin"
     use_gnu_tools
     return 0
   fi
+  extra=$(extra_deps apt)
   sudo apt-get update
-  sudo apt-get install -y bats uidmap age zsh nftables socat jq openssl python3
+  # GNU coreutils: uutils 0.10.0 timeout 0 does not forward TERM (BUG-01)
+  sudo apt-get install -y coreutils-from-gnu coreutils-from-uutils- \
+    --allow-remove-essential
+  sudo apt-get install -y bats parallel uidmap age zsh nftables socat jq \
+    openssl python3
+  if [[ -n $extra ]]; then
+    while IFS= read -r p; do pkgs+=("$p"); done <<<"$extra"
+    sudo apt-get install -y "${pkgs[@]}"
+  fi
   install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
