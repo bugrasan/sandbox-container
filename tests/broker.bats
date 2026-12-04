@@ -478,8 +478,9 @@ b64url_decode() {
   grep -qx 'MINT ghs_2' "$LOG"
   grep -qx 'REVOKE ghs_1' "$LOG"
   grep -qx 'REVOKE ghs_2' "$LOG"
-  # the old token went before the end of the run, the last one at the end
-  [ "$(grep -n 'REVOKE ghs_1' "$LOG" | cut -d: -f1)" \
+  # the old token went before the end of the run, the last one at the end;
+  # cleanup may revoke ghs_1 again if its revoker was still running (BR-73)
+  [ "$(grep -n -m1 'REVOKE ghs_1' "$LOG" | cut -d: -f1)" \
     -lt "$(grep -n 'REVOKE ghs_2' "$LOG" | cut -d: -f1)" ]
 }
 
@@ -546,14 +547,17 @@ b64url_decode() {
 
 @test "entrypoint: egress bridge sets the proxy for the broker" {
   export BROKER_EGRESS_SOCK=$BATS_TEST_TMPDIR/egress.sock
-  export BROKER_PROXY_PORT=39128 GH_APP_KEY_TIMEOUT=2
+  # a free port, so that parallel bats jobs cannot collide
+  local port
+  port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  export BROKER_PROXY_PORT=$port GH_APP_KEY_TIMEOUT=2
   BROKER_REPOS=r BROKER_PERMS='{"contents":"read"}' \
     broker-entrypoint > /dev/null 2>&1 3>&- &
   BG_PIDS+=($!)
   # the entrypoint waits for a key; the bridge listens meanwhile
   local i up=0
   for i in $(seq 50); do
-    if socat -u /dev/null TCP:127.0.0.1:39128 2> /dev/null; then
+    if socat -u /dev/null "TCP:127.0.0.1:$port" 2> /dev/null; then
       up=1
       break
     fi

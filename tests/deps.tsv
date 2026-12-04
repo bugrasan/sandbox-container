@@ -1,0 +1,9 @@
+# Extra test dependencies that a PR can declare before they reach main.
+# The gh-test installer on the default branch reads this file as data
+# (.github/scripts/gh-test-deps.sh) and installs the listed packages.
+# Format: one tool per line, three tab-separated fields:
+#   name<TAB>apt package<TAB>brew formula
+# Use '-' when a platform has no package. Each field matches
+# ^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$; at most 100 entries; '#' starts a comment.
+# Example:
+# shellcheck	shellcheck	shellcheck

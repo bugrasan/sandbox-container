@@ -694,23 +694,35 @@ add_broker_listener() {
   printf 'http_port 127.0.0.1:3129 name=broker\n' >>"$SQUID_FILE"
 }
 
+# Prints the stub log without the compose environment. load_broker_key runs
+# age and broker-load-key as two background processes, so their stub lines
+# come in either order; a load-key line right before an age line is swapped
+stub_log() {
+  sed 's/ | COMPOSE_FILE=.*//' "$STUB_LOG" | awk '
+    /^docker-compose exec -T broker broker-load-key$/ { held = $0; next }
+    held != "" && /^age / { print; print held; held = ""; next }
+    held != "" { print held; held = "" }
+    { print }
+    END { if (held != "") print held }'
+}
+
 # Prints the stub log lines for docker-compose, age, without the Git check
 # and without the broker probes, proxy health checks, and ps -q lookups
 call_log() {
-  awk '
+  stub_log | awk '
     /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
     /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
     /^(broker-probe|proxy-health): / { next }
     /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }
     /^podman container exists .*\.(socket-owner|token-broker)$/ { next }
     /^podman (stop|rm)( --time 60)? .*\.(socket-owner|token-broker)$/ { next }
-    { print }' "$STUB_LOG" | sed 's/ | COMPOSE_FILE=.*//'
+    { print }'
 }
 
 # Number of the first line of the stripped stub log that matches the ERE $1,
 # at or after line $2 (default 1)
 log_line() {
-  sed 's/ | COMPOSE_FILE=.*//' "$STUB_LOG" |
+  stub_log |
     awk -v re="$1" -v from="${2:-1}" 'NR >= from && $0 ~ re { print NR; exit }'
 }
 
@@ -721,7 +733,7 @@ assert_order() {
     n=$(log_line "$re" "$from")
     [ -n "$n" ] || {
       printf 'no line from %s matches: %s\n--- log\n%s\n' "$from" "$re" \
-        "$(sed 's/ | COMPOSE_FILE=.*//' "$STUB_LOG")" >&2
+        "$(stub_log)" >&2
       return 1
     }
     from=$((n + 1))
@@ -730,7 +742,7 @@ assert_order() {
 
 # Number of stub log lines that match the ERE $1
 log_count() {
-  sed 's/ | COMPOSE_FILE=.*//' "$STUB_LOG" | grep -Ec -- "$1" || true
+  stub_log | grep -Ec -- "$1" || true
 }
 
 # The states of the broker probes in order, as one line of words

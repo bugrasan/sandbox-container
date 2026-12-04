@@ -1,7 +1,8 @@
 # Tech debt – agent sandbox
 
-These entries are known design limits of `sbxctr.sh` and the agent image.
-They are not workarounds for upstream defects, so no upstream issue exists.
+These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
+TD-01 to TD-09 are not workarounds for upstream defects, so no upstream issue exists.
+TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-01 – Docker UID remap changes owners only under `/home/vscode`
 
@@ -77,3 +78,11 @@ They are not workarounds for upstream defects, so no upstream issue exists.
 - Bind mounts rely on the machine's default share of `$HOME` ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html)); mounts outside `$HOME` are untested
 - Fix: run `pm up` and the acceptance tests AT-B01 to AT-B07 on a Mac (FUT-07)
 - Decision: [AD-37](arch-decisions.md#ad-37--macos-runs-through-homebrew-gnu-tools-and-a-podman-machine)
+
+## TD-10 – Linux test runners replace uutils with GNU coreutils
+
+- uutils 0.10.0 `timeout 0` does not forward TERM, so the test "entrypoint: max runtime 0 sets no limit" hangs on the Ubuntu 26.04 runners (BUG-01)
+- The Linux cells of `gh-test` therefore install `coreutils-from-gnu` (`docs/spec-gh-test.md`, G4)
+- Upstream fix: [uutils/coreutils#15448](https://github.com/uutils/coreutils/pull/15448), first in uutils 0.13.0; Ubuntu 26.04 has not shipped it
+- Fix: drop `coreutils-from-gnu` once the runner image ships uutils 0.13.0 or later
+- Decision: [AD-44](arch-decisions.md#ad-44--gnu-coreutils-on-the-linux-test-runners)

@@ -812,3 +812,130 @@ Consequences:
 - A tagged build installs only with `--force`, so a run that selects an installed release copy `<dir>/sbxctr.sh` replaces it with the tagged copy
 - `--force` skips the existing-target check, so tests of that check and of the paths without `--force` still patch `VERSION` to a plain number (`docs/dev-faq.md`)
 - Amends the tagged refusal of AD-20, AD-30, and AD-36; supersedes the claim of AD-40 that tagged builds are not installable
+
+## AD-42 – Podman on the Linux test runners comes from Homebrew
+
+Context:
+- `gh-test` must test against the latest podman, at least the latest major version
+- Ubuntu 26.04 ships podman 5.7.0 (Launchpad publishes `5.7.0+ds2-3build1` in the resolute release pocket); upstream is at [v6.2.1](https://github.com/podman-container-tools/podman/releases/tag/v6.2.1)
+- podman publishes no official `.deb`; its [installation guide](https://podman.io/docs/installation) points Linux users to the distribution packages
+
+Decision:
+- The podman cells install podman with Homebrew on Linux (`docs/spec-gh-test.md`, G4)
+- This is intended; the Homebrew podman needs the rootless setup of G4
+
+Consequences:
+- The podman cells take longer to install than with apt
+- A new Homebrew podman can break the cell before Ubuntu ships it; the cell then shows the break early
+
+## AD-43 – Docker on the Linux test runners comes from Docker's apt repository
+
+Context:
+- Docker publishes current packages in its own apt repository ([Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/))
+
+Decision:
+- The docker cells keep Docker's apt repository (`docs/spec-gh-test.md`, G4)
+
+Consequences:
+- The docker cells run the latest Docker Engine without Homebrew
+
+## AD-44 – GNU coreutils on the Linux test runners
+
+Context:
+- Ubuntu 26.04 ships uutils coreutils 0.10.0 by default; the runner image uses it ([actions/runner-images#15004](https://github.com/actions/runner-images/issues/15004#issuecomment-6312915936)), and the `coreutils` package accepts `coreutils-from-uutils` or `coreutils-from-gnu` ([packages.ubuntu.com](https://packages.ubuntu.com/resolute/coreutils))
+- uutils 0.10.0 `timeout 0` does not forward TERM to its child; `broker-entrypoint` runs `timeout 0 socat` when the max runtime is 0, so the test "entrypoint: max runtime 0 sets no limit" hangs (BUG-01) and the podman cells hit the 30 min job limit
+- uutils fixed it in 0.13.0 ([uutils/coreutils#15448](https://github.com/uutils/coreutils/pull/15448)); the Ubuntu update `0.10.0-1ubuntu2~26.04.1` holds only a `cp` fix ([changelog](https://changelogs.ubuntu.com/changelogs/pool/main/r/rust-coreutils/rust-coreutils_0.10.0-1ubuntu2~26.04.1/changelog))
+- `broker-entrypoint` is right as it is; the defect is in the test host
+
+Decision:
+- The Linux cells install `coreutils-from-gnu` and remove `coreutils-from-uutils` first (`docs/spec-gh-test.md`, G4)
+- The versions output records the coreutils package, `timeout --version`, and the `timeout` path
+- If a test PR shows that GNU coreutils break the runner, the cells go back to uutils and the BUG-01 test is skipped with a link to its tracking issue
+
+Consequences:
+- A workaround for an upstream defect: [TD-10](tech-debt.md#td-10--linux-test-runners-replace-uutils-with-gnu-coreutils)
+- Users on Ubuntu 26.04 with uutils still hit BUG-01 when they run the tests
+
+## AD-45 – the test dependency manifest covers apt and brew only
+
+Context:
+- A PR can bring new tests that need a new tool; the install script comes from the default branch, so the PR could not be tested before merge
+- The workflow already separates trusted scripts (`ci/`) from PR code (`src/`)
+
+Decision:
+- A PR declares extra tools in `tests/deps.tsv`; the default-branch install script reads it as data through `gh-test-deps.sh` and installs the apt or brew column (`docs/spec-gh-test.md`, G4)
+- No pip, npm, or download URLs; only apt and brew packages
+
+Consequences:
+- A PR with a new test tool adds one line and can be tested at once
+- A tool outside apt and brew still needs a change to the install script on the default branch first
+
+## AD-46 – time limits of the test run
+
+Context:
+- Run 47256118912 hung in one test until the 30 min job limit; the report showed no result for the cell
+- Recent "Run tests" averages: podman 710 s, docker 575 s, macOS 862 s; the slowest test took 24 s
+
+Decision:
+- Each limit is the recent average plus 20 %, rounded up to full minutes: podman 15 min, docker 12 min, macOS 18 min, one test 1 min (`BATS_TEST_TIMEOUT=60`)
+- `gh-test-run.sh` runs each phase under GNU `timeout -k 30s` within the cell budget; the job limit of 30 min stays as the backstop
+- The meta file records the duration of each phase, so the limits can be recomputed
+
+Consequences:
+- A hang ends as a failed cell with a report and a `timed out` line, not as a cancelled job
+- The limits need a recompute when the suite grows or `--jobs` changes the durations
+
+## AD-47 – the manifest gets a format check, no allowlist
+
+Context:
+- The PR code already runs on the runner with `sudo`; the job has `contents: read`, no secrets, and refuses fork PRs (`docs/spec-gh-test.md`, G7)
+- One developer maintains the repository
+
+Decision:
+- Each manifest field must match `^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$` or be `-`; at most 100 entries; no allowlist of packages
+- An invalid manifest fails the install before any package is installed
+
+Consequences:
+- A field can never become an option, a shell word, or an apt removal (a trailing `-`)
+- Revisit when more developers join: an allowlist, or a review rule for `tests/deps.tsv`, may then be needed
+
+## AD-48 – rollout of the faster `gh-test`
+
+Context:
+- The test job runs the scripts from the default branch, so a PR that changes them cannot test its own scripts
+
+Decision:
+- Merge the CI change first; then open a test PR that changes one blank line in a Markdown file and run `/gh-test` at most twice on all cells
+- The test PR checks GNU coreutils, the BUG-01 test, the durations, and flaky tests; it is closed without merge
+
+Consequences:
+- A defect in the CI change shows only after its merge; the test PR finds it before other PRs depend on it
+
+## AD-49 – `sbxctr.sh doctor` before and after the install
+
+Context:
+- A failed install left little evidence of which tools were missing on the runner image
+
+Decision:
+- The test job runs `sbxctr.sh doctor` before and after the install into `doctor-before.txt` and `doctor-after.txt` in the cell artifact, with `continue-on-error`
+  - before: the default-branch copy `ci/sbxctr.sh`, so no PR code runs before the install step, which holds the token; PR code could otherwise change `ci/`, `$GITHUB_ENV`, or `$GITHUB_PATH` for that step
+  - after: the PR copy `src/sbxctr.sh`, like the run step
+- A diagnostic only, never a gate; the bats test of `doctor` stays as it is
+
+Consequences:
+- Each cell artifact shows the runner image's tools and the result of the install
+
+## AD-50 – bats runs the test files in parallel
+
+Context:
+- The bats phase took most of the podman cell; locally the suite took 630 s serially and 328 s with `--jobs 4`
+- Public repositories get runners with 4 vCPUs
+
+Decision:
+- `gh-test-run.sh` runs `bats --jobs <CPU count>`; the install adds GNU `parallel`, which bats needs for `--jobs`
+- Tests that share host resources use free ones: the egress bridge test binds a free port instead of 39128
+- The stub log helpers accept either order of the `age` and `broker-load-key` lines: `load_broker_key` runs both as background processes, so their order is not fixed under load
+
+Consequences:
+- A new test must not rely on a fixed port, path, or the timing of concurrent processes
+- A file that cannot run in parallel sets `BATS_NO_PARALLELIZE_WITHIN_FILE=true`
