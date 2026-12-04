@@ -114,7 +114,7 @@ Dependency manifest (all cells):
 - a PR declares extra test tools in `tests/deps.tsv`, so a PR whose new tests need a new tool can be tested before it merges
 - the workflow passes the PR's file as `GH_TEST_DEPS_FILE=src/tests/deps.tsv`; the install script on the default branch reads it with `gh-test-deps.sh <file> <apt|brew>`, as data only: never sourced or run
 - format: one tool per line, `name<TAB>apt<TAB>brew`; `-` means no package on that platform; blank lines and lines that start with `#` are ignored
-- each field must match `^[a-z0-9][a-z0-9+.@-]{0,63}$`, a line needs exactly three fields, and at most 100 entries are allowed; there is no allowlist (`docs/arch-decisions.md`, AD-47)
+- each field must match `^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$`, a line needs exactly three fields, and at most 100 entries are allowed; the last character is never `-`, which apt reads as remove; there is no allowlist (`docs/arch-decisions.md`, AD-47)
 - an invalid file prints one `<file>:<line>: <reason>` line per error to stderr and exits 1; nothing is printed for a file with any error, so nothing is installed and the install fails before it installs any package
 - a missing file prints nothing and exits 0 (branches from before the manifest)
 - Linux installs the apt column with `apt-get install -y`; macOS installs the brew column with `brew install`; each after the fixed list
@@ -185,9 +185,9 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - Job `test` (`needs: setup`, `if: run == 'true'`, matrix from setup, `fail-fast: false`, `runs-on: ${{ matrix.runner }}`, 30 min; `contents: read`)
   - checks out the PR head SHA into `src` with `persist-credentials: false`
   - checks out the default branch into `ci` for the scripts
-  - runs `src/sbxctr.sh doctor` into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49)
+  - runs `ci/sbxctr.sh doctor` (the default-branch copy) into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49); no PR code runs before the install step, which holds the token
   - runs `ci/.github/scripts/gh-test-install.sh <runtime>` with `GH_TEST_DEPS_FILE=src/tests/deps.tsv` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
-  - runs `src/sbxctr.sh doctor` again into `doctor-after.txt` (`continue-on-error`)
+  - runs `src/sbxctr.sh doctor` (the PR copy) into `doctor-after.txt` (`continue-on-error`)
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
 - Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)

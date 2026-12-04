@@ -892,11 +892,11 @@ Context:
 - One developer maintains the repository
 
 Decision:
-- Each manifest field must match `^[a-z0-9][a-z0-9+.@-]{0,63}$` or be `-`; at most 100 entries; no allowlist of packages
+- Each manifest field must match `^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$` or be `-`; at most 100 entries; no allowlist of packages
 - An invalid manifest fails the install before any package is installed
 
 Consequences:
-- A field can never become an option or a shell word
+- A field can never become an option, a shell word, or an apt removal (a trailing `-`)
 - Revisit when more developers join: an allowlist, or a review rule for `tests/deps.tsv`, may then be needed
 
 ## AD-48 – rollout of the faster `gh-test`
@@ -917,7 +917,9 @@ Context:
 - A failed install left little evidence of which tools were missing on the runner image
 
 Decision:
-- The test job runs `src/sbxctr.sh doctor` before and after the install into `doctor-before.txt` and `doctor-after.txt` in the cell artifact, with `continue-on-error`
+- The test job runs `sbxctr.sh doctor` before and after the install into `doctor-before.txt` and `doctor-after.txt` in the cell artifact, with `continue-on-error`
+  - before: the default-branch copy `ci/sbxctr.sh`, so no PR code runs before the install step, which holds the token; PR code could otherwise change `ci/`, `$GITHUB_ENV`, or `$GITHUB_PATH` for that step
+  - after: the PR copy `src/sbxctr.sh`, like the run step
 - A diagnostic only, never a gate; the bats test of `doctor` stays as it is
 
 Consequences:

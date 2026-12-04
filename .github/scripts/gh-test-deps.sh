@@ -14,7 +14,7 @@ fi
 file=$1
 column=$2
 max_entries=100
-name_re='^[a-z0-9][a-z0-9+.@-]{0,63}$'
+name_re='^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$'
 
 # No manifest: no extra packages (branches from before the manifest)
 [[ -f $file ]] || exit 0

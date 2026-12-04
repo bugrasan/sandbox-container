@@ -4,6 +4,6 @@
 # Format: one tool per line, three tab-separated fields:
 #   name<TAB>apt package<TAB>brew formula
 # Use '-' when a platform has no package. Each field matches
-# ^[a-z0-9][a-z0-9+.@-]{0,63}$; at most 100 entries; '#' starts a comment.
+# ^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$; at most 100 entries; '#' starts a comment.
 # Example:
 # shellcheck	shellcheck	shellcheck

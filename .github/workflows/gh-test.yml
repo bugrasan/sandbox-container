@@ -200,7 +200,8 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/gh-test-out"
-          src/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-before.txt" 2>&1
+          # Trusted copy: no PR code runs before the step that holds the token
+          ci/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-before.txt" 2>&1
 
       - name: Install tools
         id: install

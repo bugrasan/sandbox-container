@@ -402,6 +402,15 @@ write_deps() {
   run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" brew
   [ "$status" -eq 1 ]
   [[ "$output" == *"invalid apt, brew field"* ]]
+  # apt reads a trailing - as remove; reject it in every column
+  write_deps 'ok\tdocker-ce-\tbash-'
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid apt, brew field"* ]]
+  write_deps 'g++\tg++\tlib1.2+'
+  run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" apt
+  [ "$status" -eq 0 ]
+  [ "$output" = 'g++' ]
 }
 
 @test "deps: more than 100 entries fail, 100 pass" {

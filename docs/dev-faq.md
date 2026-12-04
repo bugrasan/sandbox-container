@@ -321,7 +321,7 @@ Statements marked "unverified" or "untested" have not been run.
 **How does a PR add a tool its new tests need?**
 - Add one line to `tests/deps.tsv`: `name<TAB>apt package<TAB>brew formula`, with `-` for a platform without a package, for example `shellcheck	shellcheck	shellcheck`
 - `/gh-test` installs it from the PR's file, so the PR is testable before it merges; the install script itself stays on the default branch
-- Only apt and brew packages; each field must match `^[a-z0-9][a-z0-9+.@-]{0,63}$` (AD-45, AD-47)
+- Only apt and brew packages; each field must match `^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$` (AD-45, AD-47)
 - An invalid line fails the install with `tests/deps.tsv:<line>: <reason>` before any package is installed
 - Check a manifest locally: `.github/scripts/gh-test-deps.sh tests/deps.tsv apt`
 
