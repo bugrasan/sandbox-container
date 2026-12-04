@@ -2187,9 +2187,9 @@ check_precedence() {
   export STUB_BROKER_STATE=stale SBXCTR_BROKER_MAX_RUNTIME=0
   local out=$BATS_TEST_TMPDIR/tty.out
   unset NO_COLOR
-  script -qec "$SCRIPT pm broker-restart" "$out" >/dev/null || true
+  run_in_tty "'$SCRIPT' pm broker-restart" >"$out" 2>&1 || true
   grep -q $'\e\[38;5;208m.*broker_max_runtime is 0' "$out"
-  NO_COLOR=1 script -qec "$SCRIPT pm broker-restart" "$out" >/dev/null || true
+  run_in_tty "NO_COLOR=1 '$SCRIPT' pm broker-restart" >"$out" 2>&1 || true
   grep -q 'broker_max_runtime is 0' "$out"
   ! grep -q $'\e\[38;5;208m' "$out"
   run_sbx pm broker-restart

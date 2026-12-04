@@ -19,6 +19,8 @@ setup() {
   stub_tool shellcheck 'ShellCheck - shell script analysis tool'
   stub_tool bats 'Bats 1.11.0'
   stub_tool age-plugin-yubikey 'age-plugin-yubikey 0.5.0'
+  # the host may ship uutils; the GNU timeout check must not depend on it
+  stub_tool timeout 'timeout (GNU coreutils) 9.7'
 }
 
 # Stub $1 that prints $2 for --version and logs any other call
@@ -99,6 +101,26 @@ dm_entry() {
   done
 }
 
+@test "doctor: timeout must be GNU coreutils 9, an optional check" {
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nok     timeout (GNU coreutils) 9.7\n'* ]]
+  local v
+  for v in 'timeout (uutils coreutils) 0.10.0' 'timeout (GNU coreutils) 8.32' \
+    'timeout (GNU coreutils) 10.1'; do
+    stub_tool timeout "$v"
+    run "$SCRIPT" doctor
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failed timeout is not GNU coreutils 9 ($v)"* ]] ||
+      { echo "$v: $output" >&2; return 1; }
+  done
+  rm "$TMP/stubs/timeout"
+  hide_command timeout
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nfailed timeout is not GNU coreutils 9\n'* ]]
+}
+
 @test "doctor: shellcheck prints its version on the second line" {
   printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then printf "ShellCheck - tool\\nversion: 0.9.0\\n"; fi\n' >"$TMP/stubs/shellcheck"
   run "$SCRIPT" doctor
@@ -152,13 +174,10 @@ dm_entry() {
   unset NO_COLOR
   run "$SCRIPT" doctor
   [[ "$output" != *$'\e'* ]]
-  # BSD script (macOS) takes other options
-  if command -v script >/dev/null && [ "$(/usr/bin/uname)" = Linux ]; then
-    run script -qec "$SCRIPT doctor" /dev/null
-    [[ "$output" == *$'\e[32m'* ]]
-    NO_COLOR=1 run script -qec "$SCRIPT doctor" /dev/null
-    [[ "$output" != *$'\e'* ]]
-  fi
+  run run_in_tty "'$SCRIPT' doctor"
+  [[ "$output" == *$'\e[32m'* ]]
+  run run_in_tty "NO_COLOR=1 '$SCRIPT' doctor"
+  [[ "$output" != *$'\e'* ]]
 }
 
 @test "doctor: rejects arguments with exit 2 and -h prints usage" {

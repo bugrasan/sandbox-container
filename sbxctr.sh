@@ -2841,6 +2841,20 @@ doctor_tool() {
   fi
 }
 
+# Checks that timeout is GNU coreutils 9; the tests need it, as uutils 0.10
+# timeout 0 does not forward TERM (docs/tech-debt.md, TD-10)
+doctor_gnu_timeout() {
+  local v=''
+  if command -v timeout >/dev/null 2>&1; then
+    IFS= read -r v < <(timeout --version 2>/dev/null) || true
+  fi
+  if [[ $v == 'timeout (GNU coreutils) 9'* ]]; then
+    doctor_check 0 "$v"
+  else
+    doctor_check 1 "timeout is not GNU coreutils 9${v:+ ($v)}"
+  fi
+}
+
 # Prints the encryption state of the swap (CMD-11); never fails. SBXCTR_ROOT
 # is a test-only hook that moves /proc and /sys. The Darwin branch is untested
 # on macOS (MAC-06)
@@ -2928,6 +2942,7 @@ doctor_main() {
   doctor_tool age-plugin-yubikey || true
   doctor_tool shellcheck || true
   doctor_tool bats || true
+  doctor_gnu_timeout || true
   echo info
   printf '%-6s %s\n' info "swap: $(swap_info)"
   return "$rc"
