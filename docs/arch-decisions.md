@@ -979,4 +979,4 @@ Consequences:
 - Tests of one file share the template, so the commit hashes in `project.git` and `sandbox.git` are the same across tests; no test may change `$BATS_FILE_TMPDIR/fixture`
 - A speedup must not shorten a timing window that detects a defect; a test may poll faster or wait for fewer cycles when the detection margin stays the same
 - A command form that shares a code path needs one test form, not every form
-- The serial time of the 9 changed files dropped from 538 s to about 405 s; the suite has 1,014 tests
+- The serial time of the 9 changed files dropped from 538 s to about 407 s; the suite has 1,014 tests

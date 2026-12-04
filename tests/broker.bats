@@ -1129,7 +1129,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
 }
 
 @test "grace: the inherited BROKER_REVOKE_GRACE delays the revoke of old tokens" {
-  export BROKER_REFRESH=1 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
+  export BROKER_REFRESH=2 GH_APP_REFRESH_MIN=1 BROKER_REVOKE_GRACE=300
   start_broker
   wait_for '^MINT ghs_3$' "$LOG" 100
   run ! grep -q '^REVOKE' "$LOG"
