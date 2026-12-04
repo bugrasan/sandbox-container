@@ -971,7 +971,7 @@ It prints one line per check, `ok` or `failed`, and exits 1 if a required check 
 - Required: `bash` 4.3 or later, `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
 - Required on macOS: the Homebrew GNU tools on `PATH`, and a running Podman machine
-- Optional: `age-plugin-yubikey`, `shellcheck`, `bats`
+- Optional: `age-plugin-yubikey`, `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it)
 - Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-07 in `docs/tech-debt.md`)
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and bash 4.3 are verified minimums; other tools show their version with no minimum

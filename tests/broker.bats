@@ -141,6 +141,12 @@ make_socket() {
   python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$1"
 }
 
+# Runs a command in a new session and process group; setsid(1) is util-linux
+# only, so macOS has none
+new_session() {
+  python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
+
 # Make a file N seconds old
 age_file() { # file seconds
   python3 -c 'import os,sys,time; t=time.time()-int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2"
@@ -1058,7 +1064,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
 
 @test "run: a command that exits at once also stops the refresh loop" {
   # own session, so a hung run and its sleeping loop can be killed together
-  GH_APP_KEY=$KEY setsid gh-app-token run --refresh=900 my-repo \
+  GH_APP_KEY=$KEY new_session gh-app-token run --refresh=900 my-repo \
     '{"contents":"read"}' -- true > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- &
   local pid=$! n=0
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do

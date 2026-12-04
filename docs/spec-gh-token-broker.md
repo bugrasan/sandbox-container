@@ -220,7 +220,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   - required: `bash` 4.3 or later (the bash running the script), `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
   - required on Linux: `systemctl` present, `XDG_RUNTIME_DIR` set
   - required on macOS: Homebrew GNU tools on `PATH` (MAC-02), and a running Podman machine (`podman machine inspect --format '{{.State}}'` prints `running`)
-  - optional: `age-plugin-yubikey`, `shellcheck`, `bats`
+  - optional: `age-plugin-yubikey`, `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it, TD-10)
   - info only: swap encryption (CMD-11)
   - versions: the first of the first 3 output lines of `--version` (`shellcheck` prints it on line 2)
   - floors: only Git 2.48 (relative worktrees) and bash 4.3 (namerefs) are verified needs; other tools show their version with no floor
