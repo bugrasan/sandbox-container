@@ -33,10 +33,10 @@ timed_out=""
 
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
-  macos*) budget_minutes=11 ;;
-  *:podman) budget_minutes=4 ;;
+  macos*) budget_minutes=13 ;;
+  *:podman) budget_minutes=3 ;;
   *:docker) budget_minutes=1 ;;
-  *) budget_minutes=6 ;;
+  *) budget_minutes=7 ;;
 esac
 budget=${GH_TEST_RUN_SECONDS:-$((${GH_TEST_RUN_MINUTES:-$budget_minutes} * 60))}
 deadline=$((SECONDS + budget))
