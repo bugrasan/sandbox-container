@@ -509,15 +509,15 @@ Every rule has an ID (for example `H-03`) so tests can cite it.
 - CF-54 `--user` never reads the policy files and needs no project
 - CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
   - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
-- CF-56 Broker check, when `P` is in scope and the broker is on (setting from `U` and `P`), after the policy check: runs the settings checks and preflight of `up` and `start` (CFG-10 to CFG-12, CFG-21)
+- CF-56 Start check, when `P` is in scope, after the policy check: runs the settings checks of `up` and `start` – `proxy_timeout` (IM-15) always, and with the broker on (setting from `U` and `P`) the broker settings and preflight (CFG-10 to CFG-12, CFG-21)
   - uses the one shared function that `up`, `start`, `broker-restart`, and `broker-check` use, so the rules exist once
   - reports every problem, each as its own line `<PROG>: error: <reason>` on stderr, and `validate` goes on with its other checks and exits 1
   - a value that another check needs is checked once: an invalid `broker_refresh` does not add a `broker_revoke_grace` error, and a failed repo default does not add a repo name error
-  - an invalid `broker` value dies with its own message (`broker is '<v>'; use "on" or "off"`) in the policy check, exit 1
+  - an invalid `broker` value is one such error (`<PROG>: error: broker is '<v>'; use "on" or "off"`); the broker checks are then skipped, and the `proxy_timeout` check still runs
   - the checks read the config only: `--max-runtime` and `--revoke-grace` do not exist for `validate`
 - CF-57 Success prints `<PROG>: broker settings OK` on stdout; with the broker off the check prints nothing
-- CF-58 `--user` skips the broker check: the repo default and `local/squid.conf` need a project
-- CF-59 `up`, `start`, and `broker-restart` print every broker problem from the same function as `<PROG>: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
+- CF-58 `--user` skips the start check of CF-56, including `proxy_timeout`: the repo default and `local/squid.conf` need a project
+- CF-59 `up`, `start`, and `broker-restart` print every setting problem (`broker-restart`: broker only) from the same function as `<PROG>: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
 
 ### `config policy [--force|--diff]`
 
@@ -807,6 +807,15 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - `pm up` and `pm start` decide from the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) whether to load the key; `pm broker-restart` always recreates the broker and loads the key
   - `pm broker-check` and `broker-check` need the broker on, load the broker settings without the key preflight, report the broker state, then run `gh-token-client check` in the running agent; they report `agent not running` and exit 1 when the agent is down, and change nothing
   - the options `--max-runtime` and `--revoke-grace` (H-10) belong to `up`, `start`, and `broker-restart` only; a lifecycle command that reuses a running broker warns that they cannot change it and names `broker-restart`
+
+- IM-15 Proxy health wait of `pm up` and `pm start` (issue #37), with the broker on or off
+  - `up` runs `docker-compose up -d [--build] proxy`, and `start` runs `docker-compose start proxy`; both then poll `podman healthcheck run <name>.proxy` once per second for at most `proxy_timeout` seconds before the broker or the agent starts
+  - the proxy healthcheck of `cfg-01-compose.yaml` needs the socket file and a connection to port 3128; `cfg-02-broker.yaml` adds port 3129
+  - the agent keeps `depends_on` the proxy with `condition: service_started`; compose would wait on the health without a bound
+  - `proxy_timeout` is a whole number of seconds from 10 through 600, default `60` (`docs/spec-toml-config.md`); the check runs before any Compose command, from the shared check of CF-56 and CF-59, with the broker problems when the broker is on
+  - an invalid value prints `proxy_timeout '<value>' is invalid; use a number of seconds from 10 to 600` and exits 1; other commands ignore it
+  - on timeout the command dies with `the proxy is not healthy within <n>s; see 'podman logs <name>.proxy', or raise proxy_timeout`, and the agent is not started
+  - Podman only; a Docker runtime needs its own wait (`docs/dev-faq.md`, "Why does `up` wait for the proxy?")
 
 ## VE – version
 

@@ -725,7 +725,8 @@ require_local_files() {
 # personal credentials that bypass the broker (CMD-20)
 warn_broker_mounts() {
   local i t
-  broker_is_on || return 0
+  # Not broker_is_on: an invalid value is reported by the setting checks
+  [ "$(setting broker off)" = on ] || return 0
   for i in "${!ENTRY_TGT[@]}"; do
     t=${ENTRY_TGT[i]%%+(/)}
     case $t in
@@ -1101,19 +1102,22 @@ cf_gen() {
   echo "$PROG: wrote $target"
 }
 
-# With the broker on, reports every broker problem as an error and fails if
-# there is one. A broker value that is neither on nor off is one such error;
-# exit 2 in the subshell means broker off.
-check_broker_config() {
-  local out rc=0
+# Reports every problem of the settings that up and start check (proxy, and
+# with the broker on the broker) as an error and fails if there is one. A
+# broker value that is neither on nor off is one such error; exit 2 in the
+# subshell means broker off.
+check_start_config() {
+  local out rc=0 bad=0
+  local -a parts=(proxy)
   out=$( { broker_is_on || exit 2; } 2>&1 ) || rc=$?
   case $rc in
-    0) ;;
-    2) return 0 ;;
-    *) echo "$PROG: error: ${out#"$PROG": }" >&2; return 1 ;;
+    0) parts+=(broker preflight) ;;
+    2) ;;
+    *) echo "$PROG: error: ${out#"$PROG": }" >&2; bad=1 ;;
   esac
-  check_broker_settings all 'error: ' || return 1
-  echo "$PROG: broker settings OK"
+  check_settings 'error: ' "${parts[@]}" || bad=1
+  ((bad == 0)) || return 1
+  [ "$rc" -ne 0 ] || echo "$PROG: broker settings OK"
 }
 
 cf_validate() {
@@ -1149,7 +1153,7 @@ cf_validate() {
     PCONF_LOADED=1
     load_context
     cf_check_logic
-    check_broker_config || rc=1
+    check_start_config || rc=1
   fi
   exit "$rc"
 }
@@ -1276,7 +1280,8 @@ in_range() {
   [[ $1 =~ ^[0-9]+$ ]] && ((${#n} <= 5)) && ((10#${n:-0} >= $2 && 10#${n:-0} <= $3))
 }
 
-# The broker problems found by load_broker_settings and broker_preflight
+# The setting problems found by load_proxy_settings, load_broker_settings,
+# and broker_preflight
 BR_PROBLEMS=()
 
 # Records problem $1; the text is the message that die would print
@@ -1289,6 +1294,19 @@ br_try() {
   if out=$("$@" 2>&1); then BR_OUT=$out; return 0; fi
   br_problem "${out#"$PROG": }"
   return 1
+}
+
+# Sets PROXY_TIMEOUT, the bound of the proxy health wait; records an invalid
+# value in BR_PROBLEMS and goes on with the default
+load_proxy_settings() {
+  local v
+  v=$(setting proxy_timeout 60 proxy)
+  if in_range "$v" 10 600; then
+    PROXY_TIMEOUT=$((10#$v))
+  else
+    br_problem "proxy_timeout '$v' is invalid; use a number of seconds from 10 to 600"
+    PROXY_TIMEOUT=60
+  fi
 }
 
 # Sets the BR_* variables from the settings; records every invalid value in
@@ -1389,17 +1407,23 @@ broker_preflight() {
   fi
 }
 
-# The one check of the broker settings, used by up, start, broker-restart,
-# broker-check, and config validate. Mode "all" adds the preflight checks.
-# Prints each problem as its own line, with the optional label $2 after the
-# program name, and fails if there is one. The BR_* variables are set.
-check_broker_settings() {
-  local p
+# The one check of the settings, used by up, start, broker-restart,
+# broker-check, and config validate: $1 is a label after the program name,
+# the other arguments name the parts (proxy, broker, preflight). Prints each
+# problem as its own line and fails if there is one; sets the variables.
+check_settings() {
+  local label=$1 p
+  shift
   BR_PROBLEMS=()
-  load_broker_settings
-  [ "$1" != all ] || broker_preflight
+  for p; do
+    case $p in
+      proxy) load_proxy_settings ;;
+      broker) load_broker_settings ;;
+      preflight) broker_preflight ;;
+    esac
+  done
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    echo "$PROG: ${2:-}$p" >&2
+    echo "$PROG: $label$p" >&2
   done
   [ "${#BR_PROBLEMS[@]}" -eq 0 ]
 }
@@ -1575,17 +1599,32 @@ wait_broker() {
   done
 }
 
-# Polls the health of the proxy before the broker starts, for at most
-# BR_KEY_TIMEOUT seconds
+# Polls the health of the proxy before the broker or the agent is used, for
+# at most PROXY_TIMEOUT seconds; Podman only (docker: open point, dev-faq)
 wait_proxy() {
   local deadline
   command -v podman >/dev/null || die "podman not found"
-  deadline=$(($(date +%s) + BR_KEY_TIMEOUT))
+  deadline=$(($(date +%s) + PROXY_TIMEOUT))
   until podman healthcheck run "$NAME.proxy" >/dev/null 2>&1; do
     (($(date +%s) < deadline)) ||
-      die "the proxy is not healthy within ${BR_KEY_TIMEOUT}s; see 'podman logs $NAME.proxy'"
+      die "the proxy is not healthy within ${PROXY_TIMEOUT}s; see 'podman logs $NAME.proxy', or raise proxy_timeout"
     sleep 1
   done
+}
+
+# Starts the proxy (up) and waits for its health; compose would wait on the
+# health without a bound, so the wait is bounded here
+proxy_up() {
+  local -a build=()
+  ! opt_set --build || build=(--build)
+  docker-compose up -d ${build[@]+"${build[@]}"} proxy
+  wait_proxy
+}
+
+# Starts the proxy (start) and waits for its health
+proxy_start() {
+  docker-compose start proxy
+  wait_proxy
 }
 
 # Process IDs and the FIFO folder of the running key transfer
@@ -1721,10 +1760,8 @@ warn_reused_broker() {
 broker_up() {
   local -a build=()
   ! opt_set --build || build=(--build)
-  # compose would wait on the proxy health without a bound, so start the proxy
-  # and bound that wait here; --no-deps keeps compose from waiting again
-  docker-compose up -d ${build[@]+"${build[@]}"} proxy
-  wait_proxy
+  proxy_up
+  # --no-deps keeps compose from waiting on the proxy health again
   docker-compose up -d --no-deps ${build[@]+"${build[@]}"} broker
   broker_state
   [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
@@ -1735,8 +1772,7 @@ broker_up() {
 # Starts the proxy, then the broker, loads the key when needed, and waits for
 # serving (start)
 broker_start() {
-  docker-compose start proxy
-  wait_proxy
+  proxy_start
   broker_state
   case $BSTATE in
     none)
@@ -1880,13 +1916,15 @@ pm_exec() {
   fi
   if [ "$BROKER" = on ]; then
     case $cmd in
-      up | start | broker-restart)
-        check_broker_settings all || exit 1 ;;
+      up | start) check_settings '' proxy broker preflight || exit 1 ;;
+      broker-restart) check_settings '' broker preflight || exit 1 ;;
       broker-check)
-        check_broker_settings settings || exit 1
+        check_settings '' broker || exit 1
         SKIP_SOCKET_START=1 ;;
       *) broker_placeholders ;;
     esac
+  else
+    case $cmd in up | start) check_settings '' proxy || exit 1 ;; esac
   fi
   export_compose_env
   # TODO(v10): remove with remove_renamed_containers.
@@ -1897,7 +1935,7 @@ pm_exec() {
   case $cmd in
     build) exec docker-compose build ;;
     up)
-      if [ "$BROKER" = on ]; then broker_up; fi
+      if [ "$BROKER" = on ]; then broker_up; else proxy_up; fi
       if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
       check_agent_git ;;
     ps) exec docker-compose ps -a ;;
@@ -1907,6 +1945,7 @@ pm_exec() {
         broker_start
         docker-compose start
       else
+        proxy_start
         run_last docker-compose start
       fi ;;
     broker-restart) broker_restart ;;
@@ -1967,6 +2006,7 @@ CONF_KEYS=(
   "age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
   "broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
   "down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600"
+  "proxy_timeout|user,project|general,container,container.proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
 )
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "

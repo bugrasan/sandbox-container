@@ -250,14 +250,14 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   - `serving`: do not load a key or prompt
   - `stale`: recreate using `up -d --force-recreate --no-deps broker`, then load the key
 - **CMD-32** Start order with the broker on: `socket` completed, proxy healthy, broker started, key loaded when needed, broker `serving`, then agent.
-  `up` first runs `docker-compose up -d [--build] proxy`, which starts `socket`, then waits for proxy health for at most `broker_key_timeout` seconds.
+  `up` first runs `docker-compose up -d [--build] proxy`, which starts `socket`, then waits for proxy health for at most `proxy_timeout` seconds (`docs/spec-cli.md`, IM-15).
   Only after the proxy is healthy, it runs `docker-compose up -d --no-deps [--build] broker`; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when its configuration changes.
   Inspect the resulting state and apply CMD-31, including a key load if needed, before the existing `docker-compose up -d [--build]` for the rest.
   `start` starts `proxy`, waits for healthy, then inspects the broker.
   If no broker is running and either per-run option was explicitly supplied, recreate only the broker with `docker-compose up -d --force-recreate --no-deps broker` so the options take effect; poll for `waiting` and load the key.
   Otherwise start or reuse the broker according to CMD-31, then run `docker-compose start` for the rest.
   If either command reuses a running broker instead of recreating it, warn when explicit per-run options were supplied: they cannot change that run; use `sbxctr.sh broker-restart` with the desired options.
-  Bound each wait for proxy health, `waiting`, or `serving` by `broker_key_timeout` seconds, including the wait after key loading.
+  Bound the wait for proxy health by `proxy_timeout` seconds, and each wait for `waiting` or `serving` by `broker_key_timeout` seconds, including the wait after key loading.
   On a broker wait timeout stop the broker and die with `see 'podman logs <name>.broker'`; on proxy timeout fail without starting the agent and point to `podman logs <name>.proxy`.
   On key-load failure stop the broker and die with `key load failed; the agent was not started`.
   Check `serving` before starting the agent rather than relying only on compose health gating.

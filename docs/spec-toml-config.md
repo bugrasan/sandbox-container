@@ -65,9 +65,13 @@ Implemented now:
 | `age_identity` | user, project | container.broker | empty | age identity file for the key (empty: passphrase) |
 | `broker_key_timeout` | user, project | container.broker | `120` | seconds the broker waits for the key, 10 to 600 |
 | `down_now_timeout` | user, project | general | `3` | seconds per container for `down --now`, 1 to 3600 |
+| `proxy_timeout` | user, project | general, container, container.proxy | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 
 `down_now_timeout` follows the generic rules of this spec: env `SBXCTR_DOWN_NOW_TIMEOUT`, then the project file, the user file, and the default `3` (S6); it has no command-line option.
 The value is a whole number of seconds from 1 through 3600; `down --now` checks it before it runs any Compose command, and other commands ignore it (`docs/spec-cli.md`, IM-14).
+
+`proxy_timeout` follows the same generic rules: env `SBXCTR_PROXY_TIMEOUT`, then `[container.proxy]`, `[container]`, and `[general]` of the project file and the user file, and the default `60` (S6); it has no command-line option.
+The value is a whole number of seconds from 10 through 600; `up`, `start`, and `config validate` check it with the broker on or off, before any Compose command, and other commands ignore it (`docs/spec-cli.md`, IM-15).
 
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
@@ -221,6 +225,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - Each key of the body appears under every section that allows it, commented out, with its explanation and default
 - The user and project bodies list `down_now_timeout` under `[general]` as `# down_now_timeout = "3"` with its explanation
+- The user and project bodies list `proxy_timeout` under `[general]`, `[container]`, and `[container.proxy]` as `# proxy_timeout = "60"` with its explanation
 - Empty sections are still written, so users see the structure
 - There is no `[project]` section
 - `config gen --force` keeps the backup behavior of today; `--dry-run` prints the file to stdout; `--diff` compares (see `docs/spec-cli.md`, CF-30 to CF-37)
