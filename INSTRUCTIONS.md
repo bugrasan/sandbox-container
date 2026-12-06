@@ -502,7 +502,7 @@ add this line to ~/.zshrc before compinit:
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 - It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
 - A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
-- To test the plain-version paths of `install`, such as the existing-target check, patch `VERSION` to a plain number in a copy of the script (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
+- To test the tagged-build check of `install`, patch `VERSION` to a tagged version such as `7-my_tag` in a copy of the script (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
 
 Every copy of the script finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
@@ -511,7 +511,7 @@ Every copy of the script finds its project from the current folder, never from i
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' in the project folder, or create a project with 'init'` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the script, so any copy, newer or older, can work on any project; `init --here` adds the marker to a project folder that has none
 
-- The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project, but only when both versions are plain numbers (a tagged version such as `5-toml_conf_broker` skips the check); run `<project folder>/sandbox/sbxctr.sh install --force` to update it
+- The installed copy warns when its version is lower than the version of `sandbox/sbxctr.sh` in the project, but only when both versions are plain numbers (a tagged version such as `7-my_tag` skips the check); run `<project folder>/sandbox/sbxctr.sh install --force` to update it
 - The compose files, templates, and `tests/` come from the project's `sandbox/`; the logic of the commands comes from the installed copy
 - The warning checks the `VERSION` line of the project copy; it never runs that copy
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
@@ -1021,8 +1021,9 @@ Plain `pm down` and `pm stop` are unchanged.
 ## Upgrade to the renamed socket and broker services
 
 The services `socket-owner` and `token-broker` are now `socket` and `broker`, and the broker image is `localhost/broker:1`.
-The version stays `5-toml_conf_broker`.
-A tagged build installs only with `--force`, which replaces existing targets without a backup; run `./sbxctr.sh` from `sandbox/`, or replace the installed copy with `./sbxctr.sh install --force`.
+These changes ship in version `6`, a plain number, so `./sbxctr.sh install` needs no `--force` for the version.
+Without `--force`, `install` refuses existing targets (`<target> exists; use --force to replace it`); with `--force`, it replaces them without a backup, so run `./sbxctr.sh install --force` to replace an installed copy.
+An installed `5-toml_conf_broker` copy is a tagged build, so it gets no warning that it is older than the project copy; replace it with `./sbxctr.sh install --force`.
 A `sbxctr.sh` on `PATH` that is a copy or link of another checkout still calls the old service names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it.
 
 1. Run `./sbxctr.sh update` in `sandbox/` (or `git pull`).

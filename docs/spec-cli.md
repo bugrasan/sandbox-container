@@ -1,4 +1,4 @@
-# Spec – sbxctr command line (version `5-toml_conf_broker`)
+# Spec – sbxctr command line (version `6`)
 
 This spec is the single source of truth for the command-line redesign: option parsing, help, `config`, `init --here`, `completion`, `exec`, and `update`.
 Test writers and implementers work from this file and from `docs/spec-toml-config.md` (file formats, keys, precedence).
@@ -819,14 +819,14 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 ## VE – version
 
-- VE-01 `readonly VERSION=5-toml_conf_broker`
+- VE-01 `readonly VERSION=6`
 - VE-02 The version reader `script_version` (reads the line `readonly VERSION=...` of a file without sourcing it) accepts `<n>` or `<n>-<tag>`
   - the line regex is `^readonly VERSION=([0-9]+(-[a-z0-9][a-z0-9_]*)?)$`
   - the old tag class `[a-z0-9]` gains `_`; a tag may not start with `_`
   - the `sed` form changes from `\(-[a-z0-9][a-z0-9]*\)` to `\(-[a-z0-9][a-z0-9_]*\)`
-- VE-03 `-v` and the `--version` print `<PROG> version 5-toml_conf_broker`
-- VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `5-toml_conf_broker` is a tag, so no comparison runs
-- VE-05 Without `--force`, `install` and `completion --write` refuse the version `5-toml_conf_broker`; with `--force` they accept it (IM-09)
+- VE-03 `-v` and the `--version` print `<PROG> version 6`
+- VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `6` is a plain number, so the comparison runs when the other copy is also a plain number
+- VE-05 `install` and `completion --write` accept the plain version `6` without `--force`, and refuse a tagged version such as `7-my_tag` without `--force` (IM-09)
 
 ## Not in scope
 

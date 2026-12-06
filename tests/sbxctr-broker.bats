@@ -792,10 +792,14 @@ expect_config_error() {
 
 # --- version label (CMD-30) ---
 
-@test "version: -v, --version, and usage print the label 5-toml_conf_broker" {
+@test "version: -v and --version print the label 6" {
   run "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
-  grep -qx 'readonly VERSION=5-toml_conf_broker' "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "sbxctr.sh version 6" ]
+  run "$SCRIPT" --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "sbxctr.sh version 6" ]
+  grep -qx 'readonly VERSION=6' "$SCRIPT"
 }
 
 @test "usage: lists broker-restart, broker-check, and doctor" {
@@ -2182,9 +2186,12 @@ check_precedence() {
 
 @test "mac: script_version reads the version without the GNU sed command T (MAC-04)" {
   run ! grep -q ';T;' "$SCRIPT"
-  # Load only the real function, then read a tagged and a plain version
+  # Load only the real function, then read the plain repo version and a
+  # tagged version from a temp file
   eval "$(sed -n '/^script_version() {$/,/^}$/p' "$SCRIPT")"
-  [ "$(script_version "$SCRIPT")" = 5-toml_conf_broker ]
+  [ "$(script_version "$SCRIPT")" = 6 ]
+  printf 'readonly VERSION=7-my_tag\n' >"$TMP/tagged.sh"
+  [ "$(script_version "$TMP/tagged.sh")" = 7-my_tag ]
   printf 'readonly VERSION=4\n' >"$TMP/plain.sh"
   [ "$(script_version "$TMP/plain.sh")" = 4 ]
 }

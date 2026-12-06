@@ -814,8 +814,8 @@ runtime_is_podman() {
     { echo "not podman: $status $output" >&2; return 1; }
 }
 
-# Makes the script a plain version, as install refuses tagged builds without
-# --force
+# Pins the copy to a plain version, so the tests do not depend on the
+# repository version
 plain_version() {
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
 }
@@ -1023,9 +1023,10 @@ tag_version() {
 # --- install ---
 
 @test "IM-09 install: refuses a tagged version without --force and writes nothing" {
+  tag_version
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 5-toml_conf_broker is a tagged build; use --force to continue"* ]]
+  [[ "$output" == *"install: version 7-my_tag is a tagged build; use --force to continue"* ]]
   [ ! -e "$HOME/.local/bin" ]
   run "$SCRIPT" install --install-dir "$TMP/opt"
   [ "$status" -eq 1 ]
@@ -1033,10 +1034,18 @@ tag_version() {
 }
 
 @test "IM-04 install: usage errors come before the tagged-build guard" {
+  tag_version
   run --separate-stderr "$SCRIPT" install --bogus
   assert_usage_error "install: unknown option '--bogus'" install
   run "$SCRIPT" install -h
   [ "$status" -eq 0 ]
+}
+
+@test "VE-05 install: the plain repository version installs without --force" {
+  run "$SCRIPT" install
+  [ "$status" -eq 0 ]
+  [ -x "$HOME/.local/bin/sbxctr.sh" ]
+  grep -qx 'readonly VERSION=6' "$HOME/.local/bin/sbxctr.sh"
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {

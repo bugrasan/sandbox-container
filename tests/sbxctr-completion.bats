@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v5-toml_conf_broker `completion` (spec-cli CO-02, CO-05, CO-06,
+# Tests of sbxctr.sh v6 `completion` (spec-cli CO-02, CO-05, CO-06,
 # CO-08 to CO-12, with OP-12 and IM-06 for --aliases), the
 # completed words of the new command set, and the sourcing guard (PR-01,
 # PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
@@ -45,8 +45,8 @@ setup_file() {
 
 setup() {
   setup_fixture
-  # --write refuses a tagged build without --force; the fixture copy is a
-  # plain release
+  # Pins the copy to a plain version, so the tests do not depend on the
+  # repository version
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
@@ -872,6 +872,18 @@ EOF
   run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr.sh' \
     _ "$dir/sbxctr.sh"
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
+}
+
+@test "VE-05 bash --write: the plain repository version writes without --force" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions line
+  # Restores the repository VERSION line that setup pins to 5
+  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
+  sed -i "s/^readonly VERSION=.*\$/$line/" "$SBX/sbxctr.sh"
+  grep -qx 'readonly VERSION=6' "$SCRIPT"
+  run "$SCRIPT" completion bash --write
+  [ "$status" -eq 0 ]
+  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
+  [ -f "$dir/sbxctr.sh" ]
 }
 
 @test "CO-10 bash --write: the file equals the printed script" {

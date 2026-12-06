@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 5-toml_conf_broker:
+# Tests of the sbxctr.sh `config` group (alias cf), version 6:
 # docs/spec-cli.md (PR, OP, ER, H, CF rules) and docs/spec-toml-config.md
 # (S1, S4, S9); the group covers show, path, gen, keys, validate, policy, and
 # mounts, plus the mount entry validation; no container engine needed
