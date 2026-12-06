@@ -86,7 +86,7 @@ EOF
 
 @test "PR-02 the installed copy reports sbxctr in help, version, and errors" {
   run_help -v
-  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
+  [ "$output" = "sbxctr version 6" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$INSTALLED" bogus
@@ -95,7 +95,7 @@ EOF
 
 @test "PR-02 the project copy reports sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
+  [ "$output" = "sbxctr.sh version 6" ]
   run --separate-stderr "$SCRIPT" -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
@@ -105,7 +105,7 @@ EOF
 @test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
   ln -s "$SCRIPT" "$TMP/bin/sbx"
   run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 5-toml_conf_broker" ]
+  [ "$output" = "sbx version 6" ]
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
@@ -230,15 +230,15 @@ assert_getopt_failure() {
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
   run_help -v
-  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
+  [ "$output" = "sbxctr version 6" ]
   run_help --version
-  [ "$output" = "sbxctr version 5-toml_conf_broker" ]
+  [ "$output" = "sbxctr version 6" ]
 }
 
-@test "VE-01 VE-03 the script holds VERSION=5-toml_conf_broker" {
-  grep -qx 'readonly VERSION=5-toml_conf_broker' "$SCRIPT"
+@test "VE-01 VE-03 the script holds VERSION=6" {
+  grep -qx 'readonly VERSION=6' "$SCRIPT"
   run "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 5-toml_conf_broker" ]
+  [ "$output" = "sbxctr.sh version 6" ]
 }
 
 @test "H-02 -h, --help, -v, and --version with a word fail with unexpected argument" {
@@ -376,7 +376,8 @@ see 'sbxctr.sh help config'" ]
 
 # --- OP: option parsing ---
 
-# Plain-version copy of the script as sbxctr, so install needs no --force
+# Pins the copy installed as sbxctr to a plain version, so the tests do not
+# depend on the repository version
 plain_installed() {
   sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
 }

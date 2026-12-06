@@ -772,6 +772,7 @@ Context:
 - The old containers carry service labels that no longer exist in the Compose files, so Compose treats them as orphans
 - Neither `up` nor plain `down` removes them; plain `down` removes orphans only with `--remove-orphans`
 - `VERSION` stays `5-toml_conf_broker`, so version checks do not flag the rename
+  - Superseded in version `6`: `VERSION` is the plain `6` (`docs/spec-cli.md`, VE-01 and VE-05)
 
 Decision:
 - Rename the service and container `socket-owner` to `socket` (`<name>.socket`) and `token-broker` to `broker` (`<name>.broker`)

@@ -29,7 +29,7 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=5-toml_conf_broker
+readonly VERSION=6
 readonly PROG=${0##*/}
 # How a user runs this script in hints: the project copy needs './'
 RUN=$PROG
