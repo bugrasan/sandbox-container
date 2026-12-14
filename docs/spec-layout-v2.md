@@ -251,7 +251,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - CM-05 `update [--dry-run]` (F2)
   - fetches from `base_source` as SY-06 and replaces `sbx-base/`
   - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
-  - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then the shadows that became stale (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
+  - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` when an image is local, then `docker-compose pull` for the services whose image is not local, then `pm up`
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*

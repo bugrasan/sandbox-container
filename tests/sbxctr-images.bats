@@ -271,8 +271,10 @@ build_line_for() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local re='^sbxctr\.sh: SBX_AGENT_IMAGE ([^ ]+) -> ([^ ]+)$'
   [[ $(grep -E "$re" <<<"$output") =~ $re ]] || { echo "$output" >&2; return 1; }
-  is_short_of "${BASH_REMATCH[1]}" "$(stub_digest "$AGENT_REF")"
-  is_short_of "${BASH_REMATCH[2]}" "$(stub_digest "$AGENT_REF" 2)"
+  # is_short_of runs =~ itself, which replaces BASH_REMATCH
+  local old=${BASH_REMATCH[1]} new=${BASH_REMATCH[2]}
+  is_short_of "$old" "$(stub_digest "$AGENT_REF")"
+  is_short_of "$new" "$(stub_digest "$AGENT_REF" 2)"
   grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_REF" 2)" "$LOCAL/IMAGES.lock"
 }
 

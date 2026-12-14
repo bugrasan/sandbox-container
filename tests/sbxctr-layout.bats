@@ -1077,10 +1077,10 @@ EOF
   script_as_sbxctr
   run "$SBXCTR" help pm
   [ "$status" -eq 0 ]
-  output_has_line "    build          build the local images"
-  output_has_line "    proxy-restart  check squid.conf and restart the proxy"
-  output_has_line "    --unsafe       up: start despite failed invariant checks"
-  [[ $output == *"    --build "*$'\n'"    --unsafe "* ]]
+  output_has_line "  build          build the local images"
+  output_has_line "  proxy-restart  check squid.conf and restart the proxy"
+  output_has_line "  --unsafe       up: start despite failed invariant checks"
+  [[ $output == *"  --build "*$'\n'"  --unsafe "* ]]
 }
 
 @test "V7-04 V7-09 config group help has no policy command" {
@@ -1088,10 +1088,10 @@ EOF
   run "$SBXCTR" help config
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
-  output_has_line "    validate  check the config, base, shadows, mounts, and broker settings"
-  output_has_line "    mounts    generate or merge sbx-local/compose.mounts.yaml"
-  output_has_line "    --diff       gen, mounts: print a diff; write nothing"
-  output_has_line "    --force      gen, mounts: overwrite; keep a backup"
+  output_has_line "  validate  check the config, base, shadows, mounts, and broker settings"
+  output_has_line "  mounts    generate or merge sbx-local/compose.mounts.yaml"
+  output_has_line "  --diff       gen, mounts: print a diff; write nothing"
+  output_has_line "  --force      gen, mounts: overwrite; keep a backup"
   [[ $output != *policy* ]]
 }
 
@@ -1122,7 +1122,7 @@ EOF
 @test "V7-07 option lines of init, shadow, and pm up" {
   script_as_sbxctr
   run "$SBXCTR" help init
-  output_has_line "$(opt_line '--base-source <src>' 'base snapshot: tag:<t>, git:<sha>, file:<path>, or latest')"
+  output_has_line "$(opt_line '--base-source <src>' 'base snapshot: tag:<t>, git:<sha>, or file:<path>')"
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<name>')"
   [[ $output != *--sandbox-url* ]]
   run "$SBXCTR" help shadow

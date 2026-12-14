@@ -228,7 +228,7 @@ cmd_info() {
         '--dir <path>|project folder; name is its basename'
         '--repo <url>|repo to clone into mnt-workspaces/<name>'
         '--code-dir <path>|folder that holds projects; excludes --dir'
-        '--base-source <src>|base snapshot: tag:<t>|latest, git:<sha>|latest, file:<path>'
+        '--base-source <src>|base snapshot: tag:<t>, git:<sha>, or file:<path>'
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
         '--interactive|ask for missing values and confirm the plan') ;;
     update)
@@ -823,6 +823,7 @@ diff_main() {
   read_shadows
   { plain_name "$f" && [ -n "${SH_REC[$f]+x}" ] && [ -f "$LOCAL_DIR/$f" ] &&
     [ -f "$LOCAL_DIR/.ancestor/$f" ]; } || die "$f is not shadowed"
+  command -v git >/dev/null || die "git not found"
   base=sbx-base/$f
   # a removed base file compares as an empty file
   [ -f "$base" ] || base=/dev/null
@@ -2309,7 +2310,7 @@ load_broker_settings() {
 }
 
 # Sets placeholder BR_* values for commands that start no broker (stop, down,
-# ps, build, proxy-restart), so cfg-02-broker.yaml still interpolates
+# ps, build, proxy-restart), so compose.broker.yaml still interpolates
 broker_placeholders() {
   BR_CLIENT_ID=- BR_INSTALL_ID=0 BR_REPOS=- BR_PERMS_JSON='{}' BR_REFRESH=2700
   BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
@@ -2884,9 +2885,10 @@ pm_exec() {
   # ST-02: after the settings checks, before any compose command
   [ "$cmd" != up ] || check_stale "$STALE_MODE"
   if [ "$cmd" = build ]; then build_images; return; fi
+  # BI-04: up --build builds first; a build needs no compose environment
+  [ "$cmd" != up ] || ! opt_set --build || build_images
   export_compose_env
   if [ "$cmd" = up ]; then
-    ! opt_set --build || build_images
     resolve_images check
     up_invariants
   else
@@ -4065,7 +4067,7 @@ exec_main() {
   ! opt_set --service || svc=${OPTS[--service]}
   [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
     uerr "--service must be agent, proxy, or broker, got '$svc'"
-  # The broker service is named broker in cfg-02-broker.yaml
+  # The broker service is named broker in compose.broker.yaml
   [ "$svc" != broker ] || svc=broker
   find_root
   if [ "$svc" = broker ]; then

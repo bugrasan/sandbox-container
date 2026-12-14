@@ -8,6 +8,55 @@ Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket 
 
 ## [Unreleased]
 
+Version 7: project layout v2 ([issue #48](https://github.com/bugrasan/sandbox-container/issues/48)); the rules are in `docs/spec-layout-v2.md`.
+There is no migration: a v6 project is created again with `init`.
+
+### Added
+
+- Project layout v2: `mnt-home/`, `mnt-workspaces/`, `sbx-base/`, and `sbx-local/` in the project root
+- `sbx-base/`: a read-only base snapshot with a `MANIFEST` of sha256 hashes; it is never mounted into the agent
+- Key `base_source`: `tag:<t>`, `tag:latest`, `git:<sha>`, `git:latest`, or `file:<path>` (default `tag:latest`)
+- Key `base_repo` (user file): the GitHub repo of `tag:` and `git:` sources
+- `shadow <file>`: copies a base file to `sbx-local/` with its ancestor; a shadow replaces the base file
+- `shadow --ack <file>`: accepts the current base file as the new ancestor
+- `diff <file>`: 3-way merge of a shadow, its ancestor, and the base file with `git merge-file`
+- Key `stale_shadow`: `up` refuses (default) or warns when the base changed under a shadow
+- `mnt-workspaces/` is one bind mount at `/workspaces`; a new repo there needs no compose change
+- Key `primary`: the repo in `mnt-workspaces/` that the agent starts in (default: the project name)
+- `up` and `config validate` warn about repos without `worktree.useRelativePaths`
+- `up` and `config validate` check the merged compose config: agent `network_mode: none`, `cap_drop` with `ALL`, no bind mount of `sbx-base/` or `sbx-local/`
+- `up --unsafe` starts despite failed invariant checks
+- `images lock` and `images update`: image digests in `sbx-local/IMAGES.lock`, which `up` uses
+- Key `images`: `published` (default) or `local` builds
+- Local builds of a custom `sbx-local/images/<image>/Dockerfile` or of a `file:` source, tagged `localhost/sbx-<image>:<project>-<version>`
+- Key `base_image` (`[container.agent]`): base image for local agent builds
+- `doctor` requires `curl`, `tar`, `sha256sum`, and `jq`
+
+### Changed
+
+- `init` creates the v2 layout, clones the repo into `mnt-workspaces/<name>/`, and fetches `sbx-base/`; option `--base-source`
+- `update` fetches the base snapshot again, lists the changed base files and the stale shadows; it never edits `sbx-local/`
+- `update --dry-run` fetches and compares, and writes nothing
+- Compose files are the effective files of `sbx-base/` and `sbx-local/` in `COMPOSE_FILE`
+- `config mounts` writes `sbx-local/compose.mounts.yaml`, a shadow; mount sources live in `mnt-home/`
+- `config validate` checks `MANIFEST`, shadows, the new keys, mounts, and the merged compose config
+- `config show` lists each base file with the file that applies, and the base version
+- `build` builds the local images with `podman build`; `up --build` builds them first
+- `test` runs the effective `acceptance.sh`, now a base file
+- `proxy-restart` checks the effective `squid.conf` in the proxy image
+- The broker repo default and the git author come from `mnt-workspaces/<primary>/`
+- `doctor` only warns about Git older than 2.48
+- Hints name the program as called, never `./sbxctr.sh`, since a project holds no copy of the script
+- `VERSION` is `7`
+
+### Removed
+
+- The `sandbox/` clone, `templates/`, `local/`, and the `sandbox-local` link of a project
+- `config policy` and the `# sbxctr-template:` version lines
+- `init --sandbox-url` and the key `sandbox_url`
+- The image variables `AGENT_IMAGE`, `SQUID_IMAGE`, and `BROKER_IMAGE`; the new ones are `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, and `SBX_BROKER_IMAGE`
+- The warning about an older installed copy than the project copy
+
 ## [6] - 2026-12-06
 
 ### Added

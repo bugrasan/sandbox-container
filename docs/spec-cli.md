@@ -926,7 +926,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   | option | used by | description |
   |---|---|---|
-  | `--base-source <src>` | init | `base snapshot: tag:<t>\|latest, git:<sha>\|latest, file:<path>` |
+  | `--base-source <src>` | init | `base snapshot: tag:<t>, git:<sha>, or file:<path>` |
   | `--ack` | shadow | `accept the current base file as the new ancestor` |
   | `--unsafe` | pm up, up | `start despite failed invariant checks` |
 
