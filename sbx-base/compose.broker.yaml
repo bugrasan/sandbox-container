@@ -1,7 +1,7 @@
-# CFG-02-broker: override for cfg-01-compose.yaml – GitHub token broker sidecar (BR-60 to BR-68)
+# CFG-02-broker: override for compose.yaml – GitHub token broker sidecar (BR-60 to BR-68)
 # UNTESTED on a container engine: validated as YAML only
-# sbxctr.sh adds it to COMPOSE_FILE only when broker is "on", after the Podman file and before the mounts file
-# Merge rules: maps, volumes, and environment merge with cfg-01; a command replaces the one in cfg-01
+# sbxctr adds it to COMPOSE_FILE only when broker is "on", after the Podman file and before the mounts file
+# Merge rules: maps, volumes, and environment merge with compose.yaml; a command replaces the one in compose.yaml
 # The broker has no network: it reaches api.github.com through its own socket and Squid port (3129)
 # The private key never enters the agent; the agent mounts only the token socket volume, read-only
 services:
@@ -34,10 +34,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     container_name: ${SBXI_NAME}.broker
-    image: ${BROKER_IMAGE:-localhost/broker:1}
-    build:
-      context: .
-      dockerfile: Dockerfile.broker
+    image: ${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}
     user: "10015:10015"
     read_only: true
     tmpfs: [/tmp]
