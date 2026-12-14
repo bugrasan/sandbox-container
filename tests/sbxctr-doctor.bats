@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# Tests of `sbxctr.sh doctor` (spec CMD-10, CMD-11): output lines and exit
-# codes with stubbed tools and files; doctor needs no project and starts nothing
+# Tests of `sbxctr.sh doctor` (spec CMD-10, CMD-11, and CM-10 of layout v2):
+# output lines and exit codes with stubbed tools and files; doctor needs no
+# project and starts nothing
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -27,6 +28,10 @@ setup() {
   stub_tool timeout 'timeout (GNU coreutils) 9.7'
 }
 
+teardown() {
+  teardown_fixture
+}
+
 # Stub $1 that prints $2 for --version and logs any other call
 stub_tool() {
   printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo %q; exit 0; fi\necho "%s $*" >>"$STUB_LOG"\n' "$2" "$1" >"$TMP/stubs/$1"
@@ -51,7 +56,7 @@ dm_entry() {
 @test "doctor: all tools present exits 0 with ok lines and the label" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == *"version 6"* ]]
+  [[ "${lines[0]}" == *"version 7"* ]]
   [[ "$output" == *"ok"*"bash"*"4.3"* ]]
   [[ "$output" == *"ok"*"git 2.53.0"*"2.48"* ]]
   [[ "$output" == *"ok"*"jq 1.7.1"* ]]
@@ -79,14 +84,16 @@ dm_entry() {
   done
 }
 
-@test "doctor: git older than 2.48 fails, 2.48 passes" {
+@test "CM-10 doctor: git older than 2.48 warns, 2.48 passes" {
   stub_tool git 'git version 2.47.3'
   run "$SCRIPT" doctor
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"failed"*"git 2.47.3"*"2.48"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nwarn   git 2.47.3: relative worktrees need 2.48 or later\n'* ]]
+  [[ "$output" != *failed* ]]
   stub_tool git 'git version 2.48.0'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
+  [[ "$output" == *"ok     git 2.48.0"* ]]
   stub_tool git 'git version 2.100.1'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
