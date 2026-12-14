@@ -163,9 +163,27 @@ e2e_step() {
   return 1
 }
 
-# Step 2: end-to-end test in a throwaway project with the PR as sandbox
+# Sets images = "local" under [general] of the TOML file $1, so build and
+# up use the images built from the PR checkout (BI-01, BI-07); an existing
+# images line of that section is replaced; the file keeps its mode
+set_local_images() {
+  local f=$1 tmp
+  tmp=$(mktemp "$f.XXXXXX") || return 1
+  awk '
+    /^[[:space:]]*\[/ { s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s) }
+    s == "[general]" && /^[[:space:]]*images[[:space:]]*=/ { next }
+    { print }
+    s == "[general]" && !done { print "images = \"local\""; done = 1 }
+    END { if (!done) printf "\n[general]\nimages = \"local\"\n" }
+  ' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+
+# Step 2: end-to-end test in a throwaway project whose base snapshot and
+# local images come from the PR checkout (base source file:<src>)
 run_e2e() {
-  local group e2e=$tmp/e2e repo sb
+  local group e2e=$tmp/e2e repo root
   case $runtime in
     podman) group=pm ;;
     docker) group=dk ;;
@@ -178,7 +196,7 @@ run_e2e() {
     return 0
   fi
   repo=$e2e/repo
-  sb=$e2e/code/_demo/sandbox
+  root=$e2e/code/_demo
   e2e_status=error
   {
     rm -rf "$e2e"
@@ -186,25 +204,31 @@ run_e2e() {
     git init -q "$repo"
     git -C "$repo" -c user.name=gh-test -c user.email=gh-test@example.com \
       commit -q --allow-empty -m "init"
-    git -C "$src" checkout -q -B gh-test
   } >>"$out/e2e.log" 2>&1 || return 0
   e2e_step "$src/sbxctr.sh" init --name demo --repo "$repo" \
-    --code-dir "$e2e/code" --sandbox-url "$src" || {
+    --code-dir "$e2e/code" --base-source "file:$src" || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }
-  e2e_status=pass
-  if ! cd "$sb"; then
-    echo "sandbox folder $sb missing" >>"$out/e2e.log"
-    e2e_status=error
+  # The project holds no sbxctr.sh: the PR copy runs from the project root
+  if ! cd "$root"; then
+    echo "project folder $root missing" >>"$out/e2e.log"
     return 0
   fi
-  if e2e_step ./sbxctr.sh "$group" build &&
-    e2e_step ./sbxctr.sh "$group" up; then
-    e2e_step ./sbxctr.sh "$group" test || true
+  echo "+ set images = \"local\" in sbxctr.toml" >>"$out/e2e.log"
+  if ! set_local_images sbxctr.toml >>"$out/e2e.log" 2>&1; then
+    echo "cannot set images = \"local\" in $root/sbxctr.toml" >>"$out/e2e.log"
+    cd "$src"
+    return 0
+  fi
+  e2e_status=pass
+  if e2e_step "$src/sbxctr.sh" "$group" build &&
+    e2e_step "$src/sbxctr.sh" "$group" up; then
+    e2e_step "$src/sbxctr.sh" "$group" test || true
   fi
   # The sandbox is always taken down, whatever the outcome or budget
-  timeout -k 10s 120s ./sbxctr.sh "$group" down >>"$out/e2e.log" 2>&1 || true
+  timeout -k 10s 120s "$src/sbxctr.sh" "$group" down >>"$out/e2e.log" 2>&1 ||
+    true
   cd "$src"
 }
 

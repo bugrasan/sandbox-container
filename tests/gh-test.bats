@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
-# gh-test-deps.sh, and the run budget of gh-test-run.sh
+# gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
@@ -543,4 +543,113 @@ meta_val() {
   [ "$(b linux-amd64:podman podman)" = 4 ]
   [ "$(b linux-arm64:podman podman)" = 4 ]
   [ "$(b linux-amd64:docker docker)" = 1 ]
+}
+
+# --- gh-test-run.sh e2e steps (spec G5) --------------------------------
+
+# e2e_stub <toml> [case arms]: writes a stub $src/sbxctr.sh that logs
+# "<cwd>|<args>" per call to $BATS_TEST_TMPDIR/calls; init creates the
+# project <code-dir>/_demo with sbxctr.toml holding <toml>
+e2e_stub() {
+  local src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$src"
+  printf '%s' "$1" >"$BATS_TEST_TMPDIR/toml"
+  cat >"$src/sbxctr.sh" <<STUB
+#!/usr/bin/env bash
+printf '%s|%s\\n' "\$PWD" "\$*" >>"$BATS_TEST_TMPDIR/calls"
+case "\$1 \${2:-}" in
+  "init "*)
+    while [ \$# -gt 0 ]; do [ "\$1" = --code-dir ] && code=\$2; shift; done
+    mkdir -p "\$code/_demo"
+    cp "$BATS_TEST_TMPDIR/toml" "\$code/_demo/sbxctr.toml"
+    ;;
+  ${2:-}
+esac
+exit 0
+STUB
+  chmod +x "$src/sbxctr.sh"
+}
+
+TOML_GENERAL='[general]
+# images up uses: published or local (local builds)
+# images = "published"
+images = "published"
+
+[container]
+'
+
+@test "run: e2e inits from file:<src> and runs from the project root" {
+  e2e_stub "$TOML_GENERAL"
+  run_cell podman 'exit 1'
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
+  [ "$(meta_val e2e)" = pass ]
+  [ "$(meta_val status)" = pass ]
+  local t=$BATS_TEST_TMPDIR root=$BATS_TEST_TMPDIR/e2e/code/_demo
+  # init may run from any folder; the other steps from the project root
+  printf '%s\n' \
+    "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-source file:$t/src" \
+    "$root|pm build" "$root|pm up" "$root|pm test" "$root|pm down" |
+    diff -u - <(sed '1s/^[^|]*|/|/' "$t/calls")
+  [ ! -e "$root/sandbox" ]
+}
+
+@test "run: e2e sets images = \"local\" once, under [general]" {
+  e2e_stub "$TOML_GENERAL"
+  run_cell podman 'exit 1'
+  [ "$status" -eq 0 ]
+  local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
+  [ "$(sed -n 2p "$f")" = 'images = "local"' ]
+  [ "$(grep -c '^[[:space:]]*images[[:space:]]*=' "$f")" -eq 1 ]
+  grep -qx '# images = "published"' "$f"
+  grep -qx '\[container\]' "$f"
+}
+
+@test "run: e2e adds [general] with images = \"local\" when it is missing" {
+  e2e_stub $'[container]\nfoo = "x"\n'
+  run_cell podman 'exit 1'
+  [ "$status" -eq 0 ]
+  local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
+  [ "$(sed -n '/^\[general\]$/{n;p}' "$f")" = 'images = "local"' ]
+  [ "$(head -n 2 "$f")" = $'[container]\nfoo = "x"' ]
+}
+
+@test "run: e2e on docker uses the dk group" {
+  e2e_stub "$TOML_GENERAL"
+  run_cell docker 'exit 1'
+  [ "$status" -eq 0 ]
+  grep -q '|dk build$' "$BATS_TEST_TMPDIR/calls"
+  grep -q '|dk down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: a failing up skips test, still runs down, and fails the cell" {
+  e2e_stub "$TOML_GENERAL" '"pm up") echo boom; exit 1 ;;'
+  run_cell podman 'exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  [ "$(meta_val status)" = fail ]
+  run grep -c '|pm test$' "$BATS_TEST_TMPDIR/calls"
+  [ "$output" = 0 ]
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: a not-implemented build is not-implemented, and down runs" {
+  e2e_stub "$TOML_GENERAL" \
+    '"pm build") echo "sbxctr: pm build is not implemented"; exit 1 ;;'
+  run_cell podman 'exit 1'
+  [ "$status" -eq 0 ]
+  [ "$(meta_val e2e)" = not-implemented ]
+  [ "$(meta_val status)" = not-implemented ]
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: a missing project folder after init is an e2e error" {
+  local src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$src"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$src/sbxctr.sh"
+  chmod +x "$src/sbxctr.sh"
+  run_cell podman 'exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = error ]
+  grep -q '^project folder .*/e2e/code/_demo missing$' \
+    "$BATS_TEST_TMPDIR/out/e2e.log"
 }
