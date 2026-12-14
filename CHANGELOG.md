@@ -4,7 +4,7 @@ All notable changes to `sbxctr.sh` and the sandbox files are listed in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
-Upgrade steps are in `INSTRUCTIONS.md`, sections "Upgrade to the renamed socket and broker services", "Upgrade a v3 project folder", "Upgrade a v4 project folder", "Upgrade to version 5-toml_conf", and "Upgrade to version 5-toml_conf_broker".
+Version 7 has no upgrade path from older project folders: create the project again with `sbxctr init` (AD-61 in `docs/arch-decisions.md`).
 
 ## [Unreleased]
 

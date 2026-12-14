@@ -85,6 +85,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
   - the source folder for candidates and the source check is `mnt-home/` (was `mounts/`)
   - every other mounts rule of v6 stays (one line per entry, modes, checks, `~/` itself never a mount)
+- WS-07 The only reserved project name is `worktrees`, because it would clash with `mnt-workspaces/worktrees/` as the default `primary`; `sandbox`, `mounts`, and `sandbox-local` are no longer reserved
 
 ## MF – MANIFEST
 
