@@ -1,10 +1,11 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh (docs/spec-cli.md IM, TL-02, CF-06, VE-02, ER-07; docs/
-# spec-toml-config.md S1 to S6 and S10): dk, project context, pm, repo files,
-# templates, install, and TOML parsing; no container engine needed. Option
-# parsing, help, messages, and version: sbxctr-help.bats; config group:
-# sbxctr-cf.bats; init: sbxctr-init.bats; completion and the sourcing guard:
-# sbxctr-completion.bats
+# Tests of sbxctr.sh (docs/spec-cli.md IM, TL-02, CF-06, ER-07, V7; docs/
+# spec-toml-config.md S1 to S6; docs/spec-layout-v2.md CM-01, LY-02): dk,
+# project context, pm, repo files, base files, install, and TOML parsing; no
+# container engine needed. Option parsing, help, messages, and version:
+# sbxctr-help.bats; config group: sbxctr-cf.bats; init: sbxctr-init.bats;
+# completion and the sourcing guard: sbxctr-completion.bats; the layout v2
+# rules: sbxctr-layout.bats, sbxctr-shadow.bats, and sbxctr-images.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -16,6 +17,10 @@ setup_file() {
 
 setup() {
   setup_fixture
+}
+
+teardown() {
+  teardown_fixture
 }
 
 # --- pm usage errors (IM-02, ER-01, ER-02) ---
@@ -77,35 +82,34 @@ setup() {
 
 # --- project context ---
 
-@test "context: the root is found from the root, sandbox/, mounts/, and a repo subfolder" {
-  mkdir -p "$DEMO/demo/src" "$DEMO/mounts/x"
+@test "CM-01 context: the root is found from the root, sbx-local/, mnt-home/, and a repo subfolder" {
+  mkdir -p "$WS/demo/src" "$DEMO/mnt-home/x"
   local d
-  for d in "$DEMO" "$SBX" "$DEMO/mounts/x" "$DEMO/demo/src"; do
+  for d in "$DEMO" "$LOCAL" "$DEMO/mnt-home/x" "$WS/demo/src"; do
     cd "$d"
     run "$SCRIPT" pm ps
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 0 ] || { echo "$d: $output" >&2; return 1; }
     [ "$(compose_args)" = "ps -a" ]
     [ "$(compose_var SBXI_NAME)" = demo ]
-    [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
+    [[ "$(compose_var COMPOSE_FILE)" == "$BASE/compose.yaml:"* ]]
   done
 }
 
-@test "CF-06 context: the nearest sbxctr.toml wins and a folder named sbxctr.toml is no marker" {
-  mkdir -p "$DEMO/demo/sbxctr.toml"
-  cd "$DEMO/demo"
+@test "CF-06 CM-02 context: the nearest sbxctr.toml wins and a folder named sbxctr.toml is no marker" {
+  mkdir -p "$WS/demo/sbxctr.toml"
+  cd "$WS/demo"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
-  mkdir "$DEMO/demo/sub"
-  : >"$DEMO/demo/sub/sbxctr.toml"
-  cd "$DEMO/demo/sub"
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$DEMO/demo/sub/sandbox missing"* ]]
+  mkdir "$WS/demo/sub"
+  : >"$WS/demo/sub/sbxctr.toml"
+  cd "$WS/demo/sub"
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_runtime_error "$WS/demo/sub/sbx-base missing; run 'sbxctr.sh update'"
 }
 
 @test "context: a symlinked PWD resolves to the physical path" {
-  ln -s "$DEMO/mounts" "$TMP/link"
+  ln -s "$DEMO/mnt-home" "$TMP/link"
   cd "$TMP/link"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
@@ -125,31 +129,34 @@ setup() {
   done
 }
 
-@test "ER-07 context: no marker exits 1 with one line and writes nothing" {
+@test "ER-07 V7-20 context: no marker exits 1 with one line and writes nothing" {
   rm "$PROJFILE"
   local before cmd
   before=$(tree_sum "$DEMO")
-  for cmd in "config show --project" "config policy" "pm up" "ps"; do
+  for cmd in "config show --project" "config mounts" "pm up" "ps" "update" \
+    "shadow squid.conf" "diff squid.conf" "images lock"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
-    assert_runtime_error "no project root found: no sbxctr.toml in $SBX or above; run './sbxctr.sh init --here' in the project folder, or create a project with 'init'"
+    assert_runtime_error "no project root found: no sbxctr.toml in $DEMO or above; run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ||
+      { echo "cmd: $cmd" >&2; return 1; }
   done
   no_compose_call
+  log_lacks curl
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
 @test "context: a marker in a folder without a leading underscore works" {
   mv "$DEMO" "$TMP/demo"
-  cd "$TMP/demo/mounts"
-  run "$TMP/demo/sandbox/sbxctr.sh" pm ps
+  cd "$TMP/demo/mnt-home"
+  run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
 @test "context: only one leading underscore is removed from the name" {
   mv "$DEMO" "$TMP/__demo"
-  cd "$TMP/__demo/sandbox"
-  run "$TMP/__demo/sandbox/sbxctr.sh" config validate
+  cd "$TMP/__demo/sbx-local"
+  run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"'_demo'"* ]]
 }
@@ -157,55 +164,18 @@ setup() {
 @test "context: an invalid project name exits 1" {
   mv "$DEMO" "$TMP/_Bad_Name"
   cd "$TMP/_Bad_Name"
-  run "$TMP/_Bad_Name/sandbox/sbxctr.sh" config validate
+  run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"'Bad_Name'"* ]]
   no_compose_call
 }
 
-@test "context: a reserved name exits 1 and skips compose" {
-  local n dir=$DEMO
-  for n in sandbox worktrees mounts sandbox-local; do
-    mv "$dir" "$TMP/_$n"
-    dir=$TMP/_$n
-    cd "$dir"
-    run "$dir/sandbox/sbxctr.sh" pm ps
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"sbxctr.sh: '$n' is reserved"* ]]
-  done
+@test "context: the reserved name worktrees exits 1 and skips compose" {
+  mv "$DEMO" "$TMP/_worktrees"
+  cd "$TMP/_worktrees"
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_runtime_error "'worktrees' is reserved"
   no_compose_call
-}
-
-@test "context: a missing sandbox/ or sandbox/sbxctr.sh exits 1 and names the path" {
-  mkdir "$TMP/_nosbx"
-  : >"$TMP/_nosbx/sbxctr.toml"
-  cd "$TMP/_nosbx"
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/_nosbx/sandbox missing"* ]]
-  mkdir -p "$TMP/_nosbx/sandbox/local"
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/_nosbx/sandbox/sbxctr.sh missing"* ]]
-  no_compose_call
-}
-
-@test "context: missing local/ exits 1 with the git checkout hint" {
-  rm -rf "$LOCAL"
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
-  no_compose_call
-  [ ! -e "$LOCAL" ]
-}
-
-@test "context: local as a file exits 1 with the git checkout hint" {
-  rm -rf "$LOCAL"
-  echo x >"$LOCAL"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"git -C $SBX checkout -- local"* ]]
-  [ "$(cat "$LOCAL")" = x ]
 }
 
 # Copy of the script outside any project, as installed in ~/.local/bin
@@ -217,11 +187,11 @@ installed_copy() {
 
 @test "context: a script copy of another project uses the project of the current folder" {
   rsync -a "$DEMO/" "$TMP/_other/"
-  cd "$TMP/_other/mounts"
+  cd "$TMP/_other/mnt-home"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = other ]
-  [[ "$(compose_var COMPOSE_FILE)" == "$TMP/_other/sandbox/cfg-01-compose.yaml:"* ]]
+  [[ "$(compose_var COMPOSE_FILE)" == "$TMP/_other/sbx-base/compose.yaml:"* ]]
 }
 
 @test "context: an installed copy outside any project exits 1" {
@@ -234,71 +204,21 @@ installed_copy() {
   no_compose_call
 }
 
-@test "context: an installed copy older than the project copy warns and still runs" {
+@test "V7-18 CM-01 context: an installed copy of any version runs without a version warning" {
   installed_copy
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6/' "$SBX/sbxctr.sh"
-  cd "$DEMO/mounts"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr: warning: installed sbxctr.sh version 5 is older than the project copy version 6 in $SBX/sbxctr.sh; run '$SBX/sbxctr.sh install --force'"
-  [ "$(compose_args)" = "ps -a" ]
-}
-
-@test "context: an installed copy newer than the project copy does not warn" {
-  installed_copy
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=4/' "$SBX/sbxctr.sh"
-  cd "$DEMO/mounts"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 0 ]
-  [[ "$output" != *older* ]]
-}
-
-@test "context: an installed copy with the same version does not warn" {
-  installed_copy
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED" "$SBX/sbxctr.sh"
-  cd "$DEMO/mounts"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 0 ]
-  [[ "$output" != *older* ]]
-}
-
-@test "VE-04 context: the project-copy check is skipped when a version is tagged" {
-  installed_copy
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6-toml_conf/' "$SBX/sbxctr.sh"
-  cd "$DEMO/mounts"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 0 ]
-  [[ "$output" != *older* && "$output" != *warning* ]]
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5-toml_conf/' "$INSTALLED"
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=6/' "$SBX/sbxctr.sh"
-  run "$INSTALLED" pm ps
-  [ "$status" -eq 0 ]
-  [[ "$output" != *older* && "$output" != *warning* ]]
-}
-
-@test "VE-02 script_version reads <n> and <n>-<tag> with '_' after the first tag character" {
-  local fn
-  fn=$(sed -n '/^script_version() {/,/^}/p' "$SBX/sbxctr.sh")
-  [ -n "$fn" ]
-  eval "$fn"
   local v
-  for v in 5 12 5-toml 5-toml_conf 5-toml_conf_broker 5-a_b 5-a_ 5-0_1; do
-    printf '# x\nreadonly VERSION=%s\n' "$v" >"$TMP/v"
-    [ "$(script_version "$TMP/v")" = "$v" ] ||
-      { echo "not read: $v" >&2; return 1; }
-  done
-  for v in 5-_x 5-A 5- 5-a-b 5_x -5 x 5-a.b; do
-    printf '# x\nreadonly VERSION=%s\n' "$v" >"$TMP/v"
-    [ -z "$(script_version "$TMP/v")" ] ||
-      { echo "read: $v" >&2; return 1; }
+  for v in 5 8 7-my_tag; do
+    sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$INSTALLED"
+    cd "$DEMO/mnt-home"
+    run --separate-stderr "$INSTALLED" pm ps
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
+    [ "$(compose_args)" = "ps -a" ]
   done
 }
 
-@test "VE-05 a tagged version with '_' prints with -v and install refuses it" {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SBX/sbxctr.sh"
+@test "V7-18 IM-09 a tagged version with '_' prints with -v and install refuses it" {
+  tag_version
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
   [ "$output" = "sbxctr.sh version 7-my_tag" ]
@@ -314,7 +234,7 @@ installed_copy() {
   run "$TMP/bin/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
-  [[ "$(compose_var COMPOSE_FILE)" == "$SBX/cfg-01-compose.yaml:"* ]]
+  [[ "$(compose_var COMPOSE_FILE)" == "$BASE/compose.yaml:"* ]]
 }
 
 @test "context: pm and config validate read the config file" {
@@ -342,21 +262,21 @@ installed_copy() {
 @test "context: an installed copy in a folder named sandbox finds the project" {
   mkdir -p "$TMP/home-bin/sandbox"
   cp "$SCRIPT" "$TMP/home-bin/sandbox/sbxctr.sh"
-  cd "$DEMO/demo"
+  cd "$WS/demo"
   run "$TMP/home-bin/sandbox/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
-@test "context: hints name the invoked command and config policy" {
+@test "V7-20 context: hints name the invoked command" {
   installed_copy
-  rm "$LOCAL/squid.conf"
-  cd "$SBX"
-  run "$INSTALLED" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"local/squid.conf missing; create it with 'sbxctr config policy'"* ]]
-  run "$SCRIPT" config validate
-  [[ "$output" == *"create it with './sbxctr.sh config policy'"* ]]
+  remove_base squid.conf
+  cd "$LOCAL"
+  run --separate-stderr "$INSTALLED" pm ps
+  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/; run 'sbxctr update'" sbxctr
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/; run 'sbxctr.sh update'"
+  [[ "$stderr" != *"./sbxctr.sh"* ]]
 }
 
 # --- pm: compose call and exports ---
@@ -367,10 +287,7 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
 }
 
-@test "pm: build, down, and up run the matching compose commands" {
-  run "$SCRIPT" pm build
-  [ "$status" -eq 0 ]
-  [ "$(compose_args)" = build ]
+@test "pm: down and up run the matching compose commands" {
   run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "down -v" ]
@@ -379,12 +296,11 @@ installed_copy() {
   [ "$(compose_args)" = "up -d" ]
 }
 
-@test "pm: exports SBXI_NAME, not SBX_NAME or SBX_SQUID_CONF" {
+@test "pm: exports SBXI_NAME, not SBX_NAME" {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   compose_call | grep -q ' SBXI_NAME=demo '
   compose_call | grep -q ' SBX_NAME= '
-  compose_call | grep -q ' SBX_SQUID_CONF= '
 }
 
 @test "pm: exports AGENT_UID, AGENT_GID, and DOCKER_HOST" {
@@ -402,12 +318,6 @@ installed_copy() {
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "ps -a" ]
   [ "$(compose_var COMPOSE_PROJECT_NAME)" = "" ]
-}
-
-@test "pm: COMPOSE_FILE is base, podman, and local/compose.mounts.yaml" {
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 0 ]
-  [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" ]
 }
 
 @test "pm: ps starts the podman user socket" {
@@ -433,61 +343,16 @@ installed_copy() {
   log_lacks systemctl
 }
 
-@test "pm: a missing local file exits 1 with the config policy hint" {
-  local f
-  for f in squid.conf compose.mounts.yaml; do
-    seed_local
-    rm "$LOCAL/$f"
-    run "$SCRIPT" pm ps
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"local/$f"* ]]
-    [[ "$output" == *"config policy"* ]]
-    [[ "$output" != *"cf local"* ]]
-    [ ! -e "$LOCAL/$f" ]
-  done
-  no_compose_call
-}
-
-@test "pm: up with an outdated local file warns and still runs compose" {
-  sed -i 1d "$SQUID_FILE"
-  run "$SCRIPT" pm up
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see './sbxctr.sh config policy --diff'"* ]]
-  [ "$(compose_args)" = "up -d" ]
-}
-
-@test "pm: up --build runs up -d --build" {
-  run "$SCRIPT" pm up --build
-  [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "up -d --build" ]
-}
-
-@test "pm: up without repo folder exits 1 and skips compose" {
-  rmdir "$DEMO/demo"
-  run "$SCRIPT" pm up
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$DEMO/demo"* ]]
-  no_compose_call
-}
-
-@test "pm: up without worktrees folder exits 1 and skips compose" {
-  rmdir "$DEMO/worktrees"
-  run "$SCRIPT" pm up
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"$DEMO/worktrees"* ]]
-  no_compose_call
-}
-
-@test "pm: up with a missing mount source exits 1 and skips compose" {
+@test "WS-06 pm: up with a missing mount source exits 1 and skips compose" {
   write_mounts_file .nope
-  run "$SCRIPT" pm up
+  run --separate-stderr "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"source missing"* ]]
+  stderr_has_line "sbxctr.sh: error: source missing: mnt-home/.nope"
   no_compose_call
 }
 
-@test "pm: up with an enabled mount runs compose" {
-  mkdir "$DEMO/mounts/.claude"
+@test "WS-06 pm: up with an enabled mount runs compose" {
+  mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .claude
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
@@ -541,14 +406,20 @@ installed_copy() {
 
 # --- pm proxy-restart ---
 
-@test "pm: proxy-restart checks local/squid.conf then restarts proxy" {
+@test "V7-17 pm: proxy-restart checks the effective squid.conf then restarts proxy" {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ]
   local p
   p=$(grep '^podman ' "$STUB_LOG")
   [[ "$p" == *"squid -k parse -f /c.conf"* ]]
-  [[ "$p" == *"-v $SBX/local/squid.conf:/c.conf:ro"* || "$p" == *"-v $SBX/./local/squid.conf:/c.conf:ro"* ]]
+  [[ "$p" == *"-v $BASE/squid.conf:/c.conf:ro"* ]] || { echo "$p" >&2; return 1; }
   [ "$(compose_args)" = "restart proxy" ]
+  make_shadow squid.conf
+  : >"$STUB_LOG"
+  run "$SCRIPT" pm proxy-restart
+  [ "$status" -eq 0 ]
+  p=$(grep '^podman ' "$STUB_LOG")
+  [[ "$p" == *"-v $LOCAL/squid.conf:/c.conf:ro"* ]] || { echo "$p" >&2; return 1; }
 }
 
 @test "pm: proxy-restart with a failing check exits 1 without restart" {
@@ -569,22 +440,21 @@ installed_copy() {
   no_compose_call
 }
 
-@test "pm: proxy-restart without local/squid.conf exits 1 without podman" {
-  rm "$SQUID_FILE"
-  run "$SCRIPT" pm proxy-restart
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"config policy"* ]]
+@test "RS-03 pm: proxy-restart without any squid.conf exits 1 without podman" {
+  remove_base squid.conf
+  run --separate-stderr "$SCRIPT" pm proxy-restart
+  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/; run 'sbxctr.sh update'"
   log_lacks podman
   no_compose_call
 }
 
 # --- pm test ---
 
-@test "pm: test runs acceptance.sh with COMPOSE and SBXI_MOUNT_TARGETS" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
+@test "CM-07 pm: test runs acceptance.sh with COMPOSE and SBXI_MOUNT_TARGETS" {
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   write_mounts_file .claude .copilot
-  cat >"$SBX/tests/acceptance.sh" <<'EOF'
-#!/usr/bin/env bash
+  make_shadow acceptance.sh
+  cat >"$LOCAL/acceptance.sh" <<'EOF'
 echo "COMPOSE=$COMPOSE SBXI_NAME=$SBXI_NAME"
 printf 'target=%s\n' $SBXI_MOUNT_TARGETS
 EOF
@@ -596,9 +466,9 @@ EOF
 }
 
 @test "acceptance: refuses to run without SBXI_NAME" {
-  COMPOSE_FILE=x SBX_NAME=demo run "$SBX/tests/acceptance.sh"
+  COMPOSE_FILE=x SBX_NAME=demo run bash "$BASE/acceptance.sh"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"run through 'sbxctr.sh pm test'"* ]]
+  [[ "$output" == *"run through 'sbxctr test'"* ]]
   no_compose_call
 }
 
@@ -743,11 +613,11 @@ EOF
   run "$SCRIPT" ps
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "ps -a" ]
-  run "$SCRIPT" up --build
+  run "$SCRIPT" up
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "up -d --build" ]
+  [ "$(compose_args)" = "up -d" ]
   local c
-  for c in stop start build down; do
+  for c in stop start down; do
     run "$SCRIPT" "$c"
     [ "$status" -eq 0 ]
     [ "$(compose_args)" = "${c/down/down -v}" ]
@@ -817,12 +687,12 @@ runtime_is_podman() {
 # Pins the copy to a plain version, so the tests do not depend on the
 # repository version
 plain_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SCRIPT"
 }
 
 # Makes the script a tagged build, whatever the repository version is
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SCRIPT"
 }
 
 @test "S2 config: every section header is accepted without a warning" {
@@ -1041,11 +911,11 @@ tag_version() {
   [ "$status" -eq 0 ]
 }
 
-@test "VE-05 install: the plain repository version installs without --force" {
+@test "V7-18 install: the plain repository version installs without --force" {
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  grep -qx 'readonly VERSION=6' "$HOME/.local/bin/sbxctr.sh"
+  grep -qx 'readonly VERSION=7' "$HOME/.local/bin/sbxctr.sh"
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {
@@ -1553,65 +1423,38 @@ add this line to ~/.zshrc before compinit:
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
-# --- repo files ---
+# --- repo files (LY-02, LY-03) ---
+
+# The repository checkout under test
+REPO_ROOT=$BATS_TEST_DIRNAME/..
 
 @test "repo: code files use SBXI_ and SBXCTR_ names, not the old internal names" {
-  run grep -nwE 'SBX_(NAME|SQUID_CONF|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
-    "$SBX/sbxctr.sh" "$SBX/cfg-01-compose.yaml" \
-    "$SBX/cfg-01-compose-podman.yaml" "$SBX/tests/acceptance.sh"
+  run grep -nwE 'SBX_(NAME|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
+    "$REPO_ROOT/sbxctr.sh" "$REPO_ROOT/sbx-base/compose.yaml" \
+    "$REPO_ROOT/sbx-base/compose.podman.yaml" "$REPO_ROOT/sbx-base/acceptance.sh"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
-  grep -q 'SBXI_NAME' "$SBX/cfg-01-compose.yaml"
+  grep -q 'SBXI_NAME' "$REPO_ROOT/sbx-base/compose.yaml"
 }
 
-@test "repo: squid.conf lives in templates/, not at the root" {
-  local root=$BATS_TEST_DIRNAME/..
-  [ ! -e "$root/squid.conf" ]
-  [ -f "$root/templates/squid.conf" ]
-  [ -f "$root/templates/compose.mounts.yaml" ]
-  [ -f "$root/local/.gitkeep" ]
-  [ ! -s "$root/local/.gitkeep" ]
-}
-
-@test "repo: .gitignore ignores local/ except .gitkeep" {
-  local r=$TMP/gitrepo
-  git init -q "$r"
-  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
-    "$BATS_TEST_DIRNAME/../" "$r/"
-  [ "$(cat "$r/.gitignore")" = $'/local/*\n!/local/.gitkeep' ]
-  touch "$r/local/squid.conf" "$r/local/compose.mounts.yaml" "$r/local/x.bak-20260101T000000Z"
-  run git -C "$r" check-ignore -v local/squid.conf
-  [ "$status" -eq 0 ]
-  [[ "$output" == ".gitignore:1:/local/*"*"local/squid.conf" ]]
-  run git -C "$r" check-ignore local/compose.mounts.yaml local/x.bak-20260101T000000Z
-  [ "$status" -eq 0 ]
-  [ "$(wc -l <<<"$output")" -eq 2 ]
-  run git -C "$r" check-ignore local/.gitkeep templates/squid.conf
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
-  git -C "$r" add -A
-  run git -C "$r" ls-files local
-  [ "$output" = local/.gitkeep ]
-}
-
-# --- templates ---
-
-@test "templates: both start with the version and copy lines" {
-  local f v
-  for f in squid.conf compose.mounts.yaml; do
-    v=1; [ "$f" = squid.conf ] && v=4
-    [ "$(sed -n 1p "$TEMPLATES/$f")" = "# sbxctr-template: $v" ]
-    [ "$(sed -n 2p "$TEMPLATES/$f")" = "# Copied to local/ by 'sbxctr.sh init' or 'sbxctr.sh config policy'; edit the copy in local/, not this file" ]
+@test "LY-02 LY-03 repo: sbx-base/ holds the base files and no MANIFEST" {
+  [ "$(entries "$REPO_ROOT/sbx-base")" = "acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml squid.conf " ]
+  [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
+  local d
+  for d in templates local squid.conf cfg-01-compose.yaml; do
+    [ ! -e "$REPO_ROOT/$d" ] || { echo "still there: $d" >&2; return 1; }
   done
 }
 
-@test "templates: squid.conf sets shutdown_lifetime to 15 seconds" {
-  [ "$(grep -c '^shutdown_lifetime ' "$TEMPLATES/squid.conf")" -eq 1 ]
-  grep -qx 'shutdown_lifetime 15 seconds' "$TEMPLATES/squid.conf"
+# --- base files ---
+
+@test "base: squid.conf sets shutdown_lifetime to 15 seconds" {
+  [ "$(grep -c '^shutdown_lifetime ' "$BASE/squid.conf")" -eq 1 ]
+  grep -qx 'shutdown_lifetime 15 seconds' "$BASE/squid.conf"
 }
 
-@test "templates: squid.conf has a comment above every directive and open-up examples" {
-  local t=$TEMPLATES/squid.conf prev="" line n=0
+@test "base: squid.conf has a comment above every directive and open-up examples" {
+  local t=$BASE/squid.conf prev="" line
   while IFS= read -r line; do
     if [[ $line =~ ^(acl|http_access|http_port|cache|pid_filename|hosts_file|pinger_enable|access_log|cache_log|coredump_dir)\  ]] \
       && [[ $prev != "#"* ]]; then
@@ -1624,8 +1467,8 @@ add this line to ~/.zshrc before compinit:
   file_has_line "$t" '# acl denylist dstdomain -n .example.net'
 }
 
-@test "templates: squid.conf keeps project and lan as commented examples" {
-  local t=$TEMPLATES/squid.conf
+@test "base: squid.conf keeps project and lan as commented examples" {
+  local t=$BASE/squid.conf
   file_has_line "$t" 'acl allowlist any-of vscode claude copilot github harness'
   file_has_line "$t" '# acl allowlist any-of vscode claude copilot github harness project lan'
   file_has_line "$t" '# acl project   dstdomain -n .example.org'
@@ -1639,10 +1482,10 @@ add this line to ~/.zshrc before compinit:
   grep -q 'proxy-restart' "$t"
 }
 
-@test "templates: compose.mounts.yaml has only commented entries" {
-  run grep -cE '^ +# - "\.\./mounts/' "$TEMPLATES/compose.mounts.yaml"
+@test "WS-06 base: compose.mounts.yaml has only commented mnt-home entries" {
+  run grep -cE '^ +# - "\.\./mnt-home/' "$BASE/compose.mounts.yaml"
   [ "$output" -eq 5 ]
-  run grep -E '^ +- ' "$TEMPLATES/compose.mounts.yaml"
+  run grep -E '^ +- ' "$BASE/compose.mounts.yaml"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
 }
@@ -1651,62 +1494,46 @@ add this line to ~/.zshrc before compinit:
 
 # Runs `docker-compose config --format json` with the env pm sets up
 compose_config() {
-  cd "$SBX" || return 1
-  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo \
-    COMPOSE_FILE="$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" \
+  cd "$BASE" || return 1
+  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo SBX_PRIMARY=demo \
+    SBX_SQUID_CONF="$BASE/squid.conf" \
+    COMPOSE_FILE="$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" \
     "$REAL_COMPOSE" config --format json
 }
 
-@test "compose: config with the mounts template resolves squid.conf, repo, and worktrees" {
+@test "RS-05 RS-07 compose: config resolves squid.conf read-only, the primary repo, and HOME" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   compose_config
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(jq -r '.name' <<<"$output")" = demo ]
   [ "$(jq -c '.services.proxy.volumes[]
       | select(.target == "/config/squid.conf") | [.source, .read_only]' \
-      <<<"$output")" = "[\"$SBX/local/squid.conf\",true]" ]
-  [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces/demo")
-      | .source' <<<"$output")" = "$DEMO/demo" ]
-  [ "$(jq -r '.services.agent.volumes[]
-      | select(.target == "/workspaces/worktrees") | .source' \
-      <<<"$output")" = "$DEMO/worktrees" ]
+      <<<"$output")" = "[\"$BASE/squid.conf\",true]" ]
   [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = /workspaces/demo ]
   [ "$(jq -r '.services.agent.environment.HOME' <<<"$output")" = /home/vscode ]
   [ "$(jq '[.services.agent.volumes[] | select(.target | startswith("/home/"))]
       | length' <<<"$output")" -eq 0 ]
 }
 
-@test "compose: config adds an enabled home mount" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  mkdir "$DEMO/mounts/.claude"
-  uncommented "$TEMPLATES/compose.mounts.yaml" .claude >"$MOUNTS_FILE"
-  compose_config
-  [ "$status" -eq 0 ]
-  [ "$(jq -r '.services.agent.volumes[]
-      | select(.target == "/home/vscode/.claude") | .source' \
-      <<<"$output")" = "$DEMO/mounts/.claude" ]
-}
-
 @test "compose: config without SBXI_NAME fails with the hint" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  cd "$SBX"
-  run env -u SBXI_NAME SBX_NAME=demo "$REAL_COMPOSE" \
-    -f cfg-01-compose.yaml config
+  cd "$BASE"
+  run env -u SBXI_NAME SBX_NAME=demo SBX_PRIMARY=demo \
+    SBX_SQUID_CONF="$BASE/squid.conf" "$REAL_COMPOSE" -f compose.yaml config
   [ "$status" -ne 0 ]
   [[ "$output" == *"run through sbxctr.sh or set SBXI_NAME"* ]]
 }
 
-@test "compose: containers are named <name>.<service>; agent builds the image" {
-  f=$BATS_TEST_DIRNAME/../cfg-01-compose.yaml
+@test "compose: containers are named <name>.<service>" {
+  local f=$REPO_ROOT/sbx-base/compose.yaml s
   for s in agent proxy socket; do
     grep -qF "container_name: \${SBXI_NAME}.$s" "$f"
   done
-  grep -q 'image: docker.io/library/debian:trixie-slim' "$f"
-  [ "$(grep -c 'dockerfile: Dockerfile.agent' "$f")" = 1 ]
+  grep -qF 'container_name: ${SBXI_NAME}.broker' "$REPO_ROOT/sbx-base/compose.broker.yaml"
 }
 
 @test "lifecycle removes containers using the old names safely" {
-  cd "$DEMO/demo"
+  cd "$WS/demo"
   STUB_OLD_CONTAINERS=1 run "$SCRIPT" pm down </dev/null
   [ "$status" -eq 0 ]
   grep -Fq 'podman container exists demo.socket-owner' "$STUB_LOG"
