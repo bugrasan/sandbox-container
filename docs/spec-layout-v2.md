@@ -184,11 +184,12 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - `services.agent.network_mode` is `none`
   - `services.agent.cap_drop` contains `ALL`
   - no `services.agent.volumes[]` entry of type `bind` has a source inside `<root>/sbx-base` or `<root>/sbx-local` (the folder itself included; compared after `realpath`)
+    - nor a source that contains either folder or `<root>/sbxctr.toml`, or equals `<root>/sbxctr.toml` (for example `..`, `<root>`, or `/`)
   - `read_only` is not checked (D7)
 - IV-02 Each failed check prints `<PROG>: invariant: <text>`:
   - `agent network_mode is '<v>', not none`
   - `agent cap_drop does not contain ALL`
-  - `agent mounts <source>, which is inside sbx-base/ or sbx-local/`
+  - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
 - IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
 - IV-05 A failing `docker-compose config` dies `docker-compose config failed; run it with COMPOSE_FILE set to see why`, exit 1 (`validate`: error line)
@@ -255,6 +256,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` when an image is local, then `docker-compose pull` for the services whose image is not local, then `pm up`
+    - an image is local when IM-03 resolves it through step 3, as for `up`: `images = "local"`, BI-01 holds, and neither the environment nor `IMAGES.lock` sets it; with `images = "published"` and a `file:` source it builds nothing and pulls `agent` and `proxy` (and `broker` with the broker on)
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`

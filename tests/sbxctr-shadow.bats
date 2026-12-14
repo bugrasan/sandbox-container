@@ -505,7 +505,7 @@ ac6_conflict() {
   agent_bind ../sbx-local
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which is inside sbx-base/ or sbx-local/"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
   log_lacks 'docker-compose up'
 }
 
@@ -515,7 +515,35 @@ ac6_conflict() {
   printf 'services:\n  agent:\n    volumes:\n      - "../sbx-base/squid.conf:/home/vscode/squid.conf:ro"\n' >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which is inside sbx-base/ or sbx-local/"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a mounts-file entry of the project root refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  make_shadow compose.mounts.yaml
+  printf 'services:\n  agent:\n    volumes:\n      - "..:/home/vscode/proj"\n' >"$MOUNTS_FILE"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a bind mount of / refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_bind /
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a bind mount of sbxctr.toml refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_bind ../sbxctr.toml
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
   log_lacks 'docker-compose up'
 }
 
@@ -525,7 +553,7 @@ ac6_conflict() {
   agent_bind "$TMP/base-link"
   sbx up
   [ "$status" -eq 1 ]
-  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which is inside sbx-base/ or sbx-local/$" <<<"$stderr"
+  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml$" <<<"$stderr"
   log_lacks 'docker-compose up'
 }
 

@@ -1340,7 +1340,7 @@ check_mounts() {
 # broker off, or $1 = placeholders, the broker values are placeholders (IV-06)
 INVARIANTS=()
 check_invariants() {
-  local json v src real base loc
+  local json v src real base loc toml in
   INVARIANTS=()
   command -v jq >/dev/null || die "jq not found"
   json=$(
@@ -1354,11 +1354,16 @@ check_invariants() {
     INVARIANTS+=("agent cap_drop does not contain ALL")
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
+  toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
   while IFS= read -r src; do
     [ -n "$src" ] || continue
     real=$(realpath -m -- "$src")
-    if [[ $real == "$base" || $real == "$base"/* || $real == "$loc" || $real == "$loc"/* ]]; then
-      INVARIANTS+=("agent mounts $src, which is inside sbx-base/ or sbx-local/")
+    # a source inside a protected path, or one that contains it (.., /)
+    in=${real%/}/
+    if [[ $real == "$base" || $real == "$base"/* || $real == "$loc" ||
+      $real == "$loc"/* || $real == "$toml" || $base == "$in"* ||
+      $loc == "$in"* || $toml == "$in"* ]]; then
+      INVARIANTS+=("agent mounts $src, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml")
     fi
   done < <(jq -r '.services.agent.volumes[]? | select(.type == "bind") | .source' <<<"$json")
 }
@@ -1982,6 +1987,13 @@ read_lock() {
   done <"$LOCK_FILE"
 }
 
+# IM-03 step 3: succeeds when image $1 (variable $2) resolves to its local
+# tag; needs images_mode and read_lock first
+uses_local_image() {
+  [ -z "${USER_IMAGES[$2]-}" ] && [ -z "${LOCKED[$2]-}" ] &&
+    [ "$IMAGES_MODE" = local ] && local_image "$1"
+}
+
 # IM-03, IM-07: exports each image variable, first match wins: the caller's
 # value, the lock, the local tag with images = "local", else unset (the
 # compose default). $1 = check: a local tag must exist (BI-05)
@@ -1995,7 +2007,7 @@ resolve_images() {
       export "$var=${USER_IMAGES[$var]}"
     elif [ -n "${LOCKED[$var]-}" ]; then
       export "$var=${LOCKED[$var]}"
-    elif [ "$IMAGES_MODE" = local ] && local_image "$img"; then
+    elif uses_local_image "$img" "$var"; then
       if [ "${1-}" = check ] && { [ "$img" != broker ] || [ "$BROKER" = on ]; }; then
         command -v podman >/dev/null || die "podman not found"
         podman image exists "$IMG_TAG" 2>/dev/null ||
@@ -4157,10 +4169,14 @@ update_main() {
   check_primary
   BROKER=off
   ! broker_is_on || BROKER=on
+  # the rule of up (IM-03): local only with images = "local" and BI-01
+  images_mode
+  read_lock
   pull=(socket)
-  for img in agent proxy broker; do
+  for f in "${IMAGE_VARS[@]}"; do
+    img=${f%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
-    if local_image "$img"; then rebuild=2; else pull+=("$img"); fi
+    if uses_local_image "$img" "${f#*:}"; then rebuild=2; else pull+=("$img"); fi
   done
   if ((rebuild == 2)); then "$self" pm build || exit 1; fi
   broker_placeholders

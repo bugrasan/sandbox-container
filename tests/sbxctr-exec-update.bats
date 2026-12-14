@@ -481,6 +481,7 @@ first_line() {
 @test "UP-09 V7-16 --rebuild builds a local image and pulls only the others" {
   mkdir -p "$LOCAL/images/agent"
   printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
+  set_key general images local
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local d b p u
@@ -492,6 +493,30 @@ first_line() {
     [ "$d" -lt "$b" ] && [ "$b" -lt "$p" ] && [ "$p" -lt "$u" ] ||
     { cat "$STUB_LOG" >&2; return 1; }
   grep -q '^podman|build|-t|localhost/sbx-agent:demo-custom|' "$STUB_LOG"
+}
+
+@test "CM-05 IM-03 --rebuild with images = published pulls despite a file: source" {
+  use_checkout
+  set_key general base_source "file:$CK"
+  mkdir -p "$LOCAL/images/agent"
+  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^docker-compose pull socket agent proxy ' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  run ! grep -q '^podman|build' "$STUB_LOG"
+}
+
+@test "CM-05 IM-03 --rebuild pulls a locked image even with images = local" {
+  mkdir -p "$LOCAL/images/agent"
+  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
+  set_key general images local
+  printf 'SBX_AGENT_IMAGE\tghcr.io/x/sbx-agent@sha256:%064d\n' 0 >"$LOCAL/IMAGES.lock"
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^docker-compose pull socket agent proxy ' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  run ! grep -q '^podman|build' "$STUB_LOG"
 }
 
 @test "UP-09 V7-16 --rebuild runs after an update that changes the base" {
