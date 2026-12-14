@@ -955,9 +955,10 @@ fetch_base() {
   case $src in
     tag:*)
       command -v curl >/dev/null || die "curl not found"
-      repo=$(base_repo)
+      # die in $(...) ends only the subshell; || exit 1 also stops the caller
+      repo=$(base_repo) || exit 1
       t=${src#tag:}
-      [ "$t" != latest ] || t=$(latest_tag "$gh" "$repo")
+      [ "$t" != latest ] || t=$(latest_tag "$gh" "$repo") || exit 1
       url=$gh/$repo/releases/download/$t/sbx-base-$t.tar.gz
       download "$url" "$FETCH_WORK/base.tar.gz" "release $t"
       tar -xzf "$FETCH_WORK/base.tar.gz" -C "$x" ||
@@ -971,7 +972,7 @@ fetch_base() {
       M_VERSION=$t M_SOURCE=tag:$t ;;
     git:*)
       command -v curl >/dev/null || die "curl not found"
-      repo=$(base_repo)
+      repo=$(base_repo) || exit 1
       sha=${src#git:}
       if [ "$sha" = latest ]; then
         url=$gh/$repo

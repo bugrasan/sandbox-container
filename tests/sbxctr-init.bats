@@ -673,7 +673,6 @@ see 'sbxctr.sh help init'" ]
 # their die ends only that subshell, and init runs fetch_base where errexit
 # is off, so the fetch goes on with an empty repo or tag
 @test "SY-02 V7-14 init with an invalid base_repo reports it and fetches nothing" {
-  skip "defect in sbxctr.sh 7: init ignores a base_repo error and fetches with an empty repo"
   set_user_key general base_repo noslash
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
@@ -682,7 +681,6 @@ see 'sbxctr.sh help init'" ]
 }
 
 @test "SY-03 V7-14 init without a release reports no release found" {
-  skip "defect in sbxctr.sh 7: init ignores a latest_tag error and fetches with an empty tag"
   private_github
   rm "$GH_REPO/releases/latest"
   run_init --name demo --repo "$REPO"

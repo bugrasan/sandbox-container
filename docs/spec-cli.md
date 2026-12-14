@@ -940,7 +940,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-13 Changes CF-70 to CF-75 (`config mounts`): the file is `sbx-local/compose.mounts.yaml` (SH-07); `--update` without the file shadows `compose.mounts.yaml` first (SH-02) and then merges; `--force` regenerates from `sbx-base/compose.mounts.yaml`
 - V7-14 Replaces IN-01 to IN-12 (`init`). Options: `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--base-source`, `--no-relative-worktrees`, `--interactive`
   - name, folder, `--here`, `--interactive`, and usage rules stay as in IN-02, IN-03, IN-05, and IN-08; `--repo` is required without `--here` and `--interactive` (IN-01)
-  - `--base-source` is checked as SY-01 before any change (exit 2 on an invalid value: `init: --base-source '<v>' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>`); without it the setting `base_source` applies (env, user file, default `tag:latest`)
+  - `--base-source` is checked as SY-01 before any change (exit 2 on an invalid value: `init: --base-source '<v>' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>`); without it `init` uses env `SBXCTR_BASE_SOURCE`, else the default `tag:latest` (`base_source` is a project key, and the project file does not exist yet)
   - `--here` keeps existing items; `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` that exists but is not a folder dies `<dir>/<item> exists and is not a folder`, exit 1, before any change; an existing `sbx-base/` with `MANIFEST` is kept
   - plan, printed to stdout before any change:
 
