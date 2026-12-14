@@ -101,14 +101,17 @@ export SBX_PROXY_IMAGE=$image SBX_AGENT_IMAGE=$agent_image
 
 # Writes the project's compose override: the broker bridge folder when $2 is on
 write_override() { # project, broker (on|off)
+  # An empty "services:" is null, which compose rejects; off needs a mapping
+  if [ "$2" != on ]; then
+    echo "services: {}" >"$tmp/$1/override.yaml"
+    return
+  fi
   {
     echo "services:"
-    if [ "$2" = on ]; then
-      printf '  socket:\n    volumes: [egress-broker:/run/egress-broker]\n'
-      printf '    command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker"]\n'
-      printf '  proxy:\n    volumes: [egress-broker:/run/egress-broker]\n'
-      printf 'volumes:\n  egress-broker: {}\n'
-    fi
+    printf '  socket:\n    volumes: [egress-broker:/run/egress-broker]\n'
+    printf '    command: ["sh", "-c", "chown 13:13 /run/egress /run/egress-broker"]\n'
+    printf '  proxy:\n    volumes: [egress-broker:/run/egress-broker]\n'
+    printf 'volumes:\n  egress-broker: {}\n'
   } >"$tmp/$1/override.yaml"
 }
 

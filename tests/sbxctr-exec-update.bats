@@ -1,7 +1,9 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh exec and update; rule IDs in the test names come from
-# docs/spec-cli.md (EX, UP, OP, ER, H); fake podman and docker-compose on PATH,
-# local bare git repos as the sandbox upstream, no containers, no network
+# docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05);
+# fake podman and docker-compose on PATH, the fake GitHub of the fixture as
+# the base source, no containers, no network. The fetch itself is tested in
+# tests/sbxctr-layout.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -13,8 +15,6 @@ setup_file() {
 
 setup() {
   setup_fixture
-  rm -f "$DEMO/sbxctr.conf"
-  printf '# test marker\n' >"$DEMO/sbxctr.toml"
   PLAIN=$TMP/plain
   mkdir -p "$PLAIN"
   # podman records its argv as one line: podman|<arg>|<arg>...
@@ -26,9 +26,13 @@ STUB
   chmod +x "$TMP/stubs/podman"
 }
 
+teardown() {
+  teardown_fixture
+}
+
 # --- helpers ---
 
-# Creates project folder $1 with only the sbxctr.toml marker (no sandbox/)
+# Creates project folder $1 with only the sbxctr.toml marker (no sbx-base/)
 make_project() {
   mkdir -p "$1"
   printf '# test marker\n' >"$1/sbxctr.toml"
@@ -45,53 +49,19 @@ no_podman_call() {
   ! grep -q '^podman|' "$STUB_LOG"
 }
 
-# Fails unless $output is exactly the two lines of a usage error (ER-01)
-assert_usage_error() {
+# Fails unless $output is exactly the two lines of a usage error (ER-01);
+# exec and update tests run without --separate-stderr
+assert_usage_output() {
   local want
   want=$(printf 'sbxctr.sh: %s\nsee '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
+
+
 # Option help line as H-08 lays it out: description starts in column 29
 opt_line() {
   printf '  %-26s%s\n' "$1" "$2"
-}
-
-# Number of the first line of $output equal to $1; fails when absent
-line_no() {
-  local n
-  n=$(grep -nFx -- "$1" <<<"$output" | head -n 1 | cut -d: -f1)
-  [ -n "$n" ] || { echo "no line: $1 in: $output" >&2; return 1; }
-  echo "$n"
-}
-
-# Sandbox as a real clone of a local upstream: $SBX is a clone of
-# $UP_BARE, $UP_WORK is a work tree that pushes to it
-setup_update() {
-  init_fixture
-  UP_BARE=$TMP/repos/sandbox.git
-  UP_WORK=$TMP/repos/sandbox.git.work
-  cd "$TMP" || return 1
-  rm -rf "$SBX"
-  git clone -q "$UP_BARE" "$SBX"
-  git -C "$SBX" config user.name t
-  git -C "$SBX" config user.email t@t
-  seed_local
-  cd "$SBX" || return 1
-}
-
-# Commits to the upstream: appends line $2 to file $1 (created when missing)
-# and pushes
-push_change() {
-  mkdir -p "$(dirname "$UP_WORK/$1")"
-  printf '%s\n' "$2" >>"$UP_WORK/$1"
-  git -C "$UP_WORK" add -A
-  git -C "$UP_WORK" -c user.name=t -c user.email=t@t commit -q -m "change $1"
-  git -C "$UP_WORK" push -q "$UP_BARE" main
-}
-
-short() {
-  git -C "$1" rev-parse --short=7 "$2"
 }
 
 # docker-compose that fails for `down`; the log format of the helper stub
@@ -172,14 +142,14 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   assert_podman_call 'podman|exec|-i|proj.agent|ls|--service|proxy|-h'
 }
 
-@test "EX-05 exec works from any folder in the project and needs no sandbox/" {
+@test "EX-05 exec works from any folder in the project and needs no sbx-base/" {
   make_project "$TMP/p/_proj"
-  mkdir -p "$TMP/p/_proj/worktrees/deep/er"
-  cd "$TMP/p/_proj/worktrees/deep/er"
+  mkdir -p "$TMP/p/_proj/mnt-workspaces/worktrees/deep/er"
+  cd "$TMP/p/_proj/mnt-workspaces/worktrees/deep/er"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
-  [ ! -e "$TMP/p/_proj/sandbox" ]
+  [ ! -e "$TMP/p/_proj/sbx-base" ]
 }
 
 @test "EX-05 the name is the folder name without a leading underscore, if any" {
@@ -190,18 +160,18 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   assert_podman_call 'podman|exec|-i|plainproj.agent|bash'
 }
 
-@test "EX-05 exec works inside the fixture project (sandbox/ present)" {
-  cd "$DEMO/demo"
+@test "EX-05 exec works inside the fixture project (sbx-base/ present)" {
+  cd "$WS/demo"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|demo.agent|bash'
 }
 
-@test "EX-05 ER-07 exec outside a project dies with the project hint" {
+@test "EX-05 ER-07 V7-20 exec outside a project dies with the project hint" {
   cd "$PLAIN"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run './sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
   no_podman_call
 }
 
@@ -226,11 +196,11 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
 }
 
 @test "EX-05 a reserved project name dies" {
-  make_project "$TMP/p/_mounts"
-  cd "$TMP/p/_mounts"
+  make_project "$TMP/p/_worktrees"
+  cd "$TMP/p/_worktrees"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: 'mounts' is reserved" ]
+  [ "$output" = "sbxctr.sh: 'worktrees' is reserved" ]
   no_podman_call
 }
 
@@ -303,7 +273,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service bogus </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error "exec: --service must be agent, proxy, or broker, got 'bogus'" exec
+  assert_usage_output "exec: --service must be agent, proxy, or broker, got 'bogus'" exec
   no_podman_call
 }
 
@@ -321,7 +291,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error 'exec: --service needs a value' exec
+  assert_usage_output 'exec: --service needs a value' exec
   no_podman_call
 }
 
@@ -330,7 +300,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service agent --service proxy </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error 'exec: --service given twice' exec
+  assert_usage_output 'exec: --service given twice' exec
   no_podman_call
 }
 
@@ -339,13 +309,13 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --bogus </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error "exec: unknown option '--bogus'" exec
+  assert_usage_output "exec: unknown option '--bogus'" exec
   run "$SCRIPT" exec -x </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error "exec: unknown option '-x'" exec
+  assert_usage_output "exec: unknown option '-x'" exec
   run "$SCRIPT" exec --serv proxy </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_error "exec: unknown option '--serv'" exec
+  assert_usage_output "exec: unknown option '--serv'" exec
   no_podman_call
 }
 
@@ -383,7 +353,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
 
 # ===== update =====
 
-@test "H-08 update -h prints the command help without --rebuild" {
+@test "H-08 V7-06 update -h prints the command help without --rebuild" {
   cd "$PLAIN"
   run --separate-stderr "$SCRIPT" update -h
   [ "$status" -eq 0 ]
@@ -391,7 +361,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   local want
   want="Usage: sbxctr.sh update [--dry-run]
 
-Pull the sandbox repo and compare changed templates with local/.
+Fetch the base snapshot again and list the shadows that became stale.
 
 Options:
 $(opt_line '--dry-run' 'update: change nothing; gen: print to stdout')
@@ -412,355 +382,153 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [[ "$output" == "Usage: sbxctr.sh update "* ]]
 }
 
-@test "ER-07 UP-02 update outside a project dies with the project hint" {
+@test "ER-07 V7-20 update outside a project dies with the project hint" {
   cd "$PLAIN"
   run "$SCRIPT" update
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run './sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
-}
-
-@test "UP-02 update needs sandbox/ in the project" {
-  make_project "$TMP/p/_proj"
-  cd "$TMP/p/_proj"
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [[ "$output" == "sbxctr.sh: $TMP/p/_proj/sandbox missing"* ]]
-}
-
-@test "UP-02 sandbox/ must be a git work tree" {
-  cd "$SBX"
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: $DEMO/sandbox is not a git repository" ]
+  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  log_lacks curl
 }
 
 @test "OP-10 UP-01 update takes no operand" {
-  setup_update
   run "$SCRIPT" update extra
   [ "$status" -eq 2 ]
-  assert_usage_error "update: unexpected argument 'extra'" update
+  assert_usage_output "update: unexpected argument 'extra'" update
+  log_lacks curl
 }
 
 @test "OP-02 OP-04 ER-02 update rejects unknown and abbreviated options" {
-  setup_update
   run "$SCRIPT" update --bogus
   [ "$status" -eq 2 ]
-  assert_usage_error "update: unknown option '--bogus'" update
+  assert_usage_output "update: unknown option '--bogus'" update
   run "$SCRIPT" update --dry
   [ "$status" -eq 2 ]
-  assert_usage_error "update: unknown option '--dry'" update
+  assert_usage_output "update: unknown option '--dry'" update
   run "$SCRIPT" update -n
   [ "$status" -eq 2 ]
-  assert_usage_error "update: unknown option '-n'" update
+  assert_usage_output "update: unknown option '-n'" update
 }
 
 @test "OP-08 update --dry-run given twice exits 2" {
-  setup_update
   run "$SCRIPT" update --dry-run --dry-run
   [ "$status" -eq 2 ]
-  assert_usage_error 'update: --dry-run given twice' update
+  assert_usage_output 'update: --dry-run given twice' update
 }
 
-@test "UP-03 uncommitted changes in sandbox/ are refused" {
-  setup_update
-  push_change templates/squid.conf '# upstream'
-  local head
-  head=$(git -C "$SBX" rev-parse HEAD)
-  printf '# mine\n' >>"$SBX/templates/squid.conf"
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: $SBX has uncommitted changes; commit or stash them first" ]
-  [ "$(git -C "$SBX" rev-parse HEAD)" = "$head" ]
-  [ "$(tail -n 1 "$SBX/templates/squid.conf")" = '# mine' ]
-}
-
-@test "UP-03 an untracked file counts as uncommitted" {
-  setup_update
-  printf 'x\n' >"$SBX/stray.txt"
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: $SBX has uncommitted changes; commit or stash them first" ]
-}
-
-@test "UP-03 changes in the ignored local/ never count" {
-  setup_update
-  push_change templates/squid.conf '# upstream'
-  printf '# my change\n' >>"$LOCAL/squid.conf"
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"pulled "* ]]
-}
-
-@test "UP-04 a failing fetch dies" {
-  setup_update
-  git -C "$SBX" remote set-url origin "$TMP/repos/nope.git"
-  run --separate-stderr "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [[ "$stderr" == *"sbxctr.sh: git fetch failed in $SBX"* ]]
-}
-
-@test "UP-04 a failing fetch shows git's own error on stderr" {
-  setup_update
-  git -C "$SBX" remote set-url origin "$TMP/repos/nope.git"
-  run --separate-stderr "$SCRIPT" update
-  [[ "$stderr" == *"nope.git"* ]]
-}
-
-@test "UP-08 update lists a template whose name has special characters" {
-  setup_update
-  push_change 'templates/café x.conf' one
-  run "$SCRIPT" update --dry-run
-  [ "$status" -eq 0 ]
-  output_has_line '  templates/café x.conf   [no local copy]'
-}
-
-@test "UP-08 update leaves no temp file behind" {
-  setup_update
-  push_change templates/squid.conf extra
-  mkdir -p "$TMP/tmpd"
-  TMPDIR=$TMP/tmpd run "$SCRIPT" update --dry-run
-  [ "$status" -eq 0 ]
-  [ -z "$(ls -A "$TMP/tmpd")" ]
-  TMPDIR=$TMP/tmpd run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [ -z "$(ls -A "$TMP/tmpd")" ]
-}
-
-@test "UP-05 a branch without upstream dies" {
-  setup_update
-  git -C "$SBX" branch --unset-upstream
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: $SBX has no upstream branch; set one with git branch --set-upstream-to" ]
-}
-
-@test "UP-06 a diverged sandbox cannot fast-forward and stays unchanged" {
-  setup_update
-  printf 'mine\n' >"$SBX/NOTES.txt"
-  git -C "$SBX" add NOTES.txt
-  git -C "$SBX" commit -q -m mine
-  push_change templates/squid.conf '# upstream'
-  local head
-  head=$(git -C "$SBX" rev-parse HEAD)
-  run "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: $SBX cannot fast-forward; merge or rebase it by hand" ]
-  [ "$(git -C "$SBX" rev-parse HEAD)" = "$head" ]
-  [ -f "$SBX/NOTES.txt" ]
-}
-
-@test "UP-07 an up-to-date sandbox prints one line and exits 0" {
-  setup_update
-  local before
-  before=$(checksum "$LOCAL/squid.conf")
+@test "CM-01 CM-05 update works from any folder in the project" {
+  cd "$WS/demo"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: sandbox is up to date" ]
+  [ "$output" = "sbxctr.sh: sbx-base is up to date (v7)" ]
   [ -z "$stderr" ]
-  [ "$(checksum "$LOCAL/squid.conf")" = "$before" ]
 }
 
-@test "UP-08 update pulls, lists the changed templates, and diffs them against local/" {
-  setup_update
-  local old new want
-  old=$(short "$SBX" HEAD)
-  push_change templates/squid.conf '# new upstream rule'
-  new=$(short "$UP_WORK" HEAD)
-  local local_sum
-  local_sum=$(checksum "$LOCAL/squid.conf")
-  run --separate-stderr "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [ "$(git -C "$SBX" rev-parse HEAD)" = "$(git -C "$UP_WORK" rev-parse HEAD)" ]
-  want=$(diff -u --label a/local/squid.conf --label b/templates/squid.conf \
-    "$LOCAL/squid.conf" "$TEMPLATES/squid.conf" || true)
-  [ -n "$want" ]
-  [ "$(line_no "sbxctr.sh: pulled $old..$new (1 commits)")" -eq 1 ]
-  local n_chg n_list n_diff n_end
-  n_chg=$(line_no 'changed templates:')
-  n_list=$(line_no '  templates/squid.conf')
-  n_diff=$(line_no '--- a/local/squid.conf')
-  n_end=$(line_no 'sbxctr.sh: update never edits local/; merge the changes by hand')
-  [ "$n_chg" -lt "$n_list" ] && [ "$n_list" -lt "$n_diff" ] && [ "$n_diff" -lt "$n_end" ]
-  [[ "$output" == *"$want"* ]]
-  [ "$(checksum "$LOCAL/squid.conf")" = "$local_sum" ]
-}
-
-@test "UP-08 the commit count covers every pulled commit" {
-  setup_update
-  local old new
-  old=$(short "$SBX" HEAD)
-  push_change templates/squid.conf '# one'
-  push_change templates/squid.conf '# two'
-  new=$(short "$UP_WORK" HEAD)
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: pulled $old..$new (2 commits)"
-}
-
-@test "UP-08 without template changes it says so and prints no diff" {
-  setup_update
-  push_change NOTES.txt 'hello'
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  output_has_line 'sbxctr.sh: no template changes'
-  [[ "$output" != *'changed templates:'* ]]
-  [[ "$output" != *'update never edits local/'* ]]
-  [[ "$output" != *'--- a/local/'* ]]
-}
-
-@test "UP-08 a changed template without a local copy is marked and not diffed" {
-  setup_update
-  push_change templates/extra.conf '# new template'
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  output_has_line 'changed templates:'
-  output_has_line '  templates/extra.conf   [no local copy]'
-  [[ "$output" != *'--- a/local/'* ]]
-  [[ "$output" != *'update never edits local/'* ]]
-  [ ! -e "$LOCAL/extra.conf" ]
-}
-
-@test "UP-08 changed templates are listed in path order, one diff per local copy" {
-  setup_update
-  push_change templates/squid.conf '# s'
-  push_change templates/extra.conf '# e'
-  push_change templates/compose.mounts.yaml '# m'
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  local a b c
-  a=$(line_no '  templates/compose.mounts.yaml')
-  b=$(line_no '  templates/extra.conf   [no local copy]')
-  c=$(line_no '  templates/squid.conf')
-  [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ]
-  [[ "$output" == *'--- a/local/compose.mounts.yaml'* ]]
-  [[ "$output" == *'--- a/local/squid.conf'* ]]
-  [[ "$output" != *'--- a/local/extra.conf'* ]]
-  [ "$(grep -c '^sbxctr.sh: update never edits local/' <<<"$output")" -eq 1 ]
-}
-
-@test "UP-08 update never merges: local/ keeps every byte" {
-  setup_update
-  printf '# my own rule\n' >>"$LOCAL/squid.conf"
+@test "CM-05 update --dry-run of an up-to-date base says so and writes nothing" {
   local before
-  before=$(tree_sum "$LOCAL")
-  push_change templates/squid.conf '# upstream rule'
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [ "$(tree_sum "$LOCAL")" = "$before" ]
-}
-
-@test "UP-08 update works from any folder in the project" {
-  setup_update
-  push_change templates/squid.conf '# upstream rule'
-  cd "$DEMO/demo"
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"pulled "* ]]
-}
-
-@test "UP-04 UP-08 --dry-run fetches but pulls nothing" {
-  setup_update
-  local old new head
-  old=$(short "$SBX" HEAD)
-  head=$(git -C "$SBX" rev-parse HEAD)
-  push_change templates/squid.conf '# new upstream rule'
-  new=$(short "$UP_WORK" HEAD)
+  before=$(tree_sum "$DEMO")
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: would pull $old..$new (1 commits)"
-  [[ "$output" != *"sbxctr.sh: pulled "* ]]
-  [ "$(git -C "$SBX" rev-parse HEAD)" = "$head" ]
-  [ "$(short "$SBX" origin/main)" = "$new" ]
-  file_lacks "$TEMPLATES/squid.conf" '# new upstream rule'
+  [ "$output" = "sbxctr.sh: sbx-base is up to date (v7)" ]
+  [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
-@test "UP-08 --dry-run diffs local/ against the template of the new commit" {
-  setup_update
-  push_change templates/squid.conf '# new upstream rule'
-  git -C "$UP_WORK" show HEAD:templates/squid.conf >"$TMP/new-squid.conf"
-  local want
-  want=$(diff -u --label a/local/squid.conf --label b/templates/squid.conf \
-    "$LOCAL/squid.conf" "$TMP/new-squid.conf" || true)
-  [ -n "$want" ]
-  run "$SCRIPT" update --dry-run
+@test "CM-05 update never touches sbx-local/, mnt-home/, or mnt-workspaces/" {
+  make_shadow squid.conf
+  printf '# mine\n' >>"$LOCAL/squid.conf"
+  : >"$DEMO/mnt-home/data"
+  local before
+  before=$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )
+  release_v8_squid
+  run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  output_has_line 'changed templates:'
-  output_has_line '  templates/squid.conf'
-  [[ "$output" == *"$want"* ]]
-  output_has_line 'sbxctr.sh: update never edits local/; merge the changes by hand'
+  output_has_line "sbxctr.sh: updated sbx-base: v7 -> v8"
+  [ "$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )" = "$before" ]
 }
 
-@test "UP-07 --dry-run on an up-to-date sandbox says so" {
-  setup_update
-  run "$SCRIPT" update --dry-run
-  [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: sandbox is up to date" ]
-}
+# --- hidden --rebuild (UP-09, UP-10, V7-16) ---
 
-# --- hidden --rebuild ---
+# Line number of the first stub log line that starts with $1
+first_line() {
+  grep -n "^$1" "$STUB_LOG" | head -n 1 | cut -d: -f1
+}
 
 @test "UP-09 OP-11 --rebuild and --dry-run exclude each other in command-line order" {
-  setup_update
   run "$SCRIPT" update --rebuild --dry-run
   [ "$status" -eq 2 ]
-  assert_usage_error 'update: --rebuild and --dry-run exclude each other' update
+  assert_usage_output 'update: --rebuild and --dry-run exclude each other' update
   run "$SCRIPT" update --dry-run --rebuild
   [ "$status" -eq 2 ]
-  assert_usage_error 'update: --dry-run and --rebuild exclude each other' update
+  assert_usage_output 'update: --dry-run and --rebuild exclude each other' update
   no_compose_call
 }
 
-@test "UP-09 --rebuild runs pm down, then pm up --build, after an up-to-date update" {
-  setup_update
+@test "UP-09 V7-16 --rebuild runs pm down, pulls the published images, then pm up" {
   run --separate-stderr "$SCRIPT" update --rebuild
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # pm up prints its own lines after the update message
-  [ "$(head -n 1 <<<"$output")" = "sbxctr.sh: sandbox is up to date" ]
+  [ "$(head -n 1 <<<"$output")" = "sbxctr.sh: sbx-base is up to date (v7)" ]
   [ "$stderr" = "$WARNING" ]
-  local d u
-  d=$(grep -n '^docker-compose down -v ' "$STUB_LOG" | head -n 1 | cut -d: -f1)
-  u=$(grep -n '^docker-compose up -d --build ' "$STUB_LOG" | head -n 1 | cut -d: -f1)
-  [ -n "$d" ] && [ -n "$u" ] && [ "$d" -lt "$u" ]
+  local d p u
+  d=$(first_line 'docker-compose down -v ')
+  p=$(first_line 'docker-compose pull socket agent proxy ')
+  u=$(first_line 'docker-compose up -d ')
+  [ -n "$d" ] && [ -n "$p" ] && [ -n "$u" ] && [ "$d" -lt "$p" ] && [ "$p" -lt "$u" ] ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  ! grep -q '^podman|build' "$STUB_LOG"
+  ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
 }
 
-@test "UP-09 --rebuild runs after a successful pull" {
-  setup_update
-  push_change templates/squid.conf '# upstream rule'
+@test "UP-09 V7-16 --rebuild builds a local image and pulls only the others" {
+  mkdir -p "$LOCAL/images/agent"
+  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local d b p u
+  d=$(first_line 'docker-compose down -v ')
+  b=$(first_line 'podman|build|')
+  p=$(first_line 'docker-compose pull socket proxy ')
+  u=$(first_line 'docker-compose up -d ')
+  [ -n "$d" ] && [ -n "$b" ] && [ -n "$p" ] && [ -n "$u" ] &&
+    [ "$d" -lt "$b" ] && [ "$b" -lt "$p" ] && [ "$p" -lt "$u" ] ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  grep -q '^podman|build|-t|localhost/sbx-agent:demo-custom|' "$STUB_LOG"
+}
+
+@test "UP-09 V7-16 --rebuild runs after an update that changes the base" {
+  release_v8_squid
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: pulled "* ]]
+  [[ "$output" == *"sbxctr.sh: updated sbx-base: v7 -> v8"* ]]
   [[ "$stderr" == *"$WARNING"* ]]
   grep -q '^docker-compose down -v ' "$STUB_LOG"
-  grep -q '^docker-compose up -d --build ' "$STUB_LOG"
+  grep -q '^docker-compose up -d ' "$STUB_LOG"
 }
 
-@test "UP-09 --rebuild does nothing when the update is refused" {
-  setup_update
-  printf 'x\n' >"$SBX/stray.txt"
+@test "UP-09 --rebuild does nothing when the update fails" {
+  set_key general base_source tag:v99
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
+  [[ "$stderr" == "sbxctr.sh: cannot fetch "* ]]
   [[ "$stderr" != *rebuilding* ]]
   no_compose_call
 }
 
 @test "UP-09 a failing pm down stops the rebuild with exit 1" {
-  setup_update
   stub_failing_down
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   grep -q '^docker-compose down ' "$STUB_LOG"
   ! grep -q '^docker-compose up ' "$STUB_LOG"
+  ! grep -q '^docker-compose pull ' "$STUB_LOG"
 }
 
 @test "UP-09 --rebuild asks no question" {
-  setup_update
   run --separate-stderr bash -c '"$1" update --rebuild </dev/null' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   [[ "$stderr$output" != *"[y/N]"* ]]
 }
 
 @test "UP-10 the warning has no prefix and no escapes without a terminal" {
-  setup_update
   unset NO_COLOR
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ]
@@ -770,7 +538,6 @@ Exit codes: 0 ok, 1 error, 2 usage"
 
 @test "UP-10 the warning is orange on a terminal without NO_COLOR" {
   command -v script >/dev/null || skip "script not installed"
-  setup_update
   unset NO_COLOR
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
@@ -779,7 +546,6 @@ Exit codes: 0 ok, 1 error, 2 usage"
 
 @test "UP-10 NO_COLOR keeps the warning plain on a terminal" {
   command -v script >/dev/null || skip "script not installed"
-  setup_update
   export NO_COLOR=1
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
@@ -801,121 +567,4 @@ Exit codes: 0 ok, 1 error, 2 usage"
   run "$SCRIPT" completion zsh
   [ "$status" -eq 0 ]
   [[ "$output" != *--rebuild* ]]
-}
-
-# --- diff direction and color (UP-12, CF-08, CF-09) ---
-
-# Sandbox with one pending upstream change that differs from a local edit:
-# the update diff has one '-' line (local) and one '+' line (template)
-setup_color_diff() {
-  setup_update
-  printf '# my own rule\n' >>"$LOCAL/squid.conf"
-  push_change templates/squid.conf '# upstream rule'
-}
-
-# $output of a run_in_tty call without the carriage returns of the pty
-tty_output() {
-  output=${output//$'\r'/}
-}
-
-@test "UP-12 CF-08 the update diff goes from local/ to the template" {
-  setup_color_diff
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  output_has_line '--- a/local/squid.conf'
-  output_has_line '+++ b/templates/squid.conf'
-  output_has_line '-# my own rule'
-  output_has_line '+# upstream rule'
-}
-
-@test "UP-12 CF-09 a captured run prints no escape code even without NO_COLOR" {
-  setup_color_diff
-  unset NO_COLOR
-  run "$SCRIPT" update
-  [ "$status" -eq 0 ]
-  [[ "$output" != *$'\e'* ]]
-  local want
-  want=$(diff -u --label a/local/squid.conf --label b/templates/squid.conf \
-    "$LOCAL/squid.conf" "$TEMPLATES/squid.conf" || true)
-  [[ "$output" == *"$want"* ]]
-}
-
-@test "UP-12 CF-09 on a terminal without NO_COLOR the diff is colored" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  unset NO_COLOR
-  run run_in_tty "'$SCRIPT' update </dev/null"
-  tty_output
-  [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[1m--- a/local/squid.conf\e[0m'* ]]
-  [[ "$output" == *$'\e[1m+++ b/templates/squid.conf\e[0m'* ]]
-  [[ "$output" == *$'\e[36m@@ '* ]]
-  [[ "$output" == *$'\e[31m-# my own rule\e[0m'* ]]
-  [[ "$output" == *$'\e[32m+# upstream rule\e[0m'* ]]
-}
-
-@test "UP-12 CF-09 --dry-run on a terminal colors the diff too" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  unset NO_COLOR
-  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
-  tty_output
-  [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[31m-# my own rule\e[0m'* ]]
-  [[ "$output" == *$'\e[32m+# upstream rule\e[0m'* ]]
-}
-
-@test "UP-12 CF-09 only diff lines get color" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  unset NO_COLOR
-  run run_in_tty "'$SCRIPT' update </dev/null"
-  tty_output
-  [ "$status" -eq 0 ]
-  local line
-  while IFS= read -r line; do
-    case $line in
-      'sbxctr.sh: '* | 'changed templates:' | '  templates/'*)
-        [[ "$line" != *$'\e'* ]] || { echo "colored: $line" >&2; return 1; }
-        ;;
-    esac
-  done <<<"$output"
-  output_has_line 'sbxctr.sh: update never edits local/; merge the changes by hand'
-}
-
-@test "UP-12 CF-09 NO_COLOR set or empty keeps the terminal diff plain" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  export NO_COLOR=1
-  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
-  tty_output
-  [ "$status" -eq 0 ]
-  [[ "$output" != *$'\e'* ]]
-  output_has_line '-# my own rule'
-  export NO_COLOR=
-  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
-  tty_output
-  [ "$status" -eq 0 ]
-  [[ "$output" != *$'\e'* ]]
-  output_has_line '+# upstream rule'
-}
-
-@test "UP-12 CF-09 a pipe to cat on a terminal is not colored" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  unset NO_COLOR
-  run run_in_tty "'$SCRIPT' update --dry-run </dev/null | cat"
-  tty_output
-  [ "$status" -eq 0 ]
-  [[ "$output" != *$'\e'* ]]
-  output_has_line '-# my own rule'
-}
-
-@test "UP-12 CF-09 a colored diff keeps the exit status 0 of update" {
-  command -v script >/dev/null || skip "script not installed"
-  setup_color_diff
-  unset NO_COLOR
-  run run_in_tty "'$SCRIPT' update --dry-run </dev/null"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[31m'* ]]
 }
