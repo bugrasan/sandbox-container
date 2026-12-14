@@ -8,19 +8,11 @@ RUN_HINT=./sbxctr.sh
 # The default base_repo (SY-02) and its folder in the fake GitHub tree
 GH_REPO_NAME=bugrasan/sandbox-container
 
-# Builds the per-file template $BATS_FILE_TMPDIR/fixture, once per file
-# (AD-52); call it from setup_file. No test may change it. It holds:
-#   checkout/   this repo without its .git, committed as one commit (a git
-#               work tree for file: sources); commit holds its sha
-#   gh/         fake GitHub for SBXCTR_GITHUB_URL=file://<gh> (SY-03, SY-04):
-#               gh/<repo> is a bare repo whose main is that commit, plus
-#               releases/latest (the tag the curl stub redirects to, v7),
-#               releases/download/v7/sbx-base-v7.tar.gz (top folder
-#               sbx-base/, release MANIFEST of MF-04 without source), and
-#               archive/<sha>.tar.gz (top folder sandbox-container-<sha>/)
-#   project/    the v2 project that setup_fixture copies to $TMP/_demo
-#   repos/project.git  a bare repo with one README, for init --repo
-#   stubs/      see write_stubs
+# Builds the per-file template $BATS_FILE_TMPDIR/fixture once (AD-52; call
+# it from setup_file; no test may change it): checkout/ (this repo as one
+# commit, a file: source; commit holds its sha), gh/ (fake GitHub, see
+# build_template), project/ (copied by setup_fixture), repos/project.git
+# (for init --repo), and stubs/ (see write_stubs)
 fixture_template() {
   local tpl=$BATS_FILE_TMPDIR/fixture wip=$BATS_FILE_TMPDIR/fixture.wip
   mkdir -p "$wip/stubs" "$wip/repos"
@@ -31,7 +23,11 @@ fixture_template() {
   mv "$wip" "$tpl"
 }
 
-# The git and file part of fixture_template, in folder $1
+# The git and file part of fixture_template, in folder $1. gh/<repo> is a
+# bare repo whose main is the checkout commit (ls-remote, SY-03), with
+# releases/latest (tag v7, read by the curl stub), the release asset
+# releases/download/v7/sbx-base-v7.tar.gz (MANIFEST of MF-04, no source),
+# and archive/<sha>.tar.gz (top folder sandbox-container-<sha>/)
 build_template() {
   local wip=$1 sha gh rel p demo
   local -a who=(-c user.name=t -c user.email=t@t)
@@ -84,12 +80,11 @@ make_workspace_repo() {
   git -C "$1" commit -q -m init
 }
 
-# Copies the project of the template to $TMP/_demo and starts the test
-# there; stubs docker-compose, podman, curl, systemctl, age, uname, sleep,
-# and date; HOME and XDG_* point into the test's temp dir. Exports SCRIPT
-# (a copy of the repo's sbxctr.sh in $TMP/bin), DEMO, BASE (sbx-base),
-# LOCAL (sbx-local), WS (mnt-workspaces), and SBXCTR_GITHUB_URL (the
-# template's fake GitHub; private_github makes a writable copy)
+# Copies the template project to $TMP/_demo (LY-01) and starts the test
+# there, with the stubs first on PATH and HOME and XDG_* in the test's temp
+# dir; exports SCRIPT (a copy of sbxctr.sh in $TMP/bin), DEMO, BASE
+# (sbx-base), LOCAL (sbx-local), WS (mnt-workspaces), and SBXCTR_GITHUB_URL
+# (the template's fake GitHub; private_github makes a writable copy)
 setup_fixture() {
   FIXTURE=$BATS_FILE_TMPDIR/fixture
   [ -d "$FIXTURE" ] || {
@@ -445,9 +440,10 @@ re_escape() {
 #                       resolve it with exactly this call:
 #                         curl -fsSI -o /dev/null -w '%{redirect_url}' <url>
 #                       for <url> = <gh>/<repo>/releases/latest. For such a
-#                       file:// URL the stub prints <gh>/<repo>/releases/tag/<t>,
-#                       <t> read from the file <gh>/<repo>/releases/latest; no
-#                       such file: no output, exit 22 (curl -f on a 404).
+#                       file:// URL the stub prints the redirect target
+#                       <gh>/<repo>/releases/tag/<t>, with <t> read from the
+#                       file <gh>/<repo>/releases/latest; no such file: no
+#                       output, exit 22 (curl -f on a 404).
 #                       Every other call goes to the real curl (downloads
 #                       with -fsSL of file:// URLs). Each call is logged.
 write_stubs() {

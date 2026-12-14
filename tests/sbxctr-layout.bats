@@ -4,7 +4,7 @@
 # completion. Rule IDs come from docs/spec-layout-v2.md (LY, RS, WS, MF, SY,
 # CM), docs/spec-cli.md (V7), and docs/spec-toml-config.md (S12); fetches
 # use the fake GitHub of the fixture, no network
-# shellcheck disable=SC2030,SC2031,SC2016,SC2154
+# shellcheck disable=SC2030,SC2031,SC2016,SC2153,SC2154
 
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers

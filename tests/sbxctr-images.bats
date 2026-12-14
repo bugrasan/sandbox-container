@@ -23,6 +23,10 @@ teardown() {
 AGENT_REF=ghcr.io/bugrasan/sbx-agent:1
 PROXY_REF=ghcr.io/bugrasan/sbx-proxy:1
 BROKER_REF=ghcr.io/bugrasan/sbx-broker:1
+# Pinned references for hand-written locks
+LOCKED_AGENT=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
+LOCKED_PROXY=ghcr.io/bugrasan/sbx-proxy@sha256:$(printf 'b%.0s' {1..64})
+LOCKED_BROKER=ghcr.io/bugrasan/sbx-broker@sha256:$(printf 'c%.0s' {1..64})
 
 # Custom Dockerfile for image $1 in sbx-local/images/$1/; with $2 also a
 # VERSION file
@@ -81,9 +85,7 @@ build_line_for() {
 }
 
 @test "IM-03 IM-07 AC9 up uses the locked digests without a user-set variable" {
-  local a=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
-  local p=ghcr.io/bugrasan/sbx-proxy@sha256:$(printf 'b%.0s' {1..64})
-  local b=ghcr.io/bugrasan/sbx-broker@sha256:$(printf 'c%.0s' {1..64})
+  local a=$LOCKED_AGENT p=$LOCKED_PROXY b=$LOCKED_BROKER
   write_lock "SBX_AGENT_IMAGE=$a" "SBX_PROXY_IMAGE=$p" "SBX_BROKER_IMAGE=$b"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -93,7 +95,7 @@ build_line_for() {
 }
 
 @test "IM-07 the variables are exported before the first compose command" {
-  local a=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
+  local a=$LOCKED_AGENT
   write_lock "SBX_AGENT_IMAGE=$a"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -102,8 +104,7 @@ build_line_for() {
 }
 
 @test "IM-03 step 1: a variable in the environment beats the lock" {
-  local a=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
-  local p=ghcr.io/bugrasan/sbx-proxy@sha256:$(printf 'b%.0s' {1..64})
+  local a=$LOCKED_AGENT p=$LOCKED_PROXY
   write_lock "SBX_AGENT_IMAGE=$a" "SBX_PROXY_IMAGE=$p"
   SBX_AGENT_IMAGE=docker.io/me/agent:dev run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -112,9 +113,9 @@ build_line_for() {
 }
 
 @test "IM-03 step 1: an empty variable in the environment does not count" {
-  local a=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
+  local a=$LOCKED_AGENT
   write_lock "SBX_AGENT_IMAGE=$a"
-  SBX_AGENT_IMAGE= run --separate-stderr "$SCRIPT" up
+  SBX_AGENT_IMAGE='' run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(compose_var SBX_AGENT_IMAGE)" = "$a" ]
 }
@@ -130,7 +131,7 @@ build_line_for() {
 }
 
 @test "IM-03 step 2 beats step 3: the lock wins over images = local" {
-  local a=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
+  local a=$LOCKED_AGENT
   custom_image agent 2.1.0
   set_key general images local
   export STUB_IMAGES=localhost/sbx-agent:demo-2.1.0
@@ -237,7 +238,7 @@ build_line_for() {
 }
 
 @test "IM-05 images lock refuses an existing lock" {
-  write_lock "SBX_AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})"
+  write_lock "SBX_AGENT_IMAGE=$LOCKED_AGENT"
   local before
   before=$(checksum "$LOCAL/IMAGES.lock")
   sbx images lock
