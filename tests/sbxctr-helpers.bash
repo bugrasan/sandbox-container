@@ -4,7 +4,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
-RUN_HINT=./sbxctr.sh
+RUN_HINT=sbxctr.sh
 # The default base_repo (SY-02) and its folder in the fake GitHub tree
 GH_REPO_NAME=bugrasan/sandbox-container
 

@@ -819,7 +819,7 @@ stale shadows:
   git_at_least 2.48 || skip "worktree.useRelativePaths needs Git 2.48"
   git -C "$WS/demo" worktree add -q ../worktrees/demo/feat -b feat
   [ "$(cat "$WS/worktrees/demo/feat/.git")" = "gitdir: ../../../demo/.git/worktrees/feat" ]
-  [ "$(cat "$WS/demo/.git/worktrees/feat/gitdir")" = "../../../worktrees/demo/feat/.git" ]
+  [ "$(cat "$WS/demo/.git/worktrees/feat/gitdir")" = "../../../../worktrees/demo/feat/.git" ]
   mkdir -p "$TMP/container"
   cp -a "$WS" "$TMP/container/workspaces"
   run git -C "$TMP/container/workspaces/worktrees/demo/feat" rev-parse --abbrev-ref HEAD

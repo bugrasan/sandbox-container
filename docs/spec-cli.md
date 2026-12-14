@@ -926,7 +926,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   | option | used by | description |
   |---|---|---|
-  | `--base-source <src>` | init | `base snapshot: tag:<t>, git:<sha>, file:<path>, or latest` |
+  | `--base-source <src>` | init | `base snapshot: tag:<t>\|latest, git:<sha>\|latest, file:<path>` |
   | `--ack` | shadow | `accept the current base file as the new ancestor` |
   | `--unsafe` | pm up, up | `start despite failed invariant checks` |
 
@@ -980,6 +980,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-17 Changes IM-02: `pm build` and `build` build the local images (BI-03); `pm up --build` runs BI-04; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf`
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=7`; `-v` prints `<PROG> version 7`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
+- V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
 
 ## Not in scope
 
