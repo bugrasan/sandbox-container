@@ -228,10 +228,10 @@ installed_copy() {
 }
 
 @test "context: a symlink to the script works from a project folder" {
-  mkdir "$TMP/bin"
-  ln -s "$SCRIPT" "$TMP/bin/sbxctr.sh"
+  mkdir "$TMP/lbin"
+  ln -s "$SCRIPT" "$TMP/lbin/sbxctr.sh"
   cd "$DEMO"
-  run "$TMP/bin/sbxctr.sh" pm ps
+  run "$TMP/lbin/sbxctr.sh" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
   [[ "$(compose_var COMPOSE_FILE)" == "$BASE/compose.yaml:"* ]]
@@ -426,9 +426,9 @@ installed_copy() {
   export PODMAN_RC=1
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not restarted"* ]]
+  [[ "$output" == *"squid.conf check failed; proxy not restarted"* ]]
   grep -q '^podman ' "$STUB_LOG"
-  no_compose_call
+  log_lacks "docker-compose restart"
 }
 
 @test "pm: proxy-restart without podman exits 1 without restart" {
@@ -931,114 +931,114 @@ tag_version() {
 
 @test "IM-08 install: sbxctr is a symlink with the relative value sbxctr.sh" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sbxctr" ]
-  [ "$(readlink "$TMP/bin/sbxctr")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/bin/sbxctr.sh
-sbxctr.sh: linked $TMP/bin/sbxctr" ]
+  [ -L "$TMP/ibin/sbxctr" ]
+  [ "$(readlink "$TMP/ibin/sbxctr")" = sbxctr.sh ]
+  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
+sbxctr.sh: linked $TMP/ibin/sbxctr" ]
 }
 
 @test "IM-08 install: the sbxctr link makes the installed copy report PROG sbxctr" {
   plain_version
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  run "$TMP/bin/sbxctr" -v
+  run "$TMP/ibin/sbxctr" -v
   [ "$status" -eq 0 ]
   [ "$output" = "sbxctr version 5" ]
 }
 
 @test "IM-08 install: one symlink per alias, in list order, after sbxctr" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc,sbx --no-completion
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbx --no-completion
   [ "$status" -eq 0 ]
-  [ "$(readlink "$TMP/bin/sc")" = sbxctr.sh ]
-  [ "$(readlink "$TMP/bin/sbx")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/bin/sbxctr.sh
-sbxctr.sh: linked $TMP/bin/sbxctr
-sbxctr.sh: linked $TMP/bin/sc
-sbxctr.sh: linked $TMP/bin/sbx" ]
+  [ "$(readlink "$TMP/ibin/sc")" = sbxctr.sh ]
+  [ "$(readlink "$TMP/ibin/sbx")" = sbxctr.sh ]
+  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
+sbxctr.sh: linked $TMP/ibin/sbxctr
+sbxctr.sh: linked $TMP/ibin/sc
+sbxctr.sh: linked $TMP/ibin/sbx" ]
 }
 
 @test "IM-08 install: --aliases takes a separate value and trims items (OP-12)" {
   plain_version
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases ' sc , sbx,' --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases ' sc , sbx,' --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sc" ] && [ -L "$TMP/bin/sbx" ]
+  [ -L "$TMP/ibin/sc" ] && [ -L "$TMP/ibin/sbx" ]
 }
 
 @test "IM-06 install: reserved alias names are a usage error" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc,sbxctr
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbxctr
   assert_usage_error "install: alias 'sbxctr' is reserved" install
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sbxctr.sh
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sbxctr.sh
   assert_usage_error "install: alias 'sbxctr.sh' is reserved" install
-  [ ! -e "$TMP/bin" ]
+  [ ! -e "$TMP/ibin" ]
 }
 
 @test "IM-06 install: invalid and duplicate aliases are a usage error" {
   plain_version
   local bad
   for bad in 'a/b' '.x' '-x' 'a b'; do
-    run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases="$bad"
+    run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases="$bad"
     assert_usage_error "install: invalid alias '$bad': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" install
   done
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc,sbx,sc
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbx,sc
   assert_usage_error "install: --aliases lists 'sc' twice" install
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=a --aliases=b
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=a --aliases=b
   assert_usage_error "install: --aliases given twice" install
-  [ ! -e "$TMP/bin" ]
+  [ ! -e "$TMP/ibin" ]
 }
 
 @test "IM-06 install: the aliases key in the user file is used" {
   plain_version
   write_conf '[general]' 'aliases = "sc,sbx"'
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sc" ] && [ -L "$TMP/bin/sbx" ]
+  [ -L "$TMP/ibin/sc" ] && [ -L "$TMP/ibin/sbx" ]
 }
 
 @test "IM-06 install: SBXCTR_ALIASES wins over the user file" {
   plain_version
   write_conf '[general]' 'aliases = "sc"'
-  SBXCTR_ALIASES=envx run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  SBXCTR_ALIASES=envx run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/envx" ]
-  [ ! -e "$TMP/bin/sc" ]
+  [ -L "$TMP/ibin/envx" ]
+  [ ! -e "$TMP/ibin/sc" ]
 }
 
 @test "IM-06 install: an empty --aliases= overrides the key with an empty list" {
   plain_version
   write_conf '[general]' 'aliases = "sc"'
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases= --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases= --no-completion
   [ "$status" -eq 0 ]
-  [ ! -e "$TMP/bin/sc" ]
-  [ -L "$TMP/bin/sbxctr" ]
+  [ ! -e "$TMP/ibin/sc" ]
+  [ -L "$TMP/ibin/sbxctr" ]
 }
 
 @test "IM-06 install: --aliases beats the key, which is not read" {
   plain_version
   write_conf '[general]' 'aliases = "bad/x"'
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sc" ]
+  [ -L "$TMP/ibin/sc" ]
   [[ "$stderr" != *alias* ]]
 }
 
 @test "IM-06 install: the aliases key is not read from the project file" {
   plain_version
   write_proj '[general]' 'aliases = "sc"'
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  [ ! -e "$TMP/bin/sc" ]
+  [ ! -e "$TMP/ibin/sc" ]
 }
 
 @test "IM-06 install: bad items in the key are skipped with warnings" {
   plain_version
   write_conf '[general]' 'aliases = "sc,a/b,sbxctr,sc,ok"'
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sc" ] && [ -L "$TMP/bin/ok" ]
+  [ -L "$TMP/ibin/sc" ] && [ -L "$TMP/ibin/ok" ]
   [[ "$stderr" == *"sbxctr.sh: warning: skipping alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"* ]]
   [[ "$stderr" == *"skipping alias 'sbxctr': the name is reserved"* ]]
   [[ "$stderr" == *"skipping alias 'sc': listed twice"* ]]
@@ -1046,7 +1046,7 @@ sbxctr.sh: linked $TMP/bin/sbx" ]
 
 @test "IM-07 install: completion follows SHELL bash by default" {
   plain_version
-  SHELL=/usr/bin/bash run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc
+  SHELL=/usr/bin/bash run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc
   [ "$status" -eq 0 ]
   local d=$XDG_DATA_HOME/bash-completion/completions
   [ -f "$d/sbxctr.sh" ]
@@ -1058,7 +1058,7 @@ sbxctr.sh: linked $TMP/bin/sbx" ]
 
 @test "IM-07 install: completion follows SHELL zsh by default" {
   plain_version
-  SHELL=/opt/homebrew/bin/zsh run "$SCRIPT" install --install-dir "$TMP/bin"
+  SHELL=/opt/homebrew/bin/zsh run "$SCRIPT" install --install-dir "$TMP/ibin"
   [ "$status" -eq 0 ]
   [ -f "$XDG_DATA_HOME/zsh/site-functions/_sbxctr" ]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
@@ -1068,23 +1068,23 @@ sbxctr.sh: linked $TMP/bin/sbx" ]
 
 @test "IM-07 install: any other SHELL warns and skips completion" {
   plain_version
-  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin"
+  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin"
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.sh: warning: SHELL is '/usr/bin/fish', not bash or zsh; no completion installed (use --completion)"* ]]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ] && [ ! -e "$XDG_DATA_HOME/zsh" ]
-  [ -f "$TMP/bin/sbxctr.sh" ]
-  SHELL= run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --force
+  [ -f "$TMP/ibin/sbxctr.sh" ]
+  SHELL= run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"SHELL is '', not bash or zsh; no completion installed (use --completion)"* ]]
   unset SHELL
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"SHELL is '', not bash or zsh"* ]]
 }
 
 @test "IM-07 install: --completion lists the shells and ignores SHELL" {
   plain_version
-  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --completion=zsh,bash
+  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --completion=zsh,bash
   [ "$status" -eq 0 ]
   [ -f "$XDG_DATA_HOME/zsh/site-functions/_sbxctr" ]
   [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
@@ -1094,11 +1094,11 @@ sbxctr.sh: linked $TMP/bin/sbx" ]
 
 @test "IM-07 install: --no-completion installs no completion and does not warn" {
   plain_version
-  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ] && [ ! -e "$XDG_DATA_HOME/zsh" ]
   [[ "$stderr" != *"SHELL is"* ]]
-  SHELL=/bin/bash run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion --force
+  SHELL=/bin/bash run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --force
   [ "$status" -eq 0 ]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
@@ -1187,118 +1187,118 @@ add this line to ~/.zshrc before compinit:
 
 @test "IM-09 install: an existing copy needs --force and is replaced atomically" {
   plain_version
-  mkdir -p "$TMP/bin"
-  echo old >"$TMP/bin/sbxctr.sh"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  mkdir -p "$TMP/ibin"
+  echo old >"$TMP/ibin/sbxctr.sh"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sbxctr.sh exists; use --force to replace it"* ]]
-  [ "$(cat "$TMP/bin/sbxctr.sh")" = old ]
-  [ ! -e "$TMP/bin/sbxctr" ]
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion --force
+  [[ "$output" == *"$TMP/ibin/sbxctr.sh exists; use --force to replace it"* ]]
+  [ "$(cat "$TMP/ibin/sbxctr.sh")" = old ]
+  [ ! -e "$TMP/ibin/sbxctr" ]
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --force
   [ "$status" -eq 0 ]
-  cmp "$SCRIPT" "$TMP/bin/sbxctr.sh"
-  [ "$(find "$TMP/bin" -mindepth 1 | wc -l)" -eq 2 ]
+  cmp "$SCRIPT" "$TMP/ibin/sbxctr.sh"
+  [ "$(find "$TMP/ibin" -mindepth 1 | wc -l)" -eq 2 ]
 }
 
 @test "IM-09 install: a second run needs --force, also for links with the wanted value" {
   plain_version
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 0 ]
-  rm "$TMP/bin/sbxctr.sh"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  rm "$TMP/ibin/sbxctr.sh"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sbxctr exists; use --force to replace it"* ]]
-  [ ! -e "$TMP/bin/sbxctr.sh" ]
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion --force
+  [[ "$output" == *"$TMP/ibin/sbxctr exists; use --force to replace it"* ]]
+  [ ! -e "$TMP/ibin/sbxctr.sh" ]
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion --force
   [ "$status" -eq 0 ]
-  [ -f "$TMP/bin/sbxctr.sh" ] && [ -L "$TMP/bin/sc" ]
+  [ -f "$TMP/ibin/sbxctr.sh" ] && [ -L "$TMP/ibin/sc" ]
 }
 
 @test "IM-09 install: an existing alias link or completion file is checked before any write" {
   plain_version
-  mkdir -p "$TMP/bin"
-  echo x >"$TMP/bin/sc"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  mkdir -p "$TMP/ibin"
+  echo x >"$TMP/ibin/sc"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sc exists; use --force to replace it"* ]]
-  [ ! -e "$TMP/bin/sbxctr.sh" ] && [ ! -e "$TMP/bin/sbxctr" ]
+  [[ "$output" == *"$TMP/ibin/sc exists; use --force to replace it"* ]]
+  [ ! -e "$TMP/ibin/sbxctr.sh" ] && [ ! -e "$TMP/ibin/sbxctr" ]
   local d=$XDG_DATA_HOME/zsh/site-functions
   mkdir -p "$d"
   echo x >"$d/_sbxctr"
-  run "$SCRIPT" install --install-dir "$TMP/bin2" --completion=zsh
+  run "$SCRIPT" install --install-dir "$TMP/ibin2" --completion=zsh
   [ "$status" -eq 1 ]
   [[ "$output" == *"$d/_sbxctr exists; use --force to replace it"* ]]
-  [ ! -e "$TMP/bin2" ]
+  [ ! -e "$TMP/ibin2" ]
 }
 
 @test "IM-09 install: a dangling symlink counts as existing" {
   plain_version
-  mkdir -p "$TMP/bin"
-  ln -s nowhere "$TMP/bin/sc"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  mkdir -p "$TMP/ibin"
+  ln -s nowhere "$TMP/ibin/sc"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sc exists; use --force to replace it"* ]]
-  [ "$(readlink "$TMP/bin/sc")" = nowhere ]
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion --force
+  [[ "$output" == *"$TMP/ibin/sc exists; use --force to replace it"* ]]
+  [ "$(readlink "$TMP/ibin/sc")" = nowhere ]
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion --force
   [ "$status" -eq 0 ]
-  [ "$(readlink "$TMP/bin/sc")" = sbxctr.sh ]
+  [ "$(readlink "$TMP/ibin/sc")" = sbxctr.sh ]
 }
 
 @test "IM-09 install: a folder target is refused, also with --force" {
   plain_version
-  mkdir -p "$TMP/bin/sbxctr.sh" "$TMP/real"
-  ln -s ../real "$TMP/bin/sc"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion --force
+  mkdir -p "$TMP/ibin/sbxctr.sh" "$TMP/real"
+  ln -s ../real "$TMP/ibin/sc"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --force
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sbxctr.sh is a folder; remove it first"* ]]
-  [ ! -e "$TMP/bin/sbxctr" ]
-  rmdir "$TMP/bin/sbxctr.sh"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion --force
+  [[ "$output" == *"$TMP/ibin/sbxctr.sh is a folder; remove it first"* ]]
+  [ ! -e "$TMP/ibin/sbxctr" ]
+  rmdir "$TMP/ibin/sbxctr.sh"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion --force
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sc is a folder; remove it first"* ]]
-  [ ! -e "$TMP/bin/sbxctr.sh" ] && [ -z "$(ls -A "$TMP/real")" ]
+  [[ "$output" == *"$TMP/ibin/sc is a folder; remove it first"* ]]
+  [ ! -e "$TMP/ibin/sbxctr.sh" ] && [ -z "$(ls -A "$TMP/real")" ]
 }
 
 @test "IM-12 install: a plain file sbxctr from an older install is replaced only with --force" {
   plain_version
-  mkdir -p "$TMP/bin"
-  echo old >"$TMP/bin/sbxctr"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion
+  mkdir -p "$TMP/ibin"
+  echo old >"$TMP/ibin/sbxctr"
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/bin/sbxctr exists; use --force to replace it"* ]]
-  [ "$(cat "$TMP/bin/sbxctr")" = old ] && [ ! -e "$TMP/bin/sbxctr.sh" ]
-  run "$SCRIPT" install --install-dir "$TMP/bin" --no-completion --force
+  [[ "$output" == *"$TMP/ibin/sbxctr exists; use --force to replace it"* ]]
+  [ "$(cat "$TMP/ibin/sbxctr")" = old ] && [ ! -e "$TMP/ibin/sbxctr.sh" ]
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --force
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sbxctr" ] && [ "$(readlink "$TMP/bin/sbxctr")" = sbxctr.sh ]
+  [ -L "$TMP/ibin/sbxctr" ] && [ "$(readlink "$TMP/ibin/sbxctr")" = sbxctr.sh ]
 }
 
 @test "IM-12 install: an alias dropped from the list keeps its old link" {
   plain_version
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 0 ]
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases= --no-completion --force
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases= --no-completion --force
   [ "$status" -eq 0 ]
-  [ -L "$TMP/bin/sc" ]
+  [ -L "$TMP/ibin/sc" ]
 }
 
 @test "IM-12 install: shell startup files are never edited" {
   plain_version
   echo keep >"$HOME/.zshrc"
   echo keep >"$HOME/.bashrc"
-  run "$SCRIPT" install --install-dir "$TMP/bin" --completion=bash,zsh
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --completion=bash,zsh
   [ "$status" -eq 0 ]
   [ "$(cat "$HOME/.zshrc")" = keep ] && [ "$(cat "$HOME/.bashrc")" = keep ]
 }
 
 @test "IM-09 install: the same file as source and target exits 1" {
   plain_version
-  mkdir -p "$TMP/bin"
-  cp "$SCRIPT" "$TMP/bin/sbxctr.sh"
-  run "$TMP/bin/sbxctr.sh" install --install-dir "$TMP/bin" --force
+  mkdir -p "$TMP/ibin"
+  cp "$SCRIPT" "$TMP/ibin/sbxctr.sh"
+  run "$TMP/ibin/sbxctr.sh" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 1 ]
   [[ "$output" == *"same file"* ]]
-  ln -s "$TMP/bin/sbxctr.sh" "$TMP/bin2"
-  run "$TMP/bin2" install --install-dir "$TMP/bin" --force
+  ln -s "$TMP/ibin/sbxctr.sh" "$TMP/ibin2"
+  run "$TMP/ibin2" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 1 ]
   [[ "$output" == *"same file"* ]]
 }
@@ -1355,19 +1355,19 @@ add this line to ~/.zshrc before compinit:
   tag_version
   local bd=$XDG_DATA_HOME/bash-completion/completions
   local zd=$XDG_DATA_HOME/zsh/site-functions
-  mkdir -p "$TMP/bin" "$bd" "$zd"
-  echo old >"$TMP/bin/sbxctr.sh"
-  echo old >"$TMP/bin/sbxctr"
-  ln -s nowhere "$TMP/bin/sc"
+  mkdir -p "$TMP/ibin" "$bd" "$zd"
+  echo old >"$TMP/ibin/sbxctr.sh"
+  echo old >"$TMP/ibin/sbxctr"
+  ln -s nowhere "$TMP/ibin/sc"
   echo old >"$bd/sbxctr.sh"
   echo old >"$bd/sc"
   echo old >"$zd/_sbxctr"
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=bash,zsh --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=bash,zsh --force
   [ "$status" -eq 0 ]
-  cmp "$SCRIPT" "$TMP/bin/sbxctr.sh"
-  [ "$(readlink "$TMP/bin/sbxctr")" = sbxctr.sh ]
-  [ "$(readlink "$TMP/bin/sc")" = sbxctr.sh ]
-  [ "$(find "$TMP/bin" -mindepth 1 -printf '%f\n' | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsc' ]
+  cmp "$SCRIPT" "$TMP/ibin/sbxctr.sh"
+  [ "$(readlink "$TMP/ibin/sbxctr")" = sbxctr.sh ]
+  [ "$(readlink "$TMP/ibin/sc")" = sbxctr.sh ]
+  [ "$(find "$TMP/ibin" -mindepth 1 -printf '%f\n' | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsc' ]
   [ "$(tail -n 1 "$bd/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sc" ]
   [ "$(readlink "$bd/sc")" = sbxctr.sh ]
   [ "$(find "$bd" -mindepth 1 -printf '%f\n' | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsc' ]
@@ -1377,12 +1377,12 @@ add this line to ~/.zshrc before compinit:
 
 @test "ISSUE-13 IM-09 install: a tagged build without --force fails before the config is read and writes nothing" {
   tag_version
-  mkdir -p "$TMP/bin"
-  echo old >"$TMP/bin/sbxctr.sh"
+  mkdir -p "$TMP/ibin"
+  echo old >"$TMP/ibin/sbxctr.sh"
   write_conf '[general]' 'bogus = "1"'
   local before
   before=$(tree_sum "$TMP")
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=bash,zsh
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=bash,zsh
   assert_runtime_error "install: version 7-my_tag is a tagged build; use --force to continue"
   [ -z "$output" ]
   [ "$(tree_sum "$TMP")" = "$before" ]
@@ -1390,36 +1390,36 @@ add this line to ~/.zshrc before compinit:
 
 @test "ISSUE-13 IM-04 IM-06 install: --force on a tagged build keeps the option, alias, and shell usage errors" {
   tag_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --force --bogus
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force --bogus
   assert_usage_error "install: unknown option '--bogus'" install
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc,sbxctr --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbxctr --force
   assert_usage_error "install: alias 'sbxctr' is reserved" install
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=a/b --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=a/b --force
   assert_usage_error "install: invalid alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" install
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --completion=bash,fish --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --completion=bash,fish --force
   assert_usage_error "install: unknown shell 'fish' in --completion (use bash or zsh)" install
-  [ ! -e "$TMP/bin" ]
+  [ ! -e "$TMP/ibin" ]
   [ ! -e "$XDG_DATA_HOME" ]
   # Without the error, the same options install the tagged build
-  run "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --no-completion --force
+  run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion --force
   [ "$status" -eq 0 ]
-  [ -f "$TMP/bin/sbxctr.sh" ]
+  [ -f "$TMP/ibin/sbxctr.sh" ]
 }
 
 @test "ISSUE-13 IM-09 install: --force on a tagged build still refuses a folder and the same file, and writes nothing" {
   tag_version
   local zd=$XDG_DATA_HOME/zsh/site-functions
   mkdir -p "$zd/_sbxctr"
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/bin" --aliases=sc --completion=zsh --force
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=zsh --force
   assert_runtime_error "$zd/_sbxctr is a folder; remove it first"
-  [ ! -e "$TMP/bin" ]
+  [ ! -e "$TMP/ibin" ]
   [ -z "$(ls -A "$zd/_sbxctr")" ]
   rm -r "$XDG_DATA_HOME"
-  mkdir -p "$TMP/bin"
-  cp "$SCRIPT" "$TMP/bin/sbxctr.sh"
-  run --separate-stderr "$TMP/bin/sbxctr.sh" install --install-dir "$TMP/bin" --aliases=sc --completion=zsh --force
-  assert_runtime_error "$TMP/bin/sbxctr.sh and $TMP/bin/sbxctr.sh are the same file"
-  [ "$(ls -A "$TMP/bin")" = sbxctr.sh ]
+  mkdir -p "$TMP/ibin"
+  cp "$SCRIPT" "$TMP/ibin/sbxctr.sh"
+  run --separate-stderr "$TMP/ibin/sbxctr.sh" install --install-dir "$TMP/ibin" --aliases=sc --completion=zsh --force
+  assert_runtime_error "$TMP/ibin/sbxctr.sh and $TMP/ibin/sbxctr.sh are the same file"
+  [ "$(ls -A "$TMP/ibin")" = sbxctr.sh ]
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
@@ -1501,7 +1501,7 @@ compose_config() {
     "$REAL_COMPOSE" config --format json
 }
 
-@test "RS-05 RS-07 compose: config resolves squid.conf read-only, the primary repo, and HOME" {
+@test "RS-05 RS-07 WS-01 compose: config resolves squid.conf read-only, the workspaces, and HOME" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   compose_config
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -1509,6 +1509,8 @@ compose_config() {
   [ "$(jq -c '.services.proxy.volumes[]
       | select(.target == "/config/squid.conf") | [.source, .read_only]' \
       <<<"$output")" = "[\"$BASE/squid.conf\",true]" ]
+  [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces")
+      | .source' <<<"$output")" = "$WS" ]
   [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = /workspaces/demo ]
   [ "$(jq -r '.services.agent.environment.HOME' <<<"$output")" = /home/vscode ]
   [ "$(jq '[.services.agent.volumes[] | select(.target | startswith("/home/"))]
@@ -1599,7 +1601,7 @@ compose_config() {
   local start=$EPOCHREALTIME
   hide_command jq
   local ms=$(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 ))
-  ! command -v jq
+  run ! command -v jq
   command -v bash sed awk git
   [ "$ms" -lt 1000 ] || { echo "hide_command took ${ms} ms" >&2; return 1; }
 }

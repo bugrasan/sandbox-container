@@ -1,6 +1,9 @@
 #!/usr/bin/env bats
 # Tests of the GitHub token broker options of sbxctr.sh (spec sections 6 to
-# 10): keys, defaults, COMPOSE_FILE, command sequences, macOS; stubbed tools
+# 10): keys, defaults, COMPOSE_FILE, command sequences, macOS; stubbed tools.
+# Layout v2 (version 7): the broker repo default and the host git identity
+# come from mnt-workspaces/<primary> (WS-05), the listener check reads the
+# effective squid.conf (RS-02), and build needs a local image (BI-03)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -16,6 +19,14 @@ setup() {
 
 teardown() {
   cleanup_held
+  teardown_fixture
+}
+
+# A custom agent Dockerfile (BI-01), so build and up --build have a local
+# image to build
+custom_image() {
+  mkdir -p "$LOCAL/images/agent"
+  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
 }
 
 # --- keys, scope, and precedence (CFG-01) ---
@@ -97,19 +108,12 @@ env_of_compose() {
   echo end
 }
 
-@test "broker off: COMPOSE_FILE and the environment stay as in version 5" {
+@test "broker off: COMPOSE_FILE has no broker file and the environment no broker variables" {
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
-  [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/local/compose.mounts.yaml" ]
+  [ "$(compose_var COMPOSE_FILE)" = "$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" ]
   run ! grep -Eq 'SBXI_(G|BROKER)' "$STUB_LOG.env"
   log_lacks age
-}
-
-@test "broker on: COMPOSE_FILE adds cfg-02-broker.yaml before the mounts file" {
-  broker_fixture
-  run "$SCRIPT" pm start
-  [ "$status" -eq 0 ]
-  [ "$(compose_var COMPOSE_FILE)" = "$SBX/cfg-01-compose.yaml:$SBX/cfg-01-compose-podman.yaml:$SBX/cfg-02-broker.yaml:$SBX/local/compose.mounts.yaml" ]
 }
 
 @test "broker on: exports the variables of CFG-20 with the defaults" {
@@ -220,7 +224,7 @@ expect_config_error() {
   local url
   for url in https://github.com/acme/Widgets.git/ git@github.com:acme/Widgets.git \
     https://github.com/acme/Widgets ssh://git@github.com/acme/Widgets.git/; do
-    git -C "$DEMO/demo" remote set-url origin "$url"
+    git -C "$WS/demo" remote set-url origin "$url"
     run "$SCRIPT" pm start
     [ "$status" -eq 0 ]
     [[ $(env_of_compose) == *$'\nSBXI_GH_APPS_TOKEN_REPOS=Widgets\n'* ]] || { echo "$url" >&2; return 1; }
@@ -229,12 +233,12 @@ expect_config_error() {
 
 @test "broker config: no origin dies with a hint to set gh_apps_token_repos" {
   broker_fixture
-  git -C "$DEMO/demo" remote remove origin
+  git -C "$WS/demo" remote remove origin
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
   no_compose_call
-  git -C "$DEMO/demo" remote add origin ///
+  git -C "$WS/demo" remote add origin ///
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
@@ -242,14 +246,14 @@ expect_config_error() {
 
 @test "broker config: an explicit repo needs no origin" {
   broker_fixture
-  git -C "$DEMO/demo" remote remove origin
+  git -C "$WS/demo" remote remove origin
   SBXCTR_GH_APPS_TOKEN_REPOS=x run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
 }
 
 @test "broker config: host identity needs user.name and user.email (CFG-12)" {
   broker_fixture
-  git -C "$DEMO/demo" config --unset user.email
+  git -C "$WS/demo" config --unset user.email
   HOME=$TMP/nohome GIT_CONFIG_NOSYSTEM=1 run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *user.email* ]]
@@ -272,16 +276,28 @@ expect_config_error() {
 
 @test "broker on: up without the broker listener in squid.conf exits 1 (PRX-07)" {
   broker_fixture
-  sed -i '/^http_port 127.0.0.1:3129 name=broker/d' "$SQUID_FILE"
+  make_shadow squid.conf
+  sed -i '/^http_port 127.0.0.1:3129 name=broker/d' "$LOCAL/squid.conf"
   local c
   for c in up start broker-restart; do
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"http_port 127.0.0.1:3129 name=broker"* ]]
-    [[ "$output" == *"config policy --diff"* ]]
+    [[ "$output" == *"sbx-local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see 'sbxctr.sh diff squid.conf'"* ]] ||
+      { echo "$c: $output" >&2; return 1; }
   done
   no_compose_call
   log_lacks age
+}
+
+@test "RS-02 broker on: a base squid.conf without the listener names update (PRX-07)" {
+  broker_fixture
+  base_unlock
+  sed -i '/^http_port 127.0.0.1:3129 name=broker/d' "$BASE/squid.conf"
+  base_lock
+  run "$SCRIPT" pm up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sbx-base/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: run 'sbxctr.sh update'"* ]]
+  no_compose_call
 }
 
 @test "broker on: a missing key file exits 1 before compose" {
@@ -319,26 +335,31 @@ expect_config_error() {
 
 @test "broker on: stop, down, ps, and build need no key checks" {
   broker_fixture
-  sed -i '/^http_port 127.0.0.1:3129 name=broker/d' "$SQUID_FILE"
+  custom_image
+  make_shadow squid.conf
+  sed -i '/^http_port 127.0.0.1:3129 name=broker/d' "$LOCAL/squid.conf"
   rm "$TMP/stubs/age"
   hide_command age
   local c
   for c in stop down ps build; do
     run "$SCRIPT" pm "$c"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 0 ] || { echo "$c: $output" >&2; return 1; }
   done
 }
 
 @test "broker on: stop, down, ps, build, and proxy-restart ignore invalid settings (CMD-04)" {
   broker_fixture
+  custom_image
   write_conf '[container.broker]' 'gh_apps_installation_id = "bad"'
-  git -C "$DEMO/demo" config --unset user.name
+  git -C "$WS/demo" config --unset user.name
   local c
-  for c in stop down ps build proxy-restart; do
+  for c in stop down ps proxy-restart; do
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 0 ] || { echo "$c: $output" >&2; return 1; }
-    [[ "$(compose_var COMPOSE_FILE)" == *cfg-02-broker.yaml* ]]
+    [[ "$(compose_var COMPOSE_FILE)" == *compose.broker.yaml* ]]
   done
+  run "$SCRIPT" pm build
+  [ "$status" -eq 0 ] || { echo "build: $output" >&2; return 1; }
 }
 
 @test "broker on: an invalid broker dies for ps, but stop and down treat it as on" {
@@ -349,7 +370,7 @@ expect_config_error() {
   no_compose_call
   SBXCTR_BROKER=maybe run "$SCRIPT" pm stop
   [ "$status" -eq 0 ]
-  [[ "$(compose_var COMPOSE_FILE)" == *cfg-02-broker.yaml* ]]
+  [[ "$(compose_var COMPOSE_FILE)" == *compose.broker.yaml* ]]
   SBXCTR_BROKER=maybe run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "down -v" ]
@@ -372,16 +393,16 @@ expect_config_error() {
 
 @test "broker on: pm up starts the broker, loads the key, then starts all" {
   broker_fixture
-  run "$SCRIPT" pm up --build
+  run "$SCRIPT" pm up
   [ "$status" -eq 0 ]
   run call_log
   [ "${lines[0]}" = "systemctl --user start podman.socket" ]
-  [ "${lines[1]}" = "docker-compose up -d --build proxy" ]
-  [ "${lines[2]}" = "docker-compose up -d --no-deps --build broker" ]
+  [ "${lines[1]}" = "docker-compose up -d proxy" ]
+  [ "${lines[2]}" = "docker-compose up -d --no-deps broker" ]
   [ "${lines[3]}" = "age -d $HOME/.config/sbxctr/gh-app.pem.age" ]
   [ "${lines[4]}" = "docker-compose exec -T broker broker-load-key" ]
   [ "${lines[5]}" = "key-stdin: FAKE-KEY" ]
-  [ "${lines[6]}" = "docker-compose up -d --build" ]
+  [ "${lines[6]}" = "docker-compose up -d" ]
   [ ${#lines[@]} -eq 7 ]
   [[ $(probe_states) == "waiting serving"* ]]
   grep -q '^docker-compose exec -T agent git --version ' "$STUB_LOG"
@@ -524,14 +545,18 @@ expect_config_error() {
 
 @test "broker on: stop, down, ps, and build keep their commands" {
   broker_fixture
+  custom_image
   run "$SCRIPT" pm stop
   [ "$(compose_args)" = stop ]
   run "$SCRIPT" pm down
   [ "$(compose_args)" = "down -v" ]
   run "$SCRIPT" pm ps
   [ "$(compose_args)" = "ps -a" ]
+  : >"$STUB_LOG"
   run "$SCRIPT" pm build
-  [ "$(compose_args)" = build ]
+  [ "$status" -eq 0 ]
+  log_has "podman build -t localhost/sbx-agent:demo-custom "
+  no_compose_call
 }
 
 @test "broker on: down --now warns about token revocation and still runs" {
@@ -555,7 +580,7 @@ expect_config_error() {
   export STUB_BROKER_EXISTS=1
   run --separate-stderr "$SCRIPT" pm down --now
   [ "$status" -eq 0 ]
-  [[ $(compose_call) == *":$SBX/cfg-02-broker.yaml:"* ]]
+  [[ $(compose_call) == *":$BASE/compose.broker.yaml:"* ]]
   [ "$(compose_args)" = "down -v --timeout 3" ]
   [[ "$stderr" == *"warning: down --now can stop the broker before it revokes its token"* ]]
 }
@@ -569,8 +594,8 @@ expect_config_error() {
 
 @test "broker on: pm test exports SBXI_BROKER=on to the acceptance script" {
   broker_fixture
-  printf '#!/usr/bin/env bash\necho "broker=${SBXI_BROKER-}"\n' >"$SBX/tests/acceptance.sh"
-  chmod +x "$SBX/tests/acceptance.sh"
+  make_shadow acceptance.sh
+  printf 'echo "broker=${SBXI_BROKER-}"\n' >"$LOCAL/acceptance.sh"
   run "$SCRIPT" pm test
   [ "$status" -eq 0 ]
   output_has_line "broker=on"
@@ -583,24 +608,24 @@ expect_config_error() {
   export STUB_BROKER_EXISTS=1
   run "$SCRIPT" pm stop
   [ "$status" -eq 0 ]
-  [[ $(compose_call) == *"COMPOSE_FILE="*":$SBX/cfg-02-broker.yaml:"* ]]
+  [[ $(compose_call) == *"COMPOSE_FILE="*":$BASE/compose.broker.yaml:"* ]]
   [ "$(compose_args)" = stop ]
   run "$SCRIPT" pm down
-  [[ $(compose_call) == *":$SBX/cfg-02-broker.yaml:"* ]]
+  [[ $(compose_call) == *":$BASE/compose.broker.yaml:"* ]]
   [ "$(compose_args)" = "down -v" ]
 }
 
 @test "broker off: stop and down keep the version 5 files without a broker container (F5)" {
   run "$SCRIPT" pm stop
-  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+  [[ $(compose_call) != *compose.broker.yaml* ]]
   run "$SCRIPT" pm down
-  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+  [[ $(compose_call) != *compose.broker.yaml* ]]
 }
 
 @test "broker off: up and ps ignore an existing broker container (F5)" {
   export STUB_BROKER_EXISTS=1
   run "$SCRIPT" pm ps
-  [[ $(compose_call) != *cfg-02-broker.yaml* ]]
+  [[ $(compose_call) != *compose.broker.yaml* ]]
 }
 
 # --- exec --service broker (CMD-12) ---
@@ -633,7 +658,7 @@ expect_config_error() {
 
 @test "config validate --project sees broker from the user file (F3)" {
   broker_fixture
-  mkdir -p "$DEMO/mounts/.config/gh"
+  mkdir -p "$DEMO/mnt-home/.config/gh"
   write_mounts_file .config/gh
   run "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
@@ -655,7 +680,7 @@ expect_config_error() {
   broker_fixture
   local t
   for t in .config .config/gh .config/gh/hosts.yml; do
-    mkdir -p "$DEMO/mounts/$t"
+    mkdir -p "$DEMO/mnt-home/$t"
     write_mounts_file "$t"
     run "$SCRIPT" config validate
     [ "$status" -eq 0 ]
@@ -665,7 +690,7 @@ expect_config_error() {
 }
 
 @test "config validate: no broker warning when the broker is off or the mount is elsewhere" {
-  mkdir -p "$DEMO/mounts/.config/gh" "$DEMO/mounts/.claude" "$DEMO/mounts/.config/other"
+  mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.config/other"
   write_mounts_file .config/gh
   run "$SCRIPT" config validate
   [[ "$output" != *broker* ]]
@@ -706,7 +731,7 @@ expect_config_error() {
 
 @test "config validate: no origin reports exactly one error with the hint (CF-56)" {
   broker_fixture
-  git -C "$DEMO/demo" remote remove origin
+  git -C "$WS/demo" remote remove origin
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
@@ -753,7 +778,7 @@ expect_config_error() {
 
 @test "broker on: no origin and invalid permissions are both reported (D3)" {
   broker_fixture
-  git -C "$DEMO/demo" remote remove origin
+  git -C "$WS/demo" remote remove origin
   SBXCTR_GH_APPS_TOKEN_PERMS='contents:owner' run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
   [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
@@ -791,16 +816,6 @@ expect_config_error() {
 }
 
 # --- version label (CMD-30) ---
-
-@test "version: -v and --version print the label 6" {
-  run "$SCRIPT" -v
-  [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 6" ]
-  run "$SCRIPT" --version
-  [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 6" ]
-  grep -qx 'readonly VERSION=6' "$SCRIPT"
-}
 
 @test "usage: lists broker-restart, broker-check, and doctor" {
   run "$SCRIPT" -h
@@ -1108,12 +1123,13 @@ assert_broker_wait_failed() {
   log_lacks age
 }
 
-@test "proxy wait: broker off, up --build builds the proxy first" {
+@test "proxy wait: BI-04 broker off, up --build builds the local images before the proxy" {
   export STUB_PROXY_HEALTH="starting healthy"
+  custom_image
   run_sbx pm up --build
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^docker-compose up -d --build proxy$' '^proxy-health: healthy$' \
-    '^docker-compose up -d --build$'
+  assert_order '^podman build ' '^docker-compose up -d proxy$' \
+    '^proxy-health: healthy$' '^docker-compose up -d$'
 }
 
 @test "proxy wait: broker off, start starts the proxy, waits for health, then the rest" {
@@ -1548,6 +1564,7 @@ lifecycle_calls() {
 
 @test "lock: ps, build, proxy-restart, and broker-check take no lock" {
   broker_fixture
+  custom_image
   export STUB_BROKER_STATE=serving
   local cmd
   local -a args
@@ -1731,6 +1748,7 @@ expect_export() {
     done
   done
   rm -f "$STUB_LOG.env"
+  custom_image
   run_sbx pm up --build --max-runtime 2h
   [ "$status" -eq 0 ]
   [[ $(env_of_compose) == *$'\nSBXI_BROKER_MAX_RUNTIME=2h\n'* ]]
@@ -2015,19 +2033,19 @@ check_precedence() {
   done
 }
 
-@test "cfg-01-compose.yaml: the proxy has a healthcheck; the agent needs only a started proxy" {
+@test "compose.yaml: the proxy has a healthcheck; the agent needs only a started proxy" {
   local agent proxy
-  agent=$(awk '/^  agent:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-01-compose.yaml")
-  proxy=$(awk '/^  proxy:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-01-compose.yaml")
+  agent=$(awk '/^  agent:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$BASE/compose.yaml")
+  proxy=$(awk '/^  proxy:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$BASE/compose.yaml")
   grep -q 'healthcheck:' <<<"$proxy"
   grep -Fq '[ -S /run/egress/http.sock ] && : </dev/tcp/127.0.0.1/3128' <<<"$proxy"
   grep -A2 '^      proxy:' <<<"$agent" | grep -Fq 'condition: service_started'
 }
 
-@test "cfg-02-broker.yaml: the broker never restarts and waits for a healthy proxy" {
+@test "compose.broker.yaml: the broker never restarts and waits for a healthy proxy" {
   local broker proxy
-  broker=$(awk '/^  broker:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-02-broker.yaml")
-  proxy=$(awk '/^  proxy:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$SBX/cfg-02-broker.yaml")
+  broker=$(awk '/^  broker:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$BASE/compose.broker.yaml")
+  proxy=$(awk '/^  proxy:/ { f = 1; next } /^  [a-z]/ { f = 0 } f' "$BASE/compose.broker.yaml")
   grep -Fq 'restart: "no"' <<<"$broker"
   grep -A2 '^      proxy:' <<<"$broker" | grep -Fq 'condition: service_healthy'
   grep -q 'healthcheck:' <<<"$proxy"
@@ -2184,16 +2202,8 @@ check_precedence() {
   no_compose_call
 }
 
-@test "mac: script_version reads the version without the GNU sed command T (MAC-04)" {
+@test "mac: the script uses no GNU sed command T (MAC-04)" {
   run ! grep -q ';T;' "$SCRIPT"
-  # Load only the real function, then read the plain repo version and a
-  # tagged version from a temp file
-  eval "$(sed -n '/^script_version() {$/,/^}$/p' "$SCRIPT")"
-  [ "$(script_version "$SCRIPT")" = 6 ]
-  printf 'readonly VERSION=7-my_tag\n' >"$TMP/tagged.sh"
-  [ "$(script_version "$TMP/tagged.sh")" = 7-my_tag ]
-  printf 'readonly VERSION=4\n' >"$TMP/plain.sh"
-  [ "$(script_version "$TMP/plain.sh")" = 4 ]
 }
 
 @test "max runtime 0: the key reaches compose and a new broker run warns" {

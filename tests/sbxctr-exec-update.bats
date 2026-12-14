@@ -474,8 +474,8 @@ first_line() {
   u=$(first_line 'docker-compose up -d ')
   [ -n "$d" ] && [ -n "$p" ] && [ -n "$u" ] && [ "$d" -lt "$p" ] && [ "$p" -lt "$u" ] ||
     { cat "$STUB_LOG" >&2; return 1; }
-  ! grep -q '^podman|build' "$STUB_LOG"
-  ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
+  run ! grep -q '^podman|build' "$STUB_LOG"
+  run ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
 }
 
 @test "UP-09 V7-16 --rebuild builds a local image and pulls only the others" {
@@ -518,8 +518,8 @@ first_line() {
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   grep -q '^docker-compose down ' "$STUB_LOG"
-  ! grep -q '^docker-compose up ' "$STUB_LOG"
-  ! grep -q '^docker-compose pull ' "$STUB_LOG"
+  run ! grep -q '^docker-compose up ' "$STUB_LOG"
+  run ! grep -q '^docker-compose pull ' "$STUB_LOG"
 }
 
 @test "UP-09 --rebuild asks no question" {
