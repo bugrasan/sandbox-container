@@ -1352,7 +1352,7 @@ check_mounts() {
 # broker off, or $1 = placeholders, the broker values are placeholders (IV-06)
 INVARIANTS=()
 check_invariants() {
-  local json v src real base loc toml in
+  local json v src real base loc toml ucd ucf in
   INVARIANTS=()
   command -v jq >/dev/null || die "jq not found"
   json=$(
@@ -1367,15 +1367,20 @@ check_invariants() {
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
   toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
+  # the user config holds the same keys as sbxctr.toml; it may not exist
+  ucf=$(realpath -m -- "$(user_config_path)")
+  ucd=$(realpath -m -- "$(dirname -- "$(user_config_path)")")
   while IFS= read -r src; do
     [ -n "$src" ] || continue
     real=$(realpath -m -- "$src")
     # a source inside a protected path, or one that contains it (.., /)
     in=${real%/}/
     if [[ $real == "$base" || $real == "$base"/* || $real == "$loc" ||
-      $real == "$loc"/* || $real == "$toml" || $base == "$in"* ||
-      $loc == "$in"* || $toml == "$in"* ]]; then
-      INVARIANTS+=("agent mounts $src, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml")
+      $real == "$loc"/* || $real == "$toml" || $real == "$ucd" ||
+      $real == "$ucd"/* || $real == "$ucf" || $base == "$in"* ||
+      $loc == "$in"* || $toml == "$in"* || $ucd == "$in"* ||
+      $ucf == "$in"* ]]; then
+      INVARIANTS+=("agent mounts $src, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config")
     fi
   done < <(jq -r '.services.agent.volumes[]? | select(.type == "bind") | .source' <<<"$json")
 }
@@ -4139,13 +4144,17 @@ update_main() {
     have_old=1 old_version=$M_VERSION
     old_commit=$M_COMMIT
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
-    # CM-05: edited, missing, or extra base files are lost in the swap
+    # CM-05: edited, missing, or extra base files are lost in the swap; a
+    # shadow made now would record the edited file as its ancestor
     list_base_files
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      if [ -z "${old_files[$f]+x}" ] || [ ! -f "$BASE_DIR/$f" ] ||
-        [ "$(sha256_of "$BASE_DIR/$f")" != "${old_files[$f]}" ]; then
-        warn "sbx-base/$f was edited; update replaces it (use '$RUN shadow $f' to keep changes)"
+      if [ -z "${old_files[$f]+x}" ]; then
+        warn "sbx-base/$f is not in MANIFEST; update removes it"
+      elif [ ! -f "$BASE_DIR/$f" ]; then
+        warn "sbx-base/$f is missing; update restores it"
+      elif [ "$(sha256_of "$BASE_DIR/$f")" != "${old_files[$f]}" ]; then
+        warn "sbx-base/$f was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN shadow $f' and reapply them"
       fi
     done < <(printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"} \
       ${BASE_FILES[@]+"${BASE_FILES[@]}"} | LC_ALL=C sort -u)
@@ -4215,6 +4224,8 @@ update_main() {
   for f in "${IMAGE_VARS[@]}"; do
     img=${f%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
+    # a localhost/ image the caller set exists only here, as in images lock
+    [[ ${USER_IMAGES[${f#*:}]-} != localhost/* ]] || continue
     if uses_local_image "$img" "${f#*:}"; then rebuild=2; else pull+=("$img"); fi
   done
   if ((rebuild == 2)); then "$self" pm build || exit 1; fi

@@ -454,11 +454,11 @@ Exit codes: 0 ok, 1 error, 2 usage"
   base_lock
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local f
-  for f in compose.podman.yaml extra.txt squid.conf; do
-    stderr_has_line "sbxctr.sh: warning: sbx-base/$f was edited; update replaces it (use '$RUN_HINT shadow $f' to keep changes)"
-  done
-  [ "$(wc -l <<<"$stderr")" -eq 3 ]
+  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
+  stderr_has_line "sbxctr.sh: warning: sbx-base/compose.podman.yaml is missing; update restores it"
+  stderr_has_line "sbxctr.sh: warning: sbx-base/extra.txt is not in MANIFEST; update removes it"
+  # one line per file, in name order
+  [ "$(cut -d/ -f2 <<<"$stderr" | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
   # the update still replaces sbx-base/
   [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
   [ -f "$BASE/compose.podman.yaml" ]
@@ -558,6 +558,16 @@ first_line() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -q '^docker-compose pull socket agent proxy ' "$STUB_LOG" ||
     { cat "$STUB_LOG" >&2; return 1; }
+  run ! grep -q '^podman|build' "$STUB_LOG"
+}
+
+@test "CM-05 IM-03 --rebuild does not pull a localhost image set in the environment" {
+  export SBX_AGENT_IMAGE=localhost/my-agent:dev
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^docker-compose pull socket proxy ' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  run ! grep -q '^docker-compose pull [^|]*agent' "$STUB_LOG"
   run ! grep -q '^podman|build' "$STUB_LOG"
 }
 

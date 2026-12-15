@@ -188,11 +188,12 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - `services.agent.cap_drop` contains `ALL`
   - no `services.agent.volumes[]` entry of type `bind` has a source inside `<root>/sbx-base` or `<root>/sbx-local` (the folder itself included; compared after `realpath`)
     - nor a source that contains either folder or `<root>/sbxctr.toml`, or equals `<root>/sbxctr.toml` (for example `..`, `<root>`, or `/`)
+    - nor a source inside or containing the user config folder `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr`, or one that equals or contains the user config file (both compared after `realpath -m`, as they may not exist), because the user config holds the same keys as `sbxctr.toml`
   - `read_only` is not checked (D7)
 - IV-02 Each failed check prints `<PROG>: invariant: <text>`:
   - `agent network_mode is '<v>', not none`
   - `agent cap_drop does not contain ALL`
-  - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml`
+  - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
 - IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
 - IV-05 A failing `docker-compose config` dies `docker-compose config failed; run it with COMPOSE_FILE set to see why`, exit 1 (`validate`: error line)
@@ -257,12 +258,16 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - CM-05 `update [--dry-run]` (F2)
   - fetches from `base_source` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it before `pm down`
-    - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints `warning: sbx-base/<f> was edited; update replaces it (use '<PROG> shadow <f>' to keep changes)` for each edited, missing, or extra file, in name order, and continues
+    - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
+      - edited: `warning: sbx-base/<f> was edited; update replaces it; to keep the edits, copy the file away, run update, then '<PROG> shadow <f>' and reapply them` (a `shadow` before `update` would record the edited file as the ancestor)
+      - missing: `warning: sbx-base/<f> is missing; update restores it`
+      - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it`
   - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` when an image is local, then `docker-compose pull` for the services whose image is not local, then `pm up`
     - an image is local when IM-03 resolves it through step 3, as for `up`: `images = "local"`, BI-01 holds, and neither the environment nor `IMAGES.lock` sets it; with `images = "published"` and a `file:` source it builds nothing and pulls `agent` and `proxy` (and `broker` with the broker on)
+    - a service whose image the caller set in the environment to a `localhost/` reference is neither built nor pulled, as `images lock` skips it
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`

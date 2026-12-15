@@ -522,7 +522,7 @@ ac6_conflict() {
   agent_bind ../sbx-local
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -532,7 +532,7 @@ ac6_conflict() {
   printf 'services:\n  agent:\n    volumes:\n      - "../sbx-base/squid.conf:/home/vscode/squid.conf:ro"\n' >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -542,7 +542,7 @@ ac6_conflict() {
   printf 'services:\n  agent:\n    volumes:\n      - "..:/home/vscode/proj"\n' >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -551,7 +551,7 @@ ac6_conflict() {
   agent_bind /
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -560,7 +560,18 @@ ac6_conflict() {
   agent_bind ../sbxctr.toml
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml"
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a mounts-file entry of the user config folder refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  mkdir -p "$XDG_CONFIG_HOME/sbxctr"
+  make_shadow compose.mounts.yaml
+  printf 'services:\n  agent:\n    volumes:\n      - "%s:/home/vscode/cfg:ro"\n' "$XDG_CONFIG_HOME/sbxctr" >"$MOUNTS_FILE"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $XDG_CONFIG_HOME/sbxctr, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -570,7 +581,7 @@ ac6_conflict() {
   agent_bind "$TMP/base-link"
   sbx up
   [ "$status" -eq 1 ]
-  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, or sbxctr.toml$" <<<"$stderr"
+  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config$" <<<"$stderr"
   log_lacks 'docker-compose up'
 }
 
