@@ -981,3 +981,170 @@ Consequences:
 - A speedup must not shorten a timing window that detects a defect; a test may poll faster or wait for fewer cycles when the detection margin stays the same
 - A command form that shares a code path needs one test form, not every form
 - The serial time of the 9 changed files dropped from 538 s to about 407 s; the suite has 1,014 tests
+
+## AD-53 – layout v2: `mnt-*` and `sbx-*` folders
+
+Context:
+- A v6 project holds `<name>/`, `worktrees/`, `mounts/`, a `sandbox/` clone of this repo, and the link `sandbox-local` ([issue #48](https://github.com/bugrasan/sandbox-container/issues/48))
+- Agents need several repos in one sandbox; each new repo needed a compose change
+
+Decision:
+- The project root holds `sbxctr.toml`, `mnt-home/`, `mnt-workspaces/`, `sbx-base/`, and `sbx-local/` (`docs/spec-layout-v2.md`, LY-01)
+- `mnt-workspaces/` is one read-write bind mount at `/workspaces`; worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/`
+- The key `primary` names the repo the agent starts in
+- `sbx-base/` and `sbx-local/` are never mounted into the agent; the agent keeps a writable root filesystem
+
+Consequences:
+- Supersedes the folder names of AD-01
+- A repo added under `mnt-workspaces/` appears in the container without a compose change
+- Files in `~/` outside `mnt-home/` survive `stop` and `start`, not `down`
+
+## AD-54 – base snapshot with systemd-style shadows
+
+Context:
+- v6 copied templates to `local/` and compared template version lines by hand (TD-03)
+
+Decision:
+- `sbx-base/` is a read-only per-project copy of the repo folder `sbx-base/`; it can be committed with the project
+- A file `sbx-local/<f>` replaces `sbx-base/<f>`, as `/etc/` replaces `/usr/lib/` in systemd; no merging
+- `shadow` records the ancestor in `sbx-local/.ancestor/` and `SHADOWS`; a shadow is stale when the ancestor differs from the current base; `diff` shows a 3-way merge with `git merge-file`
+- `stale_shadow` decides whether `up` refuses or warns
+
+Consequences:
+- Resolves TD-03
+- `diff` works offline, also for `-dirty` sources
+- An untracked override of a base file is an error, because it could never be reported as stale
+
+## AD-55 – base sources and `MANIFEST`
+
+Context:
+- Without a clone, `sbxctr` must fetch the base and know where it came from
+
+Decision:
+- `base_source` takes `tag:`, `git:`, or `file:` sources; `latest` is resolved at fetch time and never stored
+- `git:` sources download the GitHub source archive of the commit and keep only `sbx-base/`; a download of such an archive was tested during design
+- `MANIFEST` and `SHADOWS` are line-based tab-separated records; `MANIFEST` has a format version, and `sbxctr` refuses a newer format
+- A fetch builds the new snapshot in a temp folder and swaps it in only after the hash check
+
+Consequences:
+- A project records the exact commit of its base
+- An older `sbxctr.sh` cannot misread a newer base
+
+## AD-56 – invariant checks on the merged compose config
+
+Context:
+- A shadowed `compose.yaml` can weaken the agent's isolation
+
+Decision:
+- `up` and `config validate` run `docker-compose config --format json` on the effective files and check with `jq`: agent `network_mode` is `none`, `cap_drop` has `ALL`, and no agent bind source is inside `sbx-base/` or `sbx-local/`
+- `up --unsafe` starts anyway; `read_only` is not checked
+
+Consequences:
+- Shadowing stays possible for every file, with a guard on the properties that matter
+- `jq` is a host requirement
+
+## AD-57 – published images with per-image semver
+
+Context:
+- v6 built the images locally from the clone
+
+Decision:
+- CI builds `sbx-agent`, `sbx-proxy`, and `sbx-broker` and pushes them to `ghcr.io/<owner>/`; each image has its own `images/<image>/VERSION`
+- A push publishes `:X.Y.Z`, `:X.Y`, `:X`, and an immutable dated tag; a weekly rebuild without cache refreshes them
+- `compose.yaml` references only the floating major through a variable with a default
+- CI fails when image files change without a `VERSION` bump, or when a major differs from the one `compose.yaml` references
+- Builds use the repo root as context and target `linux/amd64` and `linux/arm64`
+
+Consequences:
+- A project needs no Dockerfile and no build
+- The arm64 build fails when the agent base image has no arm64 variant; the base image's architectures were not checked
+
+## AD-58 – optional image digest lock
+
+Decision:
+- `images lock` writes `sbx-local/IMAGES.lock` with the digests of the published images; `up` exports them unless an image variable is set; `images update` refreshes the lock
+
+Consequences:
+- A floating tag update does not change a locked project
+
+## AD-59 – project-scoped local image tags
+
+Context:
+- A shared local tag lets one project's build replace the image of every other project on the machine
+
+Decision:
+- Local builds are tagged `localhost/sbx-<image>:<project>-<version>`
+- The key `images` (`published` or `local`) decides whether `up` uses them
+- An image is local when `sbx-local/images/<image>/Dockerfile` exists or the base source is `file:`
+
+Consequences:
+- Two projects never share a locally built image
+
+## AD-60 – `acceptance.sh` moves into the base snapshot
+
+Context:
+- `test` ran `tests/acceptance.sh` of the clone; a v7 project has no clone
+
+Decision:
+- The acceptance script is the base file `sbx-base/acceptance.sh`
+
+Consequences:
+- The script always matches the compose files of the snapshot, and it is shadowable like every base file
+
+## AD-61 – no migration from the v6 layout
+
+Decision:
+- Version 7 does not detect, convert, or support v6 projects; a project is created again with `init`
+
+Consequences:
+- Simpler code; users move their repos and home mount sources by hand
+
+## AD-62 – release tags stay `v<n>`
+
+Context:
+- The tags `v4` to `v6` are the plain `VERSION` of `sbxctr.sh`, not semver
+
+Decision:
+- A release tag `v<n>` equals the script `VERSION`; the release carries `sbxctr.sh` and `sbx-base-v<n>.tar.gz`
+- The base version of a `tag:` source is the tag name
+
+Consequences:
+- `tag:latest` works only once a release exists; tags without a release are never fetched
+
+## AD-63 – `config policy` and template version lines are removed
+
+Decision:
+- Shadows replace `config policy` and the `# sbxctr-template:` version lines
+
+Consequences:
+- One mechanism tracks local changes to base files
+
+## AD-64 – custom images and the agent base image
+
+Context:
+- D26 asked for a local Dockerfile, an image name of its own, and a shadowed `compose.yaml`
+- Users other than the maintainer want another base image for the agent
+
+Decision:
+- A custom Dockerfile lives in `sbx-local/images/<image>/`; `build` builds it under the project tag of AD-59, so no shadowed `compose.yaml` is needed
+- `images/agent/Dockerfile` takes `ARG BASE_IMAGE`; the key `base_image` passes it to local builds
+
+Consequences:
+- Changes D26 of issue #48
+
+## AD-65 – `base_repo` key and a test URL hook
+
+Decision:
+- The user key `base_repo` names the GitHub repo of `tag:` and `git:` sources (replaces `sandbox_url`)
+- The hidden variable `SBXCTR_GITHUB_URL` replaces `https://github.com` in tests
+
+Consequences:
+- Forks keep working; tests fetch from local files
+
+## AD-66 – `.yaml` for every YAML file
+
+Decision:
+- Every YAML file of the repo uses the extension `.yaml`; `gh-test.yml` becomes `gh-test.yaml`
+
+Consequences:
+- A dispatch by file name uses `gh-test.yaml`

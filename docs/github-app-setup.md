@@ -14,7 +14,7 @@ No GitHub App was registered while this guide was written.
 - Owner or admin rights where you install the app (installing on an organization may need an organization owner; unverified)
 - On the host: `age` ([age](https://github.com/FiloSottile/age)), `openssl`, and a terminal for the passphrase or YubiKey prompt
 - Optional: a YubiKey and `age-plugin-yubikey` ([age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey))
-- `./sbxctr.sh doctor` checks the host tools (`INSTRUCTIONS.md`, section 12)
+- `sbxctr doctor` checks the host tools (`INSTRUCTIONS.md`, section 12)
 
 ## 1. Register the app
 
@@ -72,7 +72,7 @@ Add it only for a project that needs it:
    gh_apps_token_perms = "contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read,workflows:write"
    ```
 
-5. Restart the broker: `./sbxctr.sh pm broker-restart` (it asks for the key again)
+5. Restart the broker: `sbxctr pm broker-restart` (it asks for the key again)
 
 A branch ruleset (below) lets you review such a change in a pull request before it reaches the default branch.
 
@@ -190,10 +190,10 @@ Steps:
 
 ## Check the setup
 
-1. `./sbxctr.sh doctor` shows the host tools
-2. `./sbxctr.sh pm up --build` prompts for the key and starts the agent only after the broker holds it
+1. `sbxctr doctor` shows the host tools
+2. `sbxctr pm up` prompts for the key and starts the agent only after the broker holds it
 3. In the agent: `gh-token-client token | cut -c1-4` prints `ghs_`
-4. `./sbxctr.sh broker-check` reports the broker state and tests the token, the installation's repos, and each configured repo through `gh` in the agent
+4. `sbxctr broker-check` reports the broker state and tests the token, the installation's repos, and each configured repo through `gh` in the agent
 5. In the agent: `git ls-remote https://github.com/<owner>/<repo>.git` works for an installed repo (untested)
 
 Troubleshooting is in `INSTRUCTIONS.md`, "Troubleshooting".

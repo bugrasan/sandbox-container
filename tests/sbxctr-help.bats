@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # Tests of docs/spec-cli.md: PR (program name, getopt prerequisite), OP
 # (option parsing), ER (messages and exit codes), H (help), TL (top level),
-# and VE (version); no container engine needed. Help texts are compared with
-# an installed copy named sbxctr, so the text matches the spec word for word
+# and VE (version), with the V7 changes of version 7; no container engine
+# needed. Help texts are compared with an installed copy named sbxctr, so the
+# text matches the spec word for word
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154,SC2086
 
 bats_require_minimum_version 1.5.0
@@ -19,6 +20,10 @@ setup() {
   cp "$SCRIPT" "$TMP/bin/sbxctr"
   INSTALLED=$TMP/bin/sbxctr
   cd "$TMP/outside" || return 1
+}
+
+teardown() {
+  teardown_fixture
 }
 
 # Fails and shows a diff unless $output equals the text on stdin
@@ -38,7 +43,7 @@ run_help() {
   [ -z "$stderr" ] || { echo "sbxctr $*: stderr: $stderr" >&2; return 1; }
 }
 
-# Short help of H-12 for the program name $1
+# Short help of V7-02 (replaces H-12) for the program name $1
 short_help() {
   local p=$1
   cat <<EOF
@@ -46,14 +51,16 @@ Usage: $p <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         pull the sandbox repo and show template changes
+  update         fetch the base snapshot again and list stale shadows
+  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
+  diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
   doctor         check the tools and settings on this host
 
 Sandbox (see '$p help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the images
+  build          build the local images
   up             start the sandbox (--build: build first)
   ps             list the containers
   stop           stop the containers
@@ -66,6 +73,7 @@ Sandbox (see '$p help pm'):
 
 Config (see '$p help config'):
   config         show, generate, and validate config and policy files
+  images         lock the image digests (see '$p help images')
 
 Other:
   completion     print or install shell completion for bash or zsh
@@ -76,7 +84,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), pm (alias podman)
+Groups: config (alias cf), images, pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$p help <group>' for the commands of a group.
 EOF
@@ -86,7 +94,7 @@ EOF
 
 @test "PR-02 the installed copy reports sbxctr in help, version, and errors" {
   run_help -v
-  [ "$output" = "sbxctr version 6" ]
+  [ "$output" = "sbxctr version 7" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$INSTALLED" bogus
@@ -95,7 +103,7 @@ EOF
 
 @test "PR-02 the project copy reports sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 6" ]
+  [ "$output" = "sbxctr.sh version 7" ]
   run --separate-stderr "$SCRIPT" -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
@@ -105,16 +113,16 @@ EOF
 @test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
   ln -s "$SCRIPT" "$TMP/bin/sbx"
   run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 6" ]
+  [ "$output" = "sbx version 7" ]
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
   assert_runtime_error "no project root found: no sbxctr.toml in $TMP/outside or above; run 'sbx init --here' in the project folder, or create a project with 'init'" sbx
 }
 
-@test "PR-02 RUN is ./sbxctr.sh for the project copy and PROG otherwise" {
+@test "V7-20 RUN is PROG, also for a copy named sbxctr.sh" {
   run --separate-stderr "$SCRIPT" config show --project
-  [[ "$stderr" == *"run './sbxctr.sh init --here' in the project folder"* ]]
+  [[ "$stderr" == *"run 'sbxctr.sh init --here' in the project folder"* ]]
   run --separate-stderr "$INSTALLED" config show --project
   [[ "$stderr" == *"run 'sbxctr init --here' in the project folder"* ]]
 }
@@ -179,8 +187,8 @@ assert_getopt_failure() {
   printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
     "$(command -v getopt)" >"$TMP/stubs/getopt"
   chmod +x "$TMP/stubs/getopt"
-  cd "$SBX"
-  local -a cmds=("pm up --build" "completion bash" "config path" "pm ps")
+  cd "$DEMO"
+  local -a cmds=("pm up" "completion bash" "config path" "pm ps")
   local -a names=("pm up" completion "config path" "pm ps")
   local i
   for i in "${!cmds[@]}"; do
@@ -202,12 +210,12 @@ assert_getopt_failure() {
 
 # --- TL: top level ---
 
-@test "TL-01 no argument prints the short help to stdout and exits 0" {
+@test "TL-01 V7-02 no argument prints the short help to stdout and exits 0" {
   run_help
   short_help sbxctr | assert_output_is
 }
 
-@test "TL-01 H-12 help, -h, and --help print the same verbatim short help" {
+@test "TL-01 V7-02 help, -h, and --help print the same verbatim short help" {
   local a
   for a in help -h --help; do
     run_help "$a"
@@ -215,7 +223,7 @@ assert_getopt_failure() {
   done
 }
 
-@test "H-12 with PROG sbxctr.sh the short help names sbxctr.sh" {
+@test "V7-02 with PROG sbxctr.sh the short help names sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -h
   [ "$status" -eq 0 ]
   short_help sbxctr.sh | assert_output_is
@@ -230,15 +238,9 @@ assert_getopt_failure() {
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
   run_help -v
-  [ "$output" = "sbxctr version 6" ]
+  [ "$output" = "sbxctr version 7" ]
   run_help --version
-  [ "$output" = "sbxctr version 6" ]
-}
-
-@test "VE-01 VE-03 the script holds VERSION=6" {
-  grep -qx 'readonly VERSION=6' "$SCRIPT"
-  run "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 6" ]
+  [ "$output" = "sbxctr version 7" ]
 }
 
 @test "H-02 -h, --help, -v, and --version with a word fail with unexpected argument" {
@@ -282,9 +284,9 @@ assert_getopt_failure() {
   done
 }
 
-@test "TL-01 every dispatch word is accepted" {
+@test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update exec doctor completion install config cf pm podman dk docker \
+  for w in help init update shadow diff images exec doctor completion install config cf pm podman dk docker \
     build up ps stop start down proxy-restart broker-restart broker-check test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
@@ -425,8 +427,8 @@ plain_installed() {
 @test "OP-04 an abbreviation that is a prefix of two options is also rejected" {
   run --separate-stderr "$SCRIPT" init --re
   assert_usage_error "init: unknown option '--re'" init
-  run --separate-stderr "$SCRIPT" init --s
-  assert_usage_error "init: unknown option '--s'" init
+  run --separate-stderr "$SCRIPT" init --n
+  assert_usage_error "init: unknown option '--n'" init
 }
 
 @test "OP-05 options and operands may mix; operands are counted after parsing" {
@@ -480,8 +482,9 @@ plain_installed() {
   before=$(tree_sum "$TMP")
   for args in "init -h" "init --here -h" "update -h" "exec -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
-    "config validate -h" "config policy -h" "config mounts -h" "pm up -h" "pm ps -h" \
-    "up -h" "ps -h" "dk -h" "docker -h"; do
+    "config validate -h" "config mounts -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
+    "dk -h" "docker -h" "shadow -h" "diff -h" "images -h" "images lock -h" \
+    "images update -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -491,7 +494,7 @@ plain_installed() {
 }
 
 @test "OP-06 EX-03 -h after the first operand of exec belongs to the command" {
-  cd "$SBX"
+  cd "$DEMO"
   run "$SCRIPT" exec ls -h
   [ "$status" -eq 0 ]
   grep -Fxq 'podman exec -i demo.agent ls -h' "$STUB_LOG"
@@ -503,7 +506,7 @@ plain_installed() {
 
 @test "OP-07 a value option without a value fails with 'needs a value'" {
   local o
-  for o in --name --dir --repo --code-dir --sandbox-url; do
+  for o in --name --dir --repo --code-dir --base-source; do
     run --separate-stderr "$SCRIPT" init "$o"
     assert_usage_error "init: $o needs a value" init || { echo "opt: $o" >&2; return 1; }
   done
@@ -549,8 +552,8 @@ plain_installed() {
 @test "OP-10 a command without operands fails on the first one" {
   local args
   for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" "pm broker-check" doctor \
-    "config keys" "config show" "config path" "config validate" "config policy" \
-    "config mounts" "update" "install"; do
+    "config keys" "config show" "config path" "config validate" "config mounts" \
+    "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
     [[ "$stderr" == *": unexpected argument 'extra'"$'\n'"see '"* ]] ||
@@ -586,7 +589,7 @@ plain_installed() {
 
 # --- H: help routing ---
 
-@test "H-01 H-06 pm help: help pm, pm, pm -h, podman, and podman --help are identical" {
+@test "H-01 H-06 V7-03 pm help: help pm, pm, pm -h, podman, and podman --help are identical" {
   local form
   for form in "help pm" "pm" "pm -h" "pm --help" "help podman" "podman" "podman -h" "podman --help"; do
     run_help $form
@@ -598,19 +601,20 @@ Each command also works at top level: sbxctr up, sbxctr ps, ...
 The top-level form follows the runtime key (podman or docker).
 
 Commands:
-  build          build the images
+  build          build the local images
   up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
-  proxy-restart  check local/squid.conf and restart the proxy
+  proxy-restart  check squid.conf and restart the proxy
   broker-restart restart the GitHub token broker (needs broker = "on")
   broker-check   check the broker and gh in the agent (needs broker = "on")
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
+  --unsafe       up: start despite failed invariant checks
   --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
   --revoke-grace up, start, broker-restart: old-token grace, seconds
   --now          down: stop fast, per-container timeout (default 3 s)
@@ -621,12 +625,12 @@ EOF
   done
 }
 
-# Group help of config (H-07) with user file $1
+# Group help of config (H-07 as changed by V7-04) with user file $1
 config_group_help() {
   cat <<EOF
 Usage: sbxctr config <command> [options]        alias: cf
 
-Manage the TOML config files and the local policy files.
+Manage the TOML config files and the local files of the project.
 
 Files:
   user     $1
@@ -639,16 +643,15 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config files, policy files, mounts, and broker settings
-  policy    create or compare the local policy files
-  mounts    generate or merge local/compose.mounts.yaml
+  validate  check the config, base, shadows, mounts, and broker settings
+  mounts    generate or merge sbx-local/compose.mounts.yaml
 
 Options:
   --user       use the user file (show, path, gen, validate)
   --project    use the project file (show, path, gen, validate)
   --dry-run    gen: print the template to stdout; write nothing
-  --diff       gen, policy, mounts: print a diff; write nothing
-  --force      gen, policy, mounts: overwrite; keep a backup
+  --diff       gen, mounts: print a diff; write nothing
+  --force      gen, mounts: overwrite; keep a backup
   --update     mounts: merge new mount folders into the file (default)
   -h, --help   show this help
 
@@ -659,7 +662,7 @@ Run 'sbxctr config <command> -h' for the options of one command.
 EOF
 }
 
-@test "H-01 H-07 config help: help config, config, config -h, cf, and cf --help are identical" {
+@test "H-01 H-07 V7-04 config help: help config, config, config -h, cf, and cf --help are identical" {
   local form
   for form in "help config" "config" "config -h" "config --help" "help cf" "cf" "cf -h" "cf --help"; do
     run_help $form
@@ -717,20 +720,20 @@ check_cmd_help() {
   done
 }
 
-@test "H-08 H-09 H-10 help of init, update, and exec" {
+@test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
     'init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' \
-    'Create a project folder with the repo and the sandbox clones.' \
+    'Create a project folder with the base snapshot and the repo.' \
     '--here|use the current folder as the project folder' \
     '--name <name>|project name; folder is <code-dir>/_<name>' \
     '--dir <path>|project folder; name is its basename' \
-    '--repo <url>|repo to clone (required unless --here)' \
+    '--repo <url>|repo to clone into mnt-workspaces/<name>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
-    '--sandbox-url <url>|sandbox repo to clone' \
+    '--base-source <src>|base snapshot: tag:<t>, git:<sha>, or file:<path>' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the plan'
   check_cmd_help update 'update [--dry-run]' \
-    'Pull the sandbox repo and compare changed templates with local/.' \
+    'Fetch the base snapshot again and list the shadows that became stale.' \
     '--dry-run|update: change nothing; gen: print to stdout'
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
@@ -826,7 +829,7 @@ EOF
   done
 }
 
-@test "H-08 H-09 H-10 help of the config commands" {
+@test "H-08 H-09 H-10 V7-06 help of the config commands" {
   local user='--user|use the user file' project='--project|use the project file'
   check_cmd_help 'config show' 'config show [--user|--project]' \
     'Show effective values and where each one comes from.' "$user" "$project"
@@ -841,14 +844,10 @@ EOF
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.'
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
-    'Check the config files; in a project also policy, mounts, and broker.' \
+    'Check the config files; in a project also base, shadows, and mounts.' \
     "$user" "$project"
-  check_cmd_help 'config policy' 'config policy [--force|--diff]' \
-    'Create or compare the local policy files (squid.conf, mounts).' \
-    '--force|overwrite an existing target; keep a backup' \
-    '--diff|print a diff; write nothing'
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
-    'Generate or merge local/compose.mounts.yaml from ../mounts/.' \
+    'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
     '--update|merge new mount folders into the file (default)' \
     '--force|overwrite an existing target; keep a backup' \
     '--diff|print a diff; write nothing'
@@ -879,10 +878,13 @@ check_broker_check_help() {
   check_broker_check_help broker-check broker-check
 }
 
-@test "H-08 H-09 H-10 help of the pm commands" {
-  check_cmd_help 'pm build' 'pm build' 'Build the images.'
-  check_cmd_help 'pm up' 'pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start the sandbox.' '--build|build the images first' "$RT_OPT" "$GRACE_OPT"
+# Option line of --unsafe (V7-07)
+UNSAFE_OPT='--unsafe|start despite failed invariant checks'
+
+@test "H-08 H-09 H-10 V7-06 help of the pm commands" {
+  check_cmd_help 'pm build' 'pm build' 'Build the local images.'
+  check_cmd_help 'pm up' 'pm up [--build] [--unsafe] [options]' 'Start the sandbox.' \
+    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.'
   check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.'
   check_cmd_help 'pm start' 'pm start [--max-runtime <dur>] [--revoke-grace <sec>]' \
@@ -890,7 +892,7 @@ check_broker_check_help() {
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
-    'Check local/squid.conf with squid and restart the proxy.'
+    'Check squid.conf with squid and restart the proxy.'
   check_cmd_help 'pm broker-restart' \
     'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Restart the token broker and load the GitHub App key (needs broker = "on").' \
@@ -898,10 +900,10 @@ check_broker_check_help() {
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
 
-@test "H-08 H-09 the top-level shortcuts show their name without pm" {
-  check_cmd_help build build 'Build the images.'
-  check_cmd_help up 'up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start the sandbox.' '--build|build the images first' "$RT_OPT" "$GRACE_OPT"
+@test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
+  check_cmd_help build build 'Build the local images.'
+  check_cmd_help up 'up [--build] [--unsafe] [options]' 'Start the sandbox.' \
+    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
   check_cmd_help ps ps 'List the containers.'
   check_cmd_help stop stop 'Stop the containers.'
   check_cmd_help start 'start [--max-runtime <dur>] [--revoke-grace <sec>]' \
@@ -909,7 +911,7 @@ check_broker_check_help() {
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT"
   check_cmd_help proxy-restart proxy-restart \
-    'Check local/squid.conf with squid and restart the proxy.'
+    'Check squid.conf with squid and restart the proxy.'
   check_cmd_help broker-restart \
     'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Restart the token broker and load the GitHub App key (needs broker = "on").' \
@@ -923,11 +925,11 @@ check_broker_check_help() {
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--max-runtime <dur>] [--revoke-grace <sec>]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
@@ -938,11 +940,13 @@ all_help_calls() {
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
     'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
-    'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
+    'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
+    'help shadow' 'help diff' 'help images' 'help images lock' 'help images update' \
+    images 'shadow -h' 'diff -h' 'images -h' 'images lock -h' 'images update --help'
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
-  for c in show path gen keys validate policy mounts; do
+  for c in show path gen keys validate mounts; do
     printf '%s\n' "config $c -h" "cf $c --help" "help config $c" "help cf $c"
   done
 }
@@ -1008,7 +1012,8 @@ CHILD
   rm "$PROJFILE"
   run_help pm
   run_help config
-  run_help config policy -h
+  run_help config mounts -h
+  run_help images lock -h
   run_help pm up -h
   no_compose_call
 }

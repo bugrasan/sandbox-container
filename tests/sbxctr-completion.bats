@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v6 `completion` (spec-cli CO-02, CO-05, CO-06,
-# CO-08 to CO-12, with OP-12 and IM-06 for --aliases), the
-# completed words of the new command set, and the sourcing guard (PR-01,
+# Tests of sbxctr.sh v7 `completion` (spec-cli CO-02, CO-05, CO-06,
+# CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), the
+# completed words of the command set, and the sourcing guard (PR-01,
 # PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
@@ -47,13 +47,18 @@ setup() {
   setup_fixture
   # Pins the copy to a plain version, so the tests do not depend on the
   # repository version
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SCRIPT"
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
-  # CO-07 word 1 (dk and docker stay offered)
-  WORD1="init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
+  # CO-07 word 1 with V7-15 (dk and docker stay offered)
+  WORD1="init update shadow diff images exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
   PM_WORDS="build up ps stop start down proxy-restart broker-restart broker-check test"
-  CONFIG_WORDS="show path gen keys validate policy mounts"
+  # V7-15: the config verbs have no policy
+  CONFIG_WORDS="show path gen keys validate mounts"
+}
+
+teardown() {
+  teardown_fixture
 }
 
 # Writes the bash and zsh completion code of the fixture script
@@ -148,7 +153,7 @@ completion_help() {
 # Makes the script a tagged build, which install and completion --write refuse
 # without --force
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SBX/sbxctr.sh"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SCRIPT"
 }
 
 # Prints the bash completion folder of the fixture (XDG_DATA_HOME set)
@@ -448,7 +453,7 @@ bash_names() {
   check_line "" $WORD1
 }
 
-@test "CO-07 word 1 with a prefix" {
+@test "CO-07 V7-15 word 1 with a prefix" {
   gen_completion
   check_line "--v" --version
   check_line "-" -h --help -v --version
@@ -456,11 +461,12 @@ bash_names() {
   check_line "p" pm podman ps proxy-restart
   check_line "c" completion config cf
   check_line "u" update up
+  check_line "d" diff doctor down dk docker
   check_line "e" exec
-  check_line "i" init install
+  check_line "i" images init install
   check_line "h" help
   check_line "x"
-  check_line "sh"
+  check_line "sh" shadow
   check_line "zsh"
   check_line "uc"
   check_line "mark"
@@ -487,43 +493,45 @@ bash_names() {
   done
 }
 
-@test "CO-07 init options" {
+@test "CO-07 V7-15 init options" {
   gen_completion
-  check_line "init " --here --name --dir --code-dir --repo --sandbox-url \
+  check_line "init " --here --name --dir --code-dir --repo --base-source \
     --no-relative-worktrees --interactive --help
 }
 
-@test "CO-07 init --here hides --name, --dir, and --code-dir" {
+@test "CO-07 V7-15 init --here hides --name, --dir, and --code-dir" {
   gen_completion
-  check_line "init --here " --repo --sandbox-url --no-relative-worktrees \
+  check_line "init --here " --repo --base-source --no-relative-worktrees \
     --interactive --help
-  check_line "init --repo r --here " --sandbox-url --no-relative-worktrees \
+  check_line "init --repo r --here " --base-source --no-relative-worktrees \
     --interactive --help
 }
 
-@test "CO-07 init --name, --dir, and --code-dir hide --here" {
+@test "CO-07 V7-15 init --name, --dir, and --code-dir hide --here" {
   gen_completion
-  check_line "init --name x " --code-dir --repo --sandbox-url \
+  check_line "init --name x " --code-dir --repo --base-source \
     --no-relative-worktrees --interactive --help
-  check_line "init --code-dir d " --name --repo --sandbox-url \
+  check_line "init --code-dir d " --name --repo --base-source \
     --no-relative-worktrees --interactive --help
-  check_line "init --dir d " --repo --sandbox-url --no-relative-worktrees \
+  check_line "init --dir d " --repo --base-source --no-relative-worktrees \
     --interactive --help
-  check_line "init --dir d --repo r " --sandbox-url --no-relative-worktrees \
+  check_line "init --dir d --repo r " --base-source --no-relative-worktrees \
     --interactive --help
 }
 
-@test "CO-07 init hides used flags" {
+@test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --sandbox-url --help
+    --dir --code-dir --repo --base-source --help
+  check_line "init --base-source tag:v7 " --here --name --dir --code-dir \
+    --repo --no-relative-worktrees --interactive --help
 }
 
-@test "CO-07 init offers nothing after --name, --repo, --sandbox-url" {
+@test "CO-07 V7-15 init offers nothing after --name, --repo, --base-source" {
   gen_completion
   check_line "init --name "
   check_line "init --repo "
-  check_line "init --name x --sandbox-url "
+  check_line "init --name x --base-source "
   check_line "init --here --repo "
 }
 
@@ -599,14 +607,14 @@ bash_names() {
   check_line "completion bash --write --aliases sc " --force --help
 }
 
-@test "CO-07 pm and podman commands and up --build" {
+@test "CO-07 V7-15 pm and podman commands and up --build" {
   gen_completion
   local g
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --max-runtime --revoke-grace --help
-    check_line "$g up --build " --max-runtime --revoke-grace --help
+    check_line "$g up " --build --unsafe --max-runtime --revoke-grace --help
+    check_line "$g up --build " --unsafe --max-runtime --revoke-grace --help
     check_line "$g ps " --help
     check_line "$g p" ps proxy-restart
     check_line "$g broker-c" broker-check
@@ -619,10 +627,10 @@ bash_names() {
   local g c
   # pm and podman share one completion branch; the test above covers podman
   for g in "" "pm "; do
-    check_line "${g}up " --build --max-runtime --revoke-grace --help
-    check_line "${g}up --max-runtime 2h " --build --revoke-grace --help
-    check_line "${g}up --build --revoke-grace 600 " --max-runtime --help
-    check_line "${g}up --max-runtime=2h --revoke-grace=600 " --build --help
+    check_line "${g}up " --build --unsafe --max-runtime --revoke-grace --help
+    check_line "${g}up --max-runtime 2h " --build --unsafe --revoke-grace --help
+    check_line "${g}up --build --revoke-grace 600 " --unsafe --max-runtime --help
+    check_line "${g}up --max-runtime=2h --revoke-grace=600 --unsafe " --build --help
     for c in start broker-restart; do
       check_line "${g}$c " --max-runtime --revoke-grace --help
       check_line "${g}$c --max-runtime 2h " --revoke-grace --help
@@ -656,10 +664,11 @@ bash_names() {
   done
 }
 
-@test "CO-07 top-level up offers --build, other commands --help" {
+@test "CO-07 V7-15 top-level up offers --build and --unsafe, other commands --help" {
   gen_completion
-  check_line "up " --build --max-runtime --revoke-grace --help
-  check_line "up --build " --max-runtime --revoke-grace --help
+  check_line "up " --build --unsafe --max-runtime --revoke-grace --help
+  check_line "up --build " --unsafe --max-runtime --revoke-grace --help
+  check_line "up --unsafe " --build --max-runtime --revoke-grace --help
   check_line "start " --max-runtime --revoke-grace --help
   check_line "broker-restart " --max-runtime --revoke-grace --help
   check_line "broker-check " --help
@@ -668,7 +677,7 @@ bash_names() {
   check_line "test " --help
 }
 
-@test "CO-07 cf and config offer the same verbs" {
+@test "CO-07 V7-15 cf and config offer the same verbs" {
   gen_completion
   local g
   for g in config cf; do
@@ -677,7 +686,7 @@ bash_names() {
     check_line "$g keys " --help
   done
   check_line "config m" mounts
-  check_line "cf p" path policy
+  check_line "cf p" path
   check_line "cf s" show
   check_line "cf -" --help
 }
@@ -704,11 +713,10 @@ bash_names() {
   check_line "cf gen --project --diff " --help
 }
 
-@test "CO-07 config policy options" {
+@test "V7-15 config policy offers nothing" {
   gen_completion
-  check_line "config policy " --force --diff --help
-  check_line "config policy --force " --diff --help
-  check_line "cf policy --diff " --force --help
+  check_line "config policy "
+  check_line "cf policy --"
 }
 
 @test "CO-07 config mounts: --update and --force hide each other" {
@@ -756,22 +764,24 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 help offers group and command topics" {
+@test "CO-07 V7-08 help offers group and command topics" {
   gen_completion
-  check_line "help " init update exec completion install doctor help dk docker \
-    config cf pm podman $PM_WORDS
+  check_line "help " init update shadow diff images exec completion install \
+    doctor help dk docker config cf pm podman $PM_WORDS
   check_line "help c" completion config cf
   check_line "help config " $CONFIG_WORDS
   check_line "help cf " $CONFIG_WORDS
   check_line "help pm " $PM_WORDS
   check_line "help podman " $PM_WORDS
+  check_line "help images " lock update
   check_line "help init "
+  check_line "help shadow "
 }
 
 @test "CO-07 every offered help topic is a valid topic" {
   local w
-  for w in init update exec completion install help dk docker config cf pm \
-    podman $PM_WORDS; do
+  for w in init update shadow diff images exec completion install help dk \
+    docker config cf pm podman $PM_WORDS; do
     run "$SCRIPT" help "$w"
     [ "$status" -eq 0 ] || { echo "help $w: $status: $output" >&2; return 1; }
   done
@@ -785,7 +795,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SBX/sbxctr.sh check_line "pm up " --build --max-runtime --revoke-grace --help
+  CMD=$SCRIPT check_line "pm up " --build --unsafe --max-runtime --revoke-grace --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -813,7 +823,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--build\n--help\n--max-runtime\n--revoke-grace' ]
+  [ "$output" = $'--build\n--help\n--max-runtime\n--revoke-grace\n--unsafe' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--diff\n--help' ]
 }
@@ -874,12 +884,12 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "VE-05 bash --write: the plain repository version writes without --force" {
+@test "V7-18 bash --write: the plain repository version writes without --force" {
   local dir=$XDG_DATA_HOME/bash-completion/completions line
   # Restores the repository VERSION line that setup pins to 5
   line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
-  sed -i "s/^readonly VERSION=.*\$/$line/" "$SBX/sbxctr.sh"
-  grep -qx 'readonly VERSION=6' "$SCRIPT"
+  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
+  grep -qx 'readonly VERSION=7' "$SCRIPT"
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
@@ -1401,7 +1411,7 @@ sbxctr.sh: linked $dir/sbx" ]
 
 @test "S3 a [project] section is unknown; its keys warn and are ignored" {
   write_project_conf '[project]' 'aliases = "projname"'
-  cd "$DEMO/demo"
+  cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"warning: "*"sbxctr.toml:1:"* ]]
@@ -1412,7 +1422,7 @@ sbxctr.sh: linked $dir/sbx" ]
 @test "S3 aliases is a user key: in the project file it warns and is skipped" {
   write_conf '[general]' 'aliases = "userone"'
   write_project_conf '[general]' 'aliases = "projone"'
-  cd "$DEMO/demo"
+  cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting; put it in $(readlink -f "$CONF")"* ]]

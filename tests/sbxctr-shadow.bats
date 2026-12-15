@@ -1,0 +1,617 @@
+#!/usr/bin/env bats
+# Tests of sbxctr.sh version 7 shadows: shadow, shadow --ack, stale
+# detection, diff, stale shadows on up, config validate of the project part,
+# and the invariant checks on the merged compose config. Rule IDs come from
+# docs/spec-layout-v2.md (SH, DF, ST, CM-09, IV); the invariant tests run the
+# real docker-compose through the stub's config call
+# shellcheck disable=SC2030,SC2031,SC2016,SC2154
+
+bats_require_minimum_version 1.5.0
+load sbxctr-helpers
+
+setup_file() {
+  fixture_template
+}
+
+setup() {
+  setup_fixture
+}
+
+teardown() {
+  teardown_fixture
+}
+
+# The SHADOWS record that make_shadow or SH-02 writes for base file $1
+record_of() {
+  printf '%s\t%s\t%s\t%s' "$1" "$(manifest_value source)" \
+    "$(manifest_value commit)" "$(sha_of "$BASE/$1")"
+}
+
+# The stale refusal hint of ST-02 for file $1, as an ERE; the line may carry
+# the program prefix
+stale_hint_re() {
+  printf '^(sbxctr\\.sh: )?%s$' "$(re_escape "run '$RUN_HINT diff $1', merge into sbx-local/$1, then '$RUN_HINT shadow --ack $1'; or set stale_shadow = \"warn\"")"
+}
+
+# Edits the shadow sbx-local/compose.yaml with the awk program $1, which
+# sees the agent block with a=1 (after the line "  agent:")
+edit_agent() {
+  [ -f "$LOCAL/compose.yaml" ] || make_shadow compose.yaml
+  awk "/^  agent:\$/ { a = 1 } $1 { print }" "$LOCAL/compose.yaml" >"$TMP/compose.new"
+  mv "$TMP/compose.new" "$LOCAL/compose.yaml"
+}
+
+# The agent gets network_mode host
+agent_network_host() {
+  edit_agent 'a && !n && /^    network_mode: none$/ { sub(/none/, "host"); n = 1 }'
+}
+
+# The agent drops only NET_RAW
+agent_cap_drop_net_raw() {
+  edit_agent 'a && !d && /^    <<: \*hardening$/ { print; print "    cap_drop: [NET_RAW]"; d = 1; next }'
+}
+
+# The agent bind-mounts source $1 at /opt/policy
+agent_bind() {
+  edit_agent "a && /^      - \\.\\.\\/mnt-workspaces:\\/workspaces\$/ { print; print \"      - $1:/opt/policy:ro\"; next }"
+}
+
+# Sets up the conflict of AC6: a file: source whose sbx-base/squid.conf has
+# uncommitted changes, a shadow with a local edit of line 1, then an update
+# that changes the same line in the base
+ac6_conflict() {
+  use_checkout
+  sed -i '1s/.*/# dirty one/' "$CK/sbx-base/squid.conf"
+  set_key general base_source "file:$CK"
+  sbx update
+  [ "$status" -eq 0 ] || { echo "update 1: $stderr" >&2; return 1; }
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "shadow: $stderr" >&2; return 1; }
+  sed -i '1s/.*/# local/' "$LOCAL/squid.conf"
+  sed -i '1s/.*/# dirty two/' "$CK/sbx-base/squid.conf"
+  sbx update
+  [ "$status" -eq 0 ] || { echo "update 2: $stderr" >&2; return 1; }
+}
+
+# --- shadow (SH-01, SH-02) ---
+
+@test "SH-02 shadow copies the base file and writes the record" {
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "sbxctr.sh: shadowed squid.conf: edit sbx-local/squid.conf" ]
+  cmp "$LOCAL/squid.conf" "$BASE/squid.conf"
+  cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
+  [ "$(stat -c %a "$LOCAL/squid.conf")" = 644 ]
+  [ "$(shadow_records)" = "$(record_of squid.conf)" ]
+  [ "$(head -n 1 "$LOCAL/SHADOWS")" = '# sbxctr shadows' ]
+}
+
+@test "SH-01 SH-02 the record holds source, commit, and the ancestor sha256" {
+  sbx shadow compose.yaml
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(shadow_records)" = "compose.yaml	tag:v7	$FIX_COMMIT	$(sha_of "$BASE/compose.yaml")" ]
+}
+
+@test "SH-01 SHADOWS records are sorted by name" {
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ]
+  sbx shadow compose.yaml
+  [ "$status" -eq 0 ]
+  sbx shadow acceptance.sh
+  [ "$status" -eq 0 ]
+  [ "$(shadow_records | cut -f1 | tr '\n' ' ')" = "acceptance.sh compose.yaml squid.conf " ]
+}
+
+@test "SH-01 a -dirty base version gives a -dirty commit in the record" {
+  rewrite_manifest "file:$TMP/ck" dev+abcdef1-dirty "$FIX_COMMIT"
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(shadow_records)" = "squid.conf	file:$TMP/ck	$FIX_COMMIT-dirty	$(sha_of "$BASE/squid.conf")" ]
+}
+
+@test "SH-02 LY-04 a name that is not a base file is refused" {
+  local f
+  for f in nope.conf MANIFEST SHADOWS IMAGES.lock .ancestor images \
+    sbx-base/squid.conf ../squid.conf; do
+    sbx shadow "$f"
+    assert_runtime_error "'$f' is not a base file; see 'ls $DEMO/sbx-base'" ||
+      { echo "name: $f" >&2; return 1; }
+  done
+  [ "$(entries "$LOCAL")" = "SHADOWS " ]
+}
+
+@test "SH-02 an existing shadow sbx-local/<f> is refused" {
+  make_shadow squid.conf
+  printf 'mine\n' >"$LOCAL/squid.conf"
+  sbx shadow squid.conf
+  assert_runtime_error "sbx-local/squid.conf exists; edit it, or use --ack after an update"
+  [ "$(cat "$LOCAL/squid.conf")" = mine ]
+  [ "$(shadow_records)" = "$(record_of squid.conf)" ]
+}
+
+@test "SH-02 SH-06 an untracked sbx-local/<f> is refused with the SH-06 text" {
+  printf 'mine\n' >"$LOCAL/squid.conf"
+  sbx shadow squid.conf
+  assert_runtime_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  [ "$(cat "$LOCAL/squid.conf")" = mine ]
+  [ -z "$(shadow_records)" ]
+}
+
+@test "SH-02 SH-07 config mounts --update on an untracked local file gives the SH-06 text" {
+  printf 'services: {}\n' >"$MOUNTS_FILE"
+  sbx config mounts --update
+  assert_runtime_error "sbx-local/compose.mounts.yaml overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow compose.mounts.yaml', and copy your changes back"
+  [ "$(cat "$MOUNTS_FILE")" = 'services: {}' ]
+  [ -z "$(shadow_records)" ]
+}
+
+@test "SH-02 a leftover record and ancestor are replaced" {
+  make_shadow squid.conf
+  rm "$LOCAL/squid.conf"
+  printf 'old\n' >"$LOCAL/.ancestor/squid.conf"
+  change_base squid.conf '# newer base'
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(shadow_records)" = "$(record_of squid.conf)" ]
+  cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
+  cmp "$LOCAL/squid.conf" "$BASE/squid.conf"
+}
+
+@test "SH-02 CM-01 shadow works from a subfolder of the project" {
+  cd "$WS/demo"
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -f "$LOCAL/squid.conf" ]
+  [ ! -e "$WS/demo/sbx-local" ]
+}
+
+# --- shadow --ack (SH-03) ---
+
+@test "SH-03 --ack takes the current base file as the ancestor; the shadow stays" {
+  make_shadow squid.conf
+  printf '# mine\n' >>"$LOCAL/squid.conf"
+  cp "$LOCAL/squid.conf" "$TMP/mine"
+  release_v8_squid
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  sbx shadow --ack squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "sbxctr.sh: acknowledged squid.conf at v8" ]
+  cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
+  [ "$(shadow_records)" = "squid.conf	tag:v8	$REL_COMMIT	$(sha_of "$BASE/squid.conf")" ]
+  cmp "$LOCAL/squid.conf" "$TMP/mine"
+}
+
+@test "SH-03 --ack of a file gone from the base makes it an extra file" {
+  make_shadow acceptance.sh
+  make_shadow squid.conf
+  remove_base acceptance.sh
+  sbx shadow --ack acceptance.sh
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "sbxctr.sh: acceptance.sh is no longer in the base; sbx-local/acceptance.sh is now an extra file" ]
+  [ "$(shadow_records | cut -f1)" = squid.conf ]
+  [ ! -e "$LOCAL/.ancestor/acceptance.sh" ]
+  [ -f "$LOCAL/acceptance.sh" ]
+}
+
+@test "SH-03 --ack needs a record" {
+  sbx shadow --ack squid.conf
+  assert_runtime_error "squid.conf is not shadowed"
+}
+
+# --- stale shadows (SH-04, SH-05, ST) ---
+
+@test "SH-04 ST-02 AC5 refuse: up lists the stale shadow and runs no compose command" {
+  make_shadow squid.conf
+  make_shadow compose.podman.yaml
+  release_v8_squid
+  sbx update
+  [ "$status" -eq 0 ]
+  : >"$STUB_LOG"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  grep -Eq "$(stale_hint_re squid.conf)" <<<"$stderr"
+  [[ $stderr != *"stale shadow: compose.podman.yaml"* ]]
+  no_compose_call
+}
+
+@test "SH-04 a shadow whose base file was removed is stale" {
+  make_shadow acceptance.sh
+  remove_base acceptance.sh
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: stale shadow: acceptance.sh (base changed since the shadow)"
+  no_compose_call
+}
+
+@test "SH-04 an edited shadow of an unchanged base is not stale" {
+  make_shadow squid.conf
+  printf '# mine\n' >>"$LOCAL/squid.conf"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr != *stale* ]]
+  log_has 'docker-compose up'
+}
+
+@test "ST-02 AC5 warn: up warns about the stale shadow and starts" {
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  set_key general stale_shadow warn
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
+  log_has 'docker-compose up'
+}
+
+@test "ST-03 AC5 update never refuses for stale shadows and lists them" {
+  make_shadow squid.conf
+  set_key general stale_shadow refuse
+  release_v8_squid
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "stale shadows:"
+  output_has_line "  squid.conf   (run '$RUN_HINT diff squid.conf')"
+}
+
+@test "ST-04 up --unsafe does not skip the stale check" {
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  sbx up --unsafe
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  no_compose_call
+}
+
+@test "ST-01 an invalid stale_shadow dies" {
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  set_key general stale_shadow maybe
+  sbx up
+  assert_runtime_error "stale_shadow 'maybe' is invalid; use refuse or warn"
+  no_compose_call
+}
+
+@test "SH-05 up ignores a record whose sbx-local/<f> is missing" {
+  make_shadow squid.conf
+  rm "$LOCAL/squid.conf"
+  change_base squid.conf '# changed'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr != *stale* ]]
+  [ "$(compose_var SBX_SQUID_CONF)" = "$BASE/squid.conf" ]
+}
+
+@test "SH-05 config validate warns about a record whose sbx-local/<f> is missing" {
+  make_shadow squid.conf
+  rm "$LOCAL/squid.conf"
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: SHADOWS lists squid.conf, but sbx-local/squid.conf is missing; the base file applies"
+}
+
+# --- untracked files in sbx-local/ (SH-06) ---
+
+@test "SH-06 CM-09 config validate reports an untracked override" {
+  cp "$BASE/squid.conf" "$LOCAL/squid.conf"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+}
+
+@test "SH-06 up refuses an untracked override" {
+  cp "$BASE/squid.conf" "$LOCAL/squid.conf"
+  sbx up
+  assert_runtime_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  log_lacks 'docker-compose up'
+}
+
+@test "SH-06 extra files and folders in sbx-local/ are allowed" {
+  printf 'notes\n' >"$LOCAL/notes.txt"
+  mkdir -p "$LOCAL/custom/sub"
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+}
+
+# --- diff (DF) ---
+
+@test "DF-01 diff of a file without a record dies" {
+  sbx diff squid.conf
+  assert_runtime_error "squid.conf is not shadowed"
+}
+
+@test "DF-01 diff needs the shadow and its ancestor" {
+  make_shadow squid.conf
+  rm "$LOCAL/.ancestor/squid.conf"
+  sbx diff squid.conf
+  assert_runtime_error "squid.conf is not shadowed"
+  make_shadow compose.yaml
+  rm "$LOCAL/compose.yaml"
+  sbx diff compose.yaml
+  assert_runtime_error "compose.yaml is not shadowed"
+}
+
+@test "DF-02 DF-03 diff of an unchanged shadow prints the file and exits 0" {
+  make_shadow squid.conf
+  sbx diff squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  printf '%s\n' "$output" | assert_file_is "$BASE/squid.conf"
+}
+
+@test "DF-02 DF-03 AC6 conflicting changes print diff3 markers and exit 1" {
+  ac6_conflict
+  [ "$(manifest_value version)" = "dev+${FIX_COMMIT:0:7}-dirty" ]
+  sbx diff squid.conf
+  [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
+  [[ $output == *$'<<<<<<< sbx-local/squid.conf\n# local\n||||||| ancestor\n# dirty one\n=======\n# dirty two\n>>>>>>> sbx-base/squid.conf\n'* ]] ||
+    { echo "$output" >&2; return 1; }
+}
+
+@test "DF-03 DF-04 AC6 a clean merge of a dirty file: source exits 0" {
+  use_checkout
+  printf '# dirty base\n' >>"$CK/sbx-base/squid.conf"
+  set_key general base_source "file:$CK"
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  make_shadow squid.conf
+  sed -i '1s/.*/# local first line/' "$LOCAL/squid.conf"
+  printf '# dirty again\n' >>"$CK/sbx-base/squid.conf"
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  sbx diff squid.conf
+  [ "$status" -eq 0 ] || { echo "status $status: $output" >&2; return 1; }
+  [ "${lines[0]}" = "# local first line" ]
+  output_has_line "# dirty again"
+  [[ $output != *'<<<<<<<'* ]]
+}
+
+@test "DF-02 a removed base file compares as an empty file" {
+  make_shadow acceptance.sh
+  remove_base acceptance.sh
+  sbx diff acceptance.sh
+  [ "$status" -eq 0 ] || { echo "status $status: $stderr" >&2; return 1; }
+  [ -z "$output" ]
+}
+
+@test "DF-04 diff writes nothing and needs no network" {
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  unset SBXCTR_GITHUB_URL
+  tree_sum "$DEMO" >"$TMP/before"
+  sbx diff squid.conf
+  [ "$status" -eq 0 ]
+  output_has_line '# changed'
+  tree_sum "$DEMO" | diff "$TMP/before" -
+  log_lacks curl
+}
+
+# --- config validate, project part (CM-09) ---
+
+@test "CM-09 a clean project prints the success line with mounts and shadows" {
+  make_shadow squid.conf
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "sbxctr.sh: local files OK (0 mounts, 1 shadows)"
+}
+
+@test "CM-09 an edited base file is an error" {
+  edit_base squid.conf '# edited'
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/squid.conf was edited (hash differs from MANIFEST)"
+}
+
+@test "CM-09 a missing base file is an error" {
+  remove_base acceptance.sh
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/acceptance.sh missing"
+}
+
+@test "CM-09 a base file without a record in MANIFEST is an error" {
+  base_unlock
+  printf 'x\n' >"$BASE/extra.conf"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/extra.conf is not in MANIFEST"
+}
+
+@test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
+  base_unlock
+  sed -i 's/^format\t1$/format\t3/' "$BASE/MANIFEST"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+}
+
+@test "CM-09 a record whose ancestor is missing is an error" {
+  make_shadow squid.conf
+  rm "$LOCAL/.ancestor/squid.conf"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing"
+}
+
+@test "CM-09 an ancestor that does not match its record is an error" {
+  make_shadow squid.conf
+  printf 'x\n' >>"$LOCAL/.ancestor/squid.conf"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-local/.ancestor/squid.conf does not match its SHADOWS hash"
+}
+
+@test "CM-09 a stale shadow is a warning" {
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
+}
+
+@test "CM-09 SY-01 WS-02 ST-01 BI-07 invalid keys are errors" {
+  set_key general base_source tag:x
+  set_key general primary Bad
+  set_key general stale_shadow maybe
+  set_key general images mine
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: base_source 'tag:x' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>"
+  stderr_has_line "sbxctr.sh: error: primary 'Bad' is invalid: use lowercase letters, digits, and '-'; start with a letter; max 40"
+  stderr_has_line "sbxctr.sh: error: stale_shadow 'maybe' is invalid; use refuse or warn"
+  stderr_has_line "sbxctr.sh: error: images 'mine' is invalid; use published or local"
+}
+
+@test "CM-09 errors of several steps are all reported" {
+  edit_base compose.podman.yaml '# edited'
+  make_shadow squid.conf
+  rm "$LOCAL/.ancestor/squid.conf"
+  set_key general stale_shadow maybe
+  sbx config validate
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^sbxctr\.sh: error: ' <<<"$stderr")" -ge 3 ]
+  [[ $output != *"local files OK"* ]]
+}
+
+# --- invariant checks (IV, AC7) ---
+
+@test "IV-01 up checks the merged config of the effective compose files" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  make_shadow compose.yaml
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q "^docker-compose config --format json | COMPOSE_FILE=$LOCAL/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml " "$STUB_LOG"
+  assert_order '^docker-compose config --format json' '^docker-compose up'
+}
+
+@test "IV-02 IV-03 AC7 an agent network_mode other than none refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_network_host
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent network_mode is 'host', not none"
+  [[ ${stderr##*$'\n'} =~ ^(sbxctr\.sh:\ )?refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
+    { echo "$stderr" >&2; return 1; }
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-04 AC7 up --unsafe warns about the failed check and starts" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_network_host
+  sbx up --unsafe
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q "warning: .*agent network_mode is 'host', not none" <<<"$stderr"
+  stderr_has_line "sbxctr.sh: warning: --unsafe: starting despite failed invariant checks"
+  log_has 'docker-compose up'
+}
+
+@test "IV-02 an agent cap_drop without ALL refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_cap_drop_net_raw
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent cap_drop does not contain ALL"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-02 a bind mount of ../sbx-local into the agent refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_bind ../sbx-local
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a mounts-file entry of a file in sbx-base/ refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  make_shadow compose.mounts.yaml
+  printf 'services:\n  agent:\n    volumes:\n      - "../sbx-base/squid.conf:/home/vscode/squid.conf:ro"\n' >"$MOUNTS_FILE"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a mounts-file entry of the project root refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  make_shadow compose.mounts.yaml
+  printf 'services:\n  agent:\n    volumes:\n      - "..:/home/vscode/proj"\n' >"$MOUNTS_FILE"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a bind mount of / refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_bind /
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a bind mount of sbxctr.toml refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_bind ../sbxctr.toml
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 a mounts-file entry of the user config folder refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  mkdir -p "$XDG_CONFIG_HOME/sbxctr"
+  make_shadow compose.mounts.yaml
+  printf 'services:\n  agent:\n    volumes:\n      - "%s:/home/vscode/cfg:ro"\n' "$XDG_CONFIG_HOME/sbxctr" >"$MOUNTS_FILE"
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent mounts $XDG_CONFIG_HOME/sbxctr, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 sources are compared after realpath" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  ln -s "$BASE" "$TMP/base-link"
+  agent_bind "$TMP/base-link"
+  sbx up
+  [ "$status" -eq 1 ]
+  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config$" <<<"$stderr"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-01 config validate reports a failed invariant as an error" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_network_host
+  sbx config validate
+  [ "$status" -eq 1 ]
+  grep -Eq "^sbxctr\.sh: error: (invariant: )?agent network_mode is 'host', not none$" <<<"$stderr"
+}
+
+@test "IV-05 a failing docker-compose config stops up" {
+  export STUB_CONFIG_RC=1
+  sbx up
+  [ "$status" -eq 1 ]
+  [ "${stderr##*$'\n'}" = "sbxctr.sh: docker-compose config failed; run it with COMPOSE_FILE set to see why" ]
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-05 config validate reports a failing docker-compose config" {
+  export STUB_CONFIG_RC=1
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: docker-compose config failed; run it with COMPOSE_FILE set to see why"
+}
+
+@test "IV-06 with the broker off the check gets the broker placeholders" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq '^SBXI_GH_APPS_CLIENT_ID=.+' "$STUB_LOG.env.config"
+  grep -Eq '^SBXI_GH_APPS_TOKEN_REPOS=.+' "$STUB_LOG.env.config"
+}

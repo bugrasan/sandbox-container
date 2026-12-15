@@ -46,7 +46,12 @@ Implemented now:
 | key | files | sections | default | explanation |
 |---|---|---|---|---|
 | `code_dir` | user | general | `~/code` | folder that holds the project folders |
-| `sandbox_url` | user | general | `https://github.com/bugrasan/sandbox-container` | sandbox repository that init clones |
+| `base_repo` | user | general | `bugrasan/sandbox-container` | GitHub repo `<owner>/<name>` of tag: and git: base sources |
+| `base_source` | project | general | `tag:latest` | where sbx-base/ comes from: tag:<t>, git:<sha>, file:<path>, or latest |
+| `primary` | project | general | project name | repo folder in mnt-workspaces/ that the agent starts in |
+| `stale_shadow` | project | general | `refuse` | up with a stale shadow: refuse or warn |
+| `images` | project | general | `published` | images up uses: published or local (local builds) |
+| `base_image` | user, project | container.agent | empty | base image for local agent builds (empty: the Dockerfile default) |
 | `aliases` | user | general | empty | extra command names for install and completion, comma-separated |
 | `install_dir` | user | general | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
 | `runtime` | user, project | general | `podman` | container runtime for top-level commands: podman or docker |
@@ -189,8 +194,8 @@ User body (after the header, each section preceded by a blank line); it holds ev
 [general]
 # folder that holds the project folders
 # code_dir = "~/code"
-# sandbox repository that init clones
-# sandbox_url = "https://github.com/bugrasan/sandbox-container"
+# GitHub repo <owner>/<name> of tag: and git: base sources
+# base_repo = "bugrasan/sandbox-container"
 # extra command names for install and completion, comma-separated
 # aliases = ""
 # folder that 'install' copies sbxctr.sh to
@@ -211,6 +216,14 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 ```toml
 [general]
+# where sbx-base/ comes from: tag:<t>, git:<sha>, file:<path>, or latest
+# base_source = "tag:latest"
+# repo folder in mnt-workspaces/ that the agent starts in
+# primary = "<name>"
+# up with a stale shadow: refuse or warn
+# stale_shadow = "refuse"
+# images up uses: published or local (local builds)
+# images = "published"
 # container runtime for top-level commands: podman or docker
 # runtime = "podman"
 
@@ -250,3 +263,14 @@ Project body; it holds only the keys whose file scope includes the project file:
 - To get the new lifetime, merge the line into `local/squid.conf`, update its version line, and run `pm proxy-restart`; a user may keep a custom lifetime
 - The proxy `stop_grace_period` stays above 15 seconds so Squid can exit by itself
 - With the template, an ordinary `down` can take about 16 seconds for Squid, plus the other services; active connections may be cut when the 15 seconds end
+
+## S12 – version 7 keys (layout v2)
+
+- `sandbox_url` is removed; in a file it is an unknown key (S3): warning, skipped
+- `base_source`, `primary`, `stale_shadow`, and `images` are project keys in `[general]` (O14); env `SBXCTR_BASE_SOURCE`, `SBXCTR_PRIMARY`, `SBXCTR_STALE_SHADOW`, `SBXCTR_IMAGES` (S5); `init --base-source` beats them all for `init`
+- `base_repo` is a user key in `[general]`; env `SBXCTR_BASE_REPO`
+- `base_image` is allowed in `[container.agent]` of both files; env `SBXCTR_BASE_IMAGE`; only `build` reads it
+- The project template writes `primary` as `# primary = "<name>"` with the real project name
+- Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, ST-01, BI-07)
+- S10 for version 7: `readonly VERSION=7`; the project-copy check is removed
+- S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check

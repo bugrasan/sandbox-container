@@ -1,0 +1,193 @@
+name: images
+
+# Builds the images agent, proxy, and broker for amd64 and arm64 and
+# publishes them to ghcr.io (RL-04 to RL-09 of docs/spec-layout-v2.md)
+on:
+  pull_request:
+    paths:
+      - "images/**"
+      - sbx-base/compose.yaml
+      - sbx-base/compose.broker.yaml
+      - .github/workflows/images.yaml
+      - .github/scripts/image-checks.sh
+  push:
+    branches: [main]
+    paths:
+      - "images/**"
+      - sbx-base/compose.yaml
+      - sbx-base/compose.broker.yaml
+      - .github/workflows/images.yaml
+      - .github/scripts/image-checks.sh
+  # Weekly rebuild without cache: picks up fixes of the base images
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# A new PR push cancels the older PR run; main runs one after the other
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # gh run list: the last successful run on main
+      actions: read
+    outputs:
+      images: ${{ steps.changed.outputs.images }}
+    steps:
+      - name: Check out the history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the commit range
+        id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          head=$GITHUB_SHA
+          if [[ $EVENT == pull_request ]]; then
+            base=$PR_BASE
+          else
+            # RL-06: a run that publishes checks every change since the last
+            # successful run on main, so a failed, replaced (concurrency
+            # keeps one pending run), or scheduled run publishes no unchecked
+            # change and builds every image changed since then
+            base=$(gh run list -R "$REPO" -w images.yaml -b main -s success \
+              -L 50 --json headSha,event \
+              -q 'map(select(.event != "pull_request"))[0].headSha // ""') ||
+              base=
+          fi
+          # No successful run yet, or a force push dropped its commit from
+          # the history: check against the parent of head instead
+          if [[ ! $base =~ ^[0-9a-f]{40}$ || $base =~ ^0+$ ]] ||
+            ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "::notice::base '$base' not usable; using the parent of $head"
+            base=$(git rev-parse --verify -q "$head^" || echo "$head")
+          fi
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+          echo "head=$head" >>"$GITHUB_OUTPUT"
+
+      - name: Check the image versions
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: .github/scripts/image-checks.sh "$BASE" "$HEAD"
+
+      - name: List the changed images
+        id: changed
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: |
+          images=$(.github/scripts/image-checks.sh --list-changed "$BASE" "$HEAD" |
+            paste -sd' ')
+          echo "images=$images" >>"$GITHUB_OUTPUT"
+          echo "changed images: ${images:-none}" >>"$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [agent, proxy, broker]
+    steps:
+      - name: Decide whether to build and push
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          CHANGED: ${{ needs.checks.outputs.images }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          # RL-05: a PR or push builds only changed images; the weekly and
+          # manual runs rebuild every image
+          case $EVENT in
+            schedule | workflow_dispatch) build=true ;;
+            *) [[ " $CHANGED " == *" $IMAGE "* ]] && build=true || build=false ;;
+          esac
+          # Only main publishes; a PR or a dispatch on another branch builds
+          push=false
+          if [[ $build == true && $EVENT != pull_request &&
+            $REF == refs/heads/main ]]; then
+            push=true
+          fi
+          echo "build=$build" >>"$GITHUB_OUTPUT"
+          echo "push=$push" >>"$GITHUB_OUTPUT"
+          echo "$IMAGE: build=$build push=$push" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the repo
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute the tags
+        id: meta
+        if: steps.plan.outputs.build == 'true'
+        env:
+          IMAGE: ${{ matrix.image }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          version=$(head -n 1 "images/$IMAGE/VERSION")
+          version=${version%$'\r'}
+          if [[ ! $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::images/$IMAGE/VERSION '$version' is not X.Y.Z"
+            exit 1
+          fi
+          # RL-08: X.Y.Z, X.Y, X, and an immutable dated tag; owner lowercase;
+          # a re-run keeps the run number, so the attempt is part of the tag
+          name=ghcr.io/${OWNER,,}/sbx-$IMAGE
+          {
+            echo "tags<<EOF"
+            echo "$name:$version"
+            echo "$name:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            echo "$name:${BASH_REMATCH[1]}"
+            echo "$name:$version-$(date -u +%Y%m%d).$RUN_NUMBER.$RUN_ATTEMPT"
+            echo "EOF"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        if: steps.plan.outputs.build == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        if: steps.plan.outputs.build == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        if: steps.plan.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        if: steps.plan.outputs.build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/${{ matrix.image }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.plan.outputs.push == 'true' }}
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}

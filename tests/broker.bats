@@ -37,7 +37,7 @@ setup() {
   mkdir -p "$BATS_TEST_TMPDIR/run"
   MOCK_PID=""
   start_mock
-  export PATH="$ROOT/broker:$PATH"
+  export PATH="$ROOT/images/broker:$PATH"
   export GH_APP_CLIENT_ID=Iv1.test GH_APP_INSTALLATION_ID=42
   export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   export BROKER_KEY_DIR="$KEYDIR" BROKER_SOCK="$SOCK" BROKER_EGRESS_SOCK=
@@ -152,7 +152,7 @@ age_file() { # file seconds
   python3 -c 'import os,sys,time; t=time.time()-int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2"
 }
 
-# The gh shim of Dockerfile.agent: it sets GH_REAL and delegates to
+# The gh shim of images/agent/Dockerfile: it sets GH_REAL and delegates to
 # gh-token-client gh; the log records each invocation
 install_gh_shim() {
   local real
