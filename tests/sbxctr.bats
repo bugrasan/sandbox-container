@@ -406,20 +406,24 @@ installed_copy() {
 
 # --- pm proxy-restart ---
 
-@test "V7-17 pm: proxy-restart checks the effective squid.conf then restarts proxy" {
+@test "V7-17 pm: proxy-restart checks the effective squid.conf then recreates proxy" {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ]
   local p
   p=$(grep '^podman ' "$STUB_LOG")
   [[ "$p" == *"squid -k parse -f /c.conf"* ]]
   [[ "$p" == *"-v $BASE/squid.conf:/c.conf:ro"* ]] || { echo "$p" >&2; return 1; }
-  [ "$(compose_args)" = "restart proxy" ]
+  [ "$(compose_args)" = "up -d --no-deps --force-recreate proxy" ]
+  [ "$(compose_var SBX_SQUID_CONF)" = "$BASE/squid.conf" ]
+  # a new shadow changes the mount source: restart would keep the old one
   make_shadow squid.conf
   : >"$STUB_LOG"
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ]
   p=$(grep '^podman ' "$STUB_LOG")
   [[ "$p" == *"-v $LOCAL/squid.conf:/c.conf:ro"* ]] || { echo "$p" >&2; return 1; }
+  [ "$(compose_args)" = "up -d --no-deps --force-recreate proxy" ]
+  [ "$(compose_var SBX_SQUID_CONF)" = "$LOCAL/squid.conf" ]
 }
 
 @test "pm: proxy-restart with a failing check exits 1 without restart" {
@@ -429,6 +433,7 @@ installed_copy() {
   [[ "$output" == *"squid.conf check failed; proxy not restarted"* ]]
   grep -q '^podman ' "$STUB_LOG"
   log_lacks "docker-compose restart"
+  log_lacks "docker-compose up"
 }
 
 @test "pm: proxy-restart without podman exits 1 without restart" {

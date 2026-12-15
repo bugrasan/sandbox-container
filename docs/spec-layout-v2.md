@@ -117,6 +117,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - "has changes" means `git -C <path> status --porcelain` prints anything
 - MF-04 The release asset carries a `MANIFEST` with `format`, `version`, `commit`, and the `file` records (RL-03); `init` and `update` verify every `file` hash, then write the final `MANIFEST` with all five record types
 - MF-05 Verification fails, and nothing is written, when a listed file is missing, a hash differs, or the snapshot holds a file without a `file` record: `base snapshot check failed: <f>: <reason>`, exit 1
+  - a snapshot without any base file fails too: `base snapshot check failed: no base files in the source`, exit 1
 
 ## SY – sources and fetch
 
@@ -135,6 +136,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - SY-04 The hidden environment variable `SBXCTR_GITHUB_URL` replaces `<gh>` (tests only; not in help, completion, README, or INSTRUCTIONS)
 - SY-05 A failed download or `ls-remote` dies `cannot fetch <what> from <url>`, exit 1; `curl` runs with `-fsSL`
 - SY-06 Every fetch builds the new snapshot in a temp folder inside `<root>`, verifies it (MF-05), writes `MANIFEST`, sets the modes of LY-06, and only then replaces `sbx-base/` (rename of the old folder, rename of the new one, removal of the old one); an error leaves `sbx-base/` as it was
+  - a base file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
 
 ## SH – shadows
 
@@ -257,7 +259,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - CM-04 `up` gets `--unsafe` (IV-04)
 - CM-05 `update [--dry-run]` (F2)
   - fetches from `base_source` as SY-06 and replaces `sbx-base/`
-    - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it before `pm down`
+    - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
       - edited: `warning: sbx-base/<f> was edited; update replaces it; to keep the edits, copy the file away, run update, then '<PROG> shadow <f>' and reapply them` (a `shadow` before `update` would record the edited file as the ancestor)
       - missing: `warning: sbx-base/<f> is missing; update restores it`
@@ -266,10 +268,15 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` when an image is local, then `docker-compose pull` for the services whose image is not local, then `pm up`
+    - before the lock it checks `primary` (WS-02), `broker`, `images` (BI-07), and `stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
+    - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
+    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
+    - it builds only the local images that IM-03 selects, not every image of BI-03
     - an image is local when IM-03 resolves it through step 3, as for `up`: `images = "local"`, BI-01 holds, and neither the environment nor `IMAGES.lock` sets it; with `images = "published"` and a `file:` source it builds nothing and pulls `agent` and `proxy` (and `broker` with the broker on)
     - a service whose image the caller set in the environment to a `localhost/` reference is neither built nor pulled, as `images lock` skips it
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
+  - `AT-L2-source` compares the source of the agent's `/workspaces` mount, as `ENGINE inspect` (default `podman`) reports it, with the physical path of `<root>/mnt-workspaces`
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`
 - CM-09 `config validate` (F3), project part, in this order; each problem is one `<PROG>: error: <text>` line on stderr, warnings stay warnings, and the exit status is 1 when any error was printed:
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
@@ -291,13 +298,16 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
 - RL-06 Triggers (O15, O36, D22):
   - `pull_request` and `push` to `main` with changes under `images/**`, `sbx-base/compose.yaml`, `sbx-base/compose.broker.yaml`, or the workflow: checks (RL-07), then build; push only on `push`
-  - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: build every image with `--no-cache` and push
+  - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: checks (RL-07), then build every image with `--no-cache` and push
+  - every run except `pull_request` checks the range from the head of the last successful run of the workflow on `main` (not a `pull_request` run) to its own head; without such a run, or when its commit is gone, from the parent of head
+    - so a failed run, a pending run that GitHub replaced in the concurrency group, or a scheduled rebuild never publishes an image change that the checks did not pass, and a push builds every image that changed since the last successful run
+  - no build runs unless the checks succeed
 - RL-07 `.github/scripts/image-checks.sh <base sha> <head sha>` fails (exit 1, one `error:` line per problem) when (D24, O36, AC8):
   - the files of an image changed but its `VERSION` did not
   - a `VERSION` is not `^[0-9]+\.[0-9]+\.[0-9]+$` or is not higher than before
   - the major of a `VERSION` at `<head>` differs from the major that `sbx-base/compose.yaml` or `compose.broker.yaml` references for that image
 - RL-08 Image names `ghcr.io/<owner>/sbx-<image>` with `<owner>` in lowercase (O15)
-  - a push publishes `:<X.Y.Z>`, `:<X.Y>`, `:<X>`, and the immutable `:<X.Y.Z>-<yyyymmdd>.<run number>`
+  - a push publishes `:<X.Y.Z>`, `:<X.Y>`, `:<X>`, and the immutable `:<X.Y.Z>-<yyyymmdd>.<run number>.<run attempt>`; a re-run keeps the run number, so the attempt keeps the tag of an earlier attempt
   - the weekly rebuild pushes the same four tags with a new date and run number
   - each image carries the label `org.opencontainers.image.source` with the repo URL
 - RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`

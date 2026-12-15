@@ -68,7 +68,13 @@ check AT-L2 "$(find "$project/mnt-workspaces" -mindepth 1 -maxdepth 1 -printf '%
 # mountinfo: field 4 is the source path in its file system, 5 the mount point
 mounts=$(agent cat /proc/self/mountinfo)
 check AT-L2-mount /workspaces "$(awk '$5 == "/workspaces" || index($5, "/workspaces/") == 1 { print $5 }' <<< "$mounts" | paste -sd' ')"
-check AT-L2-source mnt-workspaces "$(awk '$5 == "/workspaces" { n = split($4, p, "/"); print p[n] }' <<< "$mounts")"
+# The engine's mount source, as field 4 is "/" when mnt-workspaces is its
+# own file system
+engine=${ENGINE:-podman}
+ws_src=$("$engine" inspect --format '{{range .Mounts}}{{if eq .Destination "/workspaces"}}{{.Source}}{{end}}{{end}}' \
+  "$SBXI_NAME.agent" 2>&1) || ws_src="inspect failed: $ws_src"
+[ ! -d "$ws_src" ] || ws_src=$(cd "$ws_src" && pwd -P)
+check AT-L2-source "$(cd "$project/mnt-workspaces" && pwd -P)" "$ws_src"
 # Seeing the base, the shadows, or the config, the agent could rewrite its
 # own policy
 check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-base|sbx-local|sbxctr\.toml)(/|$)')"
@@ -124,7 +130,6 @@ if [ "${SBXI_BROKER:-}" = on ]; then
   # and writable once the broker image mounts it; Podman copies the owner of the image
   # directory onto a new volume, so the first mount must use the socket image, which
   # has no /run/broker (the broker image would set the state first and mask the regression)
-  engine=${ENGINE:-podman}
   owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket" 2>&1) ||
     owner_image="inspect failed: $owner_image"
   # The image the broker service runs (IM-03); SBX_BROKER_IMAGE wins if set

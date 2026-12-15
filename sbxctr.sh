@@ -907,7 +907,9 @@ copy_base_files() {
   local f
   [ -d "$1" ] || die "base snapshot check failed: no sbx-base/ folder in the source"
   while IFS= read -r -d '' f; do
-    [ "$f" = MANIFEST ] || cp -- "$1/$f" "$FETCH_NEW/$f"
+    [ "$f" != MANIFEST ] || continue
+    # init runs the fetch in a condition, where set -e is off
+    cp -- "$1/$f" "$FETCH_NEW/$f" || die "cannot copy $f from $1"
   done < <(find "$1" -mindepth 1 -maxdepth 1 -type f -printf '%f\0')
 }
 
@@ -1007,6 +1009,8 @@ fetch_base() {
       M_VERSION=dev+${M_COMMIT:0:7} M_SOURCE=file:$p
       [ -z "$(git -C "$p" status --porcelain)" ] || M_VERSION+=-dirty ;;
   esac
+  # MF-05: a snapshot without base files would leave up nothing to run
+  ((${#M_NAMES[@]})) || die "base snapshot check failed: no base files in the source"
   write_manifest "$FETCH_NEW"
   find "$FETCH_NEW" -mindepth 1 -maxdepth 1 -type f -exec chmod 0444 {} +
   chmod 0555 "$FETCH_NEW"
@@ -2038,13 +2042,15 @@ resolve_images() {
 }
 
 # BI-03: builds every local image with podman; the broker image only with
-# the broker on. No local image is a usage error of build (DF9)
+# the broker on. No local image is a usage error of build (DF9). Image
+# names as arguments limit the build to them (update --rebuild, CM-05)
 build_images() {
   local pair img base_image n=0
   local -a args
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
+    (($# == 0)) || [[ " $* " == *" $img "* ]] || continue
     local_image "$img" || continue
     n=$((n + 1))
   done
@@ -2057,6 +2063,7 @@ build_images() {
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
+    (($# == 0)) || [[ " $* " == *" $img "* ]] || continue
     local_image "$img" || continue
     [ -f "$IMG_DF" ] || die "$IMG_DF missing; cannot build $IMG_TAG"
     args=(build -t "$IMG_TAG" -f "$IMG_DF")
@@ -2803,7 +2810,8 @@ broker_check() {
 }
 
 # Checks the effective squid.conf with squid in the proxy image, then
-# restarts the proxy
+# recreates the proxy: restart would keep the mount source of the old file
+# (a new or removed shadow)
 proxy_restart() {
   local img
   command -v podman >/dev/null || die "podman not found"
@@ -2813,7 +2821,7 @@ proxy_restart() {
     --network=none --http-proxy=false \
     -v "$EFF":/c.conf:ro "$img" \
     squid -k parse -f /c.conf || die "$EFF_REL check failed; proxy not restarted"
-  exec docker-compose restart proxy
+  exec docker-compose up -d --no-deps --force-recreate proxy
 }
 
 # CM-07: runs the effective acceptance.sh (RS-02) with bash
@@ -3340,7 +3348,9 @@ init_main() {
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
   else code_dir=$(setting code_dir "$HOME/code")
   fi
-  BASE_SOURCE=${src:-$(setting base_source tag:latest)}
+  # V7-14: never the base_source of a project above the cwd, which the new
+  # sbxctr.toml would not record
+  BASE_SOURCE=${src:-${SBXCTR_BASE_SOURCE:-tag:latest}}
   # V7-14 step 3: a valid source from SBXCTR_BASE_SOURCE other than the
   # default goes into the new file, so later commands use the same source;
   # an invalid one is left to the fetch error
@@ -3390,6 +3400,10 @@ init_main() {
   plan_dir mnt-workspaces/worktrees mnt-workspaces/worktrees/ >/dev/null
   plan_dir sbx-local sbx-local/ >/dev/null
   [ ! -d "$dir/.hidden" ] || die "$dir/.hidden exists and is a folder"
+  # the swap of the fetch would remove an sbx-base/ without MANIFEST
+  if [[ -e $dir/sbx-base || -L $dir/sbx-base ]] && [ ! -f "$dir/sbx-base/MANIFEST" ]; then
+    die "$dir/sbx-base exists without MANIFEST; move it away first"
+  fi
   echo "Project folder: $dir"
   ((!here)) || echo "Project name: $name"
   plan_dir mnt-home mnt-home/
@@ -4123,10 +4137,20 @@ exec_main() {
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
 }
 
+# UP-10: the warning of update --rebuild, orange on a terminal
+rebuild_warning() {
+  local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[38;5;208m%s\e[0m\n' "$w" >&2
+  else
+    printf '%s\n' "$w" >&2
+  fi
+}
+
 update_main() {
   local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
   local -A old_files=()
-  local -a changed=() stale=() pull=()
+  local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
   excl '--rebuild --dry-run'
   ! opt_set --dry-run || dry=1
@@ -4135,6 +4159,13 @@ update_main() {
   load_config
   project_paths
   load_base_source
+  if ((rebuild)); then
+    # CM-05: the setting checks of up come before any change
+    check_primary
+    broker_is_on || true
+    images_mode
+    stale_mode
+  fi
   # CMD-33: no lifecycle command may run during the fetch and the swap;
   # --dry-run writes nothing
   ((dry)) || acquire_lock
@@ -4178,12 +4209,23 @@ update_main() {
   while IFS= read -r f; do
     ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
   done < <(live_shadows)
+  # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
+  if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
   if ((dry)); then
     cleanup_fetch
     trap - EXIT INT TERM
   else
+    if ((rebuild == 1)); then
+      rebuild_warning
+      # CM-05: down with the old compose files, so that a service the new
+      # base removes or renames goes too; pm down takes the lock itself
+      release_lock
+      "$self" pm down || exit 1
+      acquire_lock
+      trap 'cleanup_fetch; release_lock' EXIT
+    fi
     swap_base
-    # pm down and pm up of --rebuild take the lock themselves
+    # pm up of --rebuild takes the lock itself
     release_lock
   fi
   if ((same)); then
@@ -4203,22 +4245,15 @@ update_main() {
     echo "stale shadows:"
     for f in "${stale[@]}"; do echo "  $f   (run '$RUN diff $f')"; done
   fi
+  # the messages of ST-02, against the new snapshot
+  ((rebuild != 2)) || check_stale refuse
   ((rebuild)) || return 0
-  # UP-09 with the steps of CM-05: down, build of the local images, pull of
-  # the other images, up
-  f='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
-  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[38;5;208m%s\e[0m\n' "$f" >&2
-  else
-    printf '%s\n' "$f" >&2
-  fi
-  "$self" pm down || exit 1
+  # UP-09 with the steps of CM-05: down (above), build of the local images,
+  # pull of the other images, up
   load_manifest
-  check_primary
   BROKER=off
   ! broker_is_on || BROKER=on
   # the rule of up (IM-03): local only with images = "local" and BI-01
-  images_mode
   read_lock
   pull=(socket)
   for f in "${IMAGE_VARS[@]}"; do
@@ -4226,9 +4261,9 @@ update_main() {
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
     # a localhost/ image the caller set exists only here, as in images lock
     [[ ${USER_IMAGES[${f#*:}]-} != localhost/* ]] || continue
-    if uses_local_image "$img" "${f#*:}"; then rebuild=2; else pull+=("$img"); fi
+    if uses_local_image "$img" "${f#*:}"; then build+=("$img"); else pull+=("$img"); fi
   done
-  if ((rebuild == 2)); then "$self" pm build || exit 1; fi
+  ((${#build[@]} == 0)) || build_images "${build[@]}"
   broker_placeholders
   export_compose_env
   resolve_images

@@ -534,7 +534,7 @@ It writes nothing.
 | `sbxctr pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
 | `sbxctr pm down` | Stop and remove everything, including the socket volume (`down -v`) |
 | `sbxctr pm down --now` | Like `pm down`, but `docker-compose down -v --timeout <n>` with `n` = `down_now_timeout` (default 3 s per container, not a total limit); the timeout replaces the stop grace periods, including the broker's, so a container can be killed before it finishes |
-| `sbxctr pm proxy-restart` | Check the effective `squid.conf` with Squid in the proxy image, then restart only the proxy |
+| `sbxctr pm proxy-restart` | Check the effective `squid.conf` with Squid in the proxy image, then recreate only the proxy |
 | `sbxctr pm broker-restart [--max-runtime=<duration>] [--revoke-grace=<seconds>]` | Only with the broker on: recreate the token broker and load the key again; the options apply to this broker run only (section 12) |
 | `sbxctr pm broker-check` | Only with the broker on: report the broker state and test the token and `gh` in the agent; changes nothing (section 12) |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP`, `WARN`, and the `AT-20` note are informational |
@@ -575,7 +575,7 @@ By default (`images = "published"`), the sandbox runs the images that CI builds 
 | `SBX_BROKER_IMAGE` | `broker` | `ghcr.io/bugrasan/sbx-broker:1` |
 
 - Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; the compose files name only the major tag, such as `:1`
-- CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and an immutable dated tag `:X.Y.Z-<yyyymmdd>.<run number>`, and rebuilds every image once a week, so a major tag moves
+- CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and an immutable dated tag `:X.Y.Z-<yyyymmdd>.<run number>.<run attempt>`, and rebuilds every image once a week, so a major tag moves
 - The `socket` service always runs `docker.io/library/debian:trixie-slim`
 
 For each image, the first match wins:
@@ -1032,7 +1032,8 @@ Files outside `/home/vscode` in the image keep UID 1000 (see `docs/tech-debt.md`
 ### Check and restart the proxy by hand
 
 After you edit `sbx-local/squid.conf` (section 9):
-1. Check the file with a temporary container of the proxy image; a non-zero exit means a broken file.
+1. Set `SBX_SQUID_CONF` again, as a new or removed shadow changes the effective file: `export SBX_SQUID_CONF=$(eff squid.conf)`.
+   Check the file with a temporary container of the proxy image; a non-zero exit means a broken file.
    Docker:
    ```bash
    docker run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
@@ -1046,7 +1047,8 @@ After you edit `sbx-local/squid.conf` (section 9):
      -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}" \
      squid -k parse -f /c.conf
    ```
-2. Restart only the proxy with `restart proxy` in place of `up -d`.
+2. Recreate only the proxy with `up -d --no-deps --force-recreate proxy` in place of `up -d`.
+   `restart proxy` would keep the mount of the old file.
    Squid is not PID 1 here, so `kill -HUP 1` does not reload it.
    Egress stops for a moment; the agent container keeps running.
 

@@ -611,6 +611,69 @@ first_line() {
   run ! grep -q '^docker-compose pull ' "$STUB_LOG"
 }
 
+# Wraps the docker-compose stub: a down call also logs the base version it
+# sees, "down sees <version>"
+stub_down_version() {
+  mv "$TMP/stubs/docker-compose" "$TMP/stubs/dc-orig"
+  cat >"$TMP/stubs/docker-compose" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1-}" = down ]; then
+  echo "down sees $(awk -F '\t' '$1 == "version" { print $2 }' sbx-base/MANIFEST)" >>"$STUB_LOG"
+fi
+exec "${0%/*}/dc-orig" "$@"
+STUB
+  chmod +x "$TMP/stubs/docker-compose"
+}
+
+@test "CM-05 --rebuild runs pm down with the old compose files" {
+  release_v8_squid
+  stub_down_version
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -qx 'down sees v7' "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
+  [ "$(manifest_value version)" = v8 ]
+  grep -q '^docker-compose up -d ' "$STUB_LOG"
+}
+
+@test "CM-05 --rebuild checks primary, broker, and images before pm down" {
+  local kv want
+  for kv in "PRIMARY=Bad=primary 'Bad' is invalid" \
+    "BROKER=maybe=broker is 'maybe'" "IMAGES=bogus=images 'bogus' is invalid"; do
+    want=${kv#*=*=}
+    kv=${kv%="$want"}
+    : >"$STUB_LOG"
+    run --separate-stderr env "SBXCTR_$kv" "$SCRIPT" update --rebuild
+    [ "$status" -eq 1 ] || { echo "$kv: status $status" >&2; return 1; }
+    [[ $stderr == *"$want"* ]] || { echo "$kv: $stderr" >&2; return 1; }
+    no_compose_call
+  done
+}
+
+@test "CM-05 ST-03 --rebuild with a stale shadow updates, then stops before pm down" {
+  make_shadow squid.conf
+  release_v8_squid
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 1 ]
+  output_has_line "sbxctr.sh: updated sbx-base: v7 -> v8"
+  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  [ "$(manifest_value version)" = v8 ]
+  no_compose_call
+  [ ! -e "$LOCAL/.lifecycle.lock" ]
+}
+
+@test "CM-05 --rebuild builds only the local images it uses" {
+  use_checkout
+  set_key general base_source "file:$CK"
+  set_key general images local
+  export SBX_AGENT_IMAGE=ghcr.io/x/sbx-agent:1
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^podman|build|-t|localhost/sbx-proxy:demo-' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  run ! grep -q '^podman|build|-t|localhost/sbx-agent' "$STUB_LOG"
+  grep -q '^docker-compose pull socket agent ' "$STUB_LOG"
+}
+
 @test "UP-09 --rebuild asks no question" {
   run --separate-stderr bash -c '"$1" update --rebuild </dev/null' _ "$SCRIPT"
   [ "$status" -eq 0 ]

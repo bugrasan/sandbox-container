@@ -287,6 +287,41 @@ git_at_least() {
   [ -d "$PROJ/mnt-workspaces/demo/.git" ]
 }
 
+@test "V7-14 SY-06 init: a base file that cannot be copied fails the fetch" {
+  use_checkout
+  init_fixture
+  chmod 0000 "$CK/sbx-base/squid.conf"
+  run_init --name demo --repo "$REPO" --base-source "file:$CK"
+  chmod 0644 "$CK/sbx-base/squid.conf"
+  [ "$status" -eq 1 ]
+  [ "${stderr##*$'\n'}" = "error: cannot copy squid.conf from $CK/sbx-base" ] ||
+    { echo "$stderr" >&2; return 1; }
+  [ ! -e "$PROJ/sbx-base" ]
+}
+
+@test "V7-14 init --here: an sbx-base/ without MANIFEST dies before any change" {
+  local d=$TMP/w/_proj
+  mkdir -p "$d/sbx-base"
+  printf 'mine\n' >"$d/sbx-base/notes.txt"
+  cd "$d"
+  run --separate-stderr "$SCRIPT" init --here </dev/null
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "sbxctr.sh: $d/sbx-base exists without MANIFEST; move it away first" ]
+  [ "$(entries "$d")" = "sbx-base " ]
+  [ "$(cat "$d/sbx-base/notes.txt")" = mine ]
+}
+
+@test "V7-14 init inside another project ignores its base_source" {
+  init_fixture
+  set_key general base_source tag:v99
+  cd "$WS/demo"
+  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "  fetch sbx-base/ from tag:latest"
+  [ "$(manifest_value source "$PROJ/sbx-base")" = tag:v7 ]
+  file_has_line "$PROJ/sbxctr.toml" '# base_source = "tag:latest"'
+}
+
 # --- MANIFEST and sources (MF, SY) ---
 
 @test "MF-01 MF-04 the MANIFEST of a fetched base has all records in order" {
@@ -520,6 +555,16 @@ git_at_least() {
   [ "$status" -eq 1 ]
   [[ $stderr =~ ^sbxctr\.sh:\ base\ snapshot\ check\ failed:\ extra\.conf:\ .+$ ]] ||
     { echo "$stderr" >&2; return 1; }
+  tree_sum "$DEMO" | diff "$TMP/before" -
+}
+
+@test "MF-05 SY-06 a source without base files fails the check and keeps sbx-base/" {
+  use_checkout
+  rm "$CK"/sbx-base/*
+  set_key general base_source "file:$CK"
+  tree_sum "$DEMO" >"$TMP/before"
+  sbx update
+  assert_runtime_error "base snapshot check failed: no base files in the source"
   tree_sum "$DEMO" | diff "$TMP/before" -
 }
 

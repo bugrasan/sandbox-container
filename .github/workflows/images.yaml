@@ -32,11 +32,12 @@ concurrency:
 
 jobs:
   checks:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
+      # gh run list: the last successful run on main
+      actions: read
     outputs:
       images: ${{ steps.changed.outputs.images }}
     steps:
@@ -51,12 +52,24 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           head=$GITHUB_SHA
-          if [[ $EVENT == pull_request ]]; then base=$PR_BASE; else base=$BEFORE; fi
-          # A new branch has an all-zero before, and a force push can drop
-          # it from the history: check against the parent of head instead
+          if [[ $EVENT == pull_request ]]; then
+            base=$PR_BASE
+          else
+            # RL-06: a run that publishes checks every change since the last
+            # successful run on main, so a failed, replaced (concurrency
+            # keeps one pending run), or scheduled run publishes no unchecked
+            # change and builds every image changed since then
+            base=$(gh run list -R "$REPO" -w images.yaml -b main -s success \
+              -L 50 --json headSha,event \
+              -q 'map(select(.event != "pull_request"))[0].headSha // ""') ||
+              base=
+          fi
+          # No successful run yet, or a force push dropped its commit from
+          # the history: check against the parent of head instead
           if [[ ! $base =~ ^[0-9a-f]{40}$ || $base =~ ^0+$ ]] ||
             ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             echo "::notice::base '$base' not usable; using the parent of $head"
@@ -84,10 +97,6 @@ jobs:
 
   build:
     needs: checks
-    # schedule and dispatch skip the checks job; build anyway
-    if: >-
-      !cancelled()
-      && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -135,6 +144,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
           OWNER: ${{ github.repository_owner }}
           RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           version=$(head -n 1 "images/$IMAGE/VERSION")
           version=${version%$'\r'}
@@ -142,14 +152,15 @@ jobs:
             echo "::error::images/$IMAGE/VERSION '$version' is not X.Y.Z"
             exit 1
           fi
-          # RL-08: X.Y.Z, X.Y, X, and an immutable dated tag; owner lowercase
+          # RL-08: X.Y.Z, X.Y, X, and an immutable dated tag; owner lowercase;
+          # a re-run keeps the run number, so the attempt is part of the tag
           name=ghcr.io/${OWNER,,}/sbx-$IMAGE
           {
             echo "tags<<EOF"
             echo "$name:$version"
             echo "$name:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
             echo "$name:${BASH_REMATCH[1]}"
-            echo "$name:$version-$(date -u +%Y%m%d).$RUN_NUMBER"
+            echo "$name:$version-$(date -u +%Y%m%d).$RUN_NUMBER.$RUN_ATTEMPT"
             echo "EOF"
           } >>"$GITHUB_OUTPUT"
 
