@@ -120,11 +120,28 @@ ac6_conflict() {
   [ "$(entries "$LOCAL")" = "SHADOWS " ]
 }
 
-@test "SH-02 an existing sbx-local/<f> is refused" {
+@test "SH-02 an existing shadow sbx-local/<f> is refused" {
+  make_shadow squid.conf
   printf 'mine\n' >"$LOCAL/squid.conf"
   sbx shadow squid.conf
   assert_runtime_error "sbx-local/squid.conf exists; edit it, or use --ack after an update"
   [ "$(cat "$LOCAL/squid.conf")" = mine ]
+  [ "$(shadow_records)" = "$(record_of squid.conf)" ]
+}
+
+@test "SH-02 SH-06 an untracked sbx-local/<f> is refused with the SH-06 text" {
+  printf 'mine\n' >"$LOCAL/squid.conf"
+  sbx shadow squid.conf
+  assert_runtime_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  [ "$(cat "$LOCAL/squid.conf")" = mine ]
+  [ -z "$(shadow_records)" ]
+}
+
+@test "SH-02 SH-07 config mounts --update on an untracked local file gives the SH-06 text" {
+  printf 'services: {}\n' >"$MOUNTS_FILE"
+  sbx config mounts --update
+  assert_runtime_error "sbx-local/compose.mounts.yaml overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow compose.mounts.yaml', and copy your changes back"
+  [ "$(cat "$MOUNTS_FILE")" = 'services: {}' ]
   [ -z "$(shadow_records)" ]
 }
 

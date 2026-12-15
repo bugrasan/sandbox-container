@@ -25,11 +25,13 @@ die() {
   die "commit '$commit' is not 40 lowercase hex digits"
 
 # Base files: regular files directly in <dir>, MANIFEST excluded, C order
+# The reserved names of LY-04 are never base files, as in sbxctr.sh;
+# MANIFEST is this script's output, so a rerun replaces it
 names=()
 while IFS= read -r f; do
   [[ $f == MANIFEST ]] && continue
   case $f in
-    SHADOWS | IMAGES.lock) die "$f is a reserved name (LY-04)" ;;
+    SHADOWS | IMAGES.lock | .ancestor | images) die "$f is a reserved name (LY-04)" ;;
   esac
   [[ $f == *$'\t'* ]] && die "file name with a tab: '$f'"
   names+=("$f")

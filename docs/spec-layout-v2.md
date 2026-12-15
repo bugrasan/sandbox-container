@@ -149,6 +149,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - SH-02 `shadow <f>` (D15)
   - `<f>` must be a base file name (no `/`, not reserved): else `'<f>' is not a base file; see 'ls <root>/sbx-base'`, exit 1
   - `sbx-local/<f>` exists: `sbx-local/<f> exists; edit it, or use --ack after an update`, exit 1
+    - without a `SHADOWS` record for `<f>` the text is that of SH-06 instead (`sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`), also when `config mounts` runs SH-02 (SH-07)
   - copies `sbx-base/<f>` to `sbx-local/<f>` (mode `0644`) and to `sbx-local/.ancestor/<f>`, writes the `SHADOWS` record, prints `<PROG>: shadowed <f>: edit sbx-local/<f>`
   - a leftover record or ancestor for `<f>` is replaced
 - SH-03 `shadow --ack <f>` (O7) needs a record for `<f>`: else `<f> is not shadowed`, exit 1
@@ -255,6 +256,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - CM-04 `up` gets `--unsafe` (IV-04)
 - CM-05 `update [--dry-run]` (F2)
   - fetches from `base_source` as SY-06 and replaces `sbx-base/`
+    - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it before `pm down`
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints `warning: sbx-base/<f> was edited; update replaces it (use '<PROG> shadow <f>' to keep changes)` for each edited, missing, or extra file, in name order, and continues
   - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
@@ -278,6 +280,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 
 - RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the `VERSION` of `sbxctr.sh`
 - RL-02 It writes `sbx-base/MANIFEST` with `.github/scripts/base-manifest.sh <dir> <version> <commit>` and packs `sbx-base-<tag>.tar.gz` with the top folder `sbx-base/` (F7)
+  - the script fails, exit 1, with `base-manifest.sh: <f> is a reserved name (LY-04)` when `<dir>` holds a regular file named `SHADOWS`, `IMAGES.lock`, `.ancestor`, or `images`; an existing `MANIFEST` is its own output and is replaced, never listed
 - RL-03 It creates the GitHub release `<tag>` with the assets `sbx-base-<tag>.tar.gz` and `sbxctr.sh` (O11, DF5); integrity rests on TLS and the `MANIFEST` hashes (DF1)
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)

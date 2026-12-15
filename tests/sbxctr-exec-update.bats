@@ -27,6 +27,7 @@ STUB
 }
 
 teardown() {
+  cleanup_held
   teardown_fixture
 }
 
@@ -462,6 +463,40 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
   [ -f "$BASE/compose.podman.yaml" ]
   [ ! -e "$BASE/extra.txt" ]
+}
+
+@test "CM-05 CMD-33 update fails while another lifecycle command holds the lock" {
+  local lock pid before
+  release_v8_squid
+  start_held up pm up
+  lock=$(held_lock_dir)
+  pid=$(<"$lock/pid")
+  before=$(tree_sum "$BASE")
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "sbxctr.sh: another lifecycle command is running (PID $pid); wait until it ends" ]
+  [ "$(tree_sum "$BASE")" = "$before" ]
+  [ -d "$lock" ]
+  # --dry-run writes nothing and needs no lock
+  run --separate-stderr "$SCRIPT" update --dry-run
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "sbxctr.sh: would update sbx-base: v7 -> v8"
+  release_held
+  wait_held
+  [ "$HELD_STATUS" -eq 0 ]
+  [ ! -e "$lock" ]
+}
+
+@test "CM-05 CMD-33 update releases its lock, also after a failed fetch" {
+  local lock=$LOCAL/.lifecycle.lock
+  release_v8_squid
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ ! -e "$lock" ]
+  set_key general base_source tag:v99
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 1 ]
+  [ ! -e "$lock" ]
 }
 
 # --- hidden --rebuild (UP-09, UP-10, V7-16) ---

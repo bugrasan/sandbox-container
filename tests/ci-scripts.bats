@@ -262,6 +262,20 @@ base_copy() {
   [ "$status" -eq 1 ]
 }
 
+@test "RL-02 LY-04 base-manifest.sh rejects every reserved name as a base file" {
+  local f
+  for f in SHADOWS IMAGES.lock .ancestor images; do
+    rm -rf "$TMP/b"
+    base_copy
+    printf 'x\n' >"$B/$f"
+    run "$MANIFEST_SCRIPT" "$B" v7 0123456789abcdef0123456789abcdef01234567
+    [ "$status" -eq 1 ] || { echo "name: $f, status $status" >&2; return 1; }
+    [ "$output" = "base-manifest.sh: $f is a reserved name (LY-04)" ] ||
+      { echo "name: $f, output: $output" >&2; return 1; }
+    [ ! -e "$B/MANIFEST" ]
+  done
+}
+
 @test "LY-02 the repo folder sbx-base/ holds the base files and never MANIFEST" {
   [ ! -e "$REPO_ROOT/sbx-base/MANIFEST" ]
   [ "$(cd "$REPO_ROOT/sbx-base" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' |

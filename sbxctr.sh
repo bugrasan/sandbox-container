@@ -763,11 +763,14 @@ set_ancestor() {
 }
 
 # SH-02: copies base file $1 to sbx-local/ and sbx-local/.ancestor/ and
-# records it; a leftover record or ancestor is replaced
+# records it; a leftover record or ancestor is replaced. Needs read_shadows:
+# an existing local file without a record gets the SH-06 text
 make_shadow() {
   local f=$1
-  { [ ! -e "$LOCAL_DIR/$f" ] && [ ! -L "$LOCAL_DIR/$f" ]; } ||
+  if [ -e "$LOCAL_DIR/$f" ] || [ -L "$LOCAL_DIR/$f" ]; then
+    [ -n "${SH_REC[$f]+x}" ] || die "$(untracked_text "$f")"
     die "sbx-local/$f exists; edit it, or use --ack after an update"
+  fi
   set_ancestor "$f"
   cp -- "$BASE_DIR/$f" "$LOCAL_DIR/$f"
   chmod 0644 "$LOCAL_DIR/$f"
@@ -945,7 +948,8 @@ fetch_base() {
   [ -z "$p" ] || die "$p"
   gh=${SBXCTR_GITHUB_URL:-https://github.com}
   gh=${gh%/}
-  trap cleanup_fetch EXIT
+  # the lock of update (CMD-33), if any, is released on exit too
+  trap 'cleanup_fetch; release_lock' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   FETCH_WORK=$(mktemp -d "$PROJECT_DIR/.sbx-fetch.XXXXXX")
@@ -4126,6 +4130,9 @@ update_main() {
   load_config
   project_paths
   load_base_source
+  # CMD-33: no lifecycle command may run during the fetch and the swap;
+  # --dry-run writes nothing
+  ((dry)) || acquire_lock
   # the snapshot to compare with; a missing or unreadable one counts as none
   if [ -f "$BASE_DIR/MANIFEST" ] &&
     read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST project; then
@@ -4167,6 +4174,8 @@ update_main() {
     trap - EXIT INT TERM
   else
     swap_base
+    # pm down and pm up of --rebuild take the lock themselves
+    release_lock
   fi
   if ((same)); then
     echo "$PROG: sbx-base is up to date ($M_VERSION)"
