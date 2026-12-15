@@ -724,6 +724,49 @@ stale shadows:
   no_compose_call
 }
 
+@test "WS-02 primary 'worktrees' is reserved (WS-07)" {
+  mkdir -p "$WS/worktrees"
+  set_key general primary worktrees
+  sbx up
+  assert_runtime_error "primary 'worktrees' is reserved"
+  no_compose_call
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: primary 'worktrees' is reserved"
+}
+
+@test "WS-02 BI-07 an invalid primary or images does not stop down, stop, or ps" {
+  local c
+  set_key general primary Bad
+  set_key general images mine
+  for c in down stop ps; do
+    : >"$STUB_LOG"
+    sbx "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
+    grep -q "^docker-compose $c " "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
+    [ "$(compose_var SBX_PRIMARY)" = Bad ]
+    [ "$(compose_var SBX_AGENT_IMAGE)" = '(unset)' ]
+  done
+}
+
+@test "WS-02 BI-07 an invalid primary or images still stops start and build" {
+  local c
+  set_key general primary Bad
+  for c in start build test proxy-restart; do
+    sbx "$c"
+    assert_runtime_error "primary 'Bad' is invalid: use lowercase letters, digits, and '-'; start with a letter; max 40" ||
+      { echo "command: $c" >&2; return 1; }
+  done
+  set_key general primary demo
+  set_key general images mine
+  for c in start test proxy-restart; do
+    sbx "$c"
+    assert_runtime_error "images 'mine' is invalid; use published or local" ||
+      { echo "command: $c" >&2; return 1; }
+  done
+  no_compose_call
+}
+
 @test "WS-02 up needs the folder mnt-workspaces/<primary>" {
   rm -rf "$WS/demo"
   sbx up

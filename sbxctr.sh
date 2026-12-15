@@ -1222,8 +1222,14 @@ problem() {
 # WS-02: sets PRIMARY from the key primary (default: the project name)
 check_primary() {
   PRIMARY=$(setting primary "$NAME")
-  [[ $PRIMARY =~ $NAME_RE ]] && return 0
-  problem "primary '$PRIMARY' is invalid: $NAME_HINT"
+  if [[ ! $PRIMARY =~ $NAME_RE ]]; then
+    problem "primary '$PRIMARY' is invalid: $NAME_HINT"
+  elif is_reserved "$PRIMARY"; then
+    # WS-07: mnt-workspaces/worktrees/ holds the worktrees, not a repo
+    problem "primary '$PRIMARY' is reserved"
+  else
+    return 0
+  fi
   return 1
 }
 
@@ -1242,12 +1248,14 @@ stale_mode() {
   esac
 }
 
-# BI-07: sets IMAGES_MODE from the key images (published or local)
+# BI-07: sets IMAGES_MODE from the key images (published or local); with
+# IMAGES_LAX=1 (stop, down, ps) an invalid value counts as published
+IMAGES_LAX=0
 images_mode() {
   IMAGES_MODE=$(setting images published)
   case $IMAGES_MODE in
     published | local) ;;
-    *) problem "images '$IMAGES_MODE' is invalid; use published or local" ;;
+    *) ((IMAGES_LAX)) || problem "images '$IMAGES_MODE' is invalid; use published or local" ;;
   esac
 }
 
@@ -2839,7 +2847,11 @@ pm_exec() {
   load_config
   load_context
   [ "$cmd" = build ] || command -v docker-compose >/dev/null || die "docker-compose not found"
-  check_primary
+  case $cmd in
+    # these must work with a broken config: the raw values, unchecked
+    stop | down | ps) PRIMARY=$(setting primary "$NAME") IMAGES_LAX=1 ;;
+    *) check_primary ;;
+  esac
   # the project is known: the lock comes before any preflight, also with the
   # broker off, so that such a command cannot race a broker-on one
   case $cmd in up | start | broker-restart | stop | down) acquire_lock ;; esac
@@ -3320,6 +3332,14 @@ init_main() {
   else code_dir=$(setting code_dir "$HOME/code")
   fi
   BASE_SOURCE=${src:-$(setting base_source tag:latest)}
+  # V7-14 step 3: a valid source from SBXCTR_BASE_SOURCE other than the
+  # default goes into the new file, so later commands use the same source;
+  # an invalid one is left to the fetch error
+  if [ -z "$src" ] && [ -n "${SBXCTR_BASE_SOURCE:-}" ] &&
+    [ "$SBXCTR_BASE_SOURCE" != tag:latest ] &&
+    [ -z "$(base_source_problem "$SBXCTR_BASE_SOURCE")" ]; then
+    src=$SBXCTR_BASE_SOURCE
+  fi
   if ((here)); then
     dir=$(pwd -P)
     name=${dir##*/}
@@ -4112,6 +4132,16 @@ update_main() {
     have_old=1 old_version=$M_VERSION
     old_commit=$M_COMMIT
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
+    # CM-05: edited, missing, or extra base files are lost in the swap
+    list_base_files
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -z "${old_files[$f]+x}" ] || [ ! -f "$BASE_DIR/$f" ] ||
+        [ "$(sha256_of "$BASE_DIR/$f")" != "${old_files[$f]}" ]; then
+        warn "sbx-base/$f was edited; update replaces it (use '$RUN shadow $f' to keep changes)"
+      fi
+    done < <(printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"} \
+      ${BASE_FILES[@]+"${BASE_FILES[@]}"} | LC_ALL=C sort -u)
   fi
   fetch_base
   # CM-05: added, removed, and changed base files in name order

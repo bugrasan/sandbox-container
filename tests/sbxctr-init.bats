@@ -568,9 +568,18 @@ see 'sbxctr.sh help init'" ]
   [ "$status" -eq 0 ]
   output_has_line "  fetch sbx-base/ from tag:v7"
   [ "$(manifest_value source "$PROJ/sbx-base")" = tag:v7 ]
-  # only --base-source writes the key uncommented (V7-14 step 3)
+  # a value other than the default is written uncommented (V7-14 step 3)
+  run grep -E '^base_source' "$PROJ/sbxctr.toml"
+  [ "$output" = 'base_source = "tag:v7"' ]
+}
+
+@test "V7-14 SBXCTR_BASE_SOURCE=tag:latest leaves base_source commented" {
+  export SBXCTR_BASE_SOURCE=tag:latest
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
   run grep -E '^base_source' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
+  grep -q '^# base_source = "tag:latest"$' "$PROJ/sbxctr.toml"
 }
 
 @test "V7-14 S12 --base-source beats SBXCTR_BASE_SOURCE" {

@@ -963,6 +963,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     1. create the missing folders `mnt-home`, `mnt-workspaces/worktrees`, `sbx-local`, and the file `sbx-local/SHADOWS` with its header line
     2. write `.hidden` (LY-07) when missing
     3. write `sbxctr.toml` from the project template; with `--base-source` the line `base_source = "<v>"` under `[general]` is not commented out
+       - the same holds for a valid value (SY-01) from env `SBXCTR_BASE_SOURCE` that differs from the default `tag:latest`, so later commands use the same source; an invalid value is left to the fetch error of step 5
     4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`, then `worktree.useRelativePaths true` unless `--no-relative-worktrees`
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`
   - without `--repo` and without the repo folder: `Clone the repo later:` with `git clone -- <repo-url> <dir>/mnt-workspaces/<name>` and the `worktree.useRelativePaths` line (IN-10)

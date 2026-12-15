@@ -445,6 +445,25 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )" = "$before" ]
 }
 
+@test "CM-05 update warns about edited, missing, and extra base files" {
+  edit_base squid.conf '# mine'
+  remove_base compose.podman.yaml
+  base_unlock
+  printf 'x\n' >"$BASE/extra.txt"
+  base_lock
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local f
+  for f in compose.podman.yaml extra.txt squid.conf; do
+    stderr_has_line "sbxctr.sh: warning: sbx-base/$f was edited; update replaces it (use '$RUN_HINT shadow $f' to keep changes)"
+  done
+  [ "$(wc -l <<<"$stderr")" -eq 3 ]
+  # the update still replaces sbx-base/
+  [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
+  [ -f "$BASE/compose.podman.yaml" ]
+  [ ! -e "$BASE/extra.txt" ]
+}
+
 # --- hidden --rebuild (UP-09, UP-10, V7-16) ---
 
 # Line number of the first stub log line that starts with $1

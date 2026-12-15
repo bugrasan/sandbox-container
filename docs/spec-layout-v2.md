@@ -75,6 +75,8 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - WS-01 `mnt-workspaces/` is mounted read-write at `/workspaces` as one bind mount (D2); a repo added there appears at `/workspaces/<repo>` without a compose change
 - WS-02 The key `primary` names the primary repo (D4); the default is `<name>` (O13)
   - the value matches the name rule of `<name>` (`^[a-z][a-z0-9-]{0,39}$`); else `primary '<v>' is invalid: use lowercase letters, digits, and '-'; start with a letter; max 40`, exit 1
+  - the reserved name `worktrees` (WS-07): `primary 'worktrees' is reserved`, exit 1 (`validate`: error line)
+  - only `up`, `start`, `build`, `test`, `proxy-restart`, `broker-restart`, `broker-check`, and `config validate` check the value; `down`, `stop`, and `ps` export it unchecked as `SBX_PRIMARY`, so a broken config never blocks a stop
   - `up`, `start`, and `config validate` need the folder `mnt-workspaces/<primary>/`; missing: `mnt-workspaces/<primary> missing; clone the repo there or set primary in sbxctr.toml`, exit 1 (`validate`: error line, exit 1 at the end)
 - WS-03 Worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/` (D3); `sbxctr` does not create them
 - WS-04 Relative worktrees (O12): `up` and `config validate` warn once per repo for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where `git -C <path> config --bool worktree.useRelativePaths` does not print `true`
@@ -240,6 +242,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - BI-05 `up` with `images = "local"` and a local image whose tag does not exist (`podman image exists`): `local image <tag> missing; run '<RUN> build'`, exit 1
 - BI-06 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`
 - BI-07 The key `images` takes `published` (default) or `local`; any other value: `images '<v>' is invalid; use published or local`, exit 1
+  - `down`, `stop`, and `ps` do not check the value; an invalid one counts as `published` there
 
 ## CM – commands
 
@@ -252,6 +255,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - CM-04 `up` gets `--unsafe` (IV-04)
 - CM-05 `update [--dry-run]` (F2)
   - fetches from `base_source` as SY-06 and replaces `sbx-base/`
+    - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints `warning: sbx-base/<f> was edited; update replaces it (use '<PROG> shadow <f>' to keep changes)` for each edited, missing, or extra file, in name order, and continues
   - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
