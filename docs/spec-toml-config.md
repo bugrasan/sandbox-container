@@ -46,8 +46,9 @@ Implemented now:
 | key | files | sections | default | explanation |
 |---|---|---|---|---|
 | `code_dir` | user | general | `~/code` | folder that holds the project folders |
-| `base_repo` | user | general | `bugrasan/sandbox-container` | GitHub repo `<owner>/<name>` of tag: and git: base sources |
-| `base_source` | project | general | `tag:latest` | where sbx-base/ comes from: tag:<t>, git:<sha>, file:<path>, or latest |
+| `base_source` | project | general | `git+https://github.com/bugrasan/sandbox-container.git` | Git URL of sbx-base/ in pip's VCS form: git+https\|git+ssh\|git+file, optional @<ref> |
+| `relative_worktrees` | project | general | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
+| `hints` | user, project | general | `on` | print a hint line after each error: on or off |
 | `primary` | project | general | project name | repo folder in mnt-workspaces/ that the agent starts in |
 | `stale_shadow` | project | general | `refuse` | up with a stale shadow: refuse or warn |
 | `images` | project | general | `published` | images up uses: published or local (local builds) |
@@ -194,8 +195,8 @@ User body (after the header, each section preceded by a blank line); it holds ev
 [general]
 # folder that holds the project folders
 # code_dir = "~/code"
-# GitHub repo <owner>/<name> of tag: and git: base sources
-# base_repo = "bugrasan/sandbox-container"
+# print a hint line after each error: on or off
+# hints = "on"
 # extra command names for install and completion, comma-separated
 # aliases = ""
 # folder that 'install' copies sbxctr.sh to
@@ -216,8 +217,12 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 ```toml
 [general]
-# where sbx-base/ comes from: tag:<t>, git:<sha>, file:<path>, or latest
-# base_source = "tag:latest"
+# Git URL of sbx-base/ in pip's VCS form: git+https|git+ssh|git+file, optional @<ref>
+# base_source = "git+https://github.com/bugrasan/sandbox-container.git"
+# up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off
+# relative_worktrees = "on"
+# print a hint line after each error: on or off
+# hints = "on"
 # repo folder in mnt-workspaces/ that the agent starts in
 # primary = "<name>"
 # up with a stale shadow: refuse or warn
@@ -268,9 +273,11 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - `sandbox_url` is removed; in a file it is an unknown key (S3): warning, skipped
 - `base_source`, `primary`, `stale_shadow`, and `images` are project keys in `[general]` (O14); env `SBXCTR_BASE_SOURCE`, `SBXCTR_PRIMARY`, `SBXCTR_STALE_SHADOW`, `SBXCTR_IMAGES` (S5); `init --base-source` beats them all for `init`
-- `base_repo` is a user key in `[general]`; env `SBXCTR_BASE_REPO`
+- `base_repo` is removed (AD-67): `base_source` carries the repo; in a file it is an unknown key (S3)
+- `relative_worktrees` is a project key in `[general]`; env `SBXCTR_RELATIVE_WORKTREES` (`docs/spec-layout-v2.md`, WS-04)
+- `hints` is allowed in `[general]` of both files; env `SBXCTR_HINTS` (`docs/spec-layout-v2.md`, HN-02)
 - `base_image` is allowed in `[container.agent]` of both files; env `SBXCTR_BASE_IMAGE`; only `build` reads it
 - The project template writes `primary` as `# primary = "<name>"` with the real project name
-- Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, ST-01, BI-07)
+- Values and their checks: `docs/spec-layout-v2.md` (SY-01, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 7: `readonly VERSION=7`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check

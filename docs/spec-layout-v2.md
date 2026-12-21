@@ -4,7 +4,8 @@ This spec is the single source of truth for the project layout of `sbxctr.sh` ve
 It is a hard break: there is no migration from the v6 layout and no support for it.
 A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
-Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-66 in `docs/arch-decisions.md`.
+Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-70 in `docs/arch-decisions.md`.
+AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources, the `base_repo` key, and the `init` output of the first draft.
 
 ## Conventions
 
@@ -35,7 +36,8 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   │   ├── compose.podman.yaml
   │   ├── compose.broker.yaml
   │   ├── compose.mounts.yaml
-  │   └── squid.conf
+  │   ├── squid.conf
+  │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
   └── sbx-local/
       ├── SHADOWS
       ├── IMAGES.lock            # optional (IM-*)
@@ -44,7 +46,8 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
       └── <f>                    # shadows and extra files
   ```
 
-- LY-02 The repo folder `sbx-base/` holds exactly the files a project gets in `sbx-base/`, without `MANIFEST`; the repo never contains `MANIFEST` (D11)
+- LY-02 The repo folder `sbx-base/` holds exactly the base files a project gets in `sbx-base/`; the repo folder `images/` becomes `sbx-base/images/`; the repo never contains `MANIFEST` (D11)
+  - `sbx-base/images/` is not a base file: it is never shadowed and never resolved by RS-01; its files are hashed in `MANIFEST` (MF-01)
 - LY-03 `tests/acceptance.sh` moves to `sbx-base/acceptance.sh`: `test` runs the copy that matches the compose files of the snapshot (AD-60)
 - LY-04 Reserved names, never shadowable and never base files: `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images`
 - LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts the resolved `squid.conf` read-only
@@ -79,9 +82,12 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - only `up`, `start`, `build`, `test`, `proxy-restart`, `broker-restart`, `broker-check`, and `config validate` check the value; `down`, `stop`, and `ps` export it unchecked as `SBX_PRIMARY`, so a broken config never blocks a stop
   - `up`, `start`, and `config validate` need the folder `mnt-workspaces/<primary>/`; missing: `mnt-workspaces/<primary> missing; clone the repo there or set primary in sbxctr.toml`, exit 1 (`validate`: error line, exit 1 at the end)
 - WS-03 Worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/` (D3); `sbxctr` does not create them
-- WS-04 Relative worktrees (O12): `up` and `config validate` warn once per repo for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where `git -C <path> config --bool worktree.useRelativePaths` does not print `true`
-  - text: `warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; worktrees will not resolve in the container; run: git -C <path> config worktree.useRelativePaths true`
-  - a warning never changes an exit status
+- WS-04 Relative worktrees (O12, AD-69): after the agent has started, `up` sets `worktree.useRelativePaths` to `true` inside the agent for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where the value is not `true` yet
+  - command: `docker-compose exec -T agent git -C /workspaces/<repo> config worktree.useRelativePaths true`; it prints `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<repo>`
+  - the setting turns on the repo extension `relativeWorktrees`, which Git before 2.48 refuses; so with a host Git older than 2.48 `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container` with the hint `install Git 2.48 or later on the host`
+  - the key `relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
+  - `config validate` warns for each such repo without the setting: `warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; 'up' sets it` (or, with `relative_worktrees = "off"`, nothing)
+  - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error
 - WS-05 Code that used `$PROJECT_DIR/$NAME` as the repo uses `mnt-workspaces/<primary>` (F10): the `origin` lookup for the `gh_apps_token_repos` default and the git author lookup of `git_author = "host"`
 - WS-06 Home mount lines in the effective `compose.mounts.yaml` (F6) read `- "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"`
   - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
@@ -102,41 +108,46 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   file	<sha256>	<f>
   ```
 
-  - one `file` record per base file, sorted by name (C locale)
+  - one `file` record per base file and per regular file below `images/` (path relative to `sbx-base/`, such as `images/agent/Dockerfile`), sorted by path (C locale)
   - the record names are fixed; unknown record names are ignored; a record other than `file` that appears twice is an error
 - MF-02 `format` is an integer; `sbxctr` supports format `1` and refuses a higher one: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`, exit 1
-- MF-03 Base version and source by source type (D13, D14, O16):
+- MF-03 Base version, source, and commit by the ref of `base_source` (D13, D14, AD-67):
 
-  | `base_source` | `version` | `source` | `commit` |
+  | ref in `base_source` | `version` | `source` | `commit` |
   |---|---|---|---|
-  | `tag:<t>` or `tag:latest` | `<t>` (resolved) | `tag:<t>` | from the release `MANIFEST` |
-  | `git:<sha>` or `git:latest` | `git+<short>` | `git:<sha>` | `<sha>` |
-  | `file:<path>` | `dev+<short>`, plus `-dirty` when the checkout has changes | `file:<abs path>` | `HEAD` of the checkout |
+  | a tag `<t>` | `<t>` | the `base_source` value | the commit of the tag |
+  | a branch `<b>` | `<b>+<short>` | the `base_source` value | the branch head at fetch time |
+  | a full commit hash | `<short>` | the `base_source` value | that commit |
+  | none (default branch) | `<default branch>+<short>` | the `base_source` value | the default branch head at fetch time |
 
-  - `latest` never appears in `MANIFEST` or `SHADOWS`
-  - "has changes" means `git -C <path> status --porcelain` prints anything
-- MF-04 The release asset carries a `MANIFEST` with `format`, `version`, `commit`, and the `file` records (RL-03); `init` and `update` verify every `file` hash, then write the final `MANIFEST` with all five record types
+  - `source` keeps the value as written, so `update` follows a branch; `commit` records what was fetched
+  - there is no `-dirty` version: a `git+file` source holds committed content only (AD-67)
+- MF-04 `init` and `update` hash every fetched file and write `MANIFEST` with all five record types; there is no release `MANIFEST` (AD-67)
 - MF-05 Verification fails, and nothing is written, when a listed file is missing, a hash differs, or the snapshot holds a file without a `file` record: `base snapshot check failed: <f>: <reason>`, exit 1
   - a snapshot without any base file fails too: `base snapshot check failed: no base files in the source`, exit 1
 
 ## SY – sources and fetch
 
-- SY-01 The key `base_source` (D12) takes `tag:<tag>`, `tag:latest`, `git:<40-hex sha>`, `git:latest`, or `file:<path>`; the default is `tag:latest`
-  - `<tag>` matches `^v[0-9]+$` (AD-62); a `git:` value other than `latest` must be 40 lowercase hex digits
-  - a `file:` path may start with `~/`; a relative path starts at `<root>`
-  - any other value: `base_source '<v>' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>`, exit 1
-- SY-02 The key `base_repo` (user file, `[general]`) is the GitHub repo `<owner>/<name>` of `tag:` and `git:` sources; the default is `bugrasan/sandbox-container`
-  - it matches `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`; else `base_repo '<v>' is invalid; use <owner>/<name>`, exit 1
-- SY-03 URLs; `<gh>` is `https://github.com`
-  - `tag:latest`: the `Location` of `<gh>/<repo>/releases/latest` names `.../releases/tag/<t>`; no redirect or no such tag: `no release found in <repo>`, exit 1
-  - `tag:<t>`: download `<gh>/<repo>/releases/download/<t>/sbx-base-<t>.tar.gz`; the tar holds the folder `sbx-base/` with `MANIFEST` and the base files
-  - `git:latest`: `git ls-remote <gh>/<repo> refs/heads/main` gives the sha
-  - `git:<sha>`: download `<gh>/<repo>/archive/<sha>.tar.gz` and extract only `<top>/sbx-base/` (O2)
-  - `file:<path>`: copy the regular files directly in `<path>/sbx-base/`; `<path>` must be a git work tree: else `file source <path> is not a git work tree`, exit 1
-- SY-04 The hidden environment variable `SBXCTR_GITHUB_URL` replaces `<gh>` (tests only; not in help, completion, README, or INSTRUCTIONS)
-- SY-05 A failed download or `ls-remote` dies `cannot fetch <what> from <url>`, exit 1; `curl` runs with `-fsSL`
+- SY-01 The key `base_source` (D12) is a Git URL in the VCS URL form of pip ([pip VCS support](https://raw.githubusercontent.com/pypa/pip/main/docs/html/topics/vcs-support.md)): `git+<scheme>://<repo>[@<ref>]` (AD-67)
+  - `<scheme>` is `https`, `ssh`, or `file`; pip's discouraged schemes `git+http`, `git+git`, and `git` are refused
+  - `<ref>` is a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; without `@<ref>` the default branch applies
+  - the ref is the text after the last `@` of the path part; an `@` in the host part (`git+ssh://git@github.com/...`) is the SSH user
+  - a fragment (`#...`, such as pip's `#subdirectory=`) is refused: the base is always the repo folder `sbx-base/` plus `images/`
+  - a `git+file` path is absolute (`git+file:///Users/u/code/sandbox-container@<branch>`)
+  - the default is `git+https://github.com/bugrasan/sandbox-container.git`
+  - any other value: `base_source '<v>' is invalid; use git+https://<repo>[@<ref>], git+ssh://<repo>[@<ref>], or git+file:///<path>[@<ref>]`, exit 1
+  - examples: `git+https://github.com/bugrasan/sandbox-container.git@v7`, `git+https://github.com/bugrasan/sandbox-container.git@claude/practical-johnson-wgp6ol`, `git+file:///home/u/code/sandbox-container@main`
+- SY-02 Removed: the key `base_repo`; the URL carries the repo (AD-67)
+- SY-03 Fetch, with `<url>` the URL without `git+` and without `@<ref>`:
+  1. resolve the ref with `git ls-remote <url>`: a branch (`refs/heads/<ref>`), then a tag (`refs/tags/<ref>`, peeled), then a full ref; a 40-hex ref is used as the commit; no ref: `HEAD`
+  2. fetch that commit with `git fetch --depth 1` into a new repo in the temp folder of SY-06; when the server refuses a commit that no ref names, fetch again without `--depth`
+  3. copy the regular files directly in `sbx-base/` and the tree `images/` of that commit into the new snapshot
+  - every host Git call of a fetch runs with `-c core.fsmonitor=false` and never in the source repo (the fetch reads it only through `git ls-remote` and `git fetch`)
+  - a ref that `ls-remote` does not list and that is not 40-hex: `ref '<ref>' not found in <url>`, exit 1
+- SY-04 Removed: the test variable `SBXCTR_GITHUB_URL`; tests use `git+file` URLs (AD-67)
+- SY-05 A failed `ls-remote` or `fetch` dies `cannot fetch <url>@<ref>: <first line of the Git error>`, exit 1, with the hint of HN-04 (T1)
 - SY-06 Every fetch builds the new snapshot in a temp folder inside `<root>`, verifies it (MF-05), writes `MANIFEST`, sets the modes of LY-06, and only then replaces `sbx-base/` (rename of the old folder, rename of the new one, removal of the old one); an error leaves `sbx-base/` as it was
-  - a base file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
+  - a file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
 
 ## SH – shadows
 
@@ -144,7 +155,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 
   ```text
   # sbxctr shadows
-  <f>	<resolved source>	<40-hex commit>[-dirty]	<sha256 of the ancestor>
+  <f>	<source>	<40-hex commit>	<sha256 of the ancestor>
   ```
 
   - one record per shadowed file, sorted by name; the source and commit come from `MANIFEST` at shadow time
@@ -172,7 +183,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - DF-02 Runs `git merge-file -p --diff3 -L sbx-local/<f> -L ancestor -L sbx-base/<f> sbx-local/<f> sbx-local/.ancestor/<f> sbx-base/<f>` and prints the result to stdout
   - a removed base file compares as an empty file
 - DF-03 Exit 0 when the merge is clean, 1 when it has conflicts; a `git merge-file` error (status above 127) dies `git merge-file failed for <f>`, exit 1
-- DF-04 It reads only local files, so it works offline and for `-dirty` sources
+- DF-04 It reads only local files, so it works offline
 
 ## ST – stale shadows on `up` (D19, O5)
 
@@ -232,7 +243,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 
 - BI-01 An image is local when one of these holds, checked in this order (O35):
   1. `sbx-local/images/<image>/Dockerfile` exists (custom image, D26 as changed by AD-64); build context `sbx-local/images/<image>/`
-  2. `base_source` is `file:<path>`; build context `<path>`, Dockerfile `<path>/images/<image>/Dockerfile` (O10, O17)
+  2. `sbx-base/images/<image>/Dockerfile` exists (fetched with the base, LY-02); build context `sbx-base/`, Dockerfile `sbx-base/images/<image>/Dockerfile` (O10, O17, AD-67)
   - `<image>` is `agent`, `proxy`, or `broker`
 - BI-02 The local tag is `localhost/sbx-<image>:<name>-<version>` (O31)
   - `<version>` is the first line of `VERSION` in the folder of the Dockerfile; without that file it is `custom`
@@ -240,7 +251,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
 - BI-03 `build` builds every local image with `podman build -t <tag> -f <Dockerfile> <context>`
   - agent build arguments: `AGENT_UID`, `AGENT_GID`, and `BASE_IMAGE` when the key `base_image` is set (O33)
   - the broker image is built only when the broker is on
-  - no local image: `build: nothing to build: base_source is not file: and sbx-local/images/ has no Dockerfile`, exit 2 (DF9)
+  - no local image: `build: nothing to build: sbx-base/images/ and sbx-local/images/ have no Dockerfile`, exit 2 (DF9)
   - with `images = "published"` it ends with `<PROG>: note: images = "published"; set images = "local" to use these builds`
 - BI-04 `up --build` runs BI-03 first; with no local image it is the usage error of BI-03, exit 2
 - BI-05 `up` with `images = "local"` and a local image whose tag does not exist (`podman image exists`): `local image <tag> missing; run '<RUN> build'`, exit 1
@@ -272,7 +283,7 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
     - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
     - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
     - it builds only the local images that IM-03 selects, not every image of BI-03
-    - an image is local when IM-03 resolves it through step 3, as for `up`: `images = "local"`, BI-01 holds, and neither the environment nor `IMAGES.lock` sets it; with `images = "published"` and a `file:` source it builds nothing and pulls `agent` and `proxy` (and `broker` with the broker on)
+    - an image is local when IM-03 resolves it through step 3, as for `up`: `images = "local"`, BI-01 holds, and neither the environment nor `IMAGES.lock` sets it; with `images = "published"` it builds nothing and pulls `agent` and `proxy` (and `broker` with the broker on)
     - a service whose image the caller set in the environment to a `localhost/` reference is neither built nor pulled, as `images lock` skips it
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
@@ -286,14 +297,14 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
   6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
-- CM-10 `doctor` adds `curl`, `tar`, `sha256sum`, and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48)
+- CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 
 ## RL – releases and images in CI
 
 - RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the `VERSION` of `sbxctr.sh`
-- RL-02 It writes `sbx-base/MANIFEST` with `.github/scripts/base-manifest.sh <dir> <version> <commit>` and packs `sbx-base-<tag>.tar.gz` with the top folder `sbx-base/` (F7)
-  - the script fails, exit 1, with `base-manifest.sh: <f> is a reserved name (LY-04)` when `<dir>` holds a regular file named `SHADOWS`, `IMAGES.lock`, `.ancestor`, or `images`; an existing `MANIFEST` is its own output and is replaced, never listed
-- RL-03 It creates the GitHub release `<tag>` with the assets `sbx-base-<tag>.tar.gz` and `sbxctr.sh` (O11, DF5); integrity rests on TLS and the `MANIFEST` hashes (DF1)
+- RL-02 Removed: the base snapshot asset and `.github/scripts/base-manifest.sh`; a project fetches the base from Git (SY-03, AD-67)
+  - a CI check (in `image-checks.sh` or its own step) fails when the repo folder `sbx-base/` holds a reserved name of LY-04 or a folder
+- RL-03 It creates the GitHub release `<tag>` with the asset `sbxctr.sh` (O11); integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
 - RL-06 Triggers (O15, O36, D22):
@@ -311,6 +322,29 @@ Every rule has an ID so tests can cite it; the decisions behind them are AD-53 t
   - the weekly rebuild pushes the same four tags with a new date and run number
   - each image carries the label `org.opencontainers.image.source` with the repo URL
 - RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`
+
+## HN – hints on errors (T1, T5, AD-68)
+
+- HN-01 Every error that exits 1 prints, right after its error line, one line `hint: <next step>` on stderr
+  - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
+  - warnings get no hint line; a warning that names a step keeps it in its text
+- HN-02 The key `hints` takes `on` (default) or `off`; files: user and project; section `[general]`; env `SBXCTR_HINTS`
+  - `off` drops only the `hint:` lines; the error line and the exit status do not change
+  - an invalid value prints `warning: hints '<v>' is invalid; use on or off` once and counts as `on`
+- HN-03 Message split: an error line says what failed; the next step goes to the hint line
+  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
+  - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
+  - every rule of this spec and of section V7 of `docs/spec-cli.md` that quotes a message with `; run ...`, `; use ...`, or `; see ...` follows this split; the tests change with it
+- HN-04 An error without a specific next step gets the default hint `hint: run '<PROG> config validate' to check the project, or '<PROG> help <command>' for the command`
+- HN-05 Fetch errors (T1; SY-03, SY-05) name the URL and the ref they used and get this hint block:
+
+  ```text
+  hint: check base_source in <root>/sbxctr.toml (or --base-source of init), then run '<PROG> update'
+    # a local checkout works as well:
+    # base_source = "git+file:///<path to sandbox-container>@<branch>"
+  ```
+
+- HN-06 `hint:` is cyan (`\e[36m`) when stderr is a terminal and `NO_COLOR` is unset; captured output has no escape codes
 
 ## Not in scope
 

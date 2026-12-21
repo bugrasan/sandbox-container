@@ -1148,3 +1148,62 @@ Decision:
 
 Consequences:
 - A dispatch by file name uses `gh-test.yaml`
+
+## AD-67 – `base_source` is a pip VCS URL
+
+Context:
+- Manual testing of PR #52 (todo T6): `tag:latest` fails until a release exists, and `git:<sha>` makes the user track the newest commit of a branch
+- pip already defines a Git URL with an optional ref: `git+https://host/repo.git@<ref>`, with `git+ssh` and `git+file` as well, where the ref is a branch, a tag, or a commit hash ([pip VCS support](https://raw.githubusercontent.com/pypa/pip/main/docs/html/topics/vcs-support.md))
+
+Decision:
+- `base_source` takes only that form; the default is `git+https://github.com/bugrasan/sandbox-container.git` (the default branch)
+- `sbxctr` defines no source forms of its own: `tag:`, `git:`, `file:`, and the key `base_repo` are gone
+- A fetch resolves the ref with `git ls-remote`, fetches that commit shallowly, and takes the repo folder `sbx-base/` plus `images/`; `MANIFEST` records the commit
+- A branch ref is resolved at every fetch, so `update` follows the branch
+- `git+file` sees committed content only, as in pip; the `-dirty` version is gone
+- The release carries only `sbxctr.sh`; the base snapshot asset and `base-manifest.sh` are gone
+- Every source can build local images, because `sbx-base/images/` comes with the base
+
+Consequences:
+- Supersedes the source parts of AD-55, AD-62 (the base snapshot asset), and AD-65
+- Testing a local change needs a commit first; a local commit is enough
+- Copilot finding 4935946177 (an agent-writable `git+file` source inside `mnt-workspaces/`) stays open; the fetch no longer runs `git status` in the source repo, which removes the `core.fsmonitor` path shown for that finding; whether `git fetch` from an agent-writable repo can run other repo-configured commands is unverified
+
+## AD-68 – a hint line after every error
+
+Context:
+- Manual testing (todos T1 and T5): an error such as `no release found` named no next step
+
+Decision:
+- Every error that exits 1 prints one `hint:` line with the next step; errors without a specific step get a default hint
+- The key `hints` (`on` by default) turns the hint lines off
+- An error line says what failed, and the hint says what to do: messages that carry `; run ...` today are split
+
+Consequences:
+- Many messages and their tests change once
+- Scripts that read stderr see one more line per error unless `hints = "off"`
+
+## AD-69 – `up` sets relative worktrees in the agent
+
+Context:
+- Manual testing (todo T2): `init` printed a `git config` command even when it cloned no repo, and repos added later never got the setting
+
+Decision:
+- After the agent starts, `up` sets `worktree.useRelativePaths true` inside the agent for every repo in `mnt-workspaces/` that lacks it
+- With a host Git older than 2.48, `up` sets nothing and warns, because the setting turns on a repo extension that older Git refuses
+- The key `relative_worktrees` (`on` by default) turns this off; `init --no-relative-worktrees` writes `off`
+
+Consequences:
+- Supersedes the `init` step and the warn-only rule of O12 (WS-04)
+
+## AD-70 – `init` result lines and copyable command blocks
+
+Context:
+- Manual testing (todos T3 and T4): the plan lines looked like results, and hint blocks mixed commands and text
+
+Decision:
+- `init` keeps its plan and then prints a result block with `[ok]`, `[keep]`, `[skip]`, and `[fail]`, colored only on a terminal
+- Every multi-line block that the user may copy has commands without a prefix and text lines as `# ` comments
+
+Consequences:
+- The blocks can be pasted into a shell as they are

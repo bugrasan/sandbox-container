@@ -926,7 +926,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   | option | used by | description |
   |---|---|---|
-  | `--base-source <src>` | init | `base snapshot: tag:<t>, git:<sha>, or file:<path>` |
+  | `--base-source <url>` | init | `base Git URL: git+https://<repo>[@<ref>]` |
   | `--ack` | shadow | `accept the current base file as the new ancestor` |
   | `--unsafe` | pm up, up | `start despite failed invariant checks` |
 
@@ -940,9 +940,10 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-13 Changes CF-70 to CF-75 (`config mounts`): the file is `sbx-local/compose.mounts.yaml` (SH-07); `--update` without the file shadows `compose.mounts.yaml` first (SH-02) and then merges; `--force` regenerates from `sbx-base/compose.mounts.yaml`
 - V7-14 Replaces IN-01 to IN-12 (`init`). Options: `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--base-source`, `--no-relative-worktrees`, `--interactive`
   - name, folder, `--here`, `--interactive`, and usage rules stay as in IN-02, IN-03, IN-05, and IN-08; `--repo` is required without `--here` and `--interactive` (IN-01)
-  - `--base-source` is checked as SY-01 before any change (exit 2 on an invalid value: `init: --base-source '<v>' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>`); without it `init` uses env `SBXCTR_BASE_SOURCE`, else the default `tag:latest` (`base_source` is a project key, and the project file does not exist yet; a project file above the current folder is never read for it)
+  - `--base-source` is checked as SY-01 of `docs/spec-layout-v2.md` before any change (exit 2 on an invalid value: `init: --base-source '<v>' is invalid; use git+https://<repo>[@<ref>], git+ssh://<repo>[@<ref>], or git+file:///<path>[@<ref>]`); without it `init` uses env `SBXCTR_BASE_SOURCE`, else the default of SY-01 (`base_source` is a project key, and the project file does not exist yet; a project file above the current folder is never read for it)
+  - `--no-relative-worktrees` writes `relative_worktrees = "off"` under `[general]` (WS-04 of `docs/spec-layout-v2.md`); `init` itself never sets `worktree.useRelativePaths` (AD-69)
   - `--here` keeps existing items; `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` that exists but is not a folder dies `<dir>/<item> exists and is not a folder`, exit 1, before any change; an existing `sbx-base/` with `MANIFEST` is kept; an `sbx-base` without `MANIFEST` dies `<dir>/sbx-base exists without MANIFEST; move it away first`, exit 1, before any change
-  - plan, printed to stdout before any change:
+  - plan, printed to stdout before any change (unchanged form; it says what `init` will do, not what it did):
 
     ```text
     Project folder: <dir>
@@ -956,26 +957,52 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
       fetch sbx-base/ from <base-source>
     ```
 
-    - an item that exists prints `  keep <item>`; without `--repo` and without the repo folder the line is `  skip mnt-workspaces/<name>/ (no --repo; see the commands below)`
+    - an item that exists prints `  keep <item>`; without `--repo` and without the repo folder the line is `  skip mnt-workspaces/<name>/ (no --repo; see "Clone the repo later" at the end)`
     - the `Project name:` line appears only with `--here` (as in v6)
-    - then `relative worktrees: ...` and `Git on this machine: ...` as in IN-07, with the path `mnt-workspaces/<name>`
-  - steps, in this order; a failing clone or fetch prints a red `error: ...` line and the run continues, ending with exit 1:
+    - then `Git on this machine: ...` with the warning for Git older than 2.48 (IN-07); the `relative worktrees: ...` line is gone
+  - steps, in this order; a failing clone or fetch prints its error (with its hint, HN-01) and the run continues, ending with exit 1:
     1. create the missing folders `mnt-home`, `mnt-workspaces/worktrees`, `sbx-local`, and the file `sbx-local/SHADOWS` with its header line
     2. write `.hidden` (LY-07) when missing
     3. write `sbxctr.toml` from the project template; with `--base-source` the line `base_source = "<v>"` under `[general]` is not commented out
-       - the same holds for a valid value (SY-01) from env `SBXCTR_BASE_SOURCE` that differs from the default `tag:latest`, so later commands use the same source; an invalid value is left to the fetch error of step 5
-    4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`, then `worktree.useRelativePaths true` unless `--no-relative-worktrees`
+       - the same holds for a valid value (SY-01) from env `SBXCTR_BASE_SOURCE` that differs from the default, so later commands use the same source; an invalid value is left to the fetch error of step 5
+    4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`
-  - without `--repo` and without the repo folder: `Clone the repo later:` with `git clone -- <repo-url> <dir>/mnt-workspaces/<name>` and the `worktree.useRelativePaths` line (IN-10)
-  - final block:
+  - result block (T4, AD-70), printed to stdout after the steps: `Result:`, then one line per plan item in plan order:
 
     ```text
-    Next steps:
-      cd <dir>
-      put home mount sources in mnt-home/ and run 'sbxctr config mounts'
-      sbxctr up
+    Result:
+      [ok]   created mnt-home/
+      [ok]   created mnt-workspaces/worktrees/
+      [ok]   created sbx-local/SHADOWS
+      [ok]   created .hidden
+      [ok]   created sbxctr.toml
+      [skip] mnt-workspaces/<name>/ (no --repo)
+      [fail] fetch sbx-base/: <short reason>
     ```
 
+    - the markers are `[ok]`, `[keep]`, `[skip]`, and `[fail]`, padded to 6 columns; a kept item reads `  [keep] <item>`
+    - color, by the rule of CF-09 (stdout a terminal and `NO_COLOR` unset): `[ok]` green, `[keep]` and `[skip]` plain, `[fail]` red; captured output has no escape codes
+    - the error lines of failed steps stay on stderr, where they appear while the steps run
+  - command blocks (T3, AD-70): every block of lines the user may copy has commands without a prefix, so they can be pasted as they are, and text lines as shell comments starting with `# `
+    - without `--repo` and without the repo folder:
+
+      ```text
+      Clone the repo later:
+        git clone -- <repo-url> <dir>/mnt-workspaces/<name>
+      ```
+
+    - final block:
+
+      ```text
+      Next steps:
+        cd <dir>
+        # put home mount sources in mnt-home/, then:
+        sbxctr config mounts
+        sbxctr up
+      ```
+
+    - after a failed fetch, the final block starts with the fetch hint as a comment and command, for example `# fix base_source in sbxctr.toml, then:` and `sbxctr update`
+    - `<repo-url>` stays the literal text `<repo-url>`; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
 - V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-source` instead of `--sandbox-url`; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the local images (BI-03); `pm up --build` runs BI-04; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf`, then recreates only the proxy with `docker-compose up -d --no-deps --force-recreate proxy`, so a new or removed shadow takes effect (`restart` keeps the old mount)
