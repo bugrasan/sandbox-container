@@ -4,8 +4,8 @@ This spec is the single source of truth for the project layout of `sbxctr.sh` ve
 It is a hard break: there is no migration from the v6 layout and no support for it.
 A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
-Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-70 in `docs/arch-decisions.md`.
-AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources, the `base_repo` key, and the `init` output of the first draft.
+Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-71 in `docs/arch-decisions.md`.
+AD-67 to AD-71 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources and the `init` output of the first draft; AD-71 sets the source keys `base_repo` and `base_ref`.
 
 ## Conventions
 
@@ -103,7 +103,8 @@ AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset an
   # sbxctr base manifest
   format	1
   version	<base version>
-  source	<resolved source>
+  source	<repo URL>
+  ref	<ref>
   commit	<40-hex sha>
   file	<sha256>	<f>
   ```
@@ -111,41 +112,42 @@ AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset an
   - one `file` record per base file and per regular file below `images/` (path relative to `sbx-base/`, such as `images/agent/Dockerfile`), sorted by path (C locale)
   - the record names are fixed; unknown record names are ignored; a record other than `file` that appears twice is an error
 - MF-02 `format` is an integer; `sbxctr` supports format `1` and refuses a higher one: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`, exit 1
-- MF-03 Base version, source, and commit by the ref of `base_source` (D13, D14, AD-67):
+- MF-03 Base version, source, ref, and commit (D13, D14, AD-71):
 
-  | ref in `base_source` | `version` | `source` | `commit` |
+  | `base_ref` resolves to | `version` | `ref` | `commit` |
   |---|---|---|---|
-  | a tag `<t>` | `<t>` | the `base_source` value | the commit of the tag |
-  | a branch `<b>` | `<b>+<short>` | the `base_source` value | the branch head at fetch time |
-  | a full commit hash | `<short>` | the `base_source` value | that commit |
-  | none (default branch) | `<default branch>+<short>` | the `base_source` value | the default branch head at fetch time |
+  | a tag `<t>` | `<t>` | `<t>` | the commit of the tag |
+  | a branch `<b>` | `<b>+<short>` | `<b>` | the branch head at fetch time |
+  | a full commit hash | `<short>` | the hash | that commit |
 
-  - `source` keeps the value as written, so `update` follows a branch; `commit` records what was fetched
-  - there is no `-dirty` version: a `git+file` source holds committed content only (AD-67)
-- MF-04 `init` and `update` hash every fetched file and write `MANIFEST` with all five record types; there is no release `MANIFEST` (AD-67)
+  - `source` is the repo URL after SY-02 (shorthand expanded); `ref` keeps `base_ref` as written, so `update` follows a branch; `commit` records what was fetched
+  - there is no `-dirty` version: a local repo holds committed content only (AD-67)
+- MF-04 `init` and `update` hash every fetched file and write `MANIFEST` with all six record types; there is no release `MANIFEST` (AD-67)
 - MF-05 Verification fails, and nothing is written, when a listed file is missing, a hash differs, or the snapshot holds a file without a `file` record: `base snapshot check failed: <f>: <reason>`, exit 1
   - a snapshot without any base file fails too: `base snapshot check failed: no base files in the source`, exit 1
 
 ## SY – sources and fetch
 
-- SY-01 The key `base_source` (D12) is a Git URL in the VCS URL form of pip ([pip VCS support](https://raw.githubusercontent.com/pypa/pip/main/docs/html/topics/vcs-support.md)): `git+<scheme>://<repo>[@<ref>]` (AD-67)
-  - `<scheme>` is `https`, `ssh`, or `file`; pip's discouraged schemes `git+http`, `git+git`, and `git` are refused
-  - `<ref>` is a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; without `@<ref>` the default branch applies
-  - the ref is the text after the last `@` of the path part; an `@` in the host part (`git+ssh://git@github.com/...`) is the SSH user
-  - a fragment (`#...`, such as pip's `#subdirectory=`) is refused: the base is always the repo folder `sbx-base/` plus `images/`
-  - a `git+file` path is absolute (`git+file:///Users/u/code/sandbox-container@<branch>`)
-  - the default is `git+https://github.com/bugrasan/sandbox-container.git`
-  - any other value: `base_source '<v>' is invalid; use git+https://<repo>[@<ref>], git+ssh://<repo>[@<ref>], or git+file:///<path>[@<ref>]`, exit 1
-  - examples: `git+https://github.com/bugrasan/sandbox-container.git@v7`, `git+https://github.com/bugrasan/sandbox-container.git@claude/practical-johnson-wgp6ol`, `git+file:///home/u/code/sandbox-container@main`
-- SY-02 Removed: the key `base_repo`; the URL carries the repo (AD-67)
-- SY-03 Fetch, with `<url>` the URL without `git+` and without `@<ref>`:
-  1. resolve the ref with `git ls-remote <url>`: a branch (`refs/heads/<ref>`), then a tag (`refs/tags/<ref>`, peeled), then a full ref; a 40-hex ref is used as the commit; no ref: `HEAD`
+- SY-01 Two keys select the base (D12, AD-71), in the style of `chezmoi init <repo>` with its separate `--branch`, `--tag`, and `--revision` flags ([chezmoi init](https://raw.githubusercontent.com/twpayne/chezmoi/master/assets/chezmoi.io/docs/reference/commands/init.md)):
+  - `base_repo`: the Git repo, as SY-02 describes; the default is `bugrasan/sandbox-container`
+  - `base_ref`: a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`, so script and base come from the same release
+  - a partial hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`, exit 1
+  - examples: `base_ref = "v7"`, `base_ref = "claude/practical-johnson-wgp6ol"`, `base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"`
+- SY-02 `base_repo` takes, checked in this order:
+  1. a shorthand `<owner>/<name>` (exactly one `/`, no scheme, no leading `/` or `~`): `https://github.com/<owner>/<name>.git` (GitHub when the host is omitted)
+  2. a URL with the scheme `https://` or `ssh://`, or the SSH form `git@<host>:<path>`: used as it is
+  3. an absolute path or one that starts with `~/`: a local repo, used as it is after `~` expansion
+  - `http://`, `git://`, and `file://` are refused, as is anything else: `base_repo '<v>' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path`, exit 1
+  - examples: `bugrasan/sandbox-container`, `https://github.com/bugrasan/sandbox-container.git`, `git@github.com:bugrasan/sandbox-container.git`, `/Users/u/code/sandbox-container`
+- SY-03 Fetch, with `<url>` the repo of SY-02 and `<ref>` the value of `base_ref`:
+  1. resolve the ref with `git ls-remote <url>`: a branch (`refs/heads/<ref>`), then a tag (`refs/tags/<ref>`, peeled), then a full ref; a 40-hex ref is used as the commit
   2. fetch that commit with `git fetch --depth 1` into a new repo in the temp folder of SY-06; when the server refuses a commit that no ref names, fetch again without `--depth`
   3. copy the regular files directly in `sbx-base/` and the tree `images/` of that commit into the new snapshot
   - every host Git call of a fetch runs with `-c core.fsmonitor=false` and never in the source repo (the fetch reads it only through `git ls-remote` and `git fetch`)
   - a ref that `ls-remote` does not list and that is not 40-hex: `ref '<ref>' not found in <url>`, exit 1
-- SY-04 Removed: the test variable `SBXCTR_GITHUB_URL`; tests use `git+file` URLs (AD-67)
-- SY-05 A failed `ls-remote` or `fetch` dies `cannot fetch <url>@<ref>: <first line of the Git error>`, exit 1, with the hint of HN-04 (T1)
+- SY-04 Removed: the test variable `SBXCTR_GITHUB_URL`; tests use local repos as `base_repo` (AD-67)
+- SY-05 A failed `ls-remote` or `fetch` dies `cannot fetch <ref> from <url>: <first line of the Git error>`, exit 1, with the hint of HN-05 (T1)
+  - the default `base_ref` names a tag that exists only after the release of that version; so a dev build fails with `ref 'v<VERSION>' not found in <url>` until `base_ref` is set
 - SY-06 Every fetch builds the new snapshot in a temp folder inside `<root>`, verifies it (MF-05), writes `MANIFEST`, sets the modes of LY-06, and only then replaces `sbx-base/` (rename of the old folder, rename of the new one, removal of the old one); an error leaves `sbx-base/` as it was
   - a file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
 
@@ -269,7 +271,7 @@ AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset an
   - `images lock`, `images update` (IM-05, IM-06); `images` alone prints the group help
 - CM-04 `up` gets `--unsafe` (IV-04)
 - CM-05 `update [--dry-run]` (F2)
-  - fetches from `base_source` as SY-06 and replaces `sbx-base/`
+  - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
       - edited: `warning: sbx-base/<f> was edited; update replaces it; to keep the edits, copy the file away, run update, then '<PROG> shadow <f>' and reapply them` (a `shadow` before `update` would record the edited file as the ancestor)
@@ -293,7 +295,7 @@ AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset an
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
-  4. keys `base_source`, `primary`, `stale_shadow`, `images`, and the `primary` folder (WS-02)
+  4. keys `base_repo`, `base_ref`, `primary`, `stale_shadow`, `images`, and the `primary` folder (WS-02)
   5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
   6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
@@ -336,12 +338,13 @@ AD-67 to AD-70 (todos T1 to T6 from manual testing) replace the release-asset an
   - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
   - every rule of this spec and of section V7 of `docs/spec-cli.md` that quotes a message with `; run ...`, `; use ...`, or `; see ...` follows this split; the tests change with it
 - HN-04 An error without a specific next step gets the default hint `hint: run '<PROG> config validate' to check the project, or '<PROG> help <command>' for the command`
-- HN-05 Fetch errors (T1; SY-03, SY-05) name the URL and the ref they used and get this hint block:
+- HN-05 Fetch errors (T1; SY-03, SY-05) name the repo and the ref they used and get this hint block:
 
   ```text
-  hint: check base_source in <root>/sbxctr.toml (or --base-source of init), then run '<PROG> update'
+  hint: check base_repo and base_ref in <root>/sbxctr.toml (or --base-repo and --base-ref of init), then run '<PROG> update'
     # a local checkout works as well:
-    # base_source = "git+file:///<path to sandbox-container>@<branch>"
+    # base_repo = "/path/to/sandbox-container"
+    # base_ref = "<branch>"
   ```
 
 - HN-06 `hint:` is cyan (`\e[36m`) when stderr is a terminal and `NO_COLOR` is unset; captured output has no escape codes

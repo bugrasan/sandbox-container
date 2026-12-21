@@ -1207,3 +1207,20 @@ Decision:
 
 Consequences:
 - The blocks can be pasted into a shell as they are
+
+## AD-71 – `base_repo` and `base_ref` instead of one Git URL
+
+Context:
+- AD-67 chose pip's one-string form `git+https://host/repo.git@<ref>`
+- chezmoi keeps the repo and the ref apart: `chezmoi init <repo>` takes a URL or a shorthand such as `user/repo` (GitHub by default) and the ref through `--branch`, `--tag`, or `--revision` ([chezmoi init](https://raw.githubusercontent.com/twpayne/chezmoi/master/assets/chezmoi.io/docs/reference/commands/init.md))
+- A separate ref is simpler to change, and a plain Git URL can be pasted from the host's clone button without a `git+` prefix or `@` parsing
+
+Decision:
+- `base_repo` takes `<owner>/<name>` (GitHub when the host is omitted), an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local path; the default is `bugrasan/sandbox-container`
+- `base_ref` takes a branch, a tag, a full commit hash, or a full ref; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`
+- Both keys are allowed in the user and the project file; `init` has `--base-repo` and `--base-ref`; `base_source` is gone
+- `MANIFEST` gets a `ref` record next to `source` and `commit`
+
+Consequences:
+- Supersedes the URL form of AD-67; the rest of AD-67 stays (fetch by Git, no base asset, `images/` fetched along, committed content only)
+- A dev build of `sbxctr.sh` whose version has no tag yet needs `base_ref` set until that release exists
