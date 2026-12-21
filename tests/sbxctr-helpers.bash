@@ -1071,6 +1071,16 @@ hide_command() {
   export PATH=$farm
 }
 
+# Puts a git first on PATH that reports version $1 for `git --version` and
+# runs $REAL_GIT otherwise, so tests do not depend on the host Git version
+fake_git_version() {
+  mkdir -p "$TMP/fakegit"
+  printf '#!/usr/bin/env bash\n[ "$*" != --version ] || { echo %q; exit 0; }\nexec %q "$@"\n' \
+    "git version $1" "$REAL_GIT" >"$TMP/fakegit/git"
+  chmod +x "$TMP/fakegit/git"
+  export PATH=$TMP/fakegit:$PATH
+}
+
 # Runs the shell command string $1 on a pseudo terminal and returns its exit
 # status; util-linux script takes -c, BSD script (macOS) takes the command as
 # arguments and returns the child status by default; callers skip when

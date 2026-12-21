@@ -123,6 +123,7 @@ opt_line() {
 }
 
 @test "V7-14 prints the plan without asking" {
+  fake_git_version 2.56.1
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [[ "$output" == *"$PROJ"* ]]
@@ -177,16 +178,10 @@ opt_line() {
 }
 
 @test "V7-14 warns about Git older than 2.48 on this machine" {
-  mkdir "$TMP/oldgit"
-  cat >"$TMP/oldgit/git" <<EOF
-#!/usr/bin/env bash
-if [ "\$*" = --version ] || [ "\$*" = version ]; then echo "git version 2.47.1"; exit 0; fi
-exec "$REAL_GIT" "\$@"
-EOF
-  chmod +x "$TMP/oldgit/git"
-  PATH="$TMP/oldgit:$PATH" run_init --name demo --repo "$REPO"
+  fake_git_version 2.47.3
+  run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Git on this machine: "*"2.47.1"* ]]
+  [[ "$output" == *"Git on this machine: "*"2.47.3"* ]]
   [[ "$output" == *"worktrees will use absolute paths; Git inside the container fails on them"* ]]
 }
 

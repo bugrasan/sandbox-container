@@ -364,6 +364,10 @@ cd <project folder>
    http_proxy = false
    ```
 
+Host setup notes:
+- Debian's `podman` package only recommends `uidmap`, so `apt-get install --no-install-recommends podman` skips it and rootless Podman fails with `newuidmap: executable file not found`; install `uidmap` as well
+- Without a user D-Bus session, `podman build` fails at the first `RUN` with `sd-bus call: Interactive authentication required`. To fix it, install `dbus-user-session`, run `systemctl --user enable --now dbus.socket`, and set `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`.
+
 ## 4. Base files and shadows
 
 `sbx-base/` holds the base files of the sandbox.

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Live-engine shutdown test of sbx-base/compose.yaml on Linux with Podman
 # (not part of `bats tests/`). Compares the base compose file (OLD_REF,
-# default origin/main) with the working copy: stop duration and exit codes of
-# agent and proxy, with and without the broker bridge folder.
+# default 9fc87fb^, the last commit before the shutdown fix) with the working
+# copy: stop duration and exit codes of agent and proxy, with and without the
+# broker bridge folder. An OLD_REF without a 'socket' service (9fc87fb^ names
+# it socket-owner) cannot run with the broker: that case is INFO, not FAIL.
 # Also runs the real CLI (sbxctr.sh down, and down --now with down_now_timeout)
 # on a layout v2 project made by 'sbxctr.sh init --here --base-source
 # file:<repo>' with the broker off; the broker is not started, so its token
@@ -11,6 +13,8 @@
 # Needs podman, a compose provider for `podman compose`, sbxctr.sh version 7
 # or later, and network for the first image build; missing setup fails the
 # run. No secrets needed.
+# PODMAN_COMPOSE_PROVIDER defaults to the docker-compose on PATH, so Podman
+# does not pick another one; the run prints the provider and its version.
 # The CLI needs a Podman socket under $XDG_RUNTIME_DIR that already answers; the test neither
 # starts nor stops it, so a missing or unresponsive socket fails the run as a setup failure.
 # Optional: COMPOSE (default "podman compose"), OLD_REF, SBX_PROXY_IMAGE
@@ -21,7 +25,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 read -ra compose <<< "${COMPOSE:-podman compose}"
-old_ref=${OLD_REF:-origin/main}
+old_ref=${OLD_REF:-9fc87fb^}
 id=sbxshut$$
 orig_path=$PATH
 tmp=$here/.sbxshut-$$
@@ -72,12 +76,22 @@ trap cleanup EXIT
 
 command -v podman >/dev/null || { echo "FAIL podman is not installed"; exit 1; }
 podman info >/dev/null 2>&1 || { echo "FAIL podman does not work"; exit 1; }
+# podman compose picks its provider itself; pin the docker-compose on PATH
+if [ -z "${PODMAN_COMPOSE_PROVIDER:-}" ] && command -v docker-compose >/dev/null; then
+  PODMAN_COMPOSE_PROVIDER=$(command -v docker-compose)
+  export PODMAN_COMPOSE_PROVIDER
+fi
+echo "INFO compose provider: ${PODMAN_COMPOSE_PROVIDER:-unset (Podman picks)}," \
+  "docker-compose $(docker-compose version --short 2>/dev/null || echo missing)"
 "${compose[@]}" version >/dev/null 2>&1 || { echo "FAIL compose command '${compose[*]}' does not work"; exit 1; }
 git -C "$here" rev-parse --verify -q "$old_ref^{commit}" >/dev/null || { echo "FAIL OLD_REF '$old_ref' not found"; exit 1; }
 # OLD_REF may predate layout v2: then its compose file is cfg-01-compose.yaml
 if git -C "$here" cat-file -e "$old_ref:sbx-base/compose.yaml" 2>/dev/null; then old_file=sbx-base/compose.yaml
 elif git -C "$here" cat-file -e "$old_ref:cfg-01-compose.yaml" 2>/dev/null; then old_file=cfg-01-compose.yaml
 else echo "FAIL OLD_REF '$old_ref' has neither sbx-base/compose.yaml nor cfg-01-compose.yaml"; exit 1; fi
+# The broker override extends a 'socket' service; older files name it otherwise
+old_socket=0
+grep -q '^  socket:' <(git -C "$here" show "$old_ref:$old_file") && old_socket=1
 cli_version=$(sed -n 's/^readonly VERSION=\([0-9][0-9]*\).*/\1/p' "$here/sbxctr.sh" | head -n 1)
 [ "${cli_version:-0}" -ge 7 ] || { echo "FAIL sbxctr.sh is version '${cli_version:-?}'; the CLI part needs version 7 (layout v2)"; exit 1; }
 [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "FAIL XDG_RUNTIME_DIR is not set (the sbxctr.sh CLI needs it for the Podman socket)"; exit 1; }
@@ -170,7 +184,10 @@ run_case() { # source, broker, hold (idle|conn)
 
 for broker in off on; do
   # Baseline: the base file is killed after the engine's default grace
-  if run_case old "$broker" idle; then
+  if [ "$broker" = on ] && [ "$old_socket" = 0 ]; then
+    echo "INFO old-on: skipped; OLD_REF '$old_ref' has no 'socket' service, so" \
+      "the broker override makes an invalid project"
+  elif run_case old "$broker" idle; then
     check "old-$broker-agent-exit" 137 "$agent_rc"
     check "old-$broker-proxy-exit" 137 "$proxy_rc"
     assert "old-$broker-slow-stop" test "$stop_s" -ge 15

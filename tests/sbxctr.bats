@@ -1582,6 +1582,7 @@ compose_config() {
 }
 
 @test "S9 config: the generated and the init-written files load without warnings" {
+  fake_git_version 2.56.1
   run "$SCRIPT" config gen --user
   [ "$status" -eq 0 ]
   run_load

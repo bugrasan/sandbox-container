@@ -882,15 +882,19 @@ stale shadows:
   [ "$status" -eq 0 ]
   real_config_from_log
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  jq -c '[.services.agent.volumes[] | select(.type == "bind")]' <<<"$output" >"$TMP/before"
-  [ "$(cat "$TMP/before")" = "[{\"type\":\"bind\",\"source\":\"$WS\",\"target\":\"/workspaces\",\"bind\":{}}]" ] ||
+  # Only type, source, and target: the bind object differs between compose
+  # versions (2.26.1 adds create_host_path)
+  local binds='[.services.agent.volumes[] | select(.type == "bind")
+    | {type, source, target}]'
+  jq -c "$binds" <<<"$output" >"$TMP/before"
+  [ "$(cat "$TMP/before")" = "[{\"type\":\"bind\",\"source\":\"$WS\",\"target\":\"/workspaces\"}]" ] ||
     { cat "$TMP/before" >&2; return 1; }
   [ "$(jq -r .services.agent.working_dir <<<"$output")" = /workspaces/demo ]
   make_workspace_repo "$WS/newrepo" https://example.com/new.git t t@t
   sbx ps
   real_config_from_log
   [ "$status" -eq 0 ]
-  jq -c '[.services.agent.volumes[] | select(.type == "bind")]' <<<"$output" |
+  jq -c "$binds" <<<"$output" |
     diff "$TMP/before" -
 }
 
