@@ -1,6 +1,7 @@
 # Spec: GitHub token broker sidecar (phase A)
 
-Version 7 note: the key `broker` is `[broker] enabled`, all broker keys live in the section `[broker]`, the `git_*` keys in `[agent]`, and `proxy_timeout` in `[proxy]`; the section fallback of CFG rules is gone (`docs/spec-toml-config.md`, S13; AD-74). Messages that name `broker = "on"` name `[broker] enabled = "on"`.
+Version 7 note: the broker switch is `[broker] enabled`, all broker keys live in the section `[broker]`, the `git_*` keys in `[agent]`, and `proxy_timeout` in `[proxy]`; there is no section fallback (`docs/spec-toml-config.md`, S13; AD-74).
+This spec uses the version 7 names; messages say `[broker] enabled = "on"`.
 
 - Status: v4 specification, 2026-12-02, branch `feat/gh-auth-token`, version `5-toml_conf_broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`
@@ -16,7 +17,7 @@ IDs: BR (broker design), KEY (key custody), CFG (configuration), CMD (`sbxctr.sh
 - The GitHub App's private key never enters the agent container, not even as a path
 - Tokens refresh before their one-hour expiry; the broker attempts revocation on stop and at a maximum runtime
 - git (HTTPS) and `gh` in the agent pick up the current token with no manual step
-- The broker is opt-in for now (`broker = "on"`); it becomes opt-out later (FUT-04)
+- The broker is opt-in for now (`[broker] enabled = "on"`); it becomes opt-out later (FUT-04)
 
 ## 2. Topology
 
@@ -165,27 +166,27 @@ http_access allow from_broker
 
 ## 8. Configuration (`sbxctr.sh`)
 
-TOML config files of `docs/spec-toml-config.md` (AD-20, AD-28): the user file `config.toml` and the project file `sbxctr.toml`; sections and precedence follow its S3 and S6; empty counts as unset.
+TOML config files of `docs/spec-toml-config.md` (AD-20, AD-28): the user file `config.toml` and the project file `sbxctr.toml`; sections, env names, and precedence follow its S13; empty counts as unset.
 Every broker key is allowed in both files (`user,project`).
 The keys `gh_apps_key_file` and `age_identity` take a path: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file; an absolute path stays as is.
-Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_BROKER`.
+Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXCTR_BROKER_REFRESH`; `enabled` is `SBXCTR_BROKER_ENABLED`.
 
-| Key | Files | Sections | Lookup container | Default | Check |
+| Key | Files | Section | Default | Check |
 |---|---|---|---|---|
-| `broker` | user,project | general | – | `off` | `on` or `off` |
-| `gh_apps_token_repos` | user,project | container.broker | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
-| `gh_apps_token_perms` | user,project | container.broker | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
-| `broker_refresh` | user,project | container.broker | broker | `2700` | integer 300 to 3300 seconds; also CFG-22 |
-| `broker_max_runtime` | user,project | general, container, container.broker | broker | `4h` | CFG-23 |
-| `broker_revoke_grace` | user,project | general, container, container.broker | broker | `600` | CFG-22 |
-| `gh_apps_client_id` | user,project | container.broker | broker | – | non-empty when the broker is on |
-| `gh_apps_installation_id` | user,project | container.broker | broker | – | digits |
-| `gh_apps_key_file` | user,project | container.broker | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; `~/` expands; relative path rule above |
-| `age_identity` | user,project | container.broker | broker | empty (passphrase) | readable file when set; `~/` expands; relative path rule above |
-| `broker_key_timeout` | user,project | container.broker | broker | `120` | integer 10 to 600 |
-| `git_author` | user,project | general, container, container.agent | agent | `host` | `host` or `app` |
-| `git_app_name` | user,project | general, container, container.agent | agent | – | required when `git_author = "app"` |
-| `git_app_email` | user,project | general, container, container.agent | agent | – | required when `git_author = "app"` |
+| `enabled` | user,project | broker | `off` | `on` or `off` |
+| `gh_apps_token_repos` | user,project | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
+| `gh_apps_token_perms` | user,project | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
+| `broker_refresh` | user,project | broker | `2700` | integer 300 to 3300 seconds; also CFG-22 |
+| `broker_max_runtime` | user,project | broker | `4h` | CFG-23 |
+| `broker_revoke_grace` | user,project | broker | `600` | CFG-22 |
+| `gh_apps_client_id` | user,project | broker | – | non-empty when the broker is on |
+| `gh_apps_installation_id` | user,project | broker | – | digits |
+| `gh_apps_key_file` | user,project | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; `~/` expands; relative path rule above |
+| `age_identity` | user,project | broker | empty (passphrase) | readable file when set; `~/` expands; relative path rule above |
+| `broker_key_timeout` | user,project | broker | `120` | integer 10 to 600 |
+| `git_author` | user,project | agent | `host` | `host` or `app` |
+| `git_app_name` | user,project | agent | – | required when `git_author = "app"` |
+| `git_app_email` | user,project | agent | – | required when `git_author = "app"` |
 
 - **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`
 - **CFG-10** Default repo: `git -C "$PROJECT_DIR/$NAME" remote get-url origin`; strip a trailing `/` and `.git`; take the part after the last `/` or `:`; keep its case; die with a hint to set `gh_apps_token_repos` if nothing remains
@@ -200,7 +201,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   The option overrides the key for the current broker run only on `pm up`, `pm start`, `pm broker-restart`, and top-level `broker-restart`; it is not written to a file.
   `--revoke-grace=<seconds>` overrides `broker_revoke_grace` for the same commands and run; neither option changes an existing broker that `up` or `start` reuses.
   When explicit per-run options cannot affect a reused broker, warn and direct the user to `sbxctr.sh broker-restart` with the desired options (CMD-32).
-  For each key, precedence is option, `SBXCTR_<KEY>`, project file, user file, default; within each file `[container.broker]` beats `[container]`, which beats `[general]`.
+  For each key, precedence is option, `SBXCTR_<KEY>`, project file, user file, default; each file is read in `[broker]` only.
   Neither option changes GitHub's token lifetime
 - **CFG-24** Subject prefixes: `broker_` for the broker process, `gh_apps_` for GitHub Apps, `gh_apps_token_` for an installation token, `age_` for host age encryption, and `git_` for agent git; `gh_cli_` is reserved for the `gh` tool.
   Rename the previous broker keys and their `SBXCTR_` and `SBXI_` names to the names in this spec without aliases; the broker scripts' own `GH_APP_*` and `BROKER_*` names stay.
@@ -213,11 +214,11 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
 - **CMD-02** `pm start` with the broker on performs CFG-21 and follows CMD-31 and CMD-32 before `docker-compose start` for the rest
 - **CMD-03** `pm broker-restart` needs the broker on; it always runs `docker-compose up -d --no-deps --force-recreate broker`, then loads the key and waits for `serving` per CMD-32.
   It does not recreate the agent; the agent reconnects on each request, and the old broker attempts to revoke its outstanding tokens on stop
-- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior except the lock in CMD-33; they skip the settings checks of CFG-21 and export placeholder values, so `sbx-base/compose.broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `broker` as `on`; with the broker on, `pm test` exports `SBXI_BROKER=on` for `sbx-base/acceptance.sh`
+- **CMD-04** `pm stop`, `pm down`, `pm ps`, `pm build`, `pm proxy-restart`, and `pm test` keep their behavior except the lock in CMD-33; they skip the settings checks of CFG-21 and export placeholder values, so `sbx-base/compose.broker.yaml` interpolates and a broken config never blocks a stop; `down` and `stop` treat an invalid `[broker] enabled` as `on`; with the broker on, `pm test` exports `SBXI_BROKER=on` for `sbx-base/acceptance.sh`
 - **CMD-05** Top-level `broker-restart` forwards to the runtime group, like `up`; completion (bash and zsh) and `usage` list it
 - **CMD-06** With the broker off, all commands behave exactly as in version 5, except the cleanup of CMD-08
 - **CMD-07** `pm up` and `pm start` decide whether to load a key from the state table in CMD-31, not from whether the container is running
-- **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `broker` container after `broker` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
+- **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `broker` container after `[broker] enabled` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
   - required: `bash` 4.3 or later (the bash running the script), `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
   - required on Linux: `systemctl` present, `XDG_RUNTIME_DIR` set
@@ -233,7 +234,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S5), for example `SBXCTR_
   - `SBXCTR_ROOT` prefixes the `/proc` and `/sys` paths; it is a test-only hook
 - **CMD-12** `exec --service broker [--] [<command>...]` runs a command in the broker container, like `--service agent|proxy`; it needs the broker on and stops with a hint when it is off; the help line reads `exec [--service agent|proxy|broker]` and the option text `service: agent (default), proxy, or broker`
 - **CMD-20** `config validate` warns (not fails) when the broker is on and a mount target is `.config`, `.config/gh`, or below `.config/gh`: personal `gh` credentials would bypass the broker; the warning appears once per run
-- **CMD-21** `config validate` loads `broker` with the other keys; with `--project` it also considers `broker` from the user file, so a broker turned on there still triggers the CMD-20 warning
+- **CMD-21** `config validate` loads `[broker] enabled` with the other keys; with `--project` it also considers `[broker] enabled` from the user file, so a broker turned on there still triggers the CMD-20 warning
 - **CMD-30** `readonly VERSION=5-toml_conf_broker` in the tagged format of spec-toml-config S10; `-v`, `--version`, `usage`, and `doctor` print it; `install` and `completion --write` refuse the tagged build unless `--force` is given (`docs/spec-cli.md`, IM-09).
   Superseded in version `6`: `VERSION` is the plain `6` (`docs/spec-cli.md`, VE-01 and VE-05)
 - **CMD-31** `broker_state` reads `/tmp/broker/state` and runs `broker-health` in one `docker-compose exec -T broker` call.

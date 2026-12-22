@@ -145,8 +145,8 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - `<n>` is `GH_TEST_BATS_JOBS`, else the CPU count (`nproc`, else `getconf _NPROCESSORS_ONLN`), else 1
   2. e2e, only on e2e cells (runtime `podman` or `docker`), with group `pm` for podman and `dk` for docker:
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
-     - `<src>/sbxctr.sh init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-source file:<src>`: the base snapshot comes from the PR checkout (`docs/spec-layout-v2.md`, SY-03)
-     - set `images = "local"` under `[general]` in `$RUNNER_TEMP/e2e/code/_demo/sbxctr.toml` (an uncommented `images` line of that section is replaced; a missing `[general]` is appended), so `build` and `up` use the images built from `<src>` (BI-01, BI-07)
+     - `<src>/sbxctr.sh init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-repo "$src" --base-ref "$(git -C "$src" rev-parse HEAD)"`: the PR checkout is a local `base_repo`, so the base snapshot and its `images/` come from the PR head commit (`docs/spec-layout-v2.md`, SY-02, SY-03)
+     - set `build = "sbx-base/images/agent"` under `[agent]` and `build = "sbx-base/images/proxy"` under `[proxy]` in `$RUNNER_TEMP/e2e/code/_demo/sbxctr.toml` (an active `build` line of those sections is replaced; a missing section is appended), so `build` and `up` use the images built from the fetched snapshot (BI-01)
      - in the project root `$RUNNER_TEMP/e2e/code/_demo` (the project holds no `sbxctr.sh` and no `sandbox/` folder): `<src>/sbxctr.sh <group> build`, `up`, `test`, then always `down`
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`

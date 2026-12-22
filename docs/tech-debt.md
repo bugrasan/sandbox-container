@@ -1,7 +1,8 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
-TD-01 to TD-09 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-20 are not workarounds for upstream defects, so no upstream issue exists.
+TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-03 is resolved and stays here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
@@ -100,3 +101,78 @@ TD-10 is a workaround for an upstream defect and links it.
 - The risk is low: `sbxctr.sh` is Bash, and the bats tests stub the runtime tools
 - Fix: add a `linux-arm64:unit` cell when an arm64-only defect shows up
 - Decision: [AD-51](arch-decisions.md#ad-51--gh-test-splits-cells-into-unit-and-e2e-cells)
+
+## TD-12 – the invariant check misses bind-backed named volumes (F5)
+
+- `up` and `config validate` check only `services.agent.volumes[]` entries of type `bind` against `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config (IV-01 in `spec-layout-v2.md`)
+- A named volume whose `driver_opts` bind a host path (`type: none`, `o: bind`, `device: <path>`) mounts that path too, and the check does not follow it
+- Why accepted: only a shadow that you write yourself can add such a volume; the agent can never write a shadow (LY-05), so the check guards against mistakes, not against the agent
+- Fix: resolve the named volumes of the agent and check their `device` as a bind source
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-13 – the invariant check ignores `volumes_from` (F6)
+
+- `volumes_from` gives the agent every mount of another service or container, but the check reads only the agent's own `volumes[]`
+- A self-written shadow could so mount `sbx-local/` into the agent through another service
+- Why accepted: the same reason as TD-12; no base compose file uses `volumes_from`
+- Fix: fail the check when `services.agent.volumes_from` is set, or check the mounts of the named services
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-14 – `images lock` ignores a literal image in a shadowed `compose.yaml` (F7)
+
+- `images lock` resolves each image from the `image` key or the published default, not from the compose files (IM-04, IM-06 in `spec-layout-v2.md`)
+- A shadowed `compose.yaml` that names a literal image in place of `${SBX_<IMAGE>_IMAGE:-...}` is not seen by `images lock`, so the lock pins the default image, not the literal one
+- Why accepted: the generated override sets the image of each service as the last file of `COMPOSE_FILE` (BI-03), so the `image` key, not a literal in a shadow, is the way to change an image
+- Workaround: set `image` in `[agent]`, `[proxy]`, or `[broker]` instead of a literal in the shadow
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-15 – `images.yaml` falls back to the parent of head on an API error (F8)
+
+- A publishing run of `images.yaml` checks the range from the head of the last successful run on `main` (RL-06 in `spec-layout-v2.md`)
+- When `gh run list` fails, the workflow uses the parent of head, so it checks and builds only the changes of the last commit
+- An image change in an earlier commit of the same push then stays unpublished until a later run
+- Why accepted: the weekly scheduled run and `workflow_dispatch` rebuild and push every image, and the workflow prints a notice with the base it used
+- Fix: fail the run when `gh run list` fails, instead of the fallback
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-16 – the first publish of `images.yaml` checks only the last commit (F9)
+
+- Without any successful run on `main`, for example the first run in a fork, the range starts at the parent of head (RL-06)
+- Image changes in earlier commits are neither checked nor built by that run
+- Why accepted: it happens once per repository, and the weekly or a manual run builds every image
+- Workaround: start the workflow with `workflow_dispatch` after the first push
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-17 – `update --rebuild` does not check the working folder first (F10)
+
+- Before any change, `update --rebuild` checks the value of `[agent] working_dir`, but not its host folder in `mnt-workspaces/` (CM-05 in `spec-layout-v2.md`)
+- With the folder missing, it runs `pm down`, replaces `sbx-base/`, and only then fails in `pm up`, so the sandbox stays down
+- Why accepted: `--rebuild` is a hidden option, and the error names the folder; clone the repo there or fix the key, then run `sbxctr up`
+- Fix: check the host folder before the fetch, as `up` does
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-18 – `update --rebuild` releases the project lock between its steps (F11)
+
+- `update` holds the project lock of CMD-33 during the fetch and the swap, but `--rebuild` releases it for `pm down` and again before `pm up`, which take the lock themselves
+- A lifecycle command started in such a gap, for example `pm up` in a second shell, can run between the steps
+- Why accepted: it needs two commands on one project at the same moment; each step still holds the lock while it runs
+- Fix: let `pm down` and `pm up` run under the lock that `update` holds
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-19 – a failed hash during the fetch of `init` (F12)
+
+- `init` runs the fetch of `sbx-base/` inside a condition, where Bash's `set -e` is off
+- A failed `sha256sum` of a fetched file may then go unnoticed, so `MANIFEST` could hold a wrong hash
+- Why accepted: it needs a read error right after the fetch; `config validate` reports the mismatch (CM-09), and `sbxctr update` fetches the snapshot again
+- Unverified: no test forces the read error
+- Fix: check the status of each hash explicitly in the fetch
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-20 – a failed `MANIFEST` write during the fetch of `init` (F13)
+
+- For the same reason as TD-19, a write error of `sbx-base/MANIFEST` in the middle of the file may go unnoticed in `init`
+- `sbx-base/` could then hold a short `MANIFEST`
+- Why accepted: it needs a write error, such as a full disk, during `init`; `config validate` reports the missing records, and `sbxctr update` writes the file again
+- Unverified: no test forces the write error
+- Fix: write `MANIFEST` to a temporary file, check every write, then rename it
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
