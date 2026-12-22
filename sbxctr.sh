@@ -2308,11 +2308,13 @@ resolve_images() {
     strict=$keys
     [ "$img" != broker ] || ((on)) || strict=0
     # CM-05: before the fetch of update --rebuild, the new base may add a
-    # folder below sbx-base/; check_new_build_folders checks the fetched one
+    # Dockerfile in sbx-base/ or a folder below it; check_new_build_folders
+    # checks the fetched one
     if [ "$mode" = prefetch ] && [ -n "$b" ]; then
       abs=$b base=$(realpath -m -- "$BASE_DIR")
       [[ $abs == /* ]] || abs=$PROJECT_DIR/$abs
-      [[ $(realpath -m -- "$abs") != "$base"/* ]] || strict=0
+      abs=$(realpath -m -- "$abs")
+      [[ $abs != "$base" && $abs != "$base"/* ]] || strict=0
     fi
     if [ -n "$b" ] && build_folder "$img" "$b" "$strict"; then
       SVC_STEP[$img]=build
@@ -2666,10 +2668,12 @@ broker_placeholders() {
 }
 
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
-# problem in BR_PROBLEMS
+# problem in BR_PROBLEMS; $1 = host skips squid.conf, which is a base file
 broker_preflight() {
   local hint="run '$RUN update'"
-  if [ -f "$LOCAL_DIR/squid.conf" ] || [ -f "$BASE_DIR/squid.conf" ]; then
+  if [ "${1-}" = host ]; then
+    : # update --rebuild checks it in pm up, after the swap
+  elif [ -f "$LOCAL_DIR/squid.conf" ] || [ -f "$BASE_DIR/squid.conf" ]; then
     resolve squid.conf
     [[ $EFF_REL != sbx-local/* ]] || hint="see '$RUN diff squid.conf'"
     grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' "$EFF" ||
@@ -2702,6 +2706,8 @@ check_settings() {
       proxy) load_proxy_settings ;;
       broker) load_broker_settings ;;
       preflight) broker_preflight ;;
+      # update --rebuild before the swap: the preflight without squid.conf
+      host) broker_preflight host ;;
     esac
   done
   # without a label (up, start, ...) each line is an error of HN-01: its step
@@ -4625,8 +4631,8 @@ exec_main() {
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
 }
 
-# CM-05: before pm down of update --rebuild, a build folder below sbx-base/
-# must hold a Dockerfile in the fetched snapshot FETCH_NEW, so that a missing
+# CM-05: before pm down of update --rebuild, sbx-base/ or a build folder below
+# it must hold a Dockerfile in the fetched snapshot FETCH_NEW, so that a missing
 # one fails with no change; resolve_images build checks again after the swap
 check_new_build_folders() {
   local pair img b abs base on=0
@@ -4643,6 +4649,11 @@ check_new_build_folders() {
     [ -n "$b" ] || continue
     if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
     abs=$(realpath -m -- "$abs")
+    # sbx-base/ itself: its Dockerfile is a top-level file of the snapshot
+    if [ "$abs" = "$base" ]; then
+      [ -f "$FETCH_NEW/Dockerfile" ] || problem "$b/Dockerfile missing"
+      continue
+    fi
     [[ $abs == "$base"/* ]] || continue
     [ -f "$FETCH_NEW/${abs#"$base"/}/Dockerfile" ] || problem "$b/Dockerfile missing"
   done
@@ -4674,12 +4685,26 @@ update_main() {
   if ((rebuild)); then
     # CM-05: the setting checks of up come before any change
     check_working_dir
-    broker_is_on || true
+    check_working_dir_host
+    BROKER=off
+    ! broker_is_on || BROKER=on
     # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
     # A build folder below sbx-base/ is checked after the fetch (prefetch)
     resolve_images prefetch
     read_lock check
     stale_mode
+    relative_worktrees_mode
+    # the settings checks of pm up; the squid.conf listener of the broker
+    # depends on the new base, so only the host part of the preflight
+    if [ "$BROKER" = on ]; then
+      check_settings '' proxy broker host || exit 1
+    else
+      check_settings '' proxy || exit 1
+    fi
+    # BI-03: pm up needs jq and a temp folder for the override, while pm
+    # down runs without them (OVERRIDE_LAX); write it once, strict
+    write_override "$BROKER"
+    remove_override
   fi
   # CMD-33: no lifecycle command may run during the fetch and the swap;
   # --dry-run writes nothing

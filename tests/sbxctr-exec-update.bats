@@ -725,6 +725,86 @@ STUB
   [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
+# Fails unless the last run of update --rebuild changed nothing: status 1,
+# stderr with $1, no compose call, sbx-base/ still v7, and no lock left;
+# explicit returns, as set -e is off in a function called before ||
+rebuild_no_change() {
+  [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
+  [[ $stderr == *"$1"* ]] || { echo "stderr: $stderr" >&2; return 1; }
+  no_compose_call || return 1
+  [ "$(manifest_value version)" = v7 ] || { echo "base swapped" >&2; return 1; }
+  [ ! -e "$LOCAL/.lifecycle.lock" ] || { echo "lock left" >&2; return 1; }
+}
+
+@test "CM-05 WS-04 --rebuild checks relative_worktrees, the working_dir folder, and the settings of up before pm down" {
+  local kv want
+  release_v8_squid
+  for kv in "RELATIVE_WORKTREES=false=[project] relative_worktrees is 'false'" \
+    "AGENT_WORKING_DIR=/workspaces/nope=mnt-workspaces/nope missing" \
+    "PROXY_TIMEOUT=5=proxy_timeout '5' is invalid" \
+    "BROKER_ENABLED=on=gh_apps_client_id is not set"; do
+    want=${kv#*=*=}
+    kv=${kv%="$want"}
+    : >"$STUB_LOG"
+    run --separate-stderr env "SBXCTR_$kv" "$SCRIPT" update --rebuild
+    rebuild_no_change "$want" || { echo "case $kv" >&2; return 1; }
+  done
+}
+
+@test "CM-05 CFG-21 --rebuild with the broker on checks the key file before pm down" {
+  broker_fixture
+  rm "$HOME/.config/sbxctr/gh-app.pem.age"
+  release_v8_squid
+  run --separate-stderr "$SCRIPT" update --rebuild
+  rebuild_no_change "gh-app.pem.age is not a readable file"
+}
+
+@test "CM-05 BI-03 --rebuild without jq fails before pm down" {
+  release_v8_squid
+  hide_command jq
+  run --separate-stderr "$SCRIPT" update --rebuild
+  rebuild_no_change "jq not found"
+}
+
+@test "CM-05 BI-03 --rebuild without a temp folder for the override fails before pm down" {
+  release_v8_squid
+  export TMPDIR=$TMP/no-such-dir
+  run --separate-stderr "$SCRIPT" update --rebuild
+  rebuild_no_change "cannot create a temp folder for the compose override"
+}
+
+@test "CM-05 BI-01 --rebuild checks a build folder equal to sbx-base/ in the fetched base before pm down" {
+  local b
+  base_unlock
+  printf 'FROM scratch\n' >"$BASE/Dockerfile"
+  base_lock
+  # v8 has no sbx-base/Dockerfile
+  release_v8_squid
+  tree_sum "$BASE" >"$TMP/before"
+  for b in sbx-base ./sbx-base sbx-base/ "$BASE"; do
+    : >"$STUB_LOG"
+    set_key agent build "$b"
+    run --separate-stderr "$SCRIPT" update --rebuild
+    rebuild_no_change "${b%/}/Dockerfile missing" || { echo "build $b" >&2; return 1; }
+    tree_sum "$BASE" | diff "$TMP/before" -
+  done
+}
+
+@test "CM-05 BI-01 --rebuild accepts build = sbx-base when only the new base has the Dockerfile" {
+  base_change main 'printf "FROM scratch\n" >sbx-base/Dockerfile'
+  base_tag v8
+  export SBXCTR_BASE_REF=v8
+  set_key agent build sbx-base
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -f "$BASE/Dockerfile" ]
+  grep -q '^docker-compose build agent ' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+  # BI-01: sbx-base/ is the build folder, not below sbx-base/images/
+  [ "$(ovr .services.agent.build.context build)" = "$DEMO/sbx-base" ]
+  [ "$(ovr .services.agent.build.dockerfile build)" = "$DEMO/sbx-base/Dockerfile" ]
+}
+
 @test "UP-09 --rebuild asks no question" {
   run --separate-stderr bash -c '"$1" update --rebuild </dev/null' _ "$SCRIPT"
   [ "$status" -eq 0 ]
