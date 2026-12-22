@@ -1072,9 +1072,10 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -z "$(relpath_calls)" ]
-  run grep -c "^sbxctr.sh: warning: host git 2.43.0 is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container$" <<<"$stderr"
+  local err=$stderr
+  run grep -c "^sbxctr.sh: warning: host git 2.43.0 is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container$" <<<"$err"
   [ "$output" = 1 ]
-  [[ $stderr == *"install Git 2.48 or later on the host"* ]]
+  [[ $err == *"install Git 2.48 or later on the host"* ]]
 }
 
 @test "WS-04 a failed git config in the agent is a warning, not an error" {
@@ -1645,9 +1646,10 @@ EOF
   write_proj '[user]' 'code_dir = "/x"' 'hints = "off"'
   sbx config show
   [ "$status" -eq 0 ]
-  run grep -c "belongs in" <<<"$stderr"
+  local err=$stderr
+  run grep -c "belongs in" <<<"$err"
   [ "$output" = 1 ]
-  [[ $stderr == *"$PROJFILE:1: [user] belongs in $CONF"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $err == *"$PROJFILE:1: [user] belongs in $CONF"* ]] || { echo "$err" >&2; return 1; }
 }
 
 @test "S13.1 the v6 sections are unknown and warn once each" {
@@ -1655,12 +1657,12 @@ EOF
     '[container.agent]' 'git_author = "app"' '[container.proxy]' '[container.broker]'
   sbx config show
   [ "$status" -eq 0 ]
-  local sec
+  local sec err=$stderr
   for sec in general container container.agent container.proxy container.broker; do
-    run grep -c "\[$sec\]" <<<"$stderr"
-    [ "$output" = 1 ] || { echo "[$sec]: $stderr" >&2; return 1; }
+    run grep -c "\[$sec\]" <<<"$err"
+    [ "$output" = 1 ] || { echo "[$sec]: $err" >&2; return 1; }
   done
-  [[ $stderr != *"unknown key"* ]]
+  [[ $err != *"unknown key"* ]]
 }
 
 @test "S13.4 the project file beats the user file within the key's section" {

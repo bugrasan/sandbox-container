@@ -99,8 +99,8 @@ Sandbox (see '$PROG help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see '$PROG help config'):
@@ -138,8 +138,8 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Options:
@@ -323,11 +323,11 @@ Exit 1 if a required check fails.' ;;
       CI_USAGE=$1 CI_DESC='Check squid.conf with squid and restart the proxy.' ;;
     broker-restart | 'pm broker-restart')
       CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
-      CI_DESC='Restart the token broker and load the GitHub App key (needs broker = "on").'
+      CI_DESC='Restart the token broker and load the GitHub App key (needs [broker] enabled).'
       CI_OPTS=("$rt" "$grace") ;;
     broker-check | 'pm broker-check')
       CI_USAGE=$1
-      CI_DESC='Check the broker, the token, and gh in the agent (needs broker = "on").
+      CI_DESC='Check the broker, the token, and gh in the agent (needs [broker] enabled).
 Report only; exit 1 if a check fails.' ;;
     test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
     *) die "internal error: no help for '$1'" ;;
@@ -599,28 +599,42 @@ plain_name() {
     [[ $RESERVED_NAMES != *" $1 "* ]]
 }
 
+# Succeeds when $1 is a file path below images/ (MF-01, LY-02): hashed in
+# MANIFEST, but never a base file, so never shadowed or resolved
+image_path() {
+  local c
+  local -a parts
+  [[ $1 == images/?* && $1 != *[$'\t\n']* && $1 != */ ]] || return 1
+  IFS=/ read -ra parts <<<"${1#images/}"
+  for c in "${parts[@]}"; do
+    [[ -n $c && $c != . && $c != .. ]] || return 1
+  done
+}
+
 # Reads the MANIFEST file $1 (MF-01, MF-02); $2 names it in messages, $3 is
 # release (the form of MF-04, without source) or project. Sets M_FORMAT,
-# M_VERSION, M_SOURCE, M_COMMIT, M_FILES (name -> sha256), and M_NAMES
+# M_VERSION, M_SOURCE, M_REF, M_COMMIT, M_FILES (name -> sha256), and M_NAMES
 # (sorted); on a problem sets M_ERR and fails. The format is checked first,
 # since a newer format may change everything else
 read_manifest() {
   local file=$1 label=$2 kind=$3 line rec a b err='' r
   local -A seen=()
-  M_FORMAT='' M_VERSION='' M_SOURCE='' M_COMMIT='' M_ERR='' M_FILES=() M_NAMES=()
+  # shellcheck disable=SC2034 # M_REF: read once update follows base_ref
+  M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
+  M_FILES=() M_NAMES=()
   while IFS= read -r line || [ -n "$line" ]; do
     [[ -z $line || $line == '#'* ]] && continue
     IFS=$'\t' read -r rec a b <<<"$line"
     case $rec in
       file)
-        if [[ ! $a =~ $SHA_RE ]] || ! plain_name "$b"; then
+        if [[ ! $a =~ $SHA_RE ]] || ! { plain_name "$b" || image_path "$b"; }; then
           err=${err:-"$label has an invalid file record: $line"}
         elif [ -n "${M_FILES[$b]+x}" ]; then
           err=${err:-"$label lists the file $b twice"}
         else
           M_FILES[$b]=$a
         fi ;;
-      format | version | source | commit)
+      format | version | source | ref | commit)
         [ -z "${seen[$rec]+x}" ] || err=${err:-"$label lists $rec twice"}
         seen[$rec]=1
         printf -v "M_${rec^^}" '%s' "$a" ;;
@@ -848,10 +862,12 @@ base_source_problem() {
   echo "base_source '$v' is invalid; $BASE_SOURCE_HINT"
 }
 
-# Sets BASE_SOURCE from the setting and dies when it is invalid (SY-01)
+# Sets BASE_SOURCE and dies when it is invalid (SY-01); the key base_source
+# is removed (S13.2), so the source is the latest release for now
+# TODO(step fetch): fetch base_ref of base_repo instead
 load_base_source() {
   local p
-  BASE_SOURCE=$(setting base_source tag:latest)
+  BASE_SOURCE=tag:latest
   p=$(base_source_problem "$BASE_SOURCE")
   [ -z "$p" ] || die "$p"
 }
@@ -1208,7 +1224,7 @@ backup_file() {
 warn_broker_mounts() {
   local i t
   # Not broker_is_on: an invalid value is reported by the setting checks
-  [ "$(setting broker off)" = on ] || return 0
+  [ "$(setting enabled off broker)" = on ] || return 0
   for i in "${!ENTRY_TGT[@]}"; do
     t=${ENTRY_TGT[i]%%+(/)}
     case $t in
@@ -1227,24 +1243,25 @@ problem() {
   VRC=1
 }
 
-# WS-02: sets PRIMARY from the key primary (default: the project name)
-check_primary() {
-  PRIMARY=$(setting primary "$NAME")
-  if [[ ! $PRIMARY =~ $NAME_RE ]]; then
-    problem "primary '$PRIMARY' is invalid: $NAME_HINT"
-  elif is_reserved "$PRIMARY"; then
-    # WS-07: mnt-workspaces/worktrees/ holds the worktrees, not a repo
-    problem "primary '$PRIMARY' is reserved"
-  else
-    return 0
+# WS-02: sets WORKING_DIR from [agent] working_dir (default:
+# /workspaces/<name>) and WORK_REL to its host folder below the root;
+# $1 = lax (stop, down, ps) takes the value unchecked
+check_working_dir() {
+  WORKING_DIR=$(setting working_dir "/workspaces/$NAME" agent)
+  WORK_REL=mnt-workspaces/${WORKING_DIR#/workspaces/}
+  [ "${1-}" != lax ] || return 0
+  if [[ ! $WORKING_DIR =~ ^/workspaces/[^/]+(/[^/]+)*$ ||
+    /$WORKING_DIR/ == */./* || /$WORKING_DIR/ == */../* ]]; then
+    problem "[agent] working_dir '$WORKING_DIR' is invalid: use /workspaces/<repo>[/<path>]"
+    return 1
   fi
-  return 1
 }
 
-# WS-02: up, start, and validate need the folder of the primary repo
-check_primary_dir() {
-  [ -d "$WS_DIR/$PRIMARY" ] ||
-    problem "mnt-workspaces/$PRIMARY missing; clone the repo there or set primary in sbxctr.toml"
+# WS-02: up, start, and validate need the host folder of working_dir
+# TODO(step hints): hint 'clone the repo there, or set [agent] working_dir
+# in sbxctr.toml' (HN-03)
+check_working_dir_host() {
+  [ -d "$PROJECT_DIR/$WORK_REL" ] || problem "$WORK_REL missing"
 }
 
 # ST-01: sets STALE_MODE from the key stale_shadow (refuse or warn)
@@ -1256,23 +1273,17 @@ stale_mode() {
   esac
 }
 
-# BI-07: sets IMAGES_MODE from the key images (published or local); with
-# IMAGES_LAX=1 (stop, down, ps) an invalid value counts as published
-IMAGES_LAX=0
+# BI-07: sets IMAGES_MODE (published or local); the key images is removed
+# (S13.2), so it is published until the image keys replace it
+# TODO(step images): image, build, and pull_policy per service (IM-03)
 images_mode() {
-  IMAGES_MODE=$(setting images published)
-  case $IMAGES_MODE in
-    published | local) ;;
-    *) ((IMAGES_LAX)) || problem "images '$IMAGES_MODE' is invalid; use published or local" ;;
-  esac
+  IMAGES_MODE=published
 }
 
-# Step 4 of CM-09: the keys of layout v2 and the primary folder
+# Step 4 of CM-09: the keys of layout v2 and the working_dir folder
+# TODO(step fetch): check base_repo and base_ref (SY-01, SY-02)
 check_keys() {
-  local p
-  p=$(base_source_problem "$(setting base_source tag:latest)")
-  [ -z "$p" ] || problem "$p"
-  if check_primary; then check_primary_dir; fi
+  if check_working_dir; then check_working_dir_host; fi
   stale_mode
   images_mode
 }
@@ -1437,7 +1448,7 @@ validate_project() {
   # step 6: the start check, then the invariants
   check_start_config || VRC=1
   BROKER=off
-  [ "$(setting broker off)" != on ] || BROKER=on
+  [ "$(setting enabled off broker)" != on ] || BROKER=on
   if ! command -v docker-compose >/dev/null; then
     problem "docker-compose not found"
   elif f=$(missing_compose_file); then
@@ -1656,20 +1667,6 @@ expand_home() {
   fi
 }
 
-# Prints the value of key $2 in map $1 and succeeds if set; $3 lists the
-# allowed sections (comma-separated), tried from the last, most specific one
-section_value() {
-  local -n map=$1
-  local -a names
-  local i v
-  IFS=, read -ra names <<<"$3"
-  for ((i = ${#names[@]} - 1; i >= 0; i--)); do
-    v=${map[${names[i]}.$2]:-}
-    [ -z "$v" ] || { echo "$v"; return 0; }
-  done
-  return 1
-}
-
 # The project name of PROJECT_DIR, unchecked (for templates and show)
 name_of_root() {
   local base=${PROJECT_DIR##*/}
@@ -1703,7 +1700,7 @@ show_base_files() {
 }
 
 cf_show() {
-  local scope=both row key secs def help val origin env w1=3 w2=5 mark
+  local scope=both row key sec def help val origin w1=3 w2=5 mark
   local -a rows=()
   parse_opts 'config show' config "$@"
   excl '--user --project'
@@ -1728,26 +1725,24 @@ cf_show() {
     fi
   fi
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
+  # one row per key and section, named <section>.<key> (V7-21)
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key _ secs def help <<<"$row"
-    env=SBXCTR_${key^^}
+    IFS='|' read -r key _ sec def help <<<"$row"
     case $scope in
-      user) val=$(section_value CONF "$key" "$secs") || continue; origin=user ;;
-      project) val=$(section_value PCONF "$key" "$secs") || continue; origin=project ;;
+      user) val=${CONF[$sec.$key]:-}; [ -n "$val" ] || continue; origin=user ;;
+      project) val=${PCONF[$sec.$key]:-}; [ -n "$val" ] || continue; origin=project ;;
       both)
-        if [ -n "${!env:-}" ]; then val=${!env} origin=env
-        else
-          # Project file before user file (as setting does)
-          if val=$(section_value PCONF "$key" "$secs"); then origin=project
-          elif val=$(section_value CONF "$key" "$secs"); then origin=user
-          else val=$def origin=default
-            [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
-            [ -z "${PROJECT_DIR-}" ] || val=${val//<name>/$(name_of_root)}
-          fi
+        # The order of setting (S13.4)
+        if val=$(env_value "$key" "$sec"); then origin='env'
+        elif [ -n "${PCONF[$sec.$key]:-}" ]; then val=${PCONF[$sec.$key]} origin=project
+        elif [ -n "${CONF[$sec.$key]:-}" ]; then val=${CONF[$sec.$key]} origin=user
+        else val=$def origin=default
+          [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+          [ -z "${PROJECT_DIR-}" ] || val=${val//<name>/$(name_of_root)}
         fi ;;
     esac
     [ -n "$val" ] || val='""'
-    rows+=("$key"$'\x1f'"$val"$'\x1f'"$origin")
+    rows+=("$sec.$key"$'\x1f'"$val"$'\x1f'"$origin")
   done
   for row in "${rows[@]}"; do
     IFS=$'\x1f' read -r key val origin <<<"$row"
@@ -1761,16 +1756,17 @@ cf_show() {
   done
 }
 
+# One block per key and section (V7-21), with the env name of S13.3
 cf_keys() {
-  local row key files secs def help first=1
+  local row key files sec def help first=1
   parse_opts 'config keys' config "$@"
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key files secs def help <<<"$row"
+    IFS='|' read -r key files sec def help <<<"$row"
     ((first)) || echo
     first=0
     [ -n "$def" ] || def='""'
-    printf '%s\n  env:       SBXCTR_%s\n  files:     %s\n  sections:  %s\n  default:   %s\n  %s\n' \
-      "$key" "${key^^}" "${files//,/, }" "${secs//,/, }" "$def" "$help"
+    printf '%s\n  env:       %s\n  files:     %s\n  section:   %s\n  default:   %s\n  %s\n' \
+      "$key" "$(key_env "$key" "$sec")" "${files//,/, }" "$sec" "$def" "$help"
   done
 }
 
@@ -1932,12 +1928,13 @@ missing_compose_file() {
 }
 
 # Exports what the compose files interpolate without an engine: the names,
-# the effective files (RS-04, RS-05), and the primary repo (RS-07); $1 = on
+# the effective files (RS-04, RS-05), and the working_dir (RS-07); $1 = on
 # adds compose.broker.yaml whatever the broker setting is (images lock)
 compose_env() {
   local f list=''
   unset COMPOSE_PROJECT_NAME
-  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000 SBX_PRIMARY=$PRIMARY
+  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000 \
+    SBX_WORKING_DIR=$WORKING_DIR
   for f in $(compose_names "${1:-$BROKER}"); do
     resolve "$f"
     list+=${list:+:}$EFF
@@ -1978,16 +1975,14 @@ unset _v
 # Sets IMG_CTX, IMG_DF, and IMG_TAG of image $1 and succeeds when the image
 # is local (BI-01, BI-02); the custom Dockerfile wins over a file: source
 local_image() {
-  local img=$1 vf ver='' src
+  local img=$1 vf ver=''
   if [ -f "$LOCAL_DIR/images/$img/Dockerfile" ]; then
     IMG_CTX=$LOCAL_DIR/images/$img IMG_DF=$IMG_CTX/Dockerfile
     vf=$IMG_CTX/VERSION
   else
-    src=$(setting base_source tag:latest)
-    [[ $src == file:* ]] || return 1
-    load_base_source
-    IMG_CTX=$(file_source_path "$src")
-    IMG_DF=$IMG_CTX/images/$img/Dockerfile vf=$IMG_CTX/images/$img/VERSION
+    # the key base_source is removed (S13.2), so there is no file: source
+    # to build from; TODO(step images): the build keys replace it (IM-03)
+    return 1
   fi
   [ ! -f "$vf" ] || { IFS= read -r ver <"$vf" || true; }
   ver=${ver//[[:space:]]/}
@@ -2056,7 +2051,7 @@ build_images() {
   done
   if ((n == 0)); then
     [[ $CMD_NAME == pm\ * ]] && CMD_NAME='pm build' || CMD_NAME=build
-    uerr "nothing to build: base_source is not file: and sbx-local/images/ has no Dockerfile"
+    uerr "nothing to build: sbx-local/images/ has no Dockerfile"
   fi
   command -v podman >/dev/null || die "podman not found"
   images_mode
@@ -2074,8 +2069,10 @@ build_images() {
     fi
     podman "${args[@]}" "$IMG_CTX" || die "podman build failed for $IMG_TAG"
   done
+  # TODO(step images): the key images is removed; the build keys say what
+  # up uses (IM-03)
   [ "$IMAGES_MODE" = local ] ||
-    echo "$PROG: note: images = \"published\"; set images = \"local\" to use these builds"
+    echo "$PROG: note: up uses the published images, not these builds"
 }
 
 # Prints the image reference of compose service $1 in the merged config
@@ -2109,7 +2106,7 @@ images_lock_main() {
   command -v docker-compose >/dev/null || die "docker-compose not found"
   command -v podman >/dev/null || die "podman not found"
   command -v jq >/dev/null || die "jq not found"
-  check_primary
+  check_working_dir
   read_lock
   local -A old_lock=()
   for var in "${!LOCKED[@]}"; do old_lock[$var]=${LOCKED[$var]}; done
@@ -2193,26 +2190,26 @@ DEFAULT_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,ch
 
 broker_is_on() {
   local v
-  v=$(setting broker off)
+  v=$(setting enabled off broker)
   case $v in
     on) return 0 ;;
     off) return 1 ;;
-    *) die "broker is '$v'; use \"on\" or \"off\"" ;;
+    *) die "[broker] enabled is '$v'; use \"on\" or \"off\"" ;;
   esac
 }
 
-# Prints the repo name of the origin of the primary repo (WS-05): the part
+# Prints the repo name of the origin of the working_dir repo (WS-05): the part
 # after the last '/' or ':', without a trailing '/' and '.git'
 default_broker_repo() {
   local url
-  url=$(git -C "$WS_DIR/$PRIMARY" remote get-url origin 2>/dev/null) || url=
+  url=$(git -C "$PROJECT_DIR/$WORK_REL" remote get-url origin 2>/dev/null) || url=
   url=${url%%+(/)}
   url=${url%.git}
   url=${url%%+(/)}
   url=${url##*/}
   url=${url##*:}
   [ -n "$url" ] ||
-    die "cannot read the repo name from the origin of $WS_DIR/$PRIMARY; set gh_apps_token_repos in [container.broker]"
+    die "cannot read the repo name from the origin of $PROJECT_DIR/$WORK_REL; set gh_apps_token_repos in [broker]"
   echo "$url"
 }
 
@@ -2278,10 +2275,10 @@ load_broker_settings() {
   local v refresh_ok=1 repo_ok=1
   BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
-    br_problem "gh_apps_client_id is not set; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_client_id is not set; set it in [broker] of $(user_config_path)"
   BR_INSTALL_ID=$(setting gh_apps_installation_id '' broker)
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
-    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
   if [ -z "$BR_REPOS" ]; then
     if br_try default_broker_repo; then BR_REPOS=$BR_OUT; else repo_ok=0; fi
@@ -2331,12 +2328,12 @@ load_broker_settings() {
   v=$(setting git_author host agent)
   case $v in
     host)
-      BR_GIT_NAME=$(git -C "$WS_DIR/$PRIMARY" config user.name || true)
+      BR_GIT_NAME=$(git -C "$PROJECT_DIR/$WORK_REL" config user.name || true)
       [ -n "$BR_GIT_NAME" ] ||
-        br_problem "git user.name is not set in $WS_DIR/$PRIMARY; set it, or use git_author = \"app\""
-      BR_GIT_EMAIL=$(git -C "$WS_DIR/$PRIMARY" config user.email || true)
+        br_problem "git user.name is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\""
+      BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$WORK_REL" config user.email || true)
       [ -n "$BR_GIT_EMAIL" ] ||
-        br_problem "git user.email is not set in $WS_DIR/$PRIMARY; set it, or use git_author = \"app\"" ;;
+        br_problem "git user.email is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\"" ;;
     app)
       BR_GIT_NAME=$(setting git_app_name '' agent)
       [ -n "$BR_GIT_NAME" ] || br_problem "git_app_name is not set; git_author = \"app\" needs it"
@@ -2366,10 +2363,10 @@ broker_preflight() {
     br_problem "squid.conf missing in sbx-base/ and sbx-local/; $hint"
   fi
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
-    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [container.broker] (see docs/github-app-setup.md)"
+    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [broker] (see docs/github-app-setup.md)"
   fi
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
-    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [container.broker]"
+    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [broker]"
   command -v age >/dev/null || br_problem "age not found; install it to decrypt the GitHub App key"
   if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY" 2>/dev/null; then
     command -v age-plugin-yubikey >/dev/null ||
@@ -2866,8 +2863,8 @@ pm_exec() {
   [ "$cmd" = build ] || command -v docker-compose >/dev/null || die "docker-compose not found"
   case $cmd in
     # these must work with a broken config: the raw values, unchecked
-    stop | down | ps) PRIMARY=$(setting primary "$NAME") IMAGES_LAX=1 ;;
-    *) check_primary ;;
+    stop | down | ps) check_working_dir lax ;;
+    *) check_working_dir ;;
   esac
   # the project is known: the lock comes before any preflight, also with the
   # broker off, so that such a command cannot race a broker-on one
@@ -2876,7 +2873,7 @@ pm_exec() {
   # checked before any Compose command; plain down ignores the setting
   if [ "$cmd" = down ] && opt_set --now; then
     local v
-    v=$(setting down_now_timeout 3 general)
+    v=$(setting down_now_timeout 3)
     in_range "$v" 1 3600 ||
       die "down_now_timeout '$v' is invalid; use whole seconds from 1 to 3600"
     DOWN_NOW_TIMEOUT=$((10#$v))
@@ -2885,7 +2882,7 @@ pm_exec() {
     stop | down)
       # a broker must stay stoppable (it revokes its token), so an invalid
       # value counts as on
-      [ "$(setting broker off)" = off ] || BROKER=on
+      [ "$(setting enabled off broker)" = off ] || BROKER=on
       # a broker started earlier keeps its key in memory until stopped
       [ "$BROKER" = on ] || ! command -v podman >/dev/null ||
         ! podman container exists "$NAME.broker" 2>/dev/null ||
@@ -2893,9 +2890,9 @@ pm_exec() {
     *) ! broker_is_on || BROKER=on ;;
   esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
-    die "broker-restart needs broker = \"on\""
+    die "broker-restart needs [broker] enabled = \"on\""
   [[ $cmd != broker-check || $BROKER == on ]] ||
-    die "broker-check needs broker = \"on\""
+    die "broker-check needs [broker] enabled = \"on\""
   if [ "$BROKER" != on ]; then
     if opt_set --max-runtime || opt_set --revoke-grace; then
       warn "--max-runtime and --revoke-grace have no effect with the broker off"
@@ -2904,13 +2901,13 @@ pm_exec() {
   case $cmd in
     up)
       # the keys and files of layout v2, before the settings checks
-      check_primary_dir
+      check_working_dir_host
       stale_mode
       images_mode
       read_shadows
       check_shadow_files
       check_mounts ;;
-    start) check_primary_dir ;;
+    start) check_working_dir_host ;;
   esac
   if [ "$BROKER" = on ]; then
     case $cmd in
@@ -2989,39 +2986,54 @@ pm_main() {
 
 # --- config ---
 
-readonly SECTIONS=(general container container.agent container.proxy container.broker)
+# The config sections (S13.1): [user] only in the user file, the others in
+# both files; the socket service has no section
+readonly SECTIONS=(user project agent proxy broker)
 
-# The key table: name|files (user, project, or user,project)|allowed
-# sections (comma-separated)|default|explanation; <name> in a default is the
-# project name
+# The key table (S13.2) in table order: name|files (user, project, or
+# user,project)|section|default|explanation; a key of several sections has
+# one row per section; <name> in a default is the project name
 CONF_KEYS=(
-  "code_dir|user|general|~/code|folder that holds the project folders"
-  "base_repo|user|general|$DEFAULT_BASE_REPO|GitHub repo <owner>/<name> of tag: and git: base sources"
-  "base_source|project|general|tag:latest|where sbx-base/ comes from: tag:<t>, git:<sha>, file:<path>, or latest"
-  "primary|project|general|<name>|repo folder in mnt-workspaces/ that the agent starts in"
-  "stale_shadow|project|general|refuse|up with a stale shadow: refuse or warn"
-  "images|project|general|published|images up uses: published or local (local builds)"
-  "base_image|user,project|container.agent||base image for local agent builds (empty: the Dockerfile default)"
-  "aliases|user|general||extra command names for install and completion, comma-separated"
-  "install_dir|user|general|~/.local/bin|folder that 'install' copies sbxctr.sh to"
-  "runtime|user,project|general|podman|container runtime for top-level commands: podman or docker"
-  "broker|user,project|general|off|GitHub token broker: on or off"
-  "git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app"
-  "git_app_name|user,project|general,container,container.agent||git author name when git_author is app"
-  "git_app_email|user,project|general,container,container.agent||git author email when git_author is app"
-  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
-  "gh_apps_token_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
-  "broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
-  "broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
-  "broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
-  "gh_apps_client_id|user,project|container.broker||client ID of the GitHub App"
-  "gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App"
-  "gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
-  "age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
-  "broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
-  "down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600"
-  "proxy_timeout|user,project|general,container,container.proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
+  "code_dir|user|user|~/code|folder that holds the project folders"
+  "install_dir|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  "aliases|user|user||extra command names for install and completion, comma-separated"
+  "hints|user|user|on|print a hint line after each error: on or off"
+  "runtime|user,project|project|podman|container runtime for top-level commands: podman or docker"
+  "base_repo|user,project|project|$DEFAULT_BASE_REPO|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
+  "base_ref|user,project|project|v$VERSION|branch, tag, or full commit hash of base_repo"
+  "stale_shadow|user,project|project|refuse|up with a stale shadow: refuse or warn"
+  "relative_worktrees|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off"
+  "down_now_timeout|user,project|project|3|seconds per container for down --now, 1 to 3600"
+  "working_dir|project|agent|/workspaces/<name>|the agent's working directory, inside /workspaces"
+  "git_author|user,project|agent|host|git author in the agent: host (your git identity) or app"
+  "git_app_name|user,project|agent||git author name when git_author is app"
+  "git_app_email|user,project|agent||git author email when git_author is app"
+  "base_image|user,project|agent||base image for building the agent (empty: the Dockerfile default)"
+  "image|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)"
+  "image|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)"
+  "image|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)"
+  "build|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)"
+  "build|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)"
+  "build|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)"
+  "pull_policy|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "pull_policy|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "pull_policy|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "proxy_timeout|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
+  "enabled|user,project|broker|off|GitHub token broker: on or off (was broker)"
+  "gh_apps_token_repos|user,project|broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_perms|user,project|broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
+  "broker_refresh|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300"
+  "broker_max_runtime|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
+  "broker_revoke_grace|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
+  "gh_apps_client_id|user,project|broker||client ID of the GitHub App"
+  "gh_apps_installation_id|user,project|broker||installation ID of the GitHub App"
+  "gh_apps_key_file|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
+  "age_identity|user,project|broker||age identity file for the key (empty: passphrase)"
+  "broker_key_timeout|user,project|broker|120|seconds the broker waits for the key, 10 to 600"
 )
+# Keys whose env name carries the section (S13.3): in several sections, or
+# a name that is not specific; image uses SBX_<SECTION>_IMAGE instead
+readonly SECTION_ENV_KEYS=" build pull_policy enabled working_dir "
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
 # Keys whose relative value resolves against ~ (user file) or the project root
@@ -3039,16 +3051,35 @@ is_section() {
   return 1
 }
 
-# Sets KEY_FILES and KEY_SECTIONS (both comma-separated) of key $1; fails for
-# an unknown key
+# Sets KEY_FILES and KEY_SECTIONS (both comma-separated; the sections of
+# every row of the key, in table order) of key $1; fails for an unknown key
 key_sections() {
-  local row name
+  local row name files sec
+  KEY_FILES='' KEY_SECTIONS=''
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r name KEY_FILES KEY_SECTIONS _ <<<"$row"
+    IFS='|' read -r name files sec _ <<<"$row"
     [ "$name" = "$1" ] || continue
-    return 0
+    KEY_FILES=$files KEY_SECTIONS+=${KEY_SECTIONS:+,}$sec
   done
-  return 1
+  [ -n "$KEY_SECTIONS" ]
+}
+
+# Prints the env name of key $1 in section $2 (S13.3)
+key_env() {
+  if [ "$1" = image ]; then echo "SBX_${2^^}_IMAGE"
+  elif [[ $SECTION_ENV_KEYS == *" $1 "* ]]; then echo "SBXCTR_${2^^}_${1^^}"
+  else echo "SBXCTR_${1^^}"
+  fi
+}
+
+# Prints the env value of key $1 in section $2 and succeeds when it is set
+# and not empty; an image variable counts as the caller set it (IM-03),
+# since sbxctr exports the image variables itself
+env_value() {
+  local env v
+  env=$(key_env "$1" "$2")
+  if [ "$1" = image ]; then v=${USER_IMAGES[$env]-}; else v=${!env:-}; fi
+  [ -n "$v" ] && echo "$v"
 }
 
 user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml"; }
@@ -3110,7 +3141,7 @@ parse_value() {
 # Parses file $1 (never sourced) into the associative array named $2;
 # $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
-  local file=$1 line n=0 key sec='' rest
+  local file=$1 line n=0 key sec='' rest where
   local -A hdrs=()
   local -n out=$2
   local scope=${3:-user}
@@ -3124,6 +3155,12 @@ parse_config_file() {
       if [[ $line =~ ^\[[[:space:]]*([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)[[:space:]]*\][[:space:]]*(#.*)?$ ]] &&
         is_section "${BASH_REMATCH[1]}"; then
         sec=${BASH_REMATCH[1]}
+        # S13.1: [user] holds settings of the tool, never of a project
+        if [ "$scope" = project ] && [ "$sec" = user ]; then
+          warn "$file:$n: [user] belongs in $(readlink -m "$(user_config_path)")"
+          sec=SKIP
+          continue
+        fi
         if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
         hdrs[$sec]=1
       else
@@ -3160,8 +3197,12 @@ parse_config_file() {
       warn "$file:$n: '$key' is a project setting; put it in the sbxctr.toml of the project"
       continue
     fi
+    # S13.1: every key belongs to one section; image, build, and pull_policy
+    # belong to the three service sections
     if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
-      warn "$file:$n: key '$key' is not allowed in [$sec]; allowed: ${KEY_SECTIONS//,/, }"
+      where="[${KEY_SECTIONS//,/], [}]"
+      [[ $where != *,*,* ]] || where="${where%, *}, or ${where##*, }"
+      warn "$file:$n: '$key' belongs in $where"
       continue
     fi
     if [ -n "${out[$sec.$key]+x}" ]; then
@@ -3197,45 +3238,37 @@ load_config() {
   fi
 }
 
-# Prints the value of key $1 for container $3 (optional); $2 is the default.
-# Order: env SBXCTR_<KEY> > project file > user file, each by section
-# [container.<c>], [container], [general] > default; empty = unset
-# The container section order is untested until a key allows one; that adds it
+# Prints the value of key $1 in section $3 (default: the key's one section);
+# $2 is the default. Order (S13.4): env name (S13.3) > project file > user
+# file, both in that one section (no fallback) > default; empty = unset
 setting() {
-  local key=$1 default=$2 c=${3:-} env sec file v
-  local -a secs=()
-  env=SBXCTR_${key^^}
-  if [ -n "${!env:-}" ]; then echo "${!env}"; return; fi
-  [ -z "$c" ] || secs+=("container.$c" container)
-  secs+=(general)
+  local key=$1 default=$2 sec=${3:-} file v
+  if [ -z "$sec" ]; then
+    key_sections "$key" || die "internal error: unknown key '$key'"
+    sec=${KEY_SECTIONS%%,*}
+  fi
+  if env_value "$key" "$sec"; then return; fi
   for file in PCONF CONF; do
     local -n map=$file
-    for sec in "${secs[@]}"; do
-      v=${map[$sec.$key]:-}
-      if [ -n "$v" ]; then echo "$v"; return; fi
-    done
+    v=${map[$sec.$key]:-}
+    if [ -n "$v" ]; then echo "$v"; return; fi
     unset -n map
   done
   echo "$default"
 }
 
 # Prints the commented-out keys of every section for file scope $1 (user
-# or project); the key table is the source. $2 is the project name, and a
-# non-empty $3 is a base_source value that is written uncommented (init)
+# or project); the key table is the source, and a section without a key of
+# the scope is left out (S13.5). $2 is the project name
 conf_body() {
-  local sec row name files secs def help v
+  local sec row name files ksec def help
   for sec in "${SECTIONS[@]}"; do
+    [ "$1" = user ] || [ "$sec" != user ] || continue
     printf '\n[%s]\n' "$sec"
     for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r name files secs def help <<<"$row"
-      [[ ",$secs," == *",$sec,"* && ",$files," == *",$1,"* ]] || continue
-      def=${def//<name>/${2-}}
-      if [ "$name" = base_source ] && [ -n "${3-}" ]; then
-        v=${3//\\/\\\\}
-        printf '# %s\n%s = "%s"\n' "$help" "$name" "${v//\"/\\\"}"
-      else
-        printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
-      fi
+      IFS='|' read -r name files ksec def help <<<"$row"
+      [[ $ksec == "$sec" && ",$files," == *",$1,"* ]] || continue
+      printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/${2-}}"
     done
   done
 }
@@ -3248,12 +3281,12 @@ user_template() {
 }
 
 # Prints the project file: the project header and the project-scope keys;
-# $1 is the project name (default: that of PROJECT_DIR), $2 a base_source
+# $1 is the project name (default: that of PROJECT_DIR)
 project_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
-  conf_body project "${1:-$(name_of_root)}" "${2-}"
+  conf_body project "${1:-$(name_of_root)}"
 }
 
 # --- init ---
@@ -3348,17 +3381,10 @@ init_main() {
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
   else code_dir=$(setting code_dir "$HOME/code")
   fi
-  # V7-14: never the base_source of a project above the cwd, which the new
-  # sbxctr.toml would not record
-  BASE_SOURCE=${src:-${SBXCTR_BASE_SOURCE:-tag:latest}}
-  # V7-14 step 3: a valid source from SBXCTR_BASE_SOURCE other than the
-  # default goes into the new file, so later commands use the same source;
-  # an invalid one is left to the fetch error
-  if [ -z "$src" ] && [ -n "${SBXCTR_BASE_SOURCE:-}" ] &&
-    [ "$SBXCTR_BASE_SOURCE" != tag:latest ] &&
-    [ -z "$(base_source_problem "$SBXCTR_BASE_SOURCE")" ]; then
-    src=$SBXCTR_BASE_SOURCE
-  fi
+  # The key base_source is removed (S13.2): --base-source sets only the
+  # fetch of init, and sbxctr.toml does not record it
+  # TODO(step init): --base-repo and --base-ref, written into sbxctr.toml
+  BASE_SOURCE=${src:-tag:latest}
   if ((here)); then
     dir=$(pwd -P)
     name=${dir##*/}
@@ -3439,7 +3465,7 @@ init_main() {
   done
   [ -e "$dir/sbx-local/SHADOWS" ] || echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
   [ -e "$dir/.hidden" ] || printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
-  project_template "$name" "$src" >"$dir/sbxctr.toml"
+  project_template "$name" >"$dir/sbxctr.toml"
   if [ -n "$repo" ] && [ ! -d "$dir/$ws" ]; then
     if git clone -- "$repo" "$dir/$ws"; then
       if ((!norel)); then
@@ -4128,7 +4154,7 @@ exec_main() {
   find_root
   if [ "$svc" = broker ]; then
     load_config
-    broker_is_on || die "the broker is off; set broker = \"on\" in sbxctr.toml or config.toml"
+    broker_is_on || die "the broker is off; set [broker] enabled = \"on\" in sbxctr.toml or config.toml"
   fi
   project_name
   command -v podman >/dev/null || die "podman not found"
@@ -4161,7 +4187,7 @@ update_main() {
   load_base_source
   if ((rebuild)); then
     # CM-05: the setting checks of up come before any change
-    check_primary
+    check_working_dir
     broker_is_on || true
     images_mode
     stale_mode

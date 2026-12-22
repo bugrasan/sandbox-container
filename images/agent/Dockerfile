@@ -1,6 +1,6 @@
 # Agent image (IMG-03): the published base image plus what ARC-01 and the acceptance tests need.
 # The base image has no socat, dig, ip, or xxd.
-# BASE_IMAGE: another base for local builds (key base_image in [container.agent])
+# BASE_IMAGE: another base for local builds (key base_image in [agent])
 ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest
 FROM ${BASE_IMAGE}
 

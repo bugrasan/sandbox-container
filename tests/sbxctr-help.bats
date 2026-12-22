@@ -868,7 +868,7 @@ check_broker_check_help() {
   for form in "$1 -h" "$1 --help" "help $1"; do
     run_help $form
     [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr $2" ] || { echo "$form: $output" >&2; return 1; }
-    output_has_line 'Check the broker, the token, and gh in the agent (needs [broker] enabled = "on").'
+    output_has_line 'Check the broker, the token, and gh in the agent (needs [broker] enabled).'
     output_has_line 'Report only; exit 1 if a check fails.'
     [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 1 ]
     output_has_line '  -h, --help                show this help'
@@ -900,7 +900,7 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
     'Check squid.conf with squid and restart the proxy.'
   check_cmd_help 'pm broker-restart' \
     'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs [broker] enabled = "on").' \
+    'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
     "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
@@ -920,7 +920,7 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
     'Check squid.conf with squid and restart the proxy.'
   check_cmd_help broker-restart \
     'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs [broker] enabled = "on").' \
+    'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
     "$RT_OPT" "$GRACE_OPT"
   check_cmd_help test test 'Run the acceptance tests.'
 }

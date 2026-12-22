@@ -45,7 +45,7 @@ custom_image() {
 @test "broker config: the project file may hold the app keys in [broker] (D6)" {
   broker_fixture
   write_conf '[broker]' 'gh_apps_installation_id = "12345"'
-  write_proj '[broker]' 'enabled = \"on\"' 'gh_apps_client_id = "Iv1.proj"'
+  write_proj '[broker]' 'enabled = "on"' 'gh_apps_client_id = "Iv1.proj"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* ]]
@@ -82,7 +82,7 @@ custom_image() {
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   grep -q 'REFRESH=1000' <(env_of_compose)
-  write_proj '[broker]' 'enabled = \"on\"' 'broker_refresh = "1500"'
+  write_proj '[broker]' 'enabled = "on"' 'broker_refresh = "1500"'
   run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
   SBXCTR_BROKER_REFRESH=2000 run "$SCRIPT" pm start
@@ -169,6 +169,8 @@ env_of_compose() {
 expect_config_error() {
   local key=${1#SBXCTR_}
   key=${key,,}
+  # [broker] enabled messages name the key without its section prefix
+  [ "$key" = broker_enabled ] && key=enabled
   run env "$1=$2" "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *"$key"* ]] || { echo "no $key in: $output" >&2; return 1; }
@@ -757,7 +759,7 @@ expect_config_error() {
 @test "config validate: broker problems do not stop the other checks (D3)" {
   broker_fixture
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
-  write_proj '[broker]' 'enabled = \"on\"' 'bogus_key = "x"'
+  write_proj '[broker]' 'enabled = "on"' 'bogus_key = "x"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *bogus_key* ]]
@@ -802,7 +804,7 @@ expect_config_error() {
 }
 
 @test "config validate --user: the broker on skips the broker check (CF-58)" {
-  write_conf '[broker]' 'enabled = \"on\"'
+  write_conf '[broker]' 'enabled = "on"'
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [[ "$output" != *"broker settings"* && "$output" != *gh_apps_client_id* ]]
@@ -1914,7 +1916,7 @@ check_precedence() {
   write_conf '[broker]' "${app[@]}"
   # the resolver is shared with CFG-23: spot checks show each source is wired
   expect_export SBXI_BROKER_REVOKE_GRACE 600
-  write_proj '[broker]' 'enabled = \"on\"' 'broker_revoke_grace = "104"'
+  write_proj '[broker]' 'enabled = "on"' 'broker_revoke_grace = "104"'
   expect_export SBXI_BROKER_REVOKE_GRACE 104
   export SBXCTR_BROKER_REVOKE_GRACE=106
   expect_export SBXI_BROKER_REVOKE_GRACE 106

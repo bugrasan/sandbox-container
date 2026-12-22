@@ -598,12 +598,12 @@ EOF
 
 @test "IM-14 config show lists down_now_timeout with its source" {
   run --separate-stderr "$SCRIPT" config show
-  grep -Eq '^down_now_timeout +3 +default$' <<<"$output"
+  grep -Eq '^project\.down_now_timeout +3 +default$' <<<"$output"
   write_proj '[project]' 'down_now_timeout = "8"'
   run --separate-stderr "$SCRIPT" config show
-  grep -Eq '^down_now_timeout +8 +project$' <<<"$output"
+  grep -Eq '^project\.down_now_timeout +8 +project$' <<<"$output"
   SBXCTR_DOWN_NOW_TIMEOUT=9 run --separate-stderr "$SCRIPT" config show
-  grep -Eq '^down_now_timeout +9 +env$' <<<"$output"
+  grep -Eq '^project\.down_now_timeout +9 +env$' <<<"$output"
 }
 
 @test "OP-10 pm stop and start reject operands" {
@@ -723,8 +723,8 @@ tag_version() {
 }
 
 @test "S13.1 config: a [general] header is an unknown section and its keys are skipped" {
-  write_proj '[project]' 'runtime = "docker"'
-  write_conf '[project]' 'runtime = "docker"'
+  write_proj '[general]' 'runtime = "docker"'
+  write_conf '[general]' 'runtime = "docker"'
   run_load
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"$PROJFILE:1: "*general* ]]

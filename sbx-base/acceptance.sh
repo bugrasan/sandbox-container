@@ -3,12 +3,12 @@
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
 # With SBXI_BROKER=on (set by `sbxctr test`) it also runs AT-B01 to AT-B08.
 # Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
-# with bash and sets COMPOSE_FILE, SBXI_NAME, SBXI_MOUNT_TARGETS, SBX_PRIMARY,
-# and COMPOSE (the compose command).
+# with bash and sets COMPOSE_FILE, SBXI_NAME, SBXI_MOUNT_TARGETS,
+# SBX_WORKING_DIR, and COMPOSE (the compose command).
 set -uo pipefail
 
 if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ] ||
-  [ -z "${SBX_PRIMARY:-}" ]; then
+  [ -z "${SBX_WORKING_DIR:-}" ]; then
   echo "acceptance.sh: run through 'sbxctr test'" >&2
   exit 2
 fi
@@ -55,13 +55,13 @@ check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || ec
 
 # AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
 f=.acceptance-$$
-agent bash -c "id -u; touch /workspaces/$SBX_PRIMARY/$f"
-echo "AT-20: inspect $project/mnt-workspaces/$SBX_PRIMARY/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+agent bash -c "id -u; touch $SBX_WORKING_DIR/$f"
+echo "AT-20: inspect $project/mnt-workspaces/${SBX_WORKING_DIR#/workspaces/}/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
 
 # Layout: the agent sees mnt-workspaces/ at /workspaces and the home mounts
 # only (WS-01, RS-07, LY-05)
-check AT-L1-dir yes "$(agent test -d "/workspaces/$SBX_PRIMARY" && echo yes || echo no)"
-check AT-L1-cwd "/workspaces/$SBX_PRIMARY" "$(agent pwd)"
+check AT-L1-dir yes "$(agent test -d "$SBX_WORKING_DIR" && echo yes || echo no)"
+check AT-L1-cwd "$SBX_WORKING_DIR" "$(agent pwd)"
 # AT-L2: /workspaces is one bind mount of mnt-workspaces/: same entries
 check AT-L2 "$(find "$project/mnt-workspaces" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | paste -sd' ')" \
   "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
