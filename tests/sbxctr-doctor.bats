@@ -76,11 +76,20 @@ dm_entry() {
 
 @test "doctor: a missing required tool fails with exit 1" {
   local t
-  for t in podman docker-compose jq age git; do
+  for t in podman docker-compose jq sha256sum age git; do
     stub_tool "$t" "$t 1.0"
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
     grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+  done
+}
+
+@test "CM-10 AD-67 doctor: curl and tar are no longer required" {
+  local t
+  for t in curl tar; do
+    (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
+    [ "$(cat "$TMP/rc")" -eq 0 ] || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+    ! grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
   done
 }
 

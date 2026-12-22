@@ -1,15 +1,14 @@
 #!/usr/bin/env bats
 # Tests of the CI helper scripts of layout v2: .github/scripts/image-checks.sh
-# (RL-05, RL-07, RL-09, AC8) in a temp git repo built from this repo's
-# images/ and sbx-base/compose*.yaml, and .github/scripts/base-manifest.sh
-# (RL-02, MF-01); rule IDs come from docs/spec-layout-v2.md; no network
+# (RL-02 reserved names, RL-05, RL-07, RL-09, AC8) in a temp git repo built
+# from this repo's images/ and sbx-base/compose*.yaml; base-manifest.sh is
+# gone (RL-02); rule IDs come from docs/spec-layout-v2.md; no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
 
 REPO_ROOT=$BATS_TEST_DIRNAME/..
 CHECKS=$REPO_ROOT/.github/scripts/image-checks.sh
-MANIFEST_SCRIPT=$REPO_ROOT/.github/scripts/base-manifest.sh
 BASE_FILES="acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml squid.conf"
 
 # The template repo: images/, sbx-base/compose*.yaml, and a README, in one
@@ -216,64 +215,44 @@ assert_errors() {
   assert_errors 2
 }
 
-# --- base-manifest.sh (RL-02, MF-01) ---
+# --- reserved names in the repo folder sbx-base/ (RL-02, LY-04) ---
+# Interface chosen for RL-02: image-checks.sh <base> <head> also checks the
+# tree of sbx-base/ at <head>; each reserved name or folder is one 'error:'
+# line that names sbx-base/<name>, and the run exits 1
 
-# Copies this repo's sbx-base/ to $TMP/b
-base_copy() {
-  B=$TMP/b
-  cp -a "$REPO_ROOT/sbx-base" "$B"
-}
-
-@test "RL-02 MF-01 base-manifest.sh writes the release MANIFEST of a folder" {
-  base_copy
-  local sha=0123456789abcdef0123456789abcdef01234567 f
-  run "$MANIFEST_SCRIPT" "$B" v7 "$sha"
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ "$(head -n 1 "$B/MANIFEST")" = '# sbxctr base manifest' ]
-  {
-    printf 'format\t1\nversion\tv7\ncommit\t%s\n' "$sha"
-    for f in $BASE_FILES; do
-      printf 'file\t%s\t%s\n' "$(sha256sum <"$B/$f" | cut -d' ' -f1)" "$f"
-    done
-  } >"$TMP/want"
-  grep -v -e '^#' -e '^$' "$B/MANIFEST" | diff -u "$TMP/want" -
-}
-
-@test "MF-01 RL-02 the file records are sorted in the C locale" {
-  base_copy
-  printf 'z\n' >"$B/Z.conf"
-  printf 'a\n' >"$B/a.conf"
-  run "$MANIFEST_SCRIPT" "$B" v8 0123456789abcdef0123456789abcdef01234567
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  awk -F '\t' '$1 == "file" { print $3 }' "$B/MANIFEST" >"$TMP/names"
-  LC_ALL=C sort "$TMP/names" | diff -u - "$TMP/names"
-  [ "$(head -n 1 "$TMP/names")" = Z.conf ]
-}
-
-@test "RL-02 MF-01 MANIFEST never lists itself and has no source record" {
-  base_copy
-  run "$MANIFEST_SCRIPT" "$B" v7 0123456789abcdef0123456789abcdef01234567
-  [ "$status" -eq 0 ]
-  cp "$B/MANIFEST" "$TMP/first"
-  run "$MANIFEST_SCRIPT" "$B" v7 0123456789abcdef0123456789abcdef01234567
-  [ "$status" -eq 0 ]
-  diff -u "$TMP/first" "$B/MANIFEST"
-  run grep -E $'^source\t|\tMANIFEST$' "$B/MANIFEST"
-  [ "$status" -eq 1 ]
-}
-
-@test "RL-02 LY-04 base-manifest.sh rejects every reserved name as a base file" {
+@test "RL-02 LY-04 a reserved name in the repo folder sbx-base/ fails the checks" {
   local f
-  for f in SHADOWS IMAGES.lock .ancestor images; do
-    rm -rf "$TMP/b"
-    base_copy
-    printf 'x\n' >"$B/$f"
-    run "$MANIFEST_SCRIPT" "$B" v7 0123456789abcdef0123456789abcdef01234567
-    [ "$status" -eq 1 ] || { echo "name: $f, status $status" >&2; return 1; }
-    [ "$output" = "base-manifest.sh: $f is a reserved name (LY-04)" ] ||
-      { echo "name: $f, output: $output" >&2; return 1; }
-    [ ! -e "$B/MANIFEST" ]
+  for f in MANIFEST SHADOWS IMAGES.lock .ancestor images; do
+    git reset -q --hard "$BASE_SHA"
+    printf 'x\n' >"sbx-base/$f"
+    commit_all "add $f"
+    checks
+    [ "$status" -eq 1 ] || { echo "name: $f, status $status: $output" >&2; return 1; }
+    assert_errors 1 || { echo "name: $f" >&2; return 1; }
+    grep -q "^error: .*sbx-base/$f" <<<"$output" || { echo "name: $f: $output" >&2; return 1; }
   done
+}
+
+@test "RL-02 a folder in the repo folder sbx-base/ fails the checks" {
+  mkdir -p sbx-base/sub
+  printf 'x\n' >sbx-base/sub/file.conf
+  commit_all "add a folder"
+  checks
+  [ "$status" -eq 1 ]
+  assert_errors 1
+  grep -q '^error: .*sbx-base/sub' <<<"$output"
+}
+
+@test "RL-02 the checks pass for plain base files" {
+  printf 'x\n' >sbx-base/extra.conf
+  commit_all "add a base file"
+  checks
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  assert_errors 0
+}
+
+@test "RL-02 base-manifest.sh is gone" {
+  [ ! -e "$REPO_ROOT/.github/scripts/base-manifest.sh" ]
 }
 
 @test "LY-02 the repo folder sbx-base/ holds the base files and never MANIFEST" {

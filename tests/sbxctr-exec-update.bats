@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh exec and update; rule IDs in the test names come from
 # docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05);
-# fake podman and docker-compose on PATH, the fake GitHub of the fixture as
-# the base source, no containers, no network. The fetch itself is tested in
+# fake podman and docker-compose on PATH, the local base repo of the fixture
+# as base_repo, no containers, no network. The fetch itself is tested in
 # tests/sbxctr-layout.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
@@ -172,7 +172,8 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$PLAIN"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above
+hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
   no_podman_call
 }
 
@@ -201,7 +202,8 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$TMP/p/_worktrees"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: 'worktrees' is reserved" ]
+  [ "${lines[0]}" = "sbxctr.sh: 'worktrees' is reserved" ]
+  [[ ${lines[1]} == "hint: "* ]]
   no_podman_call
 }
 
@@ -222,7 +224,8 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   hide_command podman
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: podman not found" ]
+  [ "${lines[0]}" = "sbxctr.sh: podman not found" ]
+  [[ ${lines[1]} == "hint: "* ]]
 }
 
 @test "EX-09 exec always uses podman, whatever the runtime key says" {
@@ -236,7 +239,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
   : >"$STUB_LOG"
-  printf '[general]\nruntime = "docker"\n' >"$TMP/p/_proj/sbxctr.toml"
+  printf '[project]\nruntime = "docker"\n' >"$TMP/p/_proj/sbxctr.toml"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
@@ -281,7 +284,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
 @test "EX-02 --service broker selects <name>.broker" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
-  printf '[general]\nbroker = "on"\n' >sbxctr.toml
+  printf '[broker]\nenabled = "on"\n' >sbxctr.toml
   run "$SCRIPT" exec --service broker </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.broker|bash'
@@ -387,7 +390,8 @@ Exit codes: 0 ok, 1 error, 2 usage"
   cd "$PLAIN"
   run "$SCRIPT" update
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above; run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above
+hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
   log_lacks curl
 }
 
@@ -465,6 +469,25 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ ! -e "$BASE/extra.txt" ]
 }
 
+@test "CM-05 a base file that cannot be read counts as edited: the warning only" {
+  base_unlock
+  chmod 0000 "$BASE/squid.conf"
+  chmod 0555 "$BASE"
+  [ ! -r "$BASE/squid.conf" ] || skip "running as root: every file is readable"
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
+  [[ $stderr != *error* ]]
+  no_hint
+}
+
+@test "CM-05 MF-01 update warns about an edited file below sbx-base/images/" {
+  edit_base images/agent/Dockerfile '# mine'
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^sbxctr\.sh: warning: sbx-base/images/agent/Dockerfile was edited; update replaces it' <<<"$stderr"
+}
+
 @test "CM-05 CMD-33 update fails while another lifecycle command holds the lock" {
   local lock pid before
   release_v8_squid
@@ -473,8 +496,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   pid=$(<"$lock/pid")
   before=$(tree_sum "$BASE")
   run --separate-stderr "$SCRIPT" update
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: another lifecycle command is running (PID $pid); wait until it ends" ]
+  assert_runtime_error "another lifecycle command is running (PID $pid); wait until it ends"
   [ "$(tree_sum "$BASE")" = "$before" ]
   [ -d "$lock" ]
   # --dry-run writes nothing and needs no lock
@@ -493,7 +515,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ ! -e "$lock" ]
-  set_key general base_source tag:v99
+  export SBXCTR_BASE_REF=v99
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 1 ]
   [ ! -e "$lock" ]
@@ -532,36 +554,24 @@ first_line() {
   run ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
 }
 
-@test "UP-09 V7-16 --rebuild builds a local image and pulls only the others" {
+@test "UP-09 V7-16 CM-05 --rebuild builds the services with a build key and pulls the others" {
   mkdir -p "$LOCAL/images/agent"
   printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
-  set_key general images local
+  set_key agent build sbx-local/images/agent
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local d b p u
   d=$(first_line 'docker-compose down -v ')
-  b=$(first_line 'podman|build|')
+  b=$(first_line 'docker-compose build agent ')
   p=$(first_line 'docker-compose pull socket proxy ')
   u=$(first_line 'docker-compose up -d ')
   [ -n "$d" ] && [ -n "$b" ] && [ -n "$p" ] && [ -n "$u" ] &&
     [ "$d" -lt "$b" ] && [ "$b" -lt "$p" ] && [ "$p" -lt "$u" ] ||
     { cat "$STUB_LOG" >&2; return 1; }
-  grep -q '^podman|build|-t|localhost/sbx-agent:demo-custom|' "$STUB_LOG"
-}
-
-@test "CM-05 IM-03 --rebuild with images = published pulls despite a file: source" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  mkdir -p "$LOCAL/images/agent"
-  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
-  run --separate-stderr "$SCRIPT" update --rebuild
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^docker-compose pull socket agent proxy ' "$STUB_LOG" ||
-    { cat "$STUB_LOG" >&2; return 1; }
   run ! grep -q '^podman|build' "$STUB_LOG"
 }
 
-@test "CM-05 IM-03 --rebuild does not pull a localhost image set in the environment" {
+@test "CM-05 IM-04 --rebuild does not pull a localhost image set in the environment" {
   export SBX_AGENT_IMAGE=localhost/my-agent:dev
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -571,16 +581,22 @@ first_line() {
   run ! grep -q '^podman|build' "$STUB_LOG"
 }
 
-@test "CM-05 IM-03 --rebuild pulls a locked image even with images = local" {
-  mkdir -p "$LOCAL/images/agent"
-  printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
-  set_key general images local
-  printf 'SBX_AGENT_IMAGE\tghcr.io/x/sbx-agent@sha256:%064d\n' 0 >"$LOCAL/IMAGES.lock"
+@test "CM-05 IM-04 --rebuild neither builds nor pulls a service set to a localhost image in the environment" {
+  set_key agent build sbx-base/images/agent
+  export SBX_AGENT_IMAGE=localhost/my-agent:dev
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  run ! grep -q '^docker-compose build ' "$STUB_LOG"
+  run ! grep -q '^docker-compose pull [^|]*agent' "$STUB_LOG"
+}
+
+@test "CM-05 IM-05 --rebuild pulls a locked service without a build key" {
+  printf 'SBX_AGENT_IMAGE\tghcr.io/bugrasan/sbx-agent:1\tghcr.io/bugrasan/sbx-agent@sha256:%064d\n' 0 >"$LOCAL/IMAGES.lock"
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -q '^docker-compose pull socket agent proxy ' "$STUB_LOG" ||
     { cat "$STUB_LOG" >&2; return 1; }
-  run ! grep -q '^podman|build' "$STUB_LOG"
+  run ! grep -q '^docker-compose build ' "$STUB_LOG"
 }
 
 @test "UP-09 V7-16 --rebuild runs after an update that changes the base" {
@@ -594,10 +610,10 @@ first_line() {
 }
 
 @test "UP-09 --rebuild does nothing when the update fails" {
-  set_key general base_source tag:v99
+  export SBXCTR_BASE_REF=v99
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
-  [[ "$stderr" == "sbxctr.sh: cannot fetch "* ]]
+  [[ "$stderr" == "sbxctr.sh: ref 'v99' not found in "* ]]
   [[ "$stderr" != *rebuilding* ]]
   no_compose_call
 }
@@ -635,10 +651,12 @@ STUB
   grep -q '^docker-compose up -d ' "$STUB_LOG"
 }
 
-@test "CM-05 --rebuild checks primary, broker, and images before pm down" {
+@test "CM-05 --rebuild checks working_dir, [broker] enabled, the image keys, and stale_shadow before pm down" {
   local kv want
-  for kv in "PRIMARY=Bad=primary 'Bad' is invalid" \
-    "BROKER=maybe=broker is 'maybe'" "IMAGES=bogus=images 'bogus' is invalid"; do
+  for kv in "AGENT_WORKING_DIR=Bad=[agent] working_dir 'Bad' is invalid" \
+    "BROKER_ENABLED=maybe='maybe'" \
+    "AGENT_PULL_POLICY=bogus=[agent] pull_policy 'bogus' is invalid" \
+    "STALE_SHADOW=never=stale_shadow 'never' is invalid"; do
     want=${kv#*=*=}
     kv=${kv%="$want"}
     : >"$STUB_LOG"
@@ -661,17 +679,15 @@ STUB
   [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
-@test "CM-05 --rebuild builds only the local images it uses" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  set_key general images local
-  export SBX_AGENT_IMAGE=ghcr.io/x/sbx-agent:1
+@test "CM-05 --rebuild builds every service with a build key, the broker only when on" {
+  set_key agent build sbx-base/images/agent
+  set_key proxy build sbx-base/images/proxy
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^podman|build|-t|localhost/sbx-proxy:demo-' "$STUB_LOG" ||
+  grep -q '^docker-compose build agent proxy ' "$STUB_LOG" ||
     { cat "$STUB_LOG" >&2; return 1; }
-  run ! grep -q '^podman|build|-t|localhost/sbx-agent' "$STUB_LOG"
-  grep -q '^docker-compose pull socket agent ' "$STUB_LOG"
+  grep -q '^docker-compose pull socket ' "$STUB_LOG"
+  run ! grep -q '^docker-compose pull [^|]*\(agent\|proxy\)' "$STUB_LOG"
 }
 
 @test "UP-09 --rebuild asks no question" {

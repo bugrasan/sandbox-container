@@ -6,9 +6,9 @@
 # broker bridge folder. An OLD_REF without a 'socket' service (9fc87fb^ names
 # it socket-owner) cannot run with the broker: that case is INFO, not FAIL.
 # Also runs the real CLI (sbxctr.sh down, and down --now with down_now_timeout)
-# on a layout v2 project made by 'sbxctr.sh init --here --base-source
-# file:<repo>' with the broker off; the broker is not started, so its token
-# revocation is not tested.
+# on a layout v2 project made by 'sbxctr.sh init --here --base-repo <repo>
+# --base-ref <HEAD>' with the broker off; the broker is not started, so its
+# token revocation is not tested.
 # Everything lives in fresh projects, volumes, and images named sbxshut<pid>*; only those are removed.
 # Needs podman, a compose provider for `podman compose`, sbxctr.sh version 7
 # or later, and network for the first image build; missing setup fails the
@@ -50,7 +50,7 @@ compose_file() { # project
 # reads SQUID_IMAGE and AGENT_IMAGE, v2 the SBX_* variables): project, args...
 dc() {
   local p=$1; shift
-  COMPOSE_PROJECT_NAME=$p SBXI_NAME=$p SBX_PRIMARY=$p \
+  COMPOSE_PROJECT_NAME=$p SBXI_NAME=$p SBX_WORKING_DIR=/workspaces/$p \
     SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" SQUID_IMAGE=$image AGENT_IMAGE=$agent_image \
     "${compose[@]}" -f "$(compose_file "$p")" -f "$tmp/$p/override.yaml" "$@"
 }
@@ -230,22 +230,22 @@ cli_run() {
   (cd "$tmp/$p" && env XDG_CONFIG_HOME="$tmp/$p/xdg" CALLS_LOG="$tmp/$p.calls" PATH="$tmp/bin:$PATH" \
     bash "$here/sbxctr.sh" "$@")
 }
-# Makes a layout v2 project with 'init --here --base-source file:<repo>', so
-# sbx-base/ is this checkout's; no repo is cloned, so the primary folder is
-# made first; with $2 set, down_now_timeout goes under [general] of
-# sbxctr.toml; prints FAIL lines only
+# Makes a layout v2 project with 'init --here --base-repo <repo> --base-ref
+# <HEAD>' (SY-01, SY-02), so sbx-base/ is this checkout's last commit; no
+# repo is cloned, so the working_dir folder is made first; with $2 set,
+# down_now_timeout goes under [project] of sbxctr.toml; prints FAIL lines only
 prepare_cli() { # project, down_now_timeout (seconds, or empty)
   local p=$1 d=$tmp/$1
   mkdir -p "$d/xdg" "$d/mnt-workspaces/$p"
   write_override "$p" off
-  cli_run "$p" init --here --base-source "file:$here" >"$tmp/$p.init" 2>&1 ||
+  cli_run "$p" init --here --base-repo "$here" --base-ref "$(git -C "$here" rev-parse HEAD)" >"$tmp/$p.init" 2>&1 ||
     { echo "FAIL $p: init"; sed 's/^/  /' "$tmp/$p.init"; return 1; }
   [ -f "$d/sbx-base/MANIFEST" ] || { echo "FAIL $p: init wrote no sbx-base/MANIFEST"; return 1; }
   [ -n "$2" ] || return 0
   awk -v v="$2" '
     { print }
-    /^\[general\]/ && !done { print "down_now_timeout = \"" v "\""; done = 1 }
-    END { if (!done) printf "[general]\ndown_now_timeout = \"%s\"\n", v }
+    /^\[project\]/ && !done { print "down_now_timeout = \"" v "\""; done = 1 }
+    END { if (!done) printf "[project]\ndown_now_timeout = \"%s\"\n", v }
   ' "$d/sbxctr.toml" >"$d/sbxctr.toml.new" && mv "$d/sbxctr.toml.new" "$d/sbxctr.toml"
 }
 
@@ -260,7 +260,7 @@ cli_case() { # name, plain|now, down_now_timeout (empty: default), expected last
   projects+=("$p")
   prepare_cli "$p" "$3" || { fail=1; return 1; }
   # The compose files in the order of RS-04, broker off; images are exported
-  env -u COMPOSE_PROJECT_NAME SBXI_NAME="$p" SBX_PRIMARY="$p" SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" \
+  env -u COMPOSE_PROJECT_NAME SBXI_NAME="$p" SBX_WORKING_DIR="/workspaces/$p" SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" \
     DOCKER_HOST="unix://$cli_sock" \
     COMPOSE_FILE="$tmp/$p/sbx-base/compose.yaml:$tmp/$p/sbx-base/compose.podman.yaml:$tmp/$p/sbx-base/compose.mounts.yaml" \
     "${compose[@]}" up -d --no-build >/dev/null 2>&1 || { echo "FAIL $p: up"; fail=1; return 1; }

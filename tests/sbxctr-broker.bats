@@ -2,8 +2,9 @@
 # Tests of the GitHub token broker options of sbxctr.sh (spec sections 6 to
 # 10): keys, defaults, COMPOSE_FILE, command sequences, macOS; stubbed tools.
 # Layout v2 (version 7): the broker repo default and the host git identity
-# come from mnt-workspaces/<primary> (WS-05), the listener check reads the
-# effective squid.conf (RS-02), and build needs a local image (BI-03)
+# come from the repo of [agent] working_dir (WS-05), the listener check reads
+# the effective squid.conf (RS-02), build needs a build key (BI-04), and the
+# keys live in [broker], [agent], and [proxy] (S13)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -22,65 +23,66 @@ teardown() {
   teardown_fixture
 }
 
-# A custom agent Dockerfile (BI-01), so build and up --build have a local
-# image to build
+# A custom agent Dockerfile and [agent] build (BI-01), so build and up
+# --build have a service to build
 custom_image() {
   mkdir -p "$LOCAL/images/agent"
   printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
+  set_key agent build sbx-local/images/agent
 }
 
 # --- keys, scope, and precedence (CFG-01) ---
 
-@test "broker config: a broker key in [general] warns and is skipped" {
+@test "broker config: S13.1 a broker key in [project] warns and is skipped" {
   broker_fixture
-  write_proj '[general]' 'broker = "on"' 'broker_refresh = "600"'
+  write_proj '[broker]' 'enabled = "on"' '[project]' 'broker_refresh = "600"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$PROJFILE:3: key 'broker_refresh' is not allowed in [general]; allowed: container.broker"* ]]
+  [[ "$output" == *"$PROJFILE:4: 'broker_refresh' belongs in [broker]"* ]]
   [[ $(env_of_compose) == *$'\nSBXI_BROKER_REFRESH=2700\n'* ]]
 }
 
-@test "broker config: the project file may hold the app keys in [container.broker] (D6)" {
+@test "broker config: the project file may hold the app keys in [broker] (D6)" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
-  write_proj '[general]' 'broker = "on"' '[container.broker]' 'gh_apps_client_id = "Iv1.proj"'
+  write_conf '[broker]' 'gh_apps_installation_id = "12345"'
+  write_proj '[broker]' 'enabled = \"on\"' 'gh_apps_client_id = "Iv1.proj"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* ]]
   [[ $(env_of_compose) == *$'\nSBXI_GH_APPS_CLIENT_ID=Iv1.proj\n'* ]]
 }
 
-@test "broker config: config show reads keys from container sections, project before user" {
-  write_conf '[container.broker]' 'broker_refresh = "900"' 'gh_apps_client_id = "Iv1.user"' \
-    '[container.agent]' 'git_app_name = "bot"'
-  write_proj '[general]' 'broker = "on"' '[container.broker]' 'gh_apps_client_id = "Iv1.proj"' \
-    '[container]' 'git_author = "app"'
+@test "broker config: S13 config show reads [broker] and [agent], project before user" {
+  write_conf '[broker]' 'broker_refresh = "900"' 'gh_apps_client_id = "Iv1.user"' \
+    '[agent]' 'git_app_name = "bot"'
+  write_proj '[broker]' 'enabled = "on"' 'gh_apps_client_id = "Iv1.proj"' \
+    '[agent]' 'git_author = "app"'
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  grep -Eq '^gh_apps_client_id +Iv1\.proj +project$' <<<"$output"
-  grep -Eq '^broker_refresh +900 +user$' <<<"$output"
-  grep -Eq '^git_app_name +bot +user$' <<<"$output"
-  grep -Eq '^git_author +app +project$' <<<"$output"
-  grep -Eq '^broker +on +project$' <<<"$output"
-  grep -Eq '^broker_max_runtime +4h +default$' <<<"$output"
+  grep -Eq '^broker\.gh_apps_client_id +Iv1\.proj +project$' <<<"$output"
+  grep -Eq '^broker\.broker_refresh +900 +user$' <<<"$output"
+  grep -Eq '^agent\.git_app_name +bot +user$' <<<"$output"
+  grep -Eq '^agent\.git_author +app +project$' <<<"$output"
+  grep -Eq '^broker\.enabled +on +project$' <<<"$output"
+  grep -Eq '^broker\.broker_max_runtime +4h +default$' <<<"$output"
 }
 
 @test "broker config: the marker template lists the broker keys commented out" {
   cd "$DEMO"
   run "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
-  output_has_line '# broker = "off"'
+  output_has_line '# enabled = "off"'
   output_has_line '# broker_refresh = "2700"'
 }
 
 @test "broker config: env beats project file beats user file; empty counts as unset" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' \
+  write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"' 'broker_refresh = "1000"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   grep -q 'REFRESH=1000' <(env_of_compose)
-  write_proj '[general]' 'broker = "on"' '[container.broker]' 'broker_refresh = "1500"'
+  write_proj '[broker]' 'enabled = \"on\"' 'broker_refresh = "1500"'
   run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
   SBXCTR_BROKER_REFRESH=2000 run "$SCRIPT" pm start
@@ -89,11 +91,11 @@ custom_image() {
   grep -q 'REFRESH=1500' <(env_of_compose)
 }
 
-@test "broker config: [container.agent] beats [general] for git_author" {
+@test "broker config: S13.4 git_author is read from [agent] only" {
   broker_fixture
-  write_conf '[general]' 'git_author = "host"' 'git_app_name = "bot[bot]"' \
-    'git_app_email = "bot@example.com"' '[container.agent]' 'git_author = "app"' \
-    '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
+  write_conf '[agent]' 'git_author = "app"' 'git_app_name = "bot[bot]"' \
+    'git_app_email = "bot@example.com"' \
+    '[broker]' 'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [[ $(env_of_compose) == *$'\nSBXI_GIT_NAME=bot[bot]\n'* ]]
@@ -175,7 +177,7 @@ expect_config_error() {
 
 @test "broker config: invalid values die before compose runs" {
   broker_fixture
-  expect_config_error SBXCTR_BROKER maybe
+  expect_config_error SBXCTR_BROKER_ENABLED maybe
   expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS 'a b'
   expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS 'a,,b'
   expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS '.'
@@ -208,11 +210,11 @@ expect_config_error() {
 
 @test "broker config: a missing client ID or installation ID dies" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  write_conf '[broker]' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
-  [[ "$output" == *"gh_apps_client_id is not set; set it in [container.broker] of $CONF"* ]]
-  write_conf '[container.broker]' 'gh_apps_client_id = "x"'
+  [[ "$output" == *"gh_apps_client_id is not set; set it in [broker] of $CONF"* ]]
+  write_conf '[broker]' 'gh_apps_client_id = "x"'
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   [[ "$output" == *"gh_apps_installation_id '' is not a number"* ]]
@@ -236,12 +238,12 @@ expect_config_error() {
   git -C "$WS/demo" remote remove origin
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
   no_compose_call
   git -C "$WS/demo" remote add origin ///
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
 }
 
 @test "broker config: an explicit repo needs no origin" {
@@ -316,10 +318,10 @@ expect_config_error() {
   broker_fixture
   SBXCTR_GH_APPS_KEY_FILE=$TMP/none run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/none"*"set gh_apps_key_file in [container.broker]"* ]]
+  [[ "$output" == *"$TMP/none"*"set gh_apps_key_file in [broker]"* ]]
   SBXCTR_AGE_IDENTITY=$TMP/noid run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/noid"*"check age_identity in [container.broker]"* ]]
+  [[ "$output" == *"$TMP/noid"*"check age_identity in [broker]"* ]]
   no_compose_call
 }
 
@@ -350,7 +352,7 @@ expect_config_error() {
 @test "broker on: stop, down, ps, build, and proxy-restart ignore invalid settings (CMD-04)" {
   broker_fixture
   custom_image
-  write_conf '[container.broker]' 'gh_apps_installation_id = "bad"'
+  write_conf '[broker]' 'gh_apps_installation_id = "bad"'
   git -C "$WS/demo" config --unset user.name
   local c
   for c in stop down ps proxy-restart; do
@@ -364,14 +366,14 @@ expect_config_error() {
 
 @test "broker on: an invalid broker dies for ps, but stop and down treat it as on" {
   broker_fixture
-  SBXCTR_BROKER=maybe run "$SCRIPT" pm ps
+  SBXCTR_BROKER_ENABLED=maybe run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"broker is 'maybe'; use \"on\" or \"off\""* ]]
+  [[ "$output" == *"'maybe'"* && "$output" == *$'\nhint: '* ]]
   no_compose_call
-  SBXCTR_BROKER=maybe run "$SCRIPT" pm stop
+  SBXCTR_BROKER_ENABLED=maybe run "$SCRIPT" pm stop
   [ "$status" -eq 0 ]
   [[ "$(compose_var COMPOSE_FILE)" == *compose.broker.yaml* ]]
-  SBXCTR_BROKER=maybe run "$SCRIPT" pm down
+  SBXCTR_BROKER_ENABLED=maybe run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "down -v" ]
 }
@@ -523,7 +525,7 @@ expect_config_error() {
 @test "broker off: broker-restart exits 1 and runs nothing" {
   run "$SCRIPT" pm broker-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *'broker-restart needs broker = "on"'* ]]
+  [[ "$output" == *'broker-restart needs [broker] enabled = "on"'* ]]
   no_compose_call
 }
 
@@ -599,7 +601,7 @@ expect_config_error() {
   run "$SCRIPT" pm test
   [ "$status" -eq 0 ]
   output_has_line "broker=on"
-  write_proj '[general]' 'broker = "off"'
+  write_proj '[broker]' 'enabled = \"off\"'
   run "$SCRIPT" pm test
   output_has_line "broker="
 }
@@ -633,7 +635,7 @@ expect_config_error() {
 @test "exec: --service broker with the broker off dies with a broker hint (F4)" {
   run "$SCRIPT" exec --service broker true </dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *'broker = "on"'* ]]
+  [[ "$output" == *'[broker] enabled = "on"'* ]]
   log_lacks podman
 }
 
@@ -646,14 +648,14 @@ expect_config_error() {
 
 # --- config show scope and validate (F2, F3) ---
 
-@test "config show --user and --project read the most specific section (F2)" {
-  write_conf '[general]' 'git_author = "host"' '[container.agent]' 'git_author = "app"'
+@test "config show --user and --project read git_author from [agent] (F2, S13)" {
+  write_conf '[agent]' 'git_author = "app"'
   run "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
-  grep -Eq '^git_author +app +user$' <<<"$output"
-  write_proj '[general]' 'git_author = "host"' '[container.agent]' 'git_author = "app"'
+  grep -Eq '^agent\.git_author +app +user$' <<<"$output"
+  write_proj '[agent]' 'git_author = "app"'
   run "$SCRIPT" config show --project
-  grep -Eq '^git_author +app +project$' <<<"$output"
+  grep -Eq '^agent\.git_author +app +project$' <<<"$output"
 }
 
 @test "config validate --project sees broker from the user file (F3)" {
@@ -667,8 +669,8 @@ expect_config_error() {
 
 @test "config validate --project does not count or print user file problems (F3)" {
   broker_fixture
-  write_conf '[general]' 'broker = "on"' 'bogus_key = "x"' \
-    '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
+  write_conf '[broker]' 'enabled = "on"' 'bogus_key = "x"' \
+    'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [[ "$output" != *bogus_key* ]]
@@ -705,7 +707,7 @@ expect_config_error() {
 
 @test "config validate: the broker on with a missing client ID is an error (CF-56)" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  write_conf '[broker]' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"sbxctr.sh: error: gh_apps_client_id is not set"* ]]
@@ -722,7 +724,7 @@ expect_config_error() {
 
 @test "config validate: an invalid broker_refresh exits 1 (CF-56)" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' \
+  write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"' 'broker_refresh = "5"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -734,13 +736,13 @@ expect_config_error() {
   git -C "$WS/demo" remote remove origin
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
   [ "$(grep -c 'error:' <<<"$output")" -eq 1 ]
 }
 
 @test "config validate: every broker problem is its own error line (D3)" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"' \
+  write_conf '[broker]' 'gh_apps_installation_id = "12345"' \
     'broker_refresh = "5"'
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
@@ -755,7 +757,7 @@ expect_config_error() {
 @test "config validate: broker problems do not stop the other checks (D3)" {
   broker_fixture
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
-  write_proj '[general]' 'broker = "on"' 'bogus_key = "x"'
+  write_proj '[broker]' 'enabled = \"on\"' 'bogus_key = "x"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *bogus_key* ]]
@@ -764,13 +766,13 @@ expect_config_error() {
 
 @test "broker on: up and start report all broker problems in one run (D4)" {
   broker_fixture
-  write_conf '[container.broker]' 'gh_apps_installation_id = "12345"'
+  write_conf '[broker]' 'gh_apps_installation_id = "12345"'
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   local c
   for c in up start broker-restart; do
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"gh_apps_client_id is not set; set it in [container.broker] of $CONF"* ]]
+    [[ "$output" == *"gh_apps_client_id is not set; set it in [broker] of $CONF"* ]]
     [[ "$output" == *"key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
   done
   no_compose_call
@@ -781,7 +783,7 @@ expect_config_error() {
   git -C "$WS/demo" remote remove origin
   SBXCTR_GH_APPS_TOKEN_PERMS='contents:owner' run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [container.broker]"* ]]
+  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
   [[ "$output" == *"gh_apps_token_perms entry 'contents:owner' is invalid"* ]]
   [ "$(grep -c 'gh_apps_token_repos' <<<"$output")" -eq 1 ]
 }
@@ -800,7 +802,7 @@ expect_config_error() {
 }
 
 @test "config validate --user: the broker on skips the broker check (CF-58)" {
-  write_conf '[general]' 'broker = "on"'
+  write_conf '[broker]' 'enabled = \"on\"'
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [[ "$output" != *"broker settings"* && "$output" != *gh_apps_client_id* ]]
@@ -1128,8 +1130,10 @@ assert_broker_wait_failed() {
   custom_image
   run_sbx pm up --build
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order '^podman build ' '^docker-compose up -d proxy$' \
-    '^proxy-health: healthy$' '^docker-compose up -d$'
+  # BI-05: the build goes through docker-compose up --build
+  assert_order '^docker-compose up .*proxy$' '^proxy-health: healthy$' '^docker-compose up '
+  [ "$(log_count '^docker-compose up (.* )?--build( |$)')" -ge 1 ]
+  log_lacks 'podman build'
 }
 
 @test "proxy wait: broker off, start starts the proxy, waits for health, then the rest" {
@@ -1147,7 +1151,8 @@ assert_broker_wait_failed() {
     : >"$STUB_LOG"
     run_sbx pm "$c"
     [ "$status" -eq 1 ] || { echo "$c: $status $output" >&2; return 1; }
-    [[ $output == *"the proxy is not healthy within 10s; see 'podman logs $(sbxi_name).proxy', or raise proxy_timeout"* ]]
+    [[ $output == *"the proxy is not healthy within 10s"* ]]
+    [[ $output == *"hint: see 'podman logs $(sbxi_name).proxy', or raise proxy_timeout"* ]]
     [ "$(log_count "$REST_UP|$REST_START")" -eq 0 ]
   done
 }
@@ -1160,8 +1165,8 @@ assert_broker_wait_failed() {
   assert_waited 60
 }
 
-@test "proxy wait: proxy_timeout is read from [container.proxy]" {
-  write_proj '[container.proxy]' 'proxy_timeout = "20"'
+@test "proxy wait: S13 proxy_timeout is read from [proxy]" {
+  write_proj '[proxy]' 'proxy_timeout = "20"'
   export STUB_PROXY_HEALTH=unhealthy
   run_sbx pm start
   [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
@@ -1175,7 +1180,7 @@ assert_broker_wait_failed() {
       : >"$STUB_LOG"
       SBXCTR_PROXY_TIMEOUT=$v run --separate-stderr "$SCRIPT" pm "$c"
       [ "$status" -eq 1 ] || { echo "$v $c: $status" >&2; return 1; }
-      [[ $stderr == *"proxy_timeout '$v' is invalid; use a number of seconds from 10 to 600"* ]]
+      [[ $stderr == *"proxy_timeout '$v' is invalid"$'\n'"hint: use a number of seconds from 10 to 600"* ]]
       no_compose_call
     done
   done
@@ -1210,15 +1215,15 @@ assert_broker_wait_failed() {
 }
 
 @test "config validate: an invalid proxy_timeout is an error with the broker off" {
-  write_proj '[container]' 'proxy_timeout = "700"'
+  write_proj '[proxy]' 'proxy_timeout = "700"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: proxy_timeout '700' is invalid; use a number of seconds from 10 to 600"* ]]
+  [[ "$output" == *"sbxctr.sh: error: proxy_timeout '700' is invalid"* ]]
 }
 
 @test "config validate: proxy_timeout and broker problems are reported in one run" {
   broker_fixture
-  write_proj '[general]' 'broker = "on"' '[container.proxy]' 'proxy_timeout = "1"'
+  write_proj '[broker]' 'enabled = "on"' '[proxy]' 'proxy_timeout = "1"'
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1228,10 +1233,10 @@ assert_broker_wait_failed() {
 }
 
 @test "config validate: an invalid broker value does not hide a proxy_timeout problem" {
-  write_proj '[general]' 'broker = "maybe"' '[container]' 'proxy_timeout = "x"'
+  write_proj '[broker]' 'enabled = "maybe"' '[proxy]' 'proxy_timeout = "x"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: broker is 'maybe'"* ]]
+  [[ "$output" == *"error: "*"'maybe'"* ]]
   [[ "$output" == *"error: proxy_timeout 'x' is invalid"* ]]
 }
 
@@ -1517,7 +1522,7 @@ lifecycle_calls() {
   before=$(lifecycle_calls)
   for cmd in "pm up" "start" "pm stop" "down"; do
     read -ra args <<<"$cmd"
-    SBXCTR_BROKER=off run_sbx "${args[@]}"
+    SBXCTR_BROKER_ENABLED=off run_sbx "${args[@]}"
     [ "$status" -eq 1 ] || { echo "$cmd: status $status: $output" >&2; return 1; }
     [ -n "$output" ]
     [ "$(lifecycle_calls)" -eq "$before" ] || { echo "$cmd ran a command" >&2; return 1; }
@@ -1527,7 +1532,7 @@ lifecycle_calls() {
   wait_held
   [ "$HELD_STATUS" -eq 0 ]
   [ ! -e "$lock" ]
-  SBXCTR_BROKER=off run_sbx pm stop
+  SBXCTR_BROKER_ENABLED=off run_sbx pm stop
   [ "$status" -eq 0 ]
 }
 
@@ -1535,12 +1540,12 @@ lifecycle_calls() {
   broker_fixture
   local lock before cmd
   local -a args
-  SBXCTR_BROKER=off start_held up pm up
+  SBXCTR_BROKER_ENABLED=off start_held up pm up
   lock=$(held_lock_dir)
   before=$(lifecycle_calls)
   for cmd in "pm up" "pm start" "pm stop" "pm down"; do
     read -ra args <<<"$cmd"
-    SBXCTR_BROKER=off run_sbx "${args[@]}"
+    SBXCTR_BROKER_ENABLED=off run_sbx "${args[@]}"
     [ "$status" -eq 1 ] || { echo "off $cmd: status $status: $output" >&2; return 1; }
     [ -n "$output" ]
     run_sbx "${args[@]}"
@@ -1870,10 +1875,10 @@ expect_export() {
   done
 }
 
-# Checks the precedence of one key: option, SBXCTR_ variable, project file,
-# user file, default; within a file [container.broker], [container], [general].
-# $1 key, $2 variable, $3 option, $4 exported variable, $5 default, $6-$13 the
-# values of the eight levels from the lowest
+# Checks the precedence of one key (S13.4): option, SBXCTR_ variable, project
+# file, user file, default; one section, [broker], per file. $1 key, $2
+# variable, $3 option, $4 exported variable, $5 default, $6-$9 the values of
+# the user file, the project file, the variable, and the option
 check_precedence() {
   local key=$1 env=$2 opt=$3 var=$4
   shift 4
@@ -1881,47 +1886,35 @@ check_precedence() {
   shift
   local -a v=("$@")
   local -a app=('gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"')
-  local -a proj=('[general]' 'broker = "on"')
   export STUB_BROKER_STATE=serving
-  write_conf '[container.broker]' "${app[@]}"
+  write_conf '[broker]' "${app[@]}"
   expect_export "$var" "$def"
-  write_conf '[general]' "$key = \"${v[0]}\"" '[container.broker]' "${app[@]}"
+  write_conf '[broker]' "$key = \"${v[0]}\"" "${app[@]}"
   expect_export "$var" "${v[0]}"
-  write_conf '[general]' "$key = \"${v[0]}\"" '[container]' "$key = \"${v[1]}\"" \
-    '[container.broker]' "${app[@]}"
+  write_proj '[broker]' 'enabled = "on"' "$key = \"${v[1]}\""
   expect_export "$var" "${v[1]}"
-  write_conf '[general]' "$key = \"${v[0]}\"" '[container]' "$key = \"${v[1]}\"" \
-    '[container.broker]' "$key = \"${v[2]}\"" "${app[@]}"
+  export "$env=${v[2]}"
   expect_export "$var" "${v[2]}"
-  write_proj "${proj[@]}" "$key = \"${v[3]}\""
-  expect_export "$var" "${v[3]}"
-  write_proj "${proj[@]}" "$key = \"${v[3]}\"" '[container]' "$key = \"${v[4]}\""
-  expect_export "$var" "${v[4]}"
-  write_proj "${proj[@]}" "$key = \"${v[3]}\"" '[container]' "$key = \"${v[4]}\"" \
-    '[container.broker]' "$key = \"${v[5]}\""
-  expect_export "$var" "${v[5]}"
-  export "$env=${v[6]}"
-  expect_export "$var" "${v[6]}"
-  expect_export "$var" "${v[7]}" "$opt" "${v[7]}"
-  expect_export "$var" "${v[7]}" "$opt=${v[7]}"
+  expect_export "$var" "${v[3]}" "$opt" "${v[3]}"
+  expect_export "$var" "${v[3]}" "$opt=${v[3]}"
   unset "$env"
-  expect_export "$var" "${v[5]}"
+  expect_export "$var" "${v[1]}"
 }
 
 @test "CFG-23 precedence of broker_max_runtime: option, variable, project, user, default" {
   broker_fixture
   check_precedence broker_max_runtime SBXCTR_BROKER_MAX_RUNTIME --max-runtime \
-    SBXI_BROKER_MAX_RUNTIME 4h 11m 12m 13m 14m 15m 16m 17m 18m
+    SBXI_BROKER_MAX_RUNTIME 4h 11m 14m 17m 18m
 }
 
 @test "CFG-22 precedence of broker_revoke_grace: default, project, variable, option" {
   broker_fixture
   local -a app=('gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"')
   export STUB_BROKER_STATE=serving
-  write_conf '[container.broker]' "${app[@]}"
+  write_conf '[broker]' "${app[@]}"
   # the resolver is shared with CFG-23: spot checks show each source is wired
   expect_export SBXI_BROKER_REVOKE_GRACE 600
-  write_proj '[general]' 'broker = "on"' '[container.broker]' 'broker_revoke_grace = "104"'
+  write_proj '[broker]' 'enabled = \"on\"' 'broker_revoke_grace = "104"'
   expect_export SBXI_BROKER_REVOKE_GRACE 104
   export SBXCTR_BROKER_REVOKE_GRACE=106
   expect_export SBXI_BROKER_REVOKE_GRACE 106
@@ -2055,14 +2048,14 @@ check_precedence() {
 
 # --- broker-check (CMD-34, CMD-35) ---
 
-@test "broker-check: with the broker off it needs broker = on and runs nothing" {
+@test "broker-check: with the broker off it needs [broker] enabled = on and runs nothing" {
   local c
   local -a cmd
   for c in "pm broker-check" "broker-check"; do
     read -ra cmd <<<"$c"
     run "$SCRIPT" "${cmd[@]}"
     [ "$status" -eq 1 ]
-    [[ $output == *'broker-check needs broker = "on"'* ]]
+    [[ $output == *'broker-check needs [broker] enabled = "on"'* ]]
     no_compose_call
   done
 }
@@ -2195,10 +2188,10 @@ check_precedence() {
   export STUB_UNAME=Darwin
   STUB_MACHINE_STATE=stopped run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"podman machine is not running; run: podman machine start"* ]]
+  [[ "$output" == *"podman machine is not running"* && "$output" == *"podman machine start"* ]]
   STUB_MACHINE_SOCK= run "$SCRIPT" pm ps
   [ "$status" -eq 1 ]
-  [[ "$output" == *"podman machine is not running; run: podman machine start"* ]]
+  [[ "$output" == *"podman machine is not running"* && "$output" == *"podman machine start"* ]]
   no_compose_call
 }
 

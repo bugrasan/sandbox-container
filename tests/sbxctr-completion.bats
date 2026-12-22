@@ -395,7 +395,7 @@ bash_names() {
 
 @test "CO-09 --aliases beats the env and the key; the key is not read" {
   export SBXCTR_ALIASES=fromenv
-  write_conf '[general]' 'aliases = "fromconf,bad/name"'
+  write_conf '[user]' 'aliases = "fromconf,bad/name"'
   run --separate-stderr "$SCRIPT" completion bash --aliases=opt
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
@@ -495,43 +495,44 @@ bash_names() {
 
 @test "CO-07 V7-15 init options" {
   gen_completion
-  check_line "init " --here --name --dir --code-dir --repo --base-source \
+  check_line "init " --here --name --dir --code-dir --repo --base-repo --base-ref \
     --no-relative-worktrees --interactive --help
 }
 
 @test "CO-07 V7-15 init --here hides --name, --dir, and --code-dir" {
   gen_completion
-  check_line "init --here " --repo --base-source --no-relative-worktrees \
+  check_line "init --here " --repo --base-repo --base-ref --no-relative-worktrees \
     --interactive --help
-  check_line "init --repo r --here " --base-source --no-relative-worktrees \
+  check_line "init --repo r --here " --base-repo --base-ref --no-relative-worktrees \
     --interactive --help
 }
 
 @test "CO-07 V7-15 init --name, --dir, and --code-dir hide --here" {
   gen_completion
-  check_line "init --name x " --code-dir --repo --base-source \
+  check_line "init --name x " --code-dir --repo --base-repo --base-ref \
     --no-relative-worktrees --interactive --help
-  check_line "init --code-dir d " --name --repo --base-source \
+  check_line "init --code-dir d " --name --repo --base-repo --base-ref \
     --no-relative-worktrees --interactive --help
-  check_line "init --dir d " --repo --base-source --no-relative-worktrees \
+  check_line "init --dir d " --repo --base-repo --base-ref --no-relative-worktrees \
     --interactive --help
-  check_line "init --dir d --repo r " --base-source --no-relative-worktrees \
+  check_line "init --dir d --repo r " --base-repo --base-ref --no-relative-worktrees \
     --interactive --help
 }
 
 @test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --base-source --help
-  check_line "init --base-source tag:v7 " --here --name --dir --code-dir \
-    --repo --no-relative-worktrees --interactive --help
+    --dir --code-dir --repo --base-repo --base-ref --help
+  check_line "init --base-ref v7 " --here --name --dir --code-dir \
+    --repo --base-repo --no-relative-worktrees --interactive --help
 }
 
-@test "CO-07 V7-15 init offers nothing after --name, --repo, --base-source" {
+@test "CO-07 V7-15 init offers nothing after --name, --repo, --base-repo, --base-ref" {
   gen_completion
   check_line "init --name "
   check_line "init --repo "
-  check_line "init --name x --base-source "
+  check_line "init --name x --base-repo "
+  check_line "init --name x --base-ref "
   check_line "init --here --repo "
 }
 
@@ -658,9 +659,20 @@ bash_names() {
   check_line "start --revoke-grace "
   check_line "broker-restart --max-runtime "
   check_line "pm up --revoke-grace "
-  for c in build ps stop proxy-restart broker-check test; do
+  for c in ps stop proxy-restart broker-check test; do
     check_line "$c " --help
     check_line "pm $c " --help
+  done
+  check_line "build --pull "
+  check_line "pm build --pull "
+}
+
+@test "V7-21 build and pm build offer --pull and --help" {
+  gen_completion
+  local g
+  for g in "" "pm " "podman "; do
+    check_line "${g}build " --pull --help
+    check_line "${g}build --pull " --help
   done
 }
 
@@ -672,7 +684,6 @@ bash_names() {
   check_line "start " --max-runtime --revoke-grace --help
   check_line "broker-restart " --max-runtime --revoke-grace --help
   check_line "broker-check " --help
-  check_line "build " --help
   check_line "ps " --help
   check_line "test " --help
 }
@@ -932,7 +943,7 @@ EOF
   mkdir -p "${f%/*}"
   echo old >"$f"
   run --separate-stderr "$SCRIPT" completion bash --write
-  assert_runtime_error "$f exists; use --force to replace it"
+  assert_error_hint "$f exists" "use --force to replace it"
   [ "$(cat "$f")" = old ]
   [ ! -e "${f%/*}/sbxctr" ]
   run "$SCRIPT" completion bash --write --force
@@ -962,7 +973,7 @@ sbxctr.sh: linked $dir/sbx" ]
 @test "CO-10 bash --write: the aliases come from SBXCTR_ALIASES and the user file" {
   local dir
   dir=$(bash_dir)
-  write_conf '[general]' 'aliases = "fromconf"'
+  write_conf '[user]' 'aliases = "fromconf"'
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
   [ -L "$dir/fromconf" ]
@@ -979,7 +990,7 @@ sbxctr.sh: linked $dir/sbx" ]
   mkdir -p "$dir"
   echo mine >"$dir/sbxctr"
   run --separate-stderr "$SCRIPT" completion bash --write
-  assert_runtime_error "$dir/sbxctr exists; use --force to replace it"
+  assert_error_hint "$dir/sbxctr exists" "use --force to replace it"
   [ ! -L "$dir/sbxctr" ]
   [ "$(cat "$dir/sbxctr")" = mine ]
   [ ! -e "$dir/sbxctr.sh" ]
@@ -995,7 +1006,7 @@ sbxctr.sh: linked $dir/sbx" ]
   mkdir -p "$dir"
   ln -s nowhere "$dir/sx"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx
-  assert_runtime_error "$dir/sx exists; use --force to replace it"
+  assert_error_hint "$dir/sx exists" "use --force to replace it"
   [ "$(readlink "$dir/sx")" = nowhere ]
   [ ! -e "$dir/sbxctr.sh" ] && [ ! -L "$dir/sbxctr" ]
   run "$SCRIPT" completion bash --write --aliases=sx --force
@@ -1009,7 +1020,7 @@ sbxctr.sh: linked $dir/sbx" ]
   mkdir -p "$dir"
   ln -s sbxctr.sh "$dir/sbxctr"
   run --separate-stderr "$SCRIPT" completion bash --write
-  assert_runtime_error "$dir/sbxctr exists; use --force to replace it"
+  assert_error_hint "$dir/sbxctr exists" "use --force to replace it"
   [ ! -e "$dir/sbxctr.sh" ]
   run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
@@ -1082,8 +1093,8 @@ sbxctr.sh: linked $dir/sbx" ]
   tag_version
   for s in bash zsh; do
     run --separate-stderr "$SCRIPT" completion $s --write
-    assert_runtime_error \
-      "completion: version 7-my_tag is a tagged build; use --force to continue"
+    assert_error_hint "completion: version 7-my_tag is a tagged build" \
+      "use --force to continue"
   done
   [ ! -e "$XDG_DATA_HOME" ]
 }
@@ -1102,8 +1113,8 @@ sbxctr.sh: linked $dir/sbx" ]
   echo old >"$dir/sbxctr.sh"
   tag_version
   run --separate-stderr "$SCRIPT" completion bash --write
-  assert_runtime_error \
-    "completion: version 7-my_tag is a tagged build; use --force to continue"
+  assert_error_hint "completion: version 7-my_tag is a tagged build" \
+    "use --force to continue"
   [ "$(cat "$dir/sbxctr.sh")" = old ]
 }
 
@@ -1170,7 +1181,7 @@ sbxctr.sh: linked $dir/sbx" ]
   mkdir -p "${f%/*}"
   echo old >"$f"
   run --separate-stderr "$SCRIPT" completion zsh --write
-  assert_runtime_error "$f exists; use --force to replace it"
+  assert_error_hint "$f exists" "use --force to replace it"
   [ "$(cat "$f")" = old ]
   run "$SCRIPT" completion zsh --write --force
   [ "$status" -eq 0 ]
@@ -1183,7 +1194,7 @@ sbxctr.sh: linked $dir/sbx" ]
   mkdir -p "${f%/*}"
   ln -s nowhere "$f"
   run --separate-stderr "$SCRIPT" completion zsh --write
-  assert_runtime_error "$f exists; use --force to replace it"
+  assert_error_hint "$f exists" "use --force to replace it"
   [ "$(readlink "$f")" = nowhere ]
   run "$SCRIPT" completion zsh --write --force
   [ "$status" -eq 0 ]
@@ -1272,11 +1283,11 @@ sbxctr.sh: linked $dir/sbx" ]
 @test "ISSUE-13 CO-11 --write on a tagged build without --force fails before the config is read and writes nothing" {
   local s
   tag_version
-  write_conf '[general]' 'bogus = "1"'
+  write_conf '[user]' 'bogus = "1"'
   for s in bash zsh; do
     run --separate-stderr "$SCRIPT" completion $s --write --aliases=sx
-    assert_runtime_error \
-      "completion: version 7-my_tag is a tagged build; use --force to continue"
+    assert_error_hint "completion: version 7-my_tag is a tagged build" \
+      "use --force to continue"
     [ -z "$output" ]
   done
   [ ! -e "$XDG_DATA_HOME" ]
@@ -1365,7 +1376,7 @@ sbxctr.sh: linked $dir/sbx" ]
 }
 
 @test "IM-06 a bad alias in the key warns and the other items are used" {
-  write_conf '[general]' 'aliases = "bad/name,sx,sbxctr,sx"'
+  write_conf '[user]' 'aliases = "bad/name,sx,sbxctr,sx"'
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"skipping alias 'bad/name'"* ]]
@@ -1375,7 +1386,7 @@ sbxctr.sh: linked $dir/sbx" ]
 }
 
 @test "CO-09 config.toml sets aliases; the environment wins" {
-  write_conf '[general]' 'aliases = "fromconf, other"'
+  write_conf '[user]' 'aliases = "fromconf, other"'
   gen_completion
   run bash --norc --noprofile -c 'source "$1"; complete -p fromconf other' \
     _ "$BASH_COMP"
@@ -1392,7 +1403,7 @@ sbxctr.sh: linked $dir/sbx" ]
 }
 
 @test "S3 complete_names is an unknown key and SBXCTR_COMPLETE_NAMES is not read" {
-  write_conf '[general]' 'complete_names = "oldname"'
+  write_conf '[user]' 'complete_names = "oldname"'
   export SBXCTR_COMPLETE_NAMES="envold"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
@@ -1403,7 +1414,7 @@ sbxctr.sh: linked $dir/sbx" ]
 
 @test "S3 the old user file sbxctr.conf is not read" {
   mkdir -p "${CONF%/*}"
-  printf '[general]\naliases = "oldname"\n' >"${CONF%/*}/sbxctr.conf"
+  printf '[user]\naliases = "oldname"\n' >"${CONF%/*}/sbxctr.conf"
   run "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$output" != *oldname* ]]
@@ -1420,8 +1431,8 @@ sbxctr.sh: linked $dir/sbx" ]
 }
 
 @test "S3 aliases is a user key: in the project file it warns and is skipped" {
-  write_conf '[general]' 'aliases = "userone"'
-  write_project_conf '[general]' 'aliases = "projone"'
+  write_conf '[user]' 'aliases = "userone"'
+  write_project_conf '[project]' 'aliases = "projone"'
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]

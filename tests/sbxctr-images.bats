@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 7 images: the precedence of the image
-# variables, IMAGES.lock (images lock, images update), and local builds
-# (build, up --build). Rule IDs come from docs/spec-layout-v2.md (IM, BI);
-# podman is stubbed: build records its tags, inspect prints fake digests
+# Tests of sbxctr.sh version 7 images: the image of each service (IM-04),
+# the generated Compose override (BI-03), IMAGES.lock (images lock,
+# images update), and builds (build, up --build). Rule IDs come from
+# docs/spec-layout-v2.md (IM, BI) and docs/spec-toml-config.md (S13);
+# podman is stubbed (inspect prints fake digests); the override is read from
+# the copy the docker-compose stub keeps (ovr)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -26,7 +28,6 @@ BROKER_REF=ghcr.io/bugrasan/sbx-broker:1
 # Pinned references for hand-written locks
 LOCKED_AGENT=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
 LOCKED_PROXY=ghcr.io/bugrasan/sbx-proxy@sha256:$(printf 'b%.0s' {1..64})
-LOCKED_BROKER=ghcr.io/bugrasan/sbx-broker@sha256:$(printf 'c%.0s' {1..64})
 
 # Custom Dockerfile for image $1 in sbx-local/images/$1/; with $2 also a
 # VERSION file
@@ -36,19 +37,24 @@ custom_image() {
   [ -z "${2-}" ] || printf '%s\n' "$2" >"$LOCAL/images/$1/VERSION"
 }
 
-# Writes sbx-local/IMAGES.lock with one record per argument "<VAR>=<ref>"
+# Writes sbx-local/IMAGES.lock (IM-05) with one record per argument
+# "<VAR>|<reference>|<pinned>"
 write_lock() {
-  local a
+  local a v r p
   {
     printf '# sbxctr image lock\n'
-    for a in "$@"; do printf '%s\t%s\n' "${a%%=*}" "${a#*=}"; done
+    for a in "$@"; do
+      IFS='|' read -r v r p <<<"$a"
+      printf '%s\t%s\t%s\n' "$v" "$r" "$p"
+    done
   } >"$LOCAL/IMAGES.lock"
 }
 
 # The lock record of variable $1 for the reference $2 as images lock writes
-# it: <repo>@<digest> with the digest the podman stub reports (salt $3)
+# it: <VAR>, <reference>, and <repo>@<digest> with the digest the podman stub
+# reports (salt $3)
 lock_record() {
-  printf '%s\t%s@%s' "$1" "${2%:*}" "$(stub_digest "$2" "${3-}")"
+  printf '%s\t%s\t%s@%s' "$1" "$2" "${2%:*}" "$(stub_digest "$2" "${3-}")"
 }
 
 # The records of IMAGES.lock, sorted
@@ -64,126 +70,369 @@ is_short_of() {
     { echo "'$1' is not a short form of '$2'" >&2; return 1; }
 }
 
-# The podman build lines of the stub log
-build_lines() {
-  grep '^podman build ' "$STUB_LOG" || true
+# The build context of service $1 in the logged override (of subcommand $2),
+# absolute: a relative context starts at the folder of the first compose
+# file, sbx-base/ (RS-06)
+build_ctx() {
+  local c
+  c=$(ovr ".services.$1.build.context" "${2-}") || return 1
+  [ "$c" != null ] || { echo null; return 0; }
+  [[ $c == /* ]] || c=$BASE/$c
+  realpath -m "$c"
 }
 
-# The podman build line that tags $1
-build_line_for() {
-  grep -E "^podman build .*(-t |--tag[ =])$(re_escape "$1")( |$)" "$STUB_LOG"
+# The Dockerfile of service $1 in the logged override, absolute (Compose
+# reads a relative dockerfile from the context; default Dockerfile)
+build_df() {
+  local c d
+  c=$(build_ctx "$1") || return 1
+  d=$(ovr ".services.$1.build.dockerfile // \"Dockerfile\"") || return 1
+  [[ $d == /* ]] || d=$c/$d
+  realpath -m "$d"
 }
 
-# --- precedence of the image variables (IM-03, IM-07, AC9) ---
+# The build args of service $1 in the logged override as KEY=VALUE lines,
+# sorted; Compose allows a map or a list
+build_args() {
+  ovr ".services.$1.build.args // {} | if type == \"array\" then .[] else to_entries[] | \"\\(.key)=\\(.value)\" end" |
+    LC_ALL=C sort
+}
 
-@test "IM-03 step 4: without a lock or env the image variables stay unset" {
+# --- the image of each service (IM-03, IM-04, IM-08, BI-03) ---
+
+@test "IM-04 step 3 BI-03 without keys the override sets the published images and pull_policy missing" {
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = '(unset)' ]
-  [ "$(compose_var SBX_PROXY_IMAGE)" = '(unset)' ]
-  [ "$(compose_var SBX_BROKER_IMAGE)" = '(unset)' ]
+  [ "$(ovr .services.agent.image)" = "$AGENT_REF" ]
+  [ "$(ovr .services.proxy.image)" = "$PROXY_REF" ]
+  [ "$(ovr .services.agent.pull_policy)" = missing ]
+  [ "$(ovr .services.proxy.pull_policy)" = missing ]
+  [ "$(ovr .services.agent.build)" = null ]
+  [ "$(ovr .services.proxy.build)" = null ]
 }
 
-@test "IM-03 IM-07 AC9 up uses the locked digests without a user-set variable" {
-  local a=$LOCKED_AGENT p=$LOCKED_PROXY b=$LOCKED_BROKER
-  write_lock "SBX_AGENT_IMAGE=$a" "SBX_PROXY_IMAGE=$p" "SBX_BROKER_IMAGE=$b"
+@test "BI-03 the broker is in the override only with the broker on" {
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = "$a" ]
-  [ "$(compose_var SBX_PROXY_IMAGE)" = "$p" ]
-  [ "$(compose_var SBX_BROKER_IMAGE)" = "$b" ]
+  [ "$(ovr .services.broker)" = null ]
+  [ "$(ovr '.services | has("socket")')" = false ]
+  broker_fixture
+  sbx ps
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.broker.image)" = "$BROKER_REF" ]
 }
 
-@test "IM-07 the variables are exported before the first compose command" {
-  local a=$LOCKED_AGENT
-  write_lock "SBX_AGENT_IMAGE=$a"
+@test "BI-03 the override depends only on the config" {
+  set_key agent build sbx-base/images/agent
+  sbx ps
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  cp "$STUB_LOG.override" "$TMP/first"
+  cd "$WS/demo"
+  sbx ps
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  diff "$TMP/first" "$STUB_LOG.override"
+}
+
+@test "BI-03 every compose command gets the override" {
+  local c
+  for c in ps stop down; do
+    rm -f "$STUB_LOG.override"
+    sbx "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
+    [ "$(ovr .services.agent.image)" = "$AGENT_REF" ] || { echo "command: $c" >&2; return 1; }
+  done
+}
+
+@test "IM-03 IM-04 the image key of a section sets the image of its service" {
+  set_key agent image ghcr.io/me/agent:5
+  set_key proxy image localhost/my-proxy:dev
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep '^docker-compose ' "$STUB_LOG" | grep -v '^docker-compose ps -q' | head -n 1 |
-    grep -qF " SBX_AGENT_IMAGE=$a "
+  [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+  [ "$(ovr .services.proxy.image)" = localhost/my-proxy:dev ]
 }
 
-@test "IM-03 step 1: a variable in the environment beats the lock" {
-  local a=$LOCKED_AGENT p=$LOCKED_PROXY
-  write_lock "SBX_AGENT_IMAGE=$a" "SBX_PROXY_IMAGE=$p"
-  SBX_AGENT_IMAGE=docker.io/me/agent:dev run --separate-stderr "$SCRIPT" up
+@test "IM-03 S13 the image key in [agent] of the user file applies too" {
+  set_user_key agent image ghcr.io/me/agent:6
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = docker.io/me/agent:dev ]
-  [ "$(compose_var SBX_PROXY_IMAGE)" = "$p" ]
+  [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:6 ]
 }
 
-@test "IM-03 step 1: an empty variable in the environment does not count" {
-  local a=$LOCKED_AGENT
-  write_lock "SBX_AGENT_IMAGE=$a"
-  SBX_AGENT_IMAGE='' run --separate-stderr "$SCRIPT" up
+@test "IM-03 pull_policy takes every Compose value" {
+  local v
+  for v in always never missing build daily weekly every_12h every_2d; do
+    set_key agent pull_policy "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    [ "$(ovr .services.agent.pull_policy)" = "$v" ] || { echo "value: $v" >&2; return 1; }
+  done
+}
+
+@test "IM-03 HN-03 an invalid pull_policy dies before any compose call" {
+  local sec
+  for sec in agent proxy; do
+    write_proj "[$sec]" 'pull_policy = "sometimes"'
+    sbx up
+    assert_error_hint "[$sec] pull_policy 'sometimes' is invalid" \
+      "use always, never, missing, build, daily, weekly, or every_<duration>" ||
+      { echo "section: $sec" >&2; return 1; }
+  done
+  no_compose_call
+}
+
+@test "IM-03 an image with whitespace is invalid" {
+  set_key agent image 'ghcr.io/me/a b:1'
+  sbx up
+  [ "$status" -eq 1 ]
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
+    { echo "$stderr" >&2; return 1; }
+  no_compose_call
+}
+
+@test "IM-04 IM-08 AC9 up uses the locked digest of a matching record" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|$PROXY_REF|$LOCKED_PROXY"
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = "$a" ]
+  [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+  [ "$(ovr .services.proxy.image)" = "$LOCKED_PROXY" ]
+  [ "$(compose_var SBX_AGENT_IMAGE)" = "$LOCKED_AGENT" ]
+  [ "$(compose_var SBX_PROXY_IMAGE)" = "$LOCKED_PROXY" ]
 }
 
-@test "IM-03 step 3: images = local uses the local tag of a local image" {
+@test "IM-08 the variables are exported before the first compose command" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local first
+  first=$(grep '^docker-compose ' "$STUB_LOG" | grep -v '^docker-compose ps -q' | head -n 1)
+  [[ $first == *" SBX_AGENT_IMAGE=$LOCKED_AGENT "* ]] || { echo "$first" >&2; return 1; }
+}
+
+@test "IM-05 a lock record for another reference warns and is not used" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  set_key agent image ghcr.io/me/agent:5
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+}
+
+@test "IM-04 step 1: a variable in the environment beats the lock" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  SBX_AGENT_IMAGE=docker.io/me/agent:2 run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = docker.io/me/agent:2 ]
+  [ "$(compose_var SBX_AGENT_IMAGE)" = docker.io/me/agent:2 ]
+}
+
+@test "IM-04 step 1: a variable in the environment ignores build" {
+  set_key agent build sbx-base/images/agent
+  SBX_AGENT_IMAGE=docker.io/me/agent:2 run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = docker.io/me/agent:2 ]
+  [ "$(ovr .services.agent.build)" = null ]
+}
+
+@test "IM-04 step 1: an empty variable in the environment does not count" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  SBX_AGENT_IMAGE= run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+}
+
+@test "IM-04 step 2 BI-02 build without image: localhost/sbx-<image>:<name>-<version>; the lock does not apply" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  set_key agent build sbx-base/images/agent
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = "localhost/sbx-agent:demo-$(head -n 1 "$BASE/images/agent/VERSION")" ]
+  [ "$(ovr .services.proxy.image)" = "$PROXY_REF" ]
+}
+
+@test "IM-04 step 2 build with image: the image key names the built image" {
+  set_key agent build sbx-base/images/agent
+  set_key agent image localhost/my-agent:dev
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = localhost/my-agent:dev ]
+  [ "$(build_ctx agent)" = "$BASE" ]
+}
+
+@test "BI-01 BI-03 a build folder below sbx-base/images/ builds with the context sbx-base/" {
+  set_key agent build sbx-base/images/agent
+  set_key proxy build sbx-base/images/proxy
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(build_ctx agent)" = "$BASE" ]
+  [ "$(build_df agent)" = "$BASE/images/agent/Dockerfile" ]
+  [ "$(build_ctx proxy)" = "$BASE" ]
+  [ "$(build_df proxy)" = "$BASE/images/proxy/Dockerfile" ]
+}
+
+@test "BI-01 a custom build folder is its own context" {
   custom_image agent 2.1.0
-  set_key general images local
-  export STUB_IMAGES=localhost/sbx-agent:demo-2.1.0
+  set_key agent build sbx-local/images/agent
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = localhost/sbx-agent:demo-2.1.0 ]
-  [ "$(compose_var SBX_PROXY_IMAGE)" = '(unset)' ]
+  [ "$(build_ctx agent)" = "$LOCAL/images/agent" ]
+  [ "$(build_df agent)" = "$LOCAL/images/agent/Dockerfile" ]
+  [ "$(ovr .services.agent.image)" = localhost/sbx-agent:demo-2.1.0 ]
 }
 
-@test "IM-03 step 2 beats step 3: the lock wins over images = local" {
-  local a=$LOCKED_AGENT
-  custom_image agent 2.1.0
-  set_key general images local
-  export STUB_IMAGES=localhost/sbx-agent:demo-2.1.0
-  write_lock "SBX_AGENT_IMAGE=$a"
+@test "BI-01 an absolute build folder works" {
+  mkdir -p "$TMP/img"
+  printf 'FROM scratch\n' >"$TMP/img/Dockerfile"
+  set_key proxy build "$TMP/img"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = "$a" ]
+  [ "$(build_ctx proxy)" = "$TMP/img" ]
 }
 
-@test "IM-03 BI-07 images = published ignores a local image" {
-  custom_image agent 2.1.0
+@test "BI-02 a build folder without VERSION is tagged custom" {
+  custom_image proxy
+  set_key proxy build sbx-local/images/proxy
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = '(unset)' ]
-  log_lacks 'podman image exists'
+  [ "$(ovr .services.proxy.image)" = localhost/sbx-proxy:demo-custom ]
 }
 
-@test "IM-03 a file: source with images = local uses the local tags of all images" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  set_key general images local
-  export STUB_IMAGES="localhost/sbx-agent:demo-1.0.0 localhost/sbx-proxy:demo-1.0.0"
+@test "BI-01 a build folder without a Dockerfile dies" {
+  mkdir -p "$LOCAL/images/agent"
+  set_key agent build sbx-local/images/agent
+  sbx up
+  assert_runtime_error "sbx-local/images/agent/Dockerfile missing"
+  no_compose_call
+}
+
+@test "BI-03 O33 agent build args: AGENT_UID, AGENT_GID, and BASE_IMAGE only when set" {
+  set_key agent build sbx-base/images/agent
+  set_key proxy build sbx-base/images/proxy
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_AGENT_IMAGE)" = localhost/sbx-agent:demo-1.0.0 ]
-  [ "$(compose_var SBX_PROXY_IMAGE)" = localhost/sbx-proxy:demo-1.0.0 ]
+  [ "$(build_args agent | cut -d= -f1 | tr '\n' ' ')" = "AGENT_GID AGENT_UID " ]
+  build_args agent | grep -qx "AGENT_UID=$(id -u)"
+  build_args agent | grep -qx "AGENT_GID=$(id -g)"
+  set_key agent base_image ghcr.io/me/base:2
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  build_args agent | grep -qx 'BASE_IMAGE=ghcr.io/me/base:2'
+  [[ $(build_args proxy) != *BASE_IMAGE* ]]
 }
 
-@test "BI-05 up with images = local and a missing local image dies" {
-  custom_image agent 2.1.0
-  set_key general images local
+@test "BI-03 S13 base_image in [agent] of the user file applies too" {
+  set_key agent build sbx-base/images/agent
+  set_user_key agent base_image ghcr.io/me/base:3
   sbx up
-  assert_runtime_error "local image localhost/sbx-agent:demo-2.1.0 missing; run '$RUN_HINT build'"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  build_args agent | grep -qx 'BASE_IMAGE=ghcr.io/me/base:3'
+}
+
+@test "BI-03 the broker builds with the broker on and [broker] build set" {
+  broker_fixture
+  set_key broker build sbx-base/images/broker
+  sbx ps
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(build_ctx broker)" = "$BASE" ]
+  [ "$(build_df broker)" = "$BASE/images/broker/Dockerfile" ]
+}
+
+@test "BI-03 AD-72 with the Podman runtime sbxctr exports DOCKER_BUILDKIT=0" {
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(compose_var DOCKER_BUILDKIT)" = 0 ]
+}
+
+@test "BI-02 O31 two projects get different local images" {
+  set_key agent build sbx-base/images/agent
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local one
+  one=$(ovr .services.agent.image)
+  cp -a "$DEMO" "$TMP/_other"
+  mv "$TMP/_other/mnt-workspaces/demo" "$TMP/_other/mnt-workspaces/other"
+  cd "$TMP/_other"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$one" = "localhost/sbx-agent:demo-1.0.0" ]
+  [ "$(ovr .services.agent.image)" = "localhost/sbx-agent:other-1.0.0" ]
+}
+
+# --- build and up --build (BI-04, BI-05, V7-17, V7-21) ---
+
+@test "BI-04 build runs docker-compose build for the services with a build key" {
+  set_key agent build sbx-base/images/agent
+  sbx build
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(compose_args)" = "build agent" ]
+  [ "$(build_ctx agent build)" = "$BASE" ]
+  set_key proxy build sbx-base/images/proxy
+  sbx pm build
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(compose_args)" = "build agent proxy" ]
+}
+
+@test "BI-04 V7-21 build --pull passes --pull to docker-compose build" {
+  set_key agent build sbx-base/images/agent
+  sbx build --pull
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(compose_args)" = "build --pull agent" ]
+  log_lacks 'podman build'
+}
+
+@test "BI-04 the broker builds only with the broker on" {
+  set_key broker build sbx-base/images/broker
+  sbx build
+  [ "$status" -eq 2 ]
+  broker_fixture
+  set_key broker build sbx-base/images/broker
+  sbx build
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(compose_args)" = "build broker" ]
+}
+
+@test "BI-04 DF9 nothing to build is a usage error with the hint" {
+  sbx build
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"set build in [agent], [proxy], or [broker] of sbxctr.toml"* ]]
+  no_compose_call
+}
+
+@test "BI-04 a failing docker-compose build fails the build" {
+  set_key agent build sbx-base/images/agent
+  STUB_BUILD_RC=1 run --separate-stderr "$SCRIPT" build
+  [ "$status" -ne 0 ]
+}
+
+@test "BI-05 up --build runs docker-compose up --build with the override" {
+  set_key agent build sbx-base/images/agent
+  sbx up --build
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ " $(compose_args) " == *" --build "* ]] || { compose_call >&2; return 1; }
+  [[ $(compose_args) == up* ]]
+  [ "$(build_ctx agent up)" = "$BASE" ]
+}
+
+@test "BI-05 up --build without a build key is the usage error of build" {
+  sbx up --build
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
   log_lacks 'docker-compose up'
 }
 
-@test "BI-07 an invalid images value dies" {
-  set_key general images mine
+@test "BI-07 S13 the key images is gone: an unknown key" {
+  write_proj '[project]' 'images = "local"'
   sbx up
-  assert_runtime_error "images 'mine' is invalid; use published or local"
-  log_lacks 'docker-compose up'
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"$PROJFILE:2: unknown key 'images'"* ]]
+  [ "$(ovr .services.agent.image)" = "$AGENT_REF" ]
 }
 
-@test "BI-07 S12 env SBXCTR_IMAGES beats the project file" {
-  set_key general images local
-  SBXCTR_IMAGES=bogus run --separate-stderr "$SCRIPT" up
-  assert_runtime_error "images 'bogus' is invalid; use published or local"
-}
+# --- images lock and images update (IM-05 to IM-07) ---
 
-# --- images lock and images update (IM-04 to IM-06) ---
-
-@test "IM-04 IM-05 images lock pulls the default images and writes their digests" {
+@test "IM-05 IM-06 images lock pulls the published images and writes reference and digest" {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(head -n 1 "$LOCAL/IMAGES.lock")" = '# sbxctr image lock' ]
@@ -201,7 +450,7 @@ build_line_for() {
   [[ $(cat "$LOCAL/IMAGES.lock") != *debian* ]]
 }
 
-@test "IM-05 images lock prints one locked line per record with a short digest" {
+@test "IM-06 images lock prints one locked line per record with a short digest" {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${#lines[@]}" -eq 3 ]
@@ -215,45 +464,44 @@ build_line_for() {
   done
 }
 
-@test "IM-05 images lock locks an env reference that is not localhost/" {
+@test "IM-05 IM-06 images lock records the image key as the reference" {
+  set_key agent image ghcr.io/me/agent:5
+  sbx images lock
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -qxF "$(lock_record SBX_AGENT_IMAGE ghcr.io/me/agent:5)" "$LOCAL/IMAGES.lock"
+}
+
+@test "IM-06 images lock skips a service whose image the environment sets" {
   SBX_AGENT_IMAGE=docker.io/me/agent:2 run --separate-stderr "$SCRIPT" images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -qxF "$(lock_record SBX_AGENT_IMAGE docker.io/me/agent:2)" "$LOCAL/IMAGES.lock"
-}
-
-@test "IM-05 images lock skips an env reference to localhost/" {
-  SBX_AGENT_IMAGE=localhost/sbx-agent:mine run --separate-stderr "$SCRIPT" images lock
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
-  log_lacks 'podman pull localhost/'
+  log_lacks 'podman pull docker.io/me/agent'
 }
 
-@test "IM-05 images lock skips an image that resolves to its local tag" {
-  custom_image agent 2.1.0
-  set_key general images local
-  export STUB_IMAGES=localhost/sbx-agent:demo-2.1.0
+@test "IM-05 IM-06 images lock never locks a service with build" {
+  set_key agent build sbx-base/images/agent
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
 }
 
-@test "IM-05 images lock refuses an existing lock" {
-  write_lock "SBX_AGENT_IMAGE=$LOCKED_AGENT"
+@test "IM-06 HN-03 images lock refuses an existing lock" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
   local before
   before=$(checksum "$LOCAL/IMAGES.lock")
   sbx images lock
-  assert_runtime_error "sbx-local/IMAGES.lock exists; run '$RUN_HINT images update'"
+  assert_error_hint "sbx-local/IMAGES.lock exists" "run '$RUN_HINT images update'"
   [ "$(checksum "$LOCAL/IMAGES.lock")" = "$before" ]
   log_lacks 'podman pull'
 }
 
-@test "IM-06 images update needs the lock" {
+@test "IM-07 HN-03 images update needs the lock" {
   sbx images update
-  assert_runtime_error "sbx-local/IMAGES.lock missing; run '$RUN_HINT images lock'"
+  assert_error_hint "sbx-local/IMAGES.lock missing" "run '$RUN_HINT images lock'"
   log_lacks 'podman pull'
 }
 
-@test "IM-06 images update prints unchanged for the same digests" {
+@test "IM-07 images update prints unchanged for the same digests" {
   sbx images lock
   [ "$status" -eq 0 ]
   sbx images update
@@ -263,7 +511,7 @@ build_line_for() {
   output_has_line "sbxctr.sh: SBX_BROKER_IMAGE unchanged"
 }
 
-@test "IM-06 images update rewrites the lock and prints old -> new" {
+@test "IM-07 images update rewrites the lock and prints old -> new" {
   sbx images lock
   [ "$status" -eq 0 ]
   export STUB_DIGEST_SALT=2
@@ -278,147 +526,27 @@ build_line_for() {
   grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_REF" 2)" "$LOCAL/IMAGES.lock"
 }
 
-@test "IM-06 images update resolves with the lock ignored" {
-  write_lock "SBX_AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent@sha256:$(printf '0%.0s' {1..64})"
+@test "IM-07 images update resolves with the lock ignored" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|ghcr.io/bugrasan/sbx-agent@sha256:$(printf '0%.0s' {1..64})"
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^podman pull (.* )?$(re_escape "$AGENT_REF")$" "$STUB_LOG"
   grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_REF")" "$LOCAL/IMAGES.lock"
 }
 
-# --- local builds (BI) ---
-
-@test "BI-01 BI-02 BI-03 build builds a custom Dockerfile under the project tag" {
-  custom_image agent 2.1.0
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(build_lines | wc -l)" -eq 1 ]
-  local l d
-  l=$(build_line_for localhost/sbx-agent:demo-2.1.0)
-  d=$(re_escape "$DEMO/")
-  [[ $l =~ \ -f\ ($d)?sbx-local/images/agent/Dockerfile\  ]] || { echo "$l" >&2; return 1; }
-  [[ $l =~ \ ($d)?sbx-local/images/agent/?$ ]] || { echo "$l" >&2; return 1; }
-  [[ $l =~ --build-arg[\ =]AGENT_UID= ]]
-  [[ $l =~ --build-arg[\ =]AGENT_GID= ]]
-  [[ $l != *BASE_IMAGE* ]]
-}
-
-@test "BI-02 a custom Dockerfile without VERSION is tagged custom" {
-  custom_image proxy
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  build_line_for localhost/sbx-proxy:demo-custom
-}
-
-@test "BI-01 BI-03 a file: source builds agent and proxy from the checkout" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local l img
-  for img in agent proxy; do
-    l=$(build_line_for "localhost/sbx-$img:demo-1.0.0") || { build_lines >&2; return 1; }
-    [[ $l == *" -f $CK/images/$img/Dockerfile "* ]] || { echo "$l" >&2; return 1; }
-    [[ $l == *" $CK" || $l == *" $CK/" ]] || { echo "$l" >&2; return 1; }
+@test "IM-05 AD-75 a malformed IMAGES.lock record is an error in up, images update, and config validate" {
+  local bad
+  for bad in "SBX_AGENT_IMAGE	$LOCKED_AGENT" "SBX_AGENT_IMAGE $AGENT_REF $LOCKED_AGENT" \
+    "SBX_SOCKET_IMAGE	x:1	$LOCKED_AGENT" "SBX_AGENT_IMAGE	$AGENT_REF	ghcr.io/x:1"; do
+    printf '# sbxctr image lock\n\n%s\n' "$bad" >"$LOCAL/IMAGES.lock"
+    sbx up
+    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    sbx images update
+    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    sbx config validate
+    [ "$status" -eq 1 ]
+    stderr_has_line "sbxctr.sh: error: sbx-local/IMAGES.lock:3: malformed record"
   done
-  [ "$(build_lines | wc -l)" -eq 2 ]
-}
-
-@test "BI-03 the broker image is built only with the broker on" {
-  use_checkout
-  broker_fixture
-  set_key general base_source "file:$CK"
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  build_line_for localhost/sbx-broker:demo-1.0.0
-  [ "$(build_lines | wc -l)" -eq 3 ]
-}
-
-@test "BI-01 a custom Dockerfile wins over the file: source for that image" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  custom_image agent 3.0.0
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  build_line_for localhost/sbx-agent:demo-3.0.0
-  build_line_for localhost/sbx-proxy:demo-1.0.0
-  [ "$(build_lines | grep -c 'sbx-agent:')" = 1 ]
-}
-
-@test "BI-03 base_image passes BASE_IMAGE to the agent build only" {
-  use_checkout
-  set_key general base_source "file:$CK"
-  set_key container.agent base_image docker.io/acme/base:2
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $(build_line_for localhost/sbx-agent:demo-1.0.0) =~ --build-arg[\ =]BASE_IMAGE=docker\.io/acme/base:2 ]]
-  [[ $(build_line_for localhost/sbx-proxy:demo-1.0.0) != *BASE_IMAGE* ]]
-}
-
-@test "BI-03 S12 base_image in the user file applies too" {
-  custom_image agent 2.1.0
-  set_user_key container.agent base_image docker.io/acme/base:3
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $(build_line_for localhost/sbx-agent:demo-2.1.0) =~ --build-arg[\ =]BASE_IMAGE=docker\.io/acme/base:3 ]]
-}
-
-@test "BI-03 nothing to build is a usage error" {
-  sbx build
-  [ "$status" -eq 2 ]
-  [ -z "$output" ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build: base_source is not file: and sbx-local/images/ has no Dockerfile" ]
-  log_lacks 'podman build'
-}
-
-@test "BI-03 with images = published build ends with the note" {
-  custom_image agent 2.1.0
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "${lines[${#lines[@]} - 1]}" = 'sbxctr.sh: note: images = "published"; set images = "local" to use these builds' ]
-}
-
-@test "BI-03 with images = local build prints no note" {
-  custom_image agent 2.1.0
-  set_key general images local
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $output$stderr != *'note: images'* ]]
-}
-
-@test "BI-03 a failing podman build fails the build" {
-  custom_image agent 2.1.0
-  export STUB_BUILD_RC=1
-  sbx build
-  [ "$status" -eq 1 ]
-  log_has 'podman build '
-}
-
-@test "BI-02 O31 two projects get different local tags" {
-  custom_image agent 2.1.0
-  cp -a "$DEMO" "$TMP/_other"
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  cd "$TMP/_other"
-  sbx build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  build_line_for localhost/sbx-agent:demo-2.1.0
-  build_line_for localhost/sbx-agent:other-2.1.0
-}
-
-@test "BI-04 up --build builds first, then starts with the local tag" {
-  custom_image agent 2.1.0
-  set_key general images local
-  sbx up --build
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  assert_order '^podman build ' '^docker-compose up'
-  [ "$(compose_var SBX_AGENT_IMAGE)" = localhost/sbx-agent:demo-2.1.0 ]
-}
-
-@test "BI-04 up --build without a local image is the usage error of build" {
-  sbx up --build
-  [ "$status" -eq 2 ]
-  [[ $stderr == *"nothing to build: base_source is not file: and sbx-local/images/ has no Dockerfile"* ]]
   log_lacks 'docker-compose up'
 }
 

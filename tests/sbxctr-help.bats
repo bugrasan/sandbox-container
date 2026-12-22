@@ -67,8 +67,8 @@ Sandbox (see '$p help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see '$p help config'):
@@ -117,7 +117,8 @@ EOF
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
-  assert_runtime_error "no project root found: no sbxctr.toml in $TMP/outside or above; run 'sbx init --here' in the project folder, or create a project with 'init'" sbx
+  assert_runtime_error "no project root found: no sbxctr.toml in $TMP/outside or above" sbx \
+    "run 'sbx init --here' in the project folder, or create a project with 'init'"
 }
 
 @test "V7-20 RUN is PROG, also for a copy named sbxctr.sh" {
@@ -140,9 +141,10 @@ fake_getopt() {
 assert_getopt_failure() {
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
-  [ "$stderr" = "$1: util-linux getopt not found: 'getopt -T' must exit 4
-  Linux: install util-linux
-  macOS: brew install gnu-getopt, then put \"\$(brew --prefix gnu-getopt)/bin\" first on PATH" ] ||
+  # HN-01 HN-03: the steps may move to a hint block; the texts stay
+  [ "${stderr%%$'\n'*}" = "$1: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
+    [[ $stderr == *"Linux: install util-linux"* ]] &&
+    [[ $stderr == *'macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH'* ]] ||
     { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
 }
 
@@ -294,7 +296,7 @@ assert_getopt_failure() {
 }
 
 @test "TL-02 the shortcuts handle -h before config and project lookup" {
-  write_conf '[general]' 'bogus = "1"'
+  write_conf '[user]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
@@ -476,7 +478,7 @@ plain_installed() {
 }
 
 @test "OP-06 -h wins before any config or project lookup and touches no file" {
-  write_conf '[general]' 'bogus = "1"' 'runtime = "lxc"'
+  write_conf '[project]' 'bogus = "1"' 'runtime = "lxc"'
   export SBXCTR_RUNTIME=lxc SBXCTR_CODE_DIR=/nonexistent/x
   local before args
   before=$(tree_sum "$TMP")
@@ -506,7 +508,7 @@ plain_installed() {
 
 @test "OP-07 a value option without a value fails with 'needs a value'" {
   local o
-  for o in --name --dir --repo --code-dir --base-source; do
+  for o in --name --dir --repo --code-dir --base-repo --base-ref; do
     run --separate-stderr "$SCRIPT" init "$o"
     assert_usage_error "init: $o needs a value" init || { echo "opt: $o" >&2; return 1; }
   done
@@ -608,8 +610,8 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Options:
@@ -729,7 +731,8 @@ check_cmd_help() {
     '--dir <path>|project folder; name is its basename' \
     '--repo <url>|repo to clone into mnt-workspaces/<name>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
-    '--base-source <src>|base snapshot: tag:<t>, git:<sha>, or file:<path>' \
+    '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
+    '--base-ref <ref>|base branch, tag, or commit (default v7)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the plan'
   check_cmd_help update 'update [--dry-run]' \
@@ -865,7 +868,7 @@ check_broker_check_help() {
   for form in "$1 -h" "$1 --help" "help $1"; do
     run_help $form
     [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr $2" ] || { echo "$form: $output" >&2; return 1; }
-    output_has_line 'Check the broker, the token, and gh in the agent (needs broker = "on").'
+    output_has_line 'Check the broker, the token, and gh in the agent (needs [broker] enabled = "on").'
     output_has_line 'Report only; exit 1 if a check fails.'
     [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 1 ]
     output_has_line '  -h, --help                show this help'
@@ -882,7 +885,9 @@ check_broker_check_help() {
 UNSAFE_OPT='--unsafe|start despite failed invariant checks'
 
 @test "H-08 H-09 H-10 V7-06 help of the pm commands" {
-  check_cmd_help 'pm build' 'pm build' 'Build the local images.'
+  # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
+  check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
+    '--pull|pull newer base images'
   check_cmd_help 'pm up' 'pm up [--build] [--unsafe] [options]' 'Start the sandbox.' \
     '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.'
@@ -895,13 +900,14 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
     'Check squid.conf with squid and restart the proxy.'
   check_cmd_help 'pm broker-restart' \
     'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs broker = "on").' \
+    'Restart the token broker and load the GitHub App key (needs [broker] enabled = "on").' \
     "$RT_OPT" "$GRACE_OPT"
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
-  check_cmd_help build build 'Build the local images.'
+  check_cmd_help build 'build [--pull]' 'Build the local images.' \
+    '--pull|pull newer base images'
   check_cmd_help up 'up [--build] [--unsafe] [options]' 'Start the sandbox.' \
     '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
   check_cmd_help ps ps 'List the containers.'
@@ -914,7 +920,7 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
     'Check squid.conf with squid and restart the proxy.'
   check_cmd_help broker-restart \
     'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs broker = "on").' \
+    'Restart the token broker and load the GitHub App key (needs [broker] enabled = "on").' \
     "$RT_OPT" "$GRACE_OPT"
   check_cmd_help test test 'Run the acceptance tests.'
 }

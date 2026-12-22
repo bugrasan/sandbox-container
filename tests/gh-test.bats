@@ -570,16 +570,23 @@ STUB
   chmod +x "$src/sbxctr.sh"
 }
 
-TOML_GENERAL='[general]
-# images up uses: published or local (local builds)
-# images = "published"
-images = "published"
+# A project file as init writes it (S13.5), with a build line to replace
+TOML_SECTIONS='[project]
+# base_ref = "v7"
 
-[container]
+[agent]
+# folder with a Dockerfile; set, the service is built (Compose build)
+# build = ""
+build = "elsewhere"
+
+[proxy]
+# build = ""
+
+[broker]
 '
 
-@test "run: e2e inits from file:<src> and runs from the project root" {
-  e2e_stub "$TOML_GENERAL"
+@test "run: SY-02 e2e inits with --base-repo <src> at its HEAD and runs from the project root" {
+  e2e_stub "$TOML_SECTIONS"
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
   [ "$(meta_val e2e)" = pass ]
@@ -587,34 +594,37 @@ images = "published"
   local t=$BATS_TEST_TMPDIR root=$BATS_TEST_TMPDIR/e2e/code/_demo
   # init may run from any folder; the other steps from the project root
   printf '%s\n' \
-    "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-source file:$t/src" \
+    "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-repo $t/src --base-ref $(git -C "$t/src" rev-parse HEAD)" \
     "$root|pm build" "$root|pm up" "$root|pm test" "$root|pm down" |
     diff -u - <(sed '1s/^[^|]*|/|/' "$t/calls")
   [ ! -e "$root/sandbox" ]
 }
 
-@test "run: e2e sets images = \"local\" once, under [general]" {
-  e2e_stub "$TOML_GENERAL"
+@test "run: BI-01 e2e sets build once in [agent] and [proxy] to the fetched build trees" {
+  e2e_stub "$TOML_SECTIONS"
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
-  [ "$(sed -n 2p "$f")" = 'images = "local"' ]
-  [ "$(grep -c '^[[:space:]]*images[[:space:]]*=' "$f")" -eq 1 ]
-  grep -qx '# images = "published"' "$f"
-  grep -qx '\[container\]' "$f"
+  [ "$(sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -c '^[[:space:]]*build[[:space:]]*=')" -eq 1 ]
+  sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -qx 'build = "sbx-base/images/agent"'
+  sed -n '/^\[proxy\]$/,/^\[broker\]$/p' "$f" | grep -qx 'build = "sbx-base/images/proxy"'
+  [ "$(grep -c '^[[:space:]]*build[[:space:]]*=' "$f")" -eq 2 ]
+  grep -qx '# build = ""' "$f"
+  ! grep -q '^[[:space:]]*images[[:space:]]*=' "$f"
 }
 
-@test "run: e2e adds [general] with images = \"local\" when it is missing" {
-  e2e_stub $'[container]\nfoo = "x"\n'
+@test "run: BI-01 e2e adds [agent] and [proxy] with build when they are missing" {
+  e2e_stub $'[project]\nfoo = "x"\n'
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
-  [ "$(sed -n '/^\[general\]$/{n;p}' "$f")" = 'images = "local"' ]
-  [ "$(head -n 2 "$f")" = $'[container]\nfoo = "x"' ]
+  [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
+  [ "$(sed -n '/^\[proxy\]$/{n;p}' "$f")" = 'build = "sbx-base/images/proxy"' ]
+  [ "$(head -n 2 "$f")" = $'[project]\nfoo = "x"' ]
 }
 
 @test "run: e2e on docker uses the dk group" {
-  e2e_stub "$TOML_GENERAL"
+  e2e_stub "$TOML_SECTIONS"
   run_cell docker 'exit 1'
   [ "$status" -eq 0 ]
   grep -q '|dk build$' "$BATS_TEST_TMPDIR/calls"
@@ -622,7 +632,7 @@ images = "published"
 }
 
 @test "run: a failing up skips test, still runs down, and fails the cell" {
-  e2e_stub "$TOML_GENERAL" '"pm up") echo boom; exit 1 ;;'
+  e2e_stub "$TOML_SECTIONS" '"pm up") echo boom; exit 1 ;;'
   run_cell podman 'exit 1'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
@@ -633,7 +643,7 @@ images = "published"
 }
 
 @test "run: a not-implemented build is not-implemented, and down runs" {
-  e2e_stub "$TOML_GENERAL" \
+  e2e_stub "$TOML_SECTIONS" \
     '"pm build") echo "sbxctr: pm build is not implemented"; exit 1 ;;'
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ]

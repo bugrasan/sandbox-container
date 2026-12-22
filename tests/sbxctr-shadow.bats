@@ -2,8 +2,8 @@
 # Tests of sbxctr.sh version 7 shadows: shadow, shadow --ack, stale
 # detection, diff, stale shadows on up, config validate of the project part,
 # and the invariant checks on the merged compose config. Rule IDs come from
-# docs/spec-layout-v2.md (SH, DF, ST, CM-09, IV); the invariant tests run the
-# real docker-compose through the stub's config call
+# docs/spec-layout-v2.md (SH, DF, ST, CM-09, IV, HN); the invariant tests
+# run the real docker-compose through the stub's config call
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -27,10 +27,10 @@ record_of() {
     "$(manifest_value commit)" "$(sha_of "$BASE/$1")"
 }
 
-# The stale refusal hint of ST-02 for file $1, as an ERE; the line may carry
-# the program prefix
+# The stale refusal step of ST-02 for file $1, as an ERE; the line may carry
+# the program prefix or be the hint line of HN-01
 stale_hint_re() {
-  printf '^(sbxctr\\.sh: )?%s$' "$(re_escape "run '$RUN_HINT diff $1', merge into sbx-local/$1, then '$RUN_HINT shadow --ack $1'; or set stale_shadow = \"warn\"")"
+  printf '^(sbxctr\\.sh: |hint: )?%s$' "$(re_escape "run '$RUN_HINT diff $1', merge into sbx-local/$1, then '$RUN_HINT shadow --ack $1'; or set [project] stale_shadow = \"warn\"")"
 }
 
 # Edits the shadow sbx-local/compose.yaml with the awk program $1, which
@@ -56,24 +56,26 @@ agent_bind() {
   edit_agent "a && /^      - \\.\\.\\/mnt-workspaces:\\/workspaces\$/ { print; print \"      - $1:/opt/policy:ro\"; next }"
 }
 
-# Sets up the conflict of AC6: a file: source whose sbx-base/squid.conf has
-# uncommitted changes, a shadow with a local edit of line 1, then an update
-# that changes the same line in the base
+# Sets up the conflict of AC6 on the branch dev of the base repo: a commit
+# that changes line 1 of sbx-base/squid.conf, a shadow with a local edit of
+# line 1, then a commit that changes the same line again, and an update
 ac6_conflict() {
-  use_checkout
-  sed -i '1s/.*/# dirty one/' "$CK/sbx-base/squid.conf"
-  set_key general base_source "file:$CK"
+  export SBXCTR_BASE_REF=dev
+  base_change dev "sed -i '1s/.*/# base one/' sbx-base/squid.conf"
   sbx update
   [ "$status" -eq 0 ] || { echo "update 1: $stderr" >&2; return 1; }
   sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "shadow: $stderr" >&2; return 1; }
   sed -i '1s/.*/# local/' "$LOCAL/squid.conf"
-  sed -i '1s/.*/# dirty two/' "$CK/sbx-base/squid.conf"
+  base_change dev "sed -i '1s/.*/# base two/' sbx-base/squid.conf"
   sbx update
   [ "$status" -eq 0 ] || { echo "update 2: $stderr" >&2; return 1; }
 }
 
-# --- shadow (SH-01, SH-02) ---
+# The agent adds the capabilities $1 (a YAML flow list such as [NET_ADMIN])
+agent_cap_add() {
+  edit_agent "a && !d && /^    <<: \\*hardening\$/ { print; print \"    cap_add: $1\"; d = 1; next }"
+}
 
 @test "SH-02 shadow copies the base file and writes the record" {
   sbx shadow squid.conf
@@ -89,7 +91,7 @@ ac6_conflict() {
 @test "SH-01 SH-02 the record holds source, commit, and the ancestor sha256" {
   sbx shadow compose.yaml
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(shadow_records)" = "compose.yaml	tag:v7	$FIX_COMMIT	$(sha_of "$BASE/compose.yaml")" ]
+  [ "$(shadow_records)" = "compose.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.yaml")" ]
 }
 
 @test "SH-01 SHADOWS records are sorted by name" {
@@ -102,11 +104,11 @@ ac6_conflict() {
   [ "$(shadow_records | cut -f1 | tr '\n' ' ')" = "acceptance.sh compose.yaml squid.conf " ]
 }
 
-@test "SH-01 a -dirty base version gives a -dirty commit in the record" {
-  rewrite_manifest "file:$TMP/ck" dev+abcdef1-dirty "$FIX_COMMIT"
+@test "SH-01 MF-03 the record of a branch base holds its source and commit" {
+  rewrite_manifest "dev+${FIX_COMMIT:0:7}" "$BASE_REPO" dev "$FIX_COMMIT"
   sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(shadow_records)" = "squid.conf	file:$TMP/ck	$FIX_COMMIT-dirty	$(sha_of "$BASE/squid.conf")" ]
+  [ "$(shadow_records)" = "squid.conf	$BASE_REPO	$FIX_COMMIT	$(sha_of "$BASE/squid.conf")" ]
 }
 
 @test "SH-02 LY-04 a name that is not a base file is refused" {
@@ -114,7 +116,7 @@ ac6_conflict() {
   for f in nope.conf MANIFEST SHADOWS IMAGES.lock .ancestor images \
     sbx-base/squid.conf ../squid.conf; do
     sbx shadow "$f"
-    assert_runtime_error "'$f' is not a base file; see 'ls $DEMO/sbx-base'" ||
+    assert_error_hint "'$f' is not a base file" "see 'ls $DEMO/sbx-base'" ||
       { echo "name: $f" >&2; return 1; }
   done
   [ "$(entries "$LOCAL")" = "SHADOWS " ]
@@ -178,7 +180,7 @@ ac6_conflict() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$output" = "sbxctr.sh: acknowledged squid.conf at v8" ]
   cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
-  [ "$(shadow_records)" = "squid.conf	tag:v8	$REL_COMMIT	$(sha_of "$BASE/squid.conf")" ]
+  [ "$(shadow_records)" = "squid.conf	$(manifest_value source)	$NEW_SHA	$(sha_of "$BASE/squid.conf")" ]
   cmp "$LOCAL/squid.conf" "$TMP/mine"
 }
 
@@ -237,7 +239,7 @@ ac6_conflict() {
 @test "ST-02 AC5 warn: up warns about the stale shadow and starts" {
   make_shadow squid.conf
   change_base squid.conf '# changed'
-  set_key general stale_shadow warn
+  set_key project stale_shadow warn
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
@@ -246,7 +248,7 @@ ac6_conflict() {
 
 @test "ST-03 AC5 update never refuses for stale shadows and lists them" {
   make_shadow squid.conf
-  set_key general stale_shadow refuse
+  set_key project stale_shadow refuse
   release_v8_squid
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -266,9 +268,9 @@ ac6_conflict() {
 @test "ST-01 an invalid stale_shadow dies" {
   make_shadow squid.conf
   change_base squid.conf '# changed'
-  set_key general stale_shadow maybe
+  set_key project stale_shadow maybe
   sbx up
-  assert_runtime_error "stale_shadow 'maybe' is invalid; use refuse or warn"
+  assert_error_hint "stale_shadow 'maybe' is invalid" "use refuse or warn"
   no_compose_call
 }
 
@@ -342,28 +344,27 @@ ac6_conflict() {
 
 @test "DF-02 DF-03 AC6 conflicting changes print diff3 markers and exit 1" {
   ac6_conflict
-  [ "$(manifest_value version)" = "dev+${FIX_COMMIT:0:7}-dirty" ]
+  [ "$(manifest_value version)" = "dev+${NEW_SHA:0:7}" ]
   sbx diff squid.conf
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
-  [[ $output == *$'<<<<<<< sbx-local/squid.conf\n# local\n||||||| ancestor\n# dirty one\n=======\n# dirty two\n>>>>>>> sbx-base/squid.conf\n'* ]] ||
+  [[ $output == *$'<<<<<<< sbx-local/squid.conf\n# local\n||||||| ancestor\n# base one\n=======\n# base two\n>>>>>>> sbx-base/squid.conf\n'* ]] ||
     { echo "$output" >&2; return 1; }
 }
 
-@test "DF-03 DF-04 AC6 a clean merge of a dirty file: source exits 0" {
-  use_checkout
-  printf '# dirty base\n' >>"$CK/sbx-base/squid.conf"
-  set_key general base_source "file:$CK"
+@test "DF-03 DF-04 AC6 a clean merge after a branch update exits 0" {
+  export SBXCTR_BASE_REF=dev
+  base_change dev 'printf "# base\n" >>sbx-base/squid.conf'
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   make_shadow squid.conf
   sed -i '1s/.*/# local first line/' "$LOCAL/squid.conf"
-  printf '# dirty again\n' >>"$CK/sbx-base/squid.conf"
+  base_change dev 'printf "# base again\n" >>sbx-base/squid.conf'
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   sbx diff squid.conf
   [ "$status" -eq 0 ] || { echo "status $status: $output" >&2; return 1; }
   [ "${lines[0]}" = "# local first line" ]
-  output_has_line "# dirty again"
+  output_has_line "# base again"
   [[ $output != *'<<<<<<<'* ]]
 }
 
@@ -444,6 +445,22 @@ ac6_conflict() {
   stderr_has_line "sbxctr.sh: error: sbx-local/.ancestor/squid.conf does not match its SHADOWS hash"
 }
 
+@test "CM-09 MF-01 an edited file below sbx-base/images/ is an error" {
+  edit_base images/agent/Dockerfile '# edited'
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)"
+}
+
+@test "CM-09 MF-01 a file below sbx-base/images/ without a record is an error" {
+  base_unlock
+  printf 'x\n' >"$BASE/images/agent/extra.sh"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: sbx-base/images/agent/extra.sh is not in MANIFEST"
+}
+
 @test "CM-09 a stale shadow is a warning" {
   make_shadow squid.conf
   change_base squid.conf '# changed'
@@ -452,24 +469,39 @@ ac6_conflict() {
   stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
 }
 
-@test "CM-09 SY-01 WS-02 ST-01 BI-07 invalid keys are errors" {
-  set_key general base_source tag:x
-  set_key general primary Bad
-  set_key general stale_shadow maybe
-  set_key general images mine
+@test "CM-09 SY-01 SY-02 WS-02 ST-01 IM-03 invalid keys are errors" {
+  unset SBXCTR_BASE_REPO
+  set_key project base_repo http://example.com/x.git
+  set_key project base_ref abc1234
+  set_key project stale_shadow maybe
+  set_key agent working_dir Bad
+  set_key proxy pull_policy sometimes
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: base_source 'tag:x' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>"
-  stderr_has_line "sbxctr.sh: error: primary 'Bad' is invalid: use lowercase letters, digits, and '-'; start with a letter; max 40"
-  stderr_has_line "sbxctr.sh: error: stale_shadow 'maybe' is invalid; use refuse or warn"
-  stderr_has_line "sbxctr.sh: error: images 'mine' is invalid; use published or local"
+  local l
+  for l in "base_repo 'http://example.com/x.git' is invalid" \
+    "base_ref 'abc1234' looks like a partial commit hash" \
+    "stale_shadow 'maybe' is invalid" \
+    "[agent] working_dir 'Bad' is invalid: use /workspaces/<repo>[/<path>]" \
+    "[proxy] pull_policy 'sometimes' is invalid"; do
+    grep -Fq "sbxctr.sh: error: $l" <<<"$stderr" || { echo "missing: $l" >&2; echo "$stderr" >&2; return 1; }
+  done
+}
+
+@test "CM-09 AD-75 a local base_repo inside mnt-workspaces/ is an error" {
+  unset SBXCTR_BASE_REPO
+  cp -a "$BASE_REPO" "$WS/sbx.git"
+  set_key project base_repo "$WS/sbx.git"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  grep -Fq "sbxctr.sh: error: base_repo $WS/sbx.git is writable by the agent" <<<"$stderr"
 }
 
 @test "CM-09 errors of several steps are all reported" {
   edit_base compose.podman.yaml '# edited'
   make_shadow squid.conf
   rm "$LOCAL/.ancestor/squid.conf"
-  set_key general stale_shadow maybe
+  set_key project stale_shadow maybe
   sbx config validate
   [ "$status" -eq 1 ]
   [ "$(grep -c '^sbxctr\.sh: error: ' <<<"$stderr")" -ge 3 ]
@@ -483,7 +515,7 @@ ac6_conflict() {
   make_shadow compose.yaml
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q "^docker-compose config --format json | COMPOSE_FILE=$LOCAL/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml " "$STUB_LOG"
+  grep -q "^docker-compose config --format json | COMPOSE_FILE=$LOCAL/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml:/" "$STUB_LOG"
   assert_order '^docker-compose config --format json' '^docker-compose up'
 }
 
@@ -493,9 +525,37 @@ ac6_conflict() {
   sbx up
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: invariant: agent network_mode is 'host', not none"
-  [[ ${stderr##*$'\n'} =~ ^(sbxctr\.sh:\ )?refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
+  # IV-03 with HN-01: the refusal line, then its hint line, end stderr
+  [[ $(tail -n 2 <<<"$stderr" | head -n 1) =~ ^(sbxctr\.sh:\ )?refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
     { echo "$stderr" >&2; return 1; }
+  [[ $(tail -n 1 <<<"$stderr") == "hint: "* ]]
   log_lacks 'docker-compose up'
+}
+
+@test "IV-01 IV-02 AD-75 an agent cap_add refuses up" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_cap_add '[NET_ADMIN]'
+  sbx up
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: invariant: agent cap_add adds NET_ADMIN"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-02 AD-75 cap_add names every added capability, comma-separated" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_cap_add '[NET_ADMIN, SYS_PTRACE]'
+  sbx config validate
+  [ "$status" -eq 1 ]
+  grep -Eq "^sbxctr\.sh: error: (invariant: )?agent cap_add adds NET_ADMIN, ?SYS_PTRACE$" <<<"$stderr" ||
+    { echo "$stderr" >&2; return 1; }
+}
+
+@test "IV-01 an empty agent cap_add passes" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_cap_add '[]'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr != *cap_add* ]]
 }
 
 @test "IV-04 AC7 up --unsafe warns about the failed check and starts" {
@@ -597,7 +657,8 @@ ac6_conflict() {
   export STUB_CONFIG_RC=1
   sbx up
   [ "$status" -eq 1 ]
-  [ "${stderr##*$'\n'}" = "sbxctr.sh: docker-compose config failed; run it with COMPOSE_FILE set to see why" ]
+  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: docker-compose config failed
+hint: run it with COMPOSE_FILE set to see why" ]
   log_lacks 'docker-compose up'
 }
 
@@ -605,7 +666,7 @@ ac6_conflict() {
   export STUB_CONFIG_RC=1
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: docker-compose config failed; run it with COMPOSE_FILE set to see why"
+  grep -q '^sbxctr\.sh: error: docker-compose config failed' <<<"$stderr"
 }
 
 @test "IV-06 with the broker off the check gets the broker placeholders" {

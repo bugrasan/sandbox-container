@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh init, init --here, and the TOML config files that init
 # reads; rule IDs come from docs/spec-cli.md (V7-14, which replaces IN-01 to
-# IN-12, and OP, ER, H) and docs/spec-toml-config.md (S1, S3-S6, S9, S12).
-# The layout itself is in tests/sbxctr-layout.bats; clones local bare repos
-# and fetches from the fake GitHub of the fixture, no network
+# IN-12, and OP, ER, H), docs/spec-toml-config.md (S1, S4, S13), and
+# docs/spec-layout-v2.md (HN). The layout itself is in
+# tests/sbxctr-layout.bats; clones local bare repos and fetches from the
+# local base repo of the fixture, no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -52,12 +53,12 @@ opt_line() {
   [ -f "$PROJ/sbxctr.toml" ]
   [ ! -e "$PROJ/.sbxctr" ]
   [ ! -e "$PROJ/sbxctr.conf" ]
-  file_lacks "$PROJ/sbxctr.toml" '[project]'
+  file_has_line "$PROJ/sbxctr.toml" '[project]'
   file_has_line "$PROJ/sbxctr.toml" '# container runtime for top-level commands: podman or docker'
   file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
   [ "$(git -C "$PROJ/mnt-workspaces/demo" log --format=%s)" = init ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
-  output_has_line "sbxctr.sh: fetched sbx-base: v7 (tag:v7, ${FIX_COMMIT:0:7})"
+  output_has_line "Result:"
 }
 
 @test "V7-14 the plan creates sbxctr.toml and never names the old files" {
@@ -70,20 +71,16 @@ opt_line() {
   [[ "$output" != *sandbox/* ]]
 }
 
-@test "V7-14 S9 the project file has the header, five sections, and loads cleanly" {
-  local s
+@test "V7-14 S13.5 the project file has the header, four sections, and loads cleanly" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  for s in '[general]' '[container]' '[container.agent]' \
-    '[container.proxy]' '[container.broker]'; do
-    file_has_line "$PROJ/sbxctr.toml" "$s"
-  done
+  [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] [broker] " ]
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
   file_lacks "$PROJ/sbxctr.toml" '# code_dir = '
-  file_lacks "$PROJ/sbxctr.toml" '[project]'
+  file_lacks "$PROJ/sbxctr.toml" '[user]'
   cd "$PROJ"
   sbx config show
   [ "$status" -eq 0 ]
@@ -128,7 +125,7 @@ opt_line() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"$PROJ"* ]]
   [[ "$output" == *"$REPO"* ]]
-  output_has_line "  fetch sbx-base/ from tag:latest"
+  output_has_line "  fetch sbx-base/ from $BASE_REPO at v7"
   local v
   v=$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)
   grep -Eq "Git on this machine: .*$v" <<<"$output"
@@ -151,8 +148,11 @@ opt_line() {
   output_has_line "$(opt_line '--dir <path>' 'project folder; name is its basename')"
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<name>')"
   output_has_line "$(opt_line '--code-dir <path>' 'folder that holds projects; excludes --dir')"
-  output_has_line "$(opt_line '--base-source <src>' 'base snapshot: tag:<t>, git:<sha>, or file:<path>')"
-  output_has_line "$(opt_line '--no-relative-worktrees' 'skip git worktree.useRelativePaths')"
+  output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
+  grep -Fxq -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v7)')" \
+    -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')" <<<"$output"
+  grep -q -- '^  --no-relative-worktrees ' <<<"$output"
+  [[ $output != *--base-source* ]]
   output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the plan')"
   output_has_line "$(opt_line '-h, --help' 'show this help')"
   [ -z "$(tail -n 2 <<<"$output" | head -n 1)" ]
@@ -182,18 +182,19 @@ opt_line() {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Git on this machine: "*"2.47.3"* ]]
-  [[ "$output" == *"worktrees will use absolute paths; Git inside the container fails on them"* ]]
+  [[ "$output$stderr" == *"2.48"* ]]
 }
 
-@test "V7-14 V7-20 prints the next steps with the project folder and PROG hints" {
+@test "V7-14 V7-20 AD-70 prints the next steps as a command block with PROG" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   local want
   want="Next steps:
   cd $PROJ
-  put home mount sources in mnt-home/ and run 'sbxctr.sh config mounts'
+  # put home mount sources in mnt-home/, then:
+  sbxctr.sh config mounts
   sbxctr.sh up"
-  [ "$(tail -n 4 <<<"$output")" = "$want" ]
+  [ "$(tail -n 5 <<<"$output")" = "$want" ]
   [[ "$output" != *"./sbxctr.sh"* ]]
 }
 
@@ -302,8 +303,10 @@ see 'sbxctr.sh help init'" ]
   assert_usage_error 'init: --interactive given twice' init
   run_init --name demo --repo "$REPO" --no-relative-worktrees --no-relative-worktrees
   assert_usage_error 'init: --no-relative-worktrees given twice' init
-  run_init --name demo --repo "$REPO" --base-source tag:v7 --base-source tag:v7
-  assert_usage_error 'init: --base-source given twice' init
+  run_init --name demo --repo "$REPO" --base-ref v7 --base-ref v7
+  assert_usage_error 'init: --base-ref given twice' init
+  run_init --name demo --repo "$REPO" --base-repo "$BASE_REPO" --base-repo "$BASE_REPO"
+  assert_usage_error 'init: --base-repo given twice' init
   run_here --here
   [ "$status" -eq 2 ]
   [[ "$stderr" == "sbxctr.sh: init: --here given twice"* ]]
@@ -313,8 +316,10 @@ see 'sbxctr.sh help init'" ]
 @test "OP-07 ER-02 an option without its value exits 2" {
   run_init --name demo --repo
   assert_usage_error 'init: --repo needs a value' init
-  run_init --name demo --repo "$REPO" --base-source
-  assert_usage_error 'init: --base-source needs a value' init
+  run_init --name demo --repo "$REPO" --base-ref
+  assert_usage_error 'init: --base-ref needs a value' init
+  run_init --name demo --repo "$REPO" --base-repo
+  assert_usage_error 'init: --base-repo needs a value' init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -326,9 +331,11 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
-@test "V7-07 ER-02 --sandbox-url is an unknown option" {
+@test "V7-07 ER-02 --sandbox-url and --base-source are unknown options" {
   run_init --name demo --repo "$REPO" --sandbox-url "$REPO"
   assert_usage_error "init: unknown option '--sandbox-url'" init
+  run_init --name demo --repo "$REPO" --base-source tag:v7
+  assert_usage_error "init: unknown option '--base-source'" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -344,16 +351,16 @@ see 'sbxctr.sh help init'" ]
   assert_usage_error "init: unknown option '--nam'" init
   run_init --name demo --rep "$REPO"
   assert_usage_error "init: unknown option '--rep'" init
-  run_init --name demo --repo "$REPO" --base tag:v7
+  run_init --name demo --repo "$REPO" --base v7
   assert_usage_error "init: unknown option '--base'" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
 @test "OP-03 long options accept --opt=value" {
-  run_init --name=demo --repo="$REPO" --base-source=tag:v7 --code-dir="$TMP/eq"
+  run_init --name=demo --repo="$REPO" --base-ref=dev --base-repo="$BASE_REPO" --code-dir="$TMP/eq"
   [ "$status" -eq 0 ]
   [ -d "$TMP/eq/_demo/mnt-workspaces/demo/.git" ]
-  [ "$(manifest_value source "$TMP/eq/_demo/sbx-base")" = tag:v7 ]
+  [ "$(manifest_value ref "$TMP/eq/_demo/sbx-base")" = dev ]
 }
 
 @test "OP-03 ER-02 an unknown --opt=value reports the token without the value" {
@@ -373,9 +380,11 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
-@test "V7-14 SY-01 an invalid --base-source is checked before --repo and the name" {
-  run_init --base-source tag:latest-1
-  assert_usage_error "init: --base-source 'tag:latest-1' is invalid; use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>" init
+@test "V7-14 SY-01 SY-02 an invalid --base-repo or --base-ref is checked before --repo and the name" {
+  run_init --base-repo http://example.com/x.git
+  assert_usage_error "init: --base-repo 'http://example.com/x.git' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path" init
+  run_init --base-ref abc1234
+  assert_usage_error "init: --base-ref 'abc1234' looks like a partial commit hash; use the full 40-character hash" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -490,6 +499,9 @@ see 'sbxctr.sh help init'" ]
   run_init --name demo --repo "$bad"
   [ "$status" -eq 1 ]
   stderr_has_line "error: cloning $bad failed; clone it manually: git clone -- $bad $PROJ/mnt-workspaces/demo"
+  # HN-01: the error line is followed by its hint line
+  [ "$(grep -A1 '^error: cloning ' <<<"$stderr" | sed -n 2p | cut -c1-6)" = 'hint: ' ]
+  [[ $(grep -E '^  \[fail\] ' <<<"$output") == *mnt-workspaces/demo/* ]] || { echo "$output" >&2; return 1; }
   [ ! -e "$PROJ/mnt-workspaces/demo" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
@@ -498,11 +510,12 @@ see 'sbxctr.sh help init'" ]
 }
 
 @test "V7-14 a failed clone and a failed fetch each print an error line" {
-  run_init --name demo --repo "$TMP/repos/nope.git" --base-source tag:v99
+  run_init --name demo --repo "$TMP/repos/nope.git" --base-ref v99
   [ "$status" -eq 1 ]
   [ "$(grep -c '^error: ' <<<"$stderr")" -eq 2 ]
   grep -q '^error: cloning ' <<<"$stderr"
-  grep -q "^error: cannot fetch .*/releases/download/v99/" <<<"$stderr"
+  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
+  [ "$(grep -c '^  \[fail\] ' <<<"$output")" -eq 2 ]
   [ ! -e "$PROJ/sbx-base" ]
   output_has_line "Next steps:"
 }
@@ -534,7 +547,7 @@ see 'sbxctr.sh help init'" ]
 
 @test "S1 S6 config.toml values are used by init" {
   unset SBXCTR_CODE_DIR
-  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/_demo/mnt-workspaces/demo/.git" ]
@@ -542,7 +555,7 @@ see 'sbxctr.sh help init'" ]
 }
 
 @test "S6 the environment beats config.toml" {
-  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$PROJ/mnt-workspaces/demo/.git" ]
@@ -551,43 +564,58 @@ see 'sbxctr.sh help init'" ]
 
 @test "S6 an empty environment variable counts as unset" {
   export SBXCTR_CODE_DIR=
-  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/_demo/mnt-workspaces/demo/.git" ]
 }
 
-@test "V7-14 S12 SBXCTR_BASE_SOURCE sets the source without --base-source" {
-  export SBXCTR_BASE_SOURCE=tag:v7
+@test "V7-14 S13 SBXCTR_BASE_REF sets the ref without --base-ref" {
+  export SBXCTR_BASE_REF=dev
   run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ]
-  output_has_line "  fetch sbx-base/ from tag:v7"
-  [ "$(manifest_value source "$PROJ/sbx-base")" = tag:v7 ]
-  # a value other than the default is written uncommented (V7-14 step 3)
-  run grep -E '^base_source' "$PROJ/sbxctr.toml"
-  [ "$output" = 'base_source = "tag:v7"' ]
-}
-
-@test "V7-14 SBXCTR_BASE_SOURCE=tag:latest leaves base_source commented" {
-  export SBXCTR_BASE_SOURCE=tag:latest
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ]
-  run grep -E '^base_source' "$PROJ/sbxctr.toml"
-  [ "$status" -eq 1 ]
-  grep -q '^# base_source = "tag:latest"$' "$PROJ/sbxctr.toml"
-}
-
-@test "V7-14 S12 --base-source beats SBXCTR_BASE_SOURCE" {
-  export SBXCTR_BASE_SOURCE=tag:v99
-  run_init --name demo --repo "$REPO" --base-source tag:v7
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "  fetch sbx-base/ from tag:v7"
+  output_has_line "  fetch sbx-base/ from $BASE_REPO at dev"
+  [ "$(manifest_value ref "$PROJ/sbx-base")" = dev ]
+  # a value other than the default is written uncommented (V7-14 step 3)
+  run grep -E '^base_ref' "$PROJ/sbxctr.toml"
+  [ "$output" = 'base_ref = "dev"' ]
+}
+
+@test "V7-14 S13 SBXCTR_BASE_REPO other than the default is written uncommented" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  run grep -E '^base_repo' "$PROJ/sbxctr.toml"
+  [ "$output" = "base_repo = \"$BASE_REPO\"" ]
+}
+
+@test "V7-14 SBXCTR_BASE_REF=v7 (the default) leaves base_ref commented" {
+  export SBXCTR_BASE_REF=v7
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  run grep -E '^base_ref' "$PROJ/sbxctr.toml"
+  [ "$status" -eq 1 ]
+  grep -q '^# base_ref = "v7"$' "$PROJ/sbxctr.toml"
+}
+
+@test "V7-14 S13 --base-ref beats SBXCTR_BASE_REF" {
+  export SBXCTR_BASE_REF=v99
+  run_init --name demo --repo "$REPO" --base-ref v7
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "  fetch sbx-base/ from $BASE_REPO at v7"
   [ "$(manifest_value version "$PROJ/sbx-base")" = v7 ]
   [[ "$output$stderr" != *v99* ]]
 }
 
+@test "V7-14 S13 --base-repo beats SBXCTR_BASE_REPO" {
+  local other=$TMP/other.git
+  cp -a "$BASE_REPO" "$other"
+  run_init --name demo --repo "$REPO" --base-repo "$other"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(manifest_value source "$PROJ/sbx-base")" = "$other" ]
+}
+
 @test "S6 code_dir precedence is option, then env, then file" {
-  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/fromopt"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromopt/_demo/mnt-workspaces/demo/.git" ]
@@ -598,14 +626,20 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$TMP/fromfile" ]
 }
 
-@test "S2 a [project] header is an unknown section: warns and skips its keys" {
+@test "S13.1 code_dir in [project] warns that it belongs in [user] and is skipped" {
   unset SBXCTR_CODE_DIR
   write_conf '[project]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:1: "* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: 'code_dir' belongs in [user]"* ]]
   [ ! -e "$TMP/fromfile" ]
-  run_init --name other --repo "$REPO"
+}
+
+@test "S13.1 a [general] header is an unknown section: warns and skips its keys" {
+  unset SBXCTR_CODE_DIR
+  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
+  [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:1: "* ]]
   [ ! -e "$TMP/fromfile" ]
 }
@@ -613,7 +647,7 @@ see 'sbxctr.sh help init'" ]
 @test "S1 the old user file sbxctr.conf is not read" {
   unset SBXCTR_CODE_DIR
   mkdir -p "$XDG_CONFIG_HOME/sbxctr"
-  printf '[general]\ncode_dir = "%s"\n' "$TMP/fromold" \
+  printf '[user]\ncode_dir = "%s"\n' "$TMP/fromold" \
     >"$XDG_CONFIG_HOME/sbxctr/sbxctr.conf"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
@@ -625,7 +659,7 @@ see 'sbxctr.sh help init'" ]
   unset SBXCTR_CODE_DIR
   export XDG_CONFIG_HOME=
   mkdir -p "$HOME/.config/sbxctr"
-  printf '[general]\ncode_dir = "%s"\n' "$TMP/fromhome" \
+  printf '[user]\ncode_dir = "%s"\n' "$TMP/fromhome" \
     >"$HOME/.config/sbxctr/config.toml"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
@@ -634,8 +668,8 @@ see 'sbxctr.sh help init'" ]
 
 @test "S4 trims spaces; basic and literal strings both work" {
   unset SBXCTR_CODE_DIR
-  write_conf '[general]' "  code_dir   =   \"$TMP/quoted dir\"   # note" \
-    "base_repo='$GH_REPO_NAME'"
+  write_conf '[user]' "  code_dir   =   \"$TMP/quoted dir\"   # note" \
+    '[project]' "base_repo='$BASE_REPO'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -d "$TMP/quoted dir/_demo/mnt-workspaces/demo/.git" ]
@@ -644,7 +678,7 @@ see 'sbxctr.sh help init'" ]
 
 @test "S4 an unquoted string value warns and is skipped" {
   unset SBXCTR_CODE_DIR
-  write_conf '[general]' "code_dir = $TMP/fromfile"
+  write_conf '[user]' "code_dir = $TMP/fromfile"
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: "*"value must be quoted"* ]]
@@ -652,11 +686,11 @@ see 'sbxctr.sh help init'" ]
 
 @test "S4 ~/ and ~ expand to HOME" {
   unset SBXCTR_CODE_DIR
-  write_conf '[general]' 'code_dir = "~/projects"'
+  write_conf '[user]' 'code_dir = "~/projects"'
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$HOME/projects/_demo/mnt-workspaces/demo/.git" ]
-  write_conf '[general]' 'code_dir = "~"'
+  write_conf '[user]' 'code_dir = "~"'
   run_init --name other --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$HOME/_other/mnt-workspaces/other/.git" ]
@@ -665,7 +699,7 @@ see 'sbxctr.sh help init'" ]
 @test "S4 shell syntax stays literal and never runs" {
   unset SBXCTR_CODE_DIR
   local lit='$(touch marker1)`touch marker2`$HOME'
-  write_conf '[general]' "code_dir = '$TMP/lit/$lit'"
+  write_conf '[user]' "code_dir = '$TMP/lit/$lit'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/lit/$lit/_demo/mnt-workspaces/demo/.git" ]
@@ -673,28 +707,27 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$TMP/marker2" ]
 }
 
-# Defect in sbxctr.sh 7: fetch_base calls base_repo and latest_tag in $(...);
-# their die ends only that subshell, and init runs fetch_base where errexit
-# is off, so the fetch goes on with an empty repo or tag
-@test "SY-02 V7-14 init with an invalid base_repo reports it and fetches nothing" {
-  set_user_key general base_repo noslash
+@test "SY-02 V7-14 init with an invalid base_repo in the user file reports it and fetches nothing" {
+  unset SBXCTR_BASE_REPO
+  set_user_key project base_repo noslash
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
-  stderr_has_line "error: base_repo 'noslash' is invalid; use <owner>/<name>"
-  log_lacks curl
+  stderr_has_line "error: base_repo 'noslash' is invalid"
+  [ ! -e "$PROJ/sbx-base" ]
 }
 
-@test "SY-03 V7-14 init without a release reports no release found" {
-  private_github
-  rm "$GH_REPO/releases/latest"
+@test "SY-03 V7-14 HN-05 init with a ref the repo lacks reports it with the fetch hint" {
+  export SBXCTR_BASE_REF=v99
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
-  stderr_has_line "error: no release found in $GH_REPO_NAME"
+  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
+  stderr_has_line "hint: check base_repo and base_ref in $PROJ/sbxctr.toml (or --base-repo and --base-ref of init), then run 'sbxctr.sh update'"
+  stderr_has_line '  # a local checkout works as well:'
 }
 
 @test "S4 CF-07 unknown keys and malformed lines warn on stderr and are skipped" {
   unset SBXCTR_CODE_DIR
-  write_conf '# comment' '   # indented comment' '' '[general]' \
+  write_conf '# comment' '   # indented comment' '' '[user]' \
     "code_dir = \"$TMP/fromfile\"" 'bogus = 1' 'not a pair' \
     '[bogus]' 'code_dir = "/elsewhere"'
   run_init --name demo --repo "$REPO"
@@ -706,8 +739,8 @@ see 'sbxctr.sh help init'" ]
   [ ! -e /elsewhere ]
 }
 
-@test "S12 a sandbox_url in config.toml warns as an unknown key" {
-  write_conf '[general]' "sandbox_url = \"$REPO\""
+@test "S13 a sandbox_url in config.toml warns as an unknown key" {
+  write_conf '[project]' "sandbox_url = \"$REPO\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: unknown key 'sandbox_url'"* ]]
@@ -723,7 +756,7 @@ see 'sbxctr.sh help init'" ]
 # --- init: --code-dir ---
 
 @test "S6 --code-dir beats the environment and the file" {
-  write_conf '[general]' "code_dir = \"$TMP/fromfile\""
+  write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/rel/../opt"
   [ "$status" -eq 0 ]
   [ -d "$TMP/opt/_demo/mnt-workspaces/demo/.git" ]
@@ -803,7 +836,7 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$HERE/.sbxctr" ]
   [ "$(git -C "$HERE/mnt-workspaces/proj" log --format=%s)" = init ]
   run git -C "$HERE/mnt-workspaces/proj" config --local --get worktree.useRelativePaths
-  [ "$output" = true ]
+  [ -z "$output" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
@@ -816,7 +849,7 @@ see 'sbxctr.sh help init'" ]
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   cmp "$PROJ/sbxctr.toml" "$HERE/sbxctr.toml"
-  file_lacks "$HERE/sbxctr.toml" '[project]'
+  file_has_line "$HERE/sbxctr.toml" '[project]'
   file_has_line "$HERE/sbxctr.toml" '# runtime = "podman"'
 }
 
@@ -832,16 +865,16 @@ Project name: proj
   create .hidden
   create sbxctr.toml (project root marker and config)
   clone mnt-workspaces/proj/ from $REPO
-  fetch sbx-base/ from tag:latest
-relative worktrees: git -C $HERE/mnt-workspaces/proj config worktree.useRelativePaths true"
-  [ "$(head -n 10 <<<"$output")" = "$want" ]
-  grep -q '^Git on this machine: ' <<<"$output"
+  fetch sbx-base/ from $BASE_REPO at v7"
+  [ "$(head -n 9 <<<"$output")" = "$want" ]
+  [ "$(sed -n 10p <<<"$output" | cut -c1-21)" = 'Git on this machine: ' ]
 }
 
-@test "V7-14 --no-relative-worktrees says skipped in the --here plan" {
+@test "V7-14 --no-relative-worktrees writes relative_worktrees = off; the plan has no relative worktrees line" {
   run_here --repo "$REPO" --no-relative-worktrees
   [ "$status" -eq 0 ]
-  output_has_line "relative worktrees: skipped"
+  [[ $output != *"relative worktrees"* ]]
+  grep -qx 'relative_worktrees = "off"' "$HERE/sbxctr.toml"
   run git -C "$HERE/mnt-workspaces/proj" config --local --get worktree.useRelativePaths
   [ "$status" -eq 1 ]
 }
@@ -891,11 +924,11 @@ relative worktrees: git -C $HERE/mnt-workspaces/proj config worktree.useRelative
   [ -z "$(ls -A "$HERE")" ]
 }
 
-@test "V7-14 IN-10 --no-relative-worktrees omits the second clone command" {
-  run_here --no-relative-worktrees
+@test "V7-14 AD-69 the clone block has only the clone command" {
+  run_here
   [ "$status" -eq 0 ]
-  output_has_line "Clone the repo later:"
-  output_has_line "  git clone -- <repo-url> $HERE/mnt-workspaces/proj"
+  [ "$(grep -A2 -x 'Clone the repo later:' <<<"$output")" = "Clone the repo later:
+  git clone -- <repo-url> $HERE/mnt-workspaces/proj" ] || { echo "$output" >&2; return 1; }
   [[ "$output" != *"config worktree.useRelativePaths true"* ]]
 }
 
@@ -1030,9 +1063,9 @@ relative worktrees: git -C $HERE/mnt-workspaces/proj config worktree.useRelative
 }
 
 @test "V7-14 --here with a failing fetch reports it, keeps the clone, and exits 1" {
-  run_here --repo "$REPO" --base-source tag:v99
+  run_here --repo "$REPO" --base-ref v99
   [ "$status" -eq 1 ]
-  grep -q '^error: cannot fetch ' <<<"$stderr"
+  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
   [ -d "$HERE/mnt-workspaces/proj/.git" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbx-base" ]
