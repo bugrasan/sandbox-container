@@ -181,7 +181,7 @@ set_local_images() {
 }
 
 # Step 2: end-to-end test in a throwaway project whose base snapshot and
-# local images come from the PR checkout (base source file:<src>)
+# local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
   local group e2e=$tmp/e2e repo root
   case $runtime in
@@ -205,8 +205,10 @@ run_e2e() {
     git -C "$repo" -c user.name=gh-test -c user.email=gh-test@example.com \
       commit -q --allow-empty -m "init"
   } >>"$out/e2e.log" 2>&1 || return 0
+  # SY-02: the checkout is a local base_repo; the fetch reads its commits
   e2e_step "$src/sbxctr.sh" init --name demo --repo "$repo" \
-    --code-dir "$e2e/code" --base-source "file:$src" || {
+    --code-dir "$e2e/code" --base-repo "$src" \
+    --base-ref "$(git -C "$src" rev-parse HEAD)" || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }

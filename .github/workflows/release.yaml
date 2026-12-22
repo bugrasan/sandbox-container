@@ -1,7 +1,7 @@
 name: release
 
-# Publishes the release of a tag v<n>: sbxctr.sh and the base snapshot
-# sbx-base-<tag>.tar.gz (RL-01 to RL-03 of docs/spec-layout-v2.md)
+# Publishes the release of a tag v<n> with the asset sbxctr.sh (RL-01 to
+# RL-03 of docs/spec-layout-v2.md); projects fetch the base from Git (SY-03)
 on:
   push:
     tags: ["v*"]
@@ -36,23 +36,9 @@ jobs:
             exit 1
           fi
 
-      - name: Pack the base snapshot
-        run: |
-          # A copy, so the checkout never holds MANIFEST (LY-02); the
-          # commit is the one the tag points to, also for an annotated tag
-          pack=$RUNNER_TEMP/pack
-          mkdir -p "$pack"
-          cp -R sbx-base "$pack/sbx-base"
-          commit=$(git rev-parse HEAD)
-          .github/scripts/base-manifest.sh "$pack/sbx-base" "$TAG" "$commit"
-          tar -czf "sbx-base-$TAG.tar.gz" -C "$pack" --sort=name \
-            --owner=0 --group=0 --numeric-owner sbx-base
-          tar -tzvf "sbx-base-$TAG.tar.gz"
-
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$TAG" --verify-tag --generate-notes \
-            "sbx-base-$TAG.tar.gz" sbxctr.sh
+          gh release create "$TAG" --verify-tag --generate-notes sbxctr.sh

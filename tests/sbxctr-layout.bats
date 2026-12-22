@@ -22,6 +22,8 @@ teardown() {
 }
 
 BASE_FILES="acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml squid.conf"
+# Top-level entries of a fetched sbx-base/ in LC_ALL=C order (entries output)
+BASE_ENTRIES="MANIFEST acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml images squid.conf "
 
 # Fails unless folder $1 holds the LY-01 layout of a fresh project; $2 is
 # the name of a repo folder that must exist in mnt-workspaces/ (optional)
@@ -34,7 +36,7 @@ assert_layout() {
   [ -d "$d/mnt-workspaces/worktrees" ]
   [ -z "${2-}" ] || [ -d "$d/mnt-workspaces/$2/.git" ]
   [ "$(cat "$d/sbx-local/SHADOWS")" = '# sbxctr shadows' ]
-  [ "$(entries "$d/sbx-base")" = "MANIFEST $BASE_FILES images " ] ||
+  [ "$(entries "$d/sbx-base")" = "$BASE_ENTRIES" ] ||
     { echo "sbx-base: $(entries "$d/sbx-base")" >&2; return 1; }
 }
 
@@ -665,7 +667,7 @@ log_git() {
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(entries "$BASE")" = "MANIFEST $BASE_FILES images " ]
+  [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
   run manifest_files
   [[ $output != *deep.conf* && $output != *top.txt* ]]
 }
@@ -818,7 +820,7 @@ stale shadows:
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(manifest_value version)" = v7 ]
-  [ "$(entries "$BASE")" = "MANIFEST $BASE_FILES images " ]
+  [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
 }
 
 @test "LY-06 SY-06 update leaves the new base read-only and no temp folder" {

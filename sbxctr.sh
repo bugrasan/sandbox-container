@@ -228,7 +228,8 @@ cmd_info() {
         '--dir <path>|project folder; name is its basename'
         '--repo <url>|repo to clone into mnt-workspaces/<name>'
         '--code-dir <path>|folder that holds projects; excludes --dir'
-        '--base-source <src>|base snapshot: tag:<t>, git:<sha>, or file:<path>'
+        '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
+        "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
         '--interactive|ask for missing values and confirm the plan') ;;
     update)
@@ -583,7 +584,6 @@ load_context() {
 
 # Names that are never base files and never shadows (LY-04)
 readonly RESERVED_NAMES=' MANIFEST SHADOWS IMAGES.lock .ancestor images '
-readonly BASE_SOURCE_HINT='use tag:<tag>, tag:latest, git:<sha>, git:latest, or file:<path>'
 readonly SHA_RE='^[0-9a-f]{64}$'
 
 # Prints the lowercase hex sha256 of file $1
@@ -611,15 +611,13 @@ image_path() {
   done
 }
 
-# Reads the MANIFEST file $1 (MF-01, MF-02); $2 names it in messages, $3 is
-# release (the form of MF-04, without source) or project. Sets M_FORMAT,
-# M_VERSION, M_SOURCE, M_REF, M_COMMIT, M_FILES (name -> sha256), and M_NAMES
-# (sorted); on a problem sets M_ERR and fails. The format is checked first,
-# since a newer format may change everything else
+# Reads the MANIFEST file $1 (MF-01, MF-02); $2 names it in messages. Sets
+# M_FORMAT, M_VERSION, M_SOURCE, M_REF, M_COMMIT, M_FILES (name -> sha256),
+# and M_NAMES (sorted); on a problem sets M_ERR and fails. The format is
+# checked first, since a newer format may change everything else
 read_manifest() {
-  local file=$1 label=$2 kind=$3 line rec a b err='' r
+  local file=$1 label=$2 line rec a b err='' r
   local -A seen=()
-  # shellcheck disable=SC2034 # M_REF: read once update follows base_ref
   M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
   M_FILES=() M_NAMES=()
   while IFS= read -r line || [ -n "$line" ]; do
@@ -647,13 +645,9 @@ read_manifest() {
     return 1
   fi
   [ -z "$err" ] || { M_ERR=$err; return 1; }
-  for r in version commit; do
+  for r in version commit source; do
     [ -n "${seen[$r]+x}" ] || { M_ERR="$label has no $r record"; return 1; }
   done
-  if [ "$kind" = project ] && [ -z "${seen[source]+x}" ]; then
-    M_ERR="$label has no source record"
-    return 1
-  fi
   if ((${#M_FILES[@]})); then
     mapfile -t M_NAMES < <(printf '%s\n' "${!M_FILES[@]}" | LC_ALL=C sort)
   fi
@@ -663,16 +657,15 @@ M_NAMES=()
 
 # Reads sbx-base/MANIFEST or dies (CM-02, MF-02)
 load_manifest() {
-  read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST project || die "$M_ERR"
+  read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST || die "$M_ERR"
 }
 
-# Sets BASE_FILES to the base files in folder $1 (default sbx-base/): the
-# regular files directly in it, without MANIFEST, sorted
+# Sets BASE_FILES to the base files in sbx-base/: the regular files
+# directly in it, without MANIFEST, sorted
 list_base_files() {
-  local dir=${1:-$BASE_DIR}
   BASE_FILES=()
-  [ -d "$dir" ] || return 0
-  mapfile -t BASE_FILES < <(find "$dir" -mindepth 1 -maxdepth 1 -type f \
+  [ -d "$BASE_DIR" ] || return 0
+  mapfile -t BASE_FILES < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -type f \
     ! -name MANIFEST -printf '%f\n' | LC_ALL=C sort)
 }
 
@@ -850,46 +843,73 @@ diff_main() {
   ((rc == 0)) || exit 1
 }
 
-# Prints the SY-01 problem of base_source value $1, if any
-base_source_problem() {
+# Prints the SY-02 problem of base_repo value $1, if any; $2 is the name in
+# the message (default base_repo; init passes its option)
+base_repo_problem() {
   local v=$1
-  case $v in
-    tag:latest | git:latest) return 0 ;;
-    tag:*) [[ ${v#tag:} =~ ^v[0-9]+$ ]] && return 0 ;;
-    git:*) [[ ${v#git:} =~ ^[0-9a-f]{40}$ ]] && return 0 ;;
-    file:?*) return 0 ;;
-  esac
-  echo "base_source '$v' is invalid; $BASE_SOURCE_HINT"
-}
-
-# Sets BASE_SOURCE and dies when it is invalid (SY-01); the key base_source
-# is removed (S13.2), so the source is the latest release for now
-# TODO(step fetch): fetch base_ref of base_repo instead
-load_base_source() {
-  local p
-  BASE_SOURCE=tag:latest
-  p=$(base_source_problem "$BASE_SOURCE")
-  [ -z "$p" ] || die "$p"
-}
-
-# Prints the absolute path of file: source $1: ~/ is $HOME, and a relative
-# path starts at the project root (SY-01)
-file_source_path() {
-  local p=${1#file:}
-  if [[ $p == '~' ]]; then p=$HOME
-  elif [[ $p == \~/* ]]; then p=$HOME/${p#\~/}
-  elif [[ $p != /* ]]; then p=$PROJECT_DIR/$p
+  # a tab or newline would break the source record of MANIFEST (MF-01)
+  if [[ $v != *[[:cntrl:]]* ]]; then
+    [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ && ${v#*/} != . &&
+      ${v#*/} != .. ]] && return 0
+    [[ $v =~ ^(https|ssh)://[^[:space:]]+$ ]] && return 0
+    [[ $v =~ ^git@[A-Za-z0-9.-]+:[^[:space:]]+$ ]] && return 0
+    [[ $v == /* || $v == \~/* ]] && return 0
   fi
-  realpath -m -- "$p"
+  echo "${2:-base_repo} '$v' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path"
 }
 
-# Prints the GitHub repo of tag: and git: sources; dies when invalid (SY-02)
-base_repo() {
-  local r
-  r=$(setting base_repo "$DEFAULT_BASE_REPO")
-  [[ $r =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
-    die "base_repo '$r' is invalid; use <owner>/<name>"
-  echo "$r"
+# Prints the SY-01 problem of base_ref value $1, if any; $2 as above. Only
+# a partial hash is refused here; any other unknown ref fails the fetch
+base_ref_problem() {
+  [[ ! $1 =~ ^[0-9a-f]{7,39}$ ]] ||
+    echo "${2:-base_ref} '$1' looks like a partial commit hash; use the full 40-character hash"
+}
+
+# Prints the Git URL of valid base_repo value $1 (SY-02): a shorthand is a
+# GitHub https URL, ~/ is $HOME, anything else is used as it is
+base_url() {
+  local v=$1
+  if [[ $v != *:* && $v != /* && $v != \~/* ]]; then
+    echo "https://github.com/$v.git"
+  elif [[ $v == \~/* ]]; then
+    echo "$HOME/${v#\~/}"
+  else
+    echo "$v"
+  fi
+}
+
+# Succeeds when local path $1 is inside, equals, or contains a folder the
+# agent can write, mnt-workspaces/ or mnt-home/ of root $2 (SY-02, AD-75)
+agent_writable() {
+  local p d w
+  p=$(realpath -m -- "$1")
+  for d in mnt-workspaces mnt-home; do
+    w=$(realpath -m -- "$2/$d")
+    [[ ${p%/}/ == "${w%/}"/* || ${w%/}/ == "${p%/}"/* ]] && return 0
+  done
+  return 1
+}
+
+# Checks base_repo $1 and base_ref $2 (SY-01, SY-02) for the project root
+# PROJECT_DIR and sets BASE_URL and BASE_REF; dies on a problem
+check_base_source() {
+  local p
+  p=$(base_repo_problem "$1")
+  [ -z "$p" ] || die "$p"
+  p=$(base_ref_problem "$2")
+  [ -z "$p" ] || die "$p"
+  BASE_URL=$(base_url "$1") BASE_REF=$2
+  # TODO(step hints): hint 'use a checkout outside mnt-workspaces/ and
+  # mnt-home/' (HN-03)
+  if [[ $BASE_URL == /* ]] && agent_writable "$BASE_URL" "$PROJECT_DIR"; then
+    die "base_repo $BASE_URL is writable by the agent"
+  fi
+}
+
+# Sets BASE_URL and BASE_REF from the keys base_repo and base_ref (SY-01)
+load_base_source() {
+  check_base_source "$(setting base_repo "$DEFAULT_BASE_REPO")" \
+    "$(setting base_ref "v$VERSION")"
 }
 
 # The temp folders of a fetch (SY-06), removed on any exit
@@ -904,140 +924,140 @@ cleanup_fetch() {
   FETCH_WORK='' FETCH_NEW=''
 }
 
-# Downloads URL $1 to file $2 with curl -fsSL (SY-05); $3 names it
-download() {
-  curl -fsSL "$1" -o "$2" 2>/dev/null || die "cannot fetch $3 from $1"
+# Host Git for a fetch (SY-03): never an fsmonitor hook of a source repo;
+# the -c value also reaches the upload-pack that reads a local source
+fetch_git() {
+  git -c core.fsmonitor=false "$@"
 }
 
-# Prints the tag that <gh>/<repo>/releases/latest redirects to (SY-03)
-latest_tag() {
-  local url=$1/$2/releases/latest loc
-  loc=$(curl -fsSI -o /dev/null -w '%{redirect_url}' "$url" 2>/dev/null) || loc=
-  [[ $loc =~ /releases/tag/(v[0-9]+)$ ]] || die "no release found in $2"
-  echo "${BASH_REMATCH[1]}"
+# Dies with the SY-05 message for ref $1; the Git error is in FETCH_WORK
+# TODO(step hints): the fetch hint block of HN-05
+fetch_failed() {
+  local line=''
+  IFS= read -r line <"$FETCH_WORK/git.err" || true
+  die "cannot fetch $1 from $BASE_URL: ${line:-git failed}"
 }
 
-# Copies the regular files directly in folder $1 into FETCH_NEW; symlinks
-# and folders are skipped, so a listed one fails the check as missing
+# Resolves BASE_REF in BASE_URL with ls-remote (SY-03 step 1, MF-03) and
+# sets M_COMMIT and M_VERSION: a branch, then a tag (peeled), then a full
+# ref; a 40-hex ref is the commit itself
+resolve_base_ref() {
+  local ref=$BASE_REF out s r k
+  local -A refs=()
+  out=$(fetch_git ls-remote "$BASE_URL" 2>"$FETCH_WORK/git.err") ||
+    fetch_failed "$ref"
+  while IFS=$'\t' read -r s r; do
+    [ -z "$r" ] || refs[$r]=$s
+  done <<<"$out"
+  if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+    M_COMMIT=$ref M_VERSION=${ref:0:7}
+    return
+  fi
+  [ -n "$ref" ] || die "ref '' not found in $BASE_URL"
+  if [ -n "${refs[refs/heads/$ref]+x}" ]; then
+    M_COMMIT=${refs[refs/heads/$ref]} M_VERSION=$ref+${refs[refs/heads/$ref]:0:7}
+    return
+  fi
+  if [ -n "${refs[refs/tags/$ref]+x}" ]; then r=refs/tags/$ref
+  elif [ -n "${refs[$ref]+x}" ]; then r=$ref
+  else die "ref '$ref' not found in $BASE_URL"
+  fi
+  # an annotated tag is listed twice; <tag>^{} names its commit
+  k="$r^{}"
+  M_COMMIT=${refs[$k]:-${refs[$r]}}
+  # a full ref gets the version of the branch or tag it names
+  case $r in
+    refs/tags/*) M_VERSION=${r#refs/tags/} ;;
+    refs/heads/*) M_VERSION=${r#refs/heads/}+${M_COMMIT:0:7} ;;
+    *) M_VERSION=$r+${M_COMMIT:0:7} ;;
+  esac
+}
+
+# Fetches M_COMMIT of BASE_URL into the new repo $1 (SY-03 step 2); a
+# server that refuses a commit no ref names gets a full fetch of the refs
+fetch_commit() {
+  local repo=$1
+  fetch_git init -q --bare "$repo" 2>"$FETCH_WORK/git.err" || fetch_failed "$BASE_REF"
+  if fetch_git -C "$repo" fetch -q --no-tags --depth 1 "$BASE_URL" "$M_COMMIT" \
+    2>"$FETCH_WORK/git.err"; then
+    return
+  fi
+  mv "$FETCH_WORK/git.err" "$FETCH_WORK/git.err.first"
+  if ! fetch_git -C "$repo" fetch -q --no-tags "$BASE_URL" \
+    '+refs/heads/*:refs/sbx/heads/*' '+refs/tags/*:refs/sbx/tags/*' \
+    2>"$FETCH_WORK/git.err" ||
+    ! fetch_git -C "$repo" cat-file -e "$M_COMMIT^{commit}" 2>/dev/null; then
+    # the error of the first try names the commit; report that one
+    mv "$FETCH_WORK/git.err.first" "$FETCH_WORK/git.err"
+    fetch_failed "$BASE_REF"
+  fi
+}
+
+# Copies the files of commit M_COMMIT in repo $1 into FETCH_NEW (SY-03 step
+# 3, LY-02): the regular files directly in sbx-base/, and the regular files
+# of the tree images/; symlinks, submodules, and names that MANIFEST cannot
+# hold (reserved or with a tab or newline) are skipped
 copy_base_files() {
-  local f
-  [ -d "$1" ] || die "base snapshot check failed: no sbx-base/ folder in the source"
-  while IFS= read -r -d '' f; do
-    [ "$f" != MANIFEST ] || continue
-    # init runs the fetch in a condition, where set -e is off
-    cp -- "$1/$f" "$FETCH_NEW/$f" || die "cannot copy $f from $1"
-  done < <(find "$1" -mindepth 1 -maxdepth 1 -type f -printf '%f\0')
+  local repo=$1 ent meta path mode type oid dest
+  while IFS= read -r -d '' ent; do
+    meta=${ent%%$'\t'*} path=${ent#*$'\t'}
+    read -r mode type oid <<<"$meta"
+    [[ $type == blob && $mode == 100* ]] || continue
+    if [[ $path == sbx-base/* ]]; then
+      dest=${path#sbx-base/}
+      plain_name "$dest" || continue
+    else
+      dest=$path
+      image_path "$dest" || continue
+      mkdir -p -- "$FETCH_NEW/${dest%/*}" || die "cannot copy $path from $BASE_URL"
+    fi
+    fetch_git -C "$repo" cat-file blob "$oid" >"$FETCH_NEW/$dest" 2>/dev/null ||
+      die "cannot copy $path from $BASE_URL"
+    M_FILES[$dest]=$(sha256_of "$FETCH_NEW/$dest") || exit 1
+  done < <(fetch_git -C "$repo" ls-tree -z "$M_COMMIT" -- sbx-base/
+    fetch_git -C "$repo" ls-tree -r -z "$M_COMMIT" -- images/)
 }
 
-# MF-05: the files of FETCH_NEW against the file records in M_FILES
-verify_snapshot() {
-  local f
-  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
-    [ -f "$FETCH_NEW/$f" ] || die "base snapshot check failed: $f: missing"
-    [ "$(sha256_of "$FETCH_NEW/$f")" = "${M_FILES[$f]}" ] ||
-      die "base snapshot check failed: $f: hash differs from MANIFEST"
-  done
-  list_base_files "$FETCH_NEW"
-  for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
-    plain_name "$f" || die "base snapshot check failed: $f: reserved or invalid name"
-    [ -n "${M_FILES[$f]+x}" ] || die "base snapshot check failed: $f: not in MANIFEST"
-  done
-}
-
-# Sets M_FILES and M_NAMES from the files of FETCH_NEW
-hash_snapshot() {
-  local f
-  M_FILES=()
-  list_base_files "$FETCH_NEW"
-  for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
-    plain_name "$f" || die "base snapshot check failed: $f: reserved or invalid name"
-    M_FILES[$f]=$(sha256_of "$FETCH_NEW/$f")
-  done
-  M_NAMES=(${BASE_FILES[@]+"${BASE_FILES[@]}"})
-}
-
-# Builds the new snapshot of BASE_SOURCE in FETCH_NEW, a temp folder in the
-# root (SY-03 to SY-06): files, verified MANIFEST, and the modes of LY-06.
-# Sets the M_* values of the new MANIFEST; sbx-base/ is not touched
+# Builds the new snapshot of BASE_URL at BASE_REF in FETCH_NEW, a temp
+# folder in the root (SY-03 to SY-06): files, MANIFEST, and the modes of
+# LY-06. Sets the M_* values of the new MANIFEST; sbx-base/ is not touched
 fetch_base() {
-  local gh repo src=$BASE_SOURCE t sha url p x top
-  local -a tops
-  p=$(base_source_problem "$src")
-  [ -z "$p" ] || die "$p"
-  gh=${SBXCTR_GITHUB_URL:-https://github.com}
-  gh=${gh%/}
+  local f n=0
+  command -v git >/dev/null || die "git not found"
   # the lock of update (CMD-33), if any, is released on exit too
   trap 'cleanup_fetch; release_lock' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  FETCH_WORK=$(mktemp -d "$PROJECT_DIR/.sbx-fetch.XXXXXX")
-  FETCH_NEW=$(mktemp -d "$PROJECT_DIR/.sbx-base.new.XXXXXX")
-  x=$FETCH_WORK/x
-  mkdir "$x"
-  case $src in
-    tag:*)
-      command -v curl >/dev/null || die "curl not found"
-      # die in $(...) ends only the subshell; || exit 1 also stops the caller
-      repo=$(base_repo) || exit 1
-      t=${src#tag:}
-      [ "$t" != latest ] || t=$(latest_tag "$gh" "$repo") || exit 1
-      url=$gh/$repo/releases/download/$t/sbx-base-$t.tar.gz
-      download "$url" "$FETCH_WORK/base.tar.gz" "release $t"
-      tar -xzf "$FETCH_WORK/base.tar.gz" -C "$x" ||
-        die "cannot unpack sbx-base-$t.tar.gz"
-      [ -f "$x/sbx-base/MANIFEST" ] ||
-        die "base snapshot check failed: MANIFEST: missing in sbx-base-$t.tar.gz"
-      read_manifest "$x/sbx-base/MANIFEST" "the MANIFEST of release $t" release ||
-        die "$M_ERR"
-      copy_base_files "$x/sbx-base"
-      verify_snapshot
-      M_VERSION=$t M_SOURCE=tag:$t ;;
-    git:*)
-      command -v curl >/dev/null || die "curl not found"
-      repo=$(base_repo) || exit 1
-      sha=${src#git:}
-      if [ "$sha" = latest ]; then
-        url=$gh/$repo
-        sha=$(git ls-remote "$url" refs/heads/main 2>/dev/null) ||
-          die "cannot fetch the main branch from $url"
-        sha=${sha%%[[:space:]]*}
-        [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "cannot fetch the main branch from $url"
-      fi
-      url=$gh/$repo/archive/$sha.tar.gz
-      download "$url" "$FETCH_WORK/src.tar.gz" "the source archive of $sha"
-      tar -xzf "$FETCH_WORK/src.tar.gz" -C "$x" ||
-        die "cannot unpack the source archive of $sha"
-      tops=("$x"/*)
-      top=${tops[0]}
-      { ((${#tops[@]} == 1)) && [ -d "$top/sbx-base" ]; } ||
-        die "base snapshot check failed: the source archive of $sha has no sbx-base/ folder"
-      copy_base_files "$top/sbx-base"
-      hash_snapshot
-      M_VERSION=git+${sha:0:7} M_SOURCE=git:$sha M_COMMIT=$sha ;;
-    file:*)
-      p=$(file_source_path "$src")
-      [ "$(git -C "$p" rev-parse --show-toplevel 2>/dev/null)" = "$p" ] ||
-        die "file source $p is not a git work tree"
-      M_COMMIT=$(git -C "$p" rev-parse HEAD 2>/dev/null) ||
-        die "file source $p has no commit"
-      copy_base_files "$p/sbx-base"
-      hash_snapshot
-      M_VERSION=dev+${M_COMMIT:0:7} M_SOURCE=file:$p
-      [ -z "$(git -C "$p" status --porcelain)" ] || M_VERSION+=-dirty ;;
-  esac
+  # init runs the fetch in a condition, where set -e is off
+  if ! FETCH_WORK=$(mktemp -d "$PROJECT_DIR/.sbx-fetch.XXXXXX") ||
+    ! FETCH_NEW=$(mktemp -d "$PROJECT_DIR/.sbx-base.new.XXXXXX"); then
+    die "cannot create a temp folder in $PROJECT_DIR"
+  fi
+  resolve_base_ref
+  fetch_commit "$FETCH_WORK/repo"
+  M_FILES=() M_SOURCE=$BASE_URL M_REF=$BASE_REF
+  copy_base_files "$FETCH_WORK/repo"
+  M_NAMES=()
+  if ((${#M_FILES[@]})); then
+    mapfile -t M_NAMES < <(printf '%s\n' "${!M_FILES[@]}" | LC_ALL=C sort)
+  fi
+  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
+    [[ $f == images/* ]] || n=$((n + 1))
+  done
   # MF-05: a snapshot without base files would leave up nothing to run
-  ((${#M_NAMES[@]})) || die "base snapshot check failed: no base files in the source"
-  write_manifest "$FETCH_NEW"
-  find "$FETCH_NEW" -mindepth 1 -maxdepth 1 -type f -exec chmod 0444 {} +
-  chmod 0555 "$FETCH_NEW"
+  ((n)) || die "base snapshot check failed: no base files in $BASE_URL at $BASE_REF"
+  write_manifest "$FETCH_NEW" || die "cannot write the new MANIFEST"
+  find "$FETCH_NEW" -type f -exec chmod 0444 {} +
+  find "$FETCH_NEW" -type d -exec chmod 0555 {} +
 }
 
 # Writes the final MANIFEST (MF-01) of the M_* values into folder $1
 write_manifest() {
   local f
   {
-    printf '# sbxctr base manifest\nformat\t1\nversion\t%s\nsource\t%s\ncommit\t%s\n' \
-      "$M_VERSION" "$M_SOURCE" "$M_COMMIT"
+    printf '# sbxctr base manifest\nformat\t1\nversion\t%s\nsource\t%s\n' \
+      "$M_VERSION" "$M_SOURCE"
+    printf 'ref\t%s\ncommit\t%s\n' "$M_REF" "$M_COMMIT"
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       printf 'file\t%s\t%s\n' "${M_FILES[$f]}" "$f"
     done
@@ -1281,8 +1301,12 @@ images_mode() {
 }
 
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
-# TODO(step fetch): check base_repo and base_ref (SY-01, SY-02)
 check_keys() {
+  local p
+  # SY-01, SY-02: a value the next update would refuse; the writable
+  # check is in the subshell too, since check_base_source dies
+  p=$( (check_base_source "$(setting base_repo "$DEFAULT_BASE_REPO")" \
+    "$(setting base_ref "v$VERSION")") 2>&1) || problem "${p#"$PROG: "}"
   if check_working_dir; then check_working_dir_host; fi
   stale_mode
   images_mode
@@ -1421,7 +1445,7 @@ validate_project() {
   local f t
   CHECK_MODE=report VRC=0
   # step 1: MANIFEST against sbx-base/
-  if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST project; then
+  if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
         problem "sbx-base/$f missing"
@@ -1691,7 +1715,7 @@ show_base_files() {
     ((${#f} + 2 < w)) || w=$((${#f} + 2))
   done
   if [ -f "$BASE_DIR/MANIFEST" ] &&
-    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST project 2>/dev/null; then
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST 2>/dev/null; then
     rows+=("base:"$'\t'"$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})")
   fi
   for f in ${rows[@]+"${rows[@]}"}; do
@@ -3338,12 +3362,64 @@ plan_dir() {
   fi
 }
 
+# Sets INIT_BASE_REPO and INIT_BASE_REF (V7-14): option, then env, then the
+# user file, then the default; INIT_WRITE_REPO and INIT_WRITE_REF are the
+# values that init writes uncommented: an option, or a valid env value
+# other than the default, so later commands use the same base
+init_base_source() {
+  local key opt def v
+  for key in repo ref; do
+    opt=--base-$key
+    if [ "$key" = repo ]; then def=$DEFAULT_BASE_REPO; else def=v$VERSION; fi
+    if [ -n "${OPTS[$opt]-}" ]; then
+      v=${OPTS[$opt]}
+      printf -v "INIT_WRITE_${key^^}" '%s' "$v"
+    else
+      v=$(setting "base_$key" "$def" project)
+      printf -v "INIT_WRITE_${key^^}" '%s' ''
+      if [ "$v" != "$def" ] && env_value "base_$key" project >/dev/null &&
+        [ -z "$("base_${key}_problem" "$v")" ]; then
+        printf -v "INIT_WRITE_${key^^}" '%s' "$v"
+      fi
+    fi
+    printf -v "INIT_BASE_${key^^}" '%s' "$v"
+  done
+}
+
+# Prints $1 as a TOML basic string, with the escapes parse_value reads
+toml_string() {
+  local v=$1
+  v=${v//\\/\\\\}
+  v=${v//\"/\\\"}
+  v=${v//$'\t'/\\t}
+  v=${v//$'\n'/\\n}
+  v=${v//$'\r'/\\r}
+  printf '"%s"\n' "$v"
+}
+
+# Prints the project file of init for project name $1 (V7-14 step 3):
+# the template, with base_repo and base_ref uncommented when they are set
+init_toml() {
+  local line
+  while IFS= read -r line; do
+    case $line in
+      '# base_repo = '*)
+        [ -z "$INIT_WRITE_REPO" ] || line="base_repo = $(toml_string "$INIT_WRITE_REPO")" ;;
+      '# base_ref = '*)
+        [ -z "$INIT_WRITE_REF" ] || line="base_ref = $(toml_string "$INIT_WRITE_REF")" ;;
+    esac
+    printf '%s\n' "$line"
+  done < <(project_template "$1")
+}
+
 # Fetches sbx-base/ for init (SY-06); a failure is an error line, and init
-# goes on (V7-14 step 5)
+# goes on (V7-14 step 5). An invalid value from env or the user file fails
+# here, as the options were checked before any change
 init_fetch() {
   local out
   PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
   if out=$({
+    check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
     fetch_base
     swap_base
     echo "$PROG: fetched sbx-base: $M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})"
@@ -3356,18 +3432,23 @@ init_fetch() {
 }
 
 init_main() {
-  local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version src p
+  local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version p
   local ws item
   parse_opts init init "$@"
   excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
   name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
-  cdir=${OPTS[--code-dir]-} src=${OPTS[--base-source]-}
+  cdir=${OPTS[--code-dir]-}
   ! opt_set --no-relative-worktrees || norel=1
   ! opt_set --interactive || inter=1
   ! opt_set --here || here=1
-  if opt_set --base-source; then
-    p=$(base_source_problem "$src")
-    [ -z "$p" ] || uerr "--base-source '$src' is invalid; $BASE_SOURCE_HINT"
+  # V7-14: the base options are checked as SY-01 and SY-02 before any change
+  if opt_set --base-repo; then
+    p=$(base_repo_problem "${OPTS[--base-repo]}" --base-repo)
+    [ -z "$p" ] || uerr "$p"
+  fi
+  if opt_set --base-ref; then
+    p=$(base_ref_problem "${OPTS[--base-ref]}" --base-ref)
+    [ -z "$p" ] || uerr "$p"
   fi
   if ((!inter && !here)); then
     [ -n "$repo" ] || uerr "--repo required, not empty"
@@ -3376,15 +3457,15 @@ init_main() {
       [ -n "$name" ] || uerr "no name can be derived from '$repo'; give --name"
     fi
   fi
+  # V7-14: a project file above the current folder is never read, so the
+  # base of a new project never comes from another project
+  PCONF_LOADED=1
   load_config
   local code_dir
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
   else code_dir=$(setting code_dir "$HOME/code")
   fi
-  # The key base_source is removed (S13.2): --base-source sets only the
-  # fetch of init, and sbxctr.toml does not record it
-  # TODO(step init): --base-repo and --base-ref, written into sbxctr.toml
-  BASE_SOURCE=${src:-tag:latest}
+  init_base_source
   if ((here)); then
     dir=$(pwd -P)
     name=${dir##*/}
@@ -3444,7 +3525,7 @@ init_main() {
   else echo "  skip $ws/ (no --repo; see the commands below)"
   fi
   if [ -f "$dir/sbx-base/MANIFEST" ]; then echo "  keep sbx-base/"
-  else echo "  fetch sbx-base/ from $BASE_SOURCE"
+  else echo "  fetch sbx-base/ from $INIT_BASE_REPO at $INIT_BASE_REF"
   fi
   ((norel)) && echo "relative worktrees: skipped" ||
     echo "relative worktrees: git -C $dir/$ws config worktree.useRelativePaths true"
@@ -3465,7 +3546,7 @@ init_main() {
   done
   [ -e "$dir/sbx-local/SHADOWS" ] || echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
   [ -e "$dir/.hidden" ] || printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
-  project_template "$name" >"$dir/sbxctr.toml"
+  init_toml "$name" >"$dir/sbxctr.toml"
   if [ -n "$repo" ] && [ ! -d "$dir/$ws" ]; then
     if git clone -- "$repo" "$dir/$ws"; then
       if ((!norel)); then
@@ -3612,14 +3693,14 @@ _sbxctr_pick() {
     init)
       case $prev in
         --dir|--code-dir) _sbxctr_K=dirs; return 0 ;;
-        --name|--repo|--base-source) return 0 ;;
+        --name|--repo|--base-repo|--base-ref) return 0 ;;
       esac
       _sbxctr_K=words
       _sbxctr_opt --here --name --dir --code-dir
       _sbxctr_opt --name --here --dir
       _sbxctr_opt --dir --here --name --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --base-source --no-relative-worktrees --interactive --help; do
+      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --help; do
         _sbxctr_opt $f
       done ;;
     update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --help ;;
@@ -4038,8 +4119,6 @@ doctor_main() {
   doctor_git || rc=1
   doctor_tool jq || rc=1
   doctor_tool age || rc=1
-  doctor_tool curl || rc=1
-  doctor_tool tar || rc=1
   doctor_tool sha256sum || rc=1
   if [ "$OS" = Darwin ]; then
     if realpath -m / >/dev/null 2>&1 && readlink -f / >/dev/null 2>&1 &&
@@ -4175,6 +4254,7 @@ rebuild_warning() {
 
 update_main() {
   local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
+  local h diff=0
   local -A old_files=()
   local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
@@ -4197,39 +4277,49 @@ update_main() {
   ((dry)) || acquire_lock
   # the snapshot to compare with; a missing or unreadable one counts as none
   if [ -f "$BASE_DIR/MANIFEST" ] &&
-    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST project; then
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     have_old=1 old_version=$M_VERSION
     old_commit=$M_COMMIT
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
-    # CM-05: edited, missing, or extra base files are lost in the swap; a
+    # CM-05: edited, missing, or extra files are lost in the swap; a
     # shadow made now would record the edited file as its ancestor
-    list_base_files
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       if [ -z "${old_files[$f]+x}" ]; then
         warn "sbx-base/$f is not in MANIFEST; update removes it"
       elif [ ! -f "$BASE_DIR/$f" ]; then
         warn "sbx-base/$f is missing; update restores it"
-      elif [ "$(sha256_of "$BASE_DIR/$f")" != "${old_files[$f]}" ]; then
+      # a file that cannot be read counts as edited: the warning only
+      elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
+        [ "${h%% *}" != "${old_files[$f]}" ]; then
         warn "sbx-base/$f was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN shadow $f' and reapply them"
       fi
-    done < <(printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"} \
-      ${BASE_FILES[@]+"${BASE_FILES[@]}"} | LC_ALL=C sort -u)
+    done < <({
+      printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
+      find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
+    } | LC_ALL=C sort -u)
   fi
   fetch_base
-  # CM-05: added, removed, and changed base files in name order
+  # CM-05: added, removed, and changed base files in name order; a changed
+  # file below images/ is not listed, but the base is not up to date
   for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
-    if [ -z "${old_files[$f]+x}" ]; then changed+=("$f   [added]")
-    elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then changed+=("$f")
+    if [ -z "${old_files[$f]+x}" ]; then
+      diff=1
+      [[ $f == images/* ]] || changed+=("$f   [added]")
+    elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then
+      diff=1
+      [[ $f == images/* ]] || changed+=("$f")
     fi
   done
   for f in "${!old_files[@]}"; do
-    [ -n "${M_FILES[$f]+x}" ] || changed+=("$f   [removed]")
+    [ -z "${M_FILES[$f]+x}" ] || continue
+    diff=1
+    [[ $f == images/* ]] || changed+=("$f   [removed]")
   done
   if ((${#changed[@]})); then
     mapfile -t changed < <(printf '%s\n' "${changed[@]}" | LC_ALL=C sort)
   fi
-  ((have_old)) && [ "$old_commit" = "$M_COMMIT" ] && ((${#changed[@]} == 0)) || same=0
+  ((have_old && !diff)) && [ "$old_commit" = "$M_COMMIT" ] || same=0
   # ST-03: the shadows that are stale against the new snapshot
   read_shadows
   while IFS= read -r f; do
