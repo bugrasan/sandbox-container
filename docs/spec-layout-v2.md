@@ -344,6 +344,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - HN-01 Every error that exits 1 prints, right after its error line, one line `hint: <next step>` on stderr
   - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
   - warnings get no hint line; a warning that names a step keeps it in its text
+  - `config validate` problem lines (CM-09) get no hint line: each stays one `error:` line and keeps its step in its text, so the report reads as a list
 - HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
   - `off` drops only the `hint:` lines; the error line and the exit status do not change
   - an invalid value prints `warning: hints '<v>' is invalid; use on or off` once and counts as `on`

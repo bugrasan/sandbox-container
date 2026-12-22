@@ -1108,6 +1108,28 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   [[ $stderr != *useRelativePaths* ]]
 }
 
+@test "WS-04 S13.2 config validate reports a relative_worktrees value other than on or off" {
+  local v
+  for v in false no 0; do
+    set_key project relative_worktrees "$v"
+    sbx config validate
+    [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
+    stderr_has_line "sbxctr.sh: error: [project] relative_worktrees is '$v'; use \"on\" or \"off\""
+  done
+}
+
+@test "WS-04 S13.2 up stops on an invalid relative_worktrees before any compose call" {
+  local v
+  git -C "$WS/demo" config --unset worktree.useRelativePaths
+  for v in false no 0; do
+    : >"$STUB_LOG"
+    set_key project relative_worktrees "$v"
+    sbx up
+    assert_error_hint "[project] relative_worktrees is '$v'" 'use "on" or "off"'
+    no_compose_call
+  done
+}
+
 @test "WS-01 AC2 mnt-workspaces is one bind mount at /workspaces; a new repo needs no change" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   sbx ps
