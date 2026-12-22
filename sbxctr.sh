@@ -737,6 +737,16 @@ list_base_files() {
     ! -name MANIFEST -printf '%f\n' | LC_ALL=C sort)
 }
 
+# Sets IMAGE_FILES to the files below sbx-base/images/ as "images/<path>",
+# sorted; MANIFEST records them, but they are never base files (LY-02), so
+# only the MANIFEST check of config validate lists them (CM-09 step 1)
+list_image_files() {
+  IMAGE_FILES=()
+  [ -d "$BASE_DIR/images" ] || return 0
+  mapfile -t IMAGE_FILES < <(find "$BASE_DIR/images" -type f -printf 'images/%P\n' |
+    LC_ALL=C sort)
+}
+
 # Sets EFF to the absolute path of the effective file for base file name $1
 # (RS-01) and EFF_REL to it relative to the root; dies when neither exists
 resolve() {
@@ -1576,7 +1586,8 @@ validate_project() {
       fi
     done
     list_base_files
-    for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
+    list_image_files
+    for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"} ${IMAGE_FILES[@]+"${IMAGE_FILES[@]}"}; do
       [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST"
     done
   else
@@ -3614,7 +3625,8 @@ toml_string() {
 }
 
 # Prints the project file of init for project name $1 (V7-14 step 3):
-# the template, with base_repo and base_ref uncommented when they are set
+# the template, with base_repo and base_ref uncommented when they are set,
+# and relative_worktrees = "off" when $2 is 1 (--no-relative-worktrees, WS-04)
 init_toml() {
   local line
   while IFS= read -r line; do
@@ -3623,14 +3635,44 @@ init_toml() {
         [ -z "$INIT_WRITE_REPO" ] || line="base_repo = $(toml_string "$INIT_WRITE_REPO")" ;;
       '# base_ref = '*)
         [ -z "$INIT_WRITE_REF" ] || line="base_ref = $(toml_string "$INIT_WRITE_REF")" ;;
+      '# relative_worktrees = '*)
+        [ "${2:-0}" != 1 ] || line='relative_worktrees = "off"' ;;
     esac
     printf '%s\n' "$line"
   done < <(project_template "$1")
 }
 
+# Result lines of init (AD-70), "<marker><TAB><text>" in plan order; the
+# fetch sets INIT_FETCH_FAILED for the next steps (HN-03)
+INIT_RES=() INIT_FETCH_FAILED=0
+
+# Adds the result line with marker $1 (ok, keep, skip, fail) and text $2
+init_result() {
+  INIT_RES+=("$1"$'\t'"$2")
+}
+
+# Prints the result block (V7-14, T4): markers padded to 6 columns, [ok]
+# green and [fail] red when stdout is a terminal and NO_COLOR is unset (CF-09)
+init_results() {
+  local row mark text on='' off='' pad
+  echo "Result:"
+  for row in ${INIT_RES[@]+"${INIT_RES[@]}"}; do
+    mark=${row%%$'\t'*} text=${row#*$'\t'} on='' off=''
+    if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then
+      case $mark in
+        ok) on=$'\e[32m' off=$'\e[0m' ;;
+        fail) on=$'\e[31m' off=$'\e[0m' ;;
+      esac
+    fi
+    printf -v pad '%*s' $((4 - ${#mark})) ''
+    printf '  %s[%s]%s%s %s\n' "$on" "$mark" "$off" "$pad" "$text"
+  done
+}
+
 # Fetches sbx-base/ for init (SY-06); a failure is an error line, and init
 # goes on (V7-14 step 5). An invalid value from env or the user file fails
-# here, as the options were checked before any change
+# here, as the options were checked before any change. The outcome is a
+# result line; other output of a good fetch goes to stderr, off the plan
 init_fetch() {
   local out err hint
   PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
@@ -3638,9 +3680,10 @@ init_fetch() {
     check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
     fetch_base
     swap_base
-    echo "$PROG: fetched sbx-base: $M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})"
+    echo "$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})"
   } 2>&1); then
-    echo "$out"
+    [[ $out != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}" >&2
+    init_result ok "fetched sbx-base/: ${out##*$'\n'}"
   else
     # the error of die is the last line with the program name, already split;
     # its hint lines follow it, and red_error prints both again. Output that
@@ -3652,6 +3695,8 @@ init_fetch() {
       err=${out##*$'\n'} hint=''
     fi
     red_error "$err" "${hint#hint: }"
+    init_result fail "fetch sbx-base/: $err"
+    INIT_FETCH_FAILED=1
   fi
 }
 
@@ -3746,54 +3791,70 @@ init_main() {
   echo "  create sbxctr.toml (project root marker and config)"
   if [ -d "$dir/$ws" ]; then echo "  keep $ws/"
   elif [ -n "$repo" ]; then echo "  clone $ws/ from $repo"
-  else echo "  skip $ws/ (no --repo; see the commands below)"
+  else echo "  skip $ws/ (no --repo; see \"Clone the repo later\" at the end)"
   fi
   if [ -f "$dir/sbx-base/MANIFEST" ]; then echo "  keep sbx-base/"
   else echo "  fetch sbx-base/ from $INIT_BASE_REPO at $INIT_BASE_REF"
   fi
-  ((norel)) && echo "relative worktrees: skipped" ||
-    echo "relative worktrees: git -C $dir/$ws config worktree.useRelativePaths true"
+  # AD-69: up sets relative worktrees in the agent, which needs a host Git
+  # of 2.48 or later (WS-04); init only warns
   version=$(git --version)
   echo "Git on this machine: $version"
   if [[ $version =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
-    echo "warning: worktrees will use absolute paths; Git inside the container fails on them"
+    echo "warning: Git is older than 2.48; 'up' will not set worktree.useRelativePaths, so worktrees will not resolve in the container"
   fi
   if ((inter)); then
     ask answer 'Proceed? [y/N] '
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
 
-  # Steps 1 to 5 of V7-14
+  # Steps 1 to 5 of V7-14; each plan item gets its result line (AD-70)
   ((here)) || [ -n "${base-}" ] || mkdir -p "$code_dir"
-  for item in mnt-home mnt-workspaces/worktrees sbx-local; do
-    [ -d "$dir/$item" ] || mkdir -p "$dir/$item"
-  done
-  [ -e "$dir/sbx-local/SHADOWS" ] || echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
-  [ -e "$dir/.hidden" ] || printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
-  init_toml "$name" >"$dir/sbxctr.toml"
-  if [ -n "$repo" ] && [ ! -d "$dir/$ws" ]; then
-    if git clone -- "$repo" "$dir/$ws"; then
-      if ((!norel)); then
-        git -C "$dir/$ws" config worktree.useRelativePaths true ||
-          red_error "run: git -C $dir/$ws config worktree.useRelativePaths true"
-      fi
-    else
-      red_error "cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
+  for item in mnt-home mnt-workspaces/worktrees; do
+    if [ -d "$dir/$item" ]; then init_result keep "$item/"
+    else mkdir -p "$dir/$item"; init_result ok "created $item/"
     fi
+  done
+  [ -d "$dir/sbx-local" ] || mkdir -p "$dir/sbx-local"
+  if [ -e "$dir/sbx-local/SHADOWS" ]; then init_result keep sbx-local/SHADOWS
+  else
+    echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
+    init_result ok "created sbx-local/SHADOWS"
   fi
-  [ -f "$dir/sbx-base/MANIFEST" ] || init_fetch
+  if [ -e "$dir/.hidden" ]; then init_result keep .hidden
+  else
+    printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
+    init_result ok "created .hidden"
+  fi
+  init_toml "$name" "$norel" >"$dir/sbxctr.toml"
+  init_result ok "created sbxctr.toml"
+  # AD-69: init sets no worktree.useRelativePaths; up does it in the agent
+  if [ -d "$dir/$ws" ]; then init_result keep "$ws/"
+  elif [ -z "$repo" ]; then init_result skip "$ws/ (no --repo)"
+  elif git clone -- "$repo" "$dir/$ws"; then init_result ok "cloned $ws/"
+  else
+    red_error "cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
+    init_result fail "clone $ws/: git clone failed"
+  fi
+  if [ -f "$dir/sbx-base/MANIFEST" ]; then init_result keep sbx-base/
+  else init_fetch
+  fi
+  init_results
+  # Command blocks (T3): commands unprefixed, text as '# ' comments; a blank
+  # line ends the clone block
   if [ -z "$repo" ] && [ ! -d "$dir/$ws" ]; then
-    echo "Clone the repo later:"
-    echo "  git clone -- <repo-url> $dir/$ws"
-    ((norel)) ||
-      echo "  git -C $dir/$ws config worktree.useRelativePaths true"
+    printf 'Clone the repo later:\n  git clone -- <repo-url> %s\n\n' "$dir/$ws"
   fi
-  cat <<NEXT
-Next steps:
-  cd $dir
-  put home mount sources in mnt-home/ and run '$RUN config mounts'
-  $RUN up
-NEXT
+  echo "Next steps:"
+  echo "  cd $dir"
+  # HN-03, HN-05: a failed fetch puts its next step first
+  if ((INIT_FETCH_FAILED)); then
+    echo "  # fix base_repo or base_ref in sbxctr.toml, then:"
+    echo "  $RUN update"
+  fi
+  echo "  # put home mount sources in mnt-home/, then:"
+  echo "  $RUN config mounts"
+  echo "  $RUN up"
   exit "$INIT_FAILED"
 }
 

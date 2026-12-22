@@ -88,6 +88,10 @@ opt_line() {
 }
 
 @test "V7-14 S9 init writes the same file as config gen --project --dry-run" {
+  # base_repo from the user file: init writes only an env value other than
+  # the default (V7-14 step 3), and config gen ignores env (S13.5)
+  write_conf '[project]' "base_repo = \"$SBXCTR_BASE_REPO\""
+  unset SBXCTR_BASE_REPO
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$PROJ"
