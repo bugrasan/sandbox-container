@@ -2308,7 +2308,7 @@ resolve_images() {
     strict=$keys
     [ "$img" != broker ] || ((on)) || strict=0
     # CM-05: before the fetch of update --rebuild, the new base may add a
-    # folder below sbx-base/; resolve_images build after the swap checks it
+    # folder below sbx-base/; check_new_build_folders checks the fetched one
     if [ "$mode" = prefetch ] && [ -n "$b" ]; then
       abs=$b base=$(realpath -m -- "$BASE_DIR")
       [[ $abs == /* ]] || abs=$PROJECT_DIR/$abs
@@ -4625,6 +4625,29 @@ exec_main() {
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
 }
 
+# CM-05: before pm down of update --rebuild, a build folder below sbx-base/
+# must hold a Dockerfile in the fetched snapshot FETCH_NEW, so that a missing
+# one fails with no change; resolve_images build checks again after the swap
+check_new_build_folders() {
+  local pair img b abs base on=0
+  [ "$(setting enabled off broker)" != on ] || on=1
+  base=$(realpath -m -- "$BASE_DIR")
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*}
+    # as resolve_images: the caller's variable ignores build, and the
+    # Dockerfile of the broker counts only with it on
+    [ -z "${USER_IMAGES[${pair#*:}]-}" ] || continue
+    [ "$img" != broker ] || ((on)) || continue
+    b=$(setting build '' "$img")
+    b=${b%%+(/)}
+    [ -n "$b" ] || continue
+    if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
+    abs=$(realpath -m -- "$abs")
+    [[ $abs == "$base"/* ]] || continue
+    [ -f "$FETCH_NEW/${abs#"$base"/}/Dockerfile" ] || problem "$b/Dockerfile missing"
+  done
+}
+
 # UP-10: the warning of update --rebuild, orange on a terminal
 rebuild_warning() {
   local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
@@ -4653,7 +4676,7 @@ update_main() {
     check_working_dir
     broker_is_on || true
     # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
-    # A build folder below sbx-base/ is checked after the swap (prefetch)
+    # A build folder below sbx-base/ is checked after the fetch (prefetch)
     resolve_images prefetch
     read_lock check
     stale_mode
@@ -4713,6 +4736,9 @@ update_main() {
   done < <(live_shadows)
   # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
   if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
+  # CM-05: build folders below sbx-base/ against the new snapshot, before
+  # pm down; a failure exits 1 and the exit trap removes the temp folders
+  ((rebuild != 1)) || check_new_build_folders
   if ((dry)); then
     cleanup_fetch
     trap - EXIT INT TERM

@@ -710,14 +710,19 @@ STUB
   no_compose_call
 }
 
-@test "CM-05 --rebuild checks a build folder below sbx-base/ after the swap" {
+@test "CM-05 --rebuild checks a build folder below sbx-base/ in the fetched base before pm down" {
   release_v8_squid
   set_key agent build sbx-base/images/nope
+  tree_sum "$BASE" >"$TMP/before"
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   [[ $stderr == *"sbx-base/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = v8 ]
-  run ! grep -q '^docker-compose \(build\|pull\|up\) ' "$STUB_LOG"
+  [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
+  no_compose_call
+  # no change: sbx-base/ as it was, no temp folder of the fetch, no lock
+  tree_sum "$BASE" | diff "$TMP/before" -
+  [ -z "$(find "$DEMO" -maxdepth 1 -name '.sbx-*')" ] || { ls -a "$DEMO" >&2; return 1; }
+  [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
 @test "UP-09 --rebuild asks no question" {
