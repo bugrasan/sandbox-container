@@ -1420,8 +1420,8 @@ sbxctr.sh: linked $dir/sbx" ]
   [[ "$output" != *oldname* ]]
 }
 
-@test "S3 a [project] section is unknown; its keys warn and are ignored" {
-  write_project_conf '[project]' 'aliases = "projname"'
+@test "S13.1 a [general] section is unknown; its keys warn and are ignored" {
+  write_project_conf '[general]' 'aliases = "projname"'
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]

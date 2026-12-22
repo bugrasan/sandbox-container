@@ -501,7 +501,72 @@ help_main() {
   esac
 }
 
-die() { echo "$PROG: $*" >&2; exit 1; }
+# --- errors and hints (HN, AD-68) ---
+
+# HN-04: the hint of an error without a specific next step
+default_hint() {
+  echo "run '$RUN config validate' to check the project, or '$RUN help${SEE:+ $SEE}' for the command"
+}
+
+# HN-02: the hint switch, on or off; empty until hints_on first reads it.
+# ERR_MSG and ERR_HINT are the parts of a message that split_message sets
+HINTS='' ERR_MSG='' ERR_HINT=''
+
+# Succeeds unless hints are off (HN-02): env SBXCTR_HINTS, then [user] hints
+# of the user file, read quietly when CONF lacks it (not every command
+# loads the user file); an invalid value warns once and counts as on
+hints_on() {
+  local v=${SBXCTR_HINTS:-}
+  local -A ucf=()
+  if [ -z "$HINTS" ]; then
+    [ -n "$v" ] || v=${CONF[user.hints]:-}
+    if [ -z "$v" ]; then
+      parse_config_file "$(user_config_path)" ucf user 2>/dev/null || true
+      v=${ucf[user.hints]:-}
+    fi
+    case ${v:-on} in
+      on | off) HINTS=${v:-on} ;;
+      *) HINTS=on; warn "hints '$v' is invalid; use on or off" ;;
+    esac
+  fi
+  [ "$HINTS" = on ]
+}
+
+# Prints hint $1 (HN-01: "hint: " and its first line; later lines come
+# indented) on stderr, cyan on a terminal without NO_COLOR (HN-06);
+# nothing for an empty hint or with hints off
+print_hint() {
+  { [ -n "$1" ] && hints_on; } || return 0
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[36m%s\e[0m\n' "hint: $1" >&2
+  else
+    printf '%s\n' "hint: $1" >&2
+  fi
+}
+
+# HN-03: splits message $1 at its last '; run', '; use', or '; see' into
+# ERR_MSG (what failed) and ERR_HINT (the step); the last, as a value the
+# user gave comes before the step. No such step leaves ERR_MSG whole
+split_message() {
+  ERR_MSG=${1%; @(run|use|see)[ :]*} ERR_HINT=''
+  [ "$ERR_MSG" = "$1" ] || ERR_HINT=${1:${#ERR_MSG}+2}
+}
+
+# Prints error $1 and its hint, then exits 1 (HN-01): the hint is $2 (then
+# $1 stays whole), else the step split off $1 (HN-03), else the default
+# hint. With DIE_WHOLE set (a caller that captures the message) it prints
+# $1 as one line and no hint
+DIE_WHOLE=''
+die() {
+  if [ -n "$DIE_WHOLE" ]; then echo "$PROG: $1" >&2; exit 1; fi
+  ERR_MSG=$1 ERR_HINT=''
+  [ -n "${2-}" ] || split_message "$1"
+  # the switch is read first, so its warning comes before the error line
+  hints_on || true
+  echo "$PROG: $ERR_MSG" >&2
+  print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
+  exit 1
+}
 
 # config validate sets WARN_AS=error to report TOML problems as errors
 WARN_AS=warning WARN_COUNT=0
@@ -902,10 +967,15 @@ check_base_source() {
   p=$(base_ref_problem "$2")
   [ -z "$p" ] || die "$p"
   BASE_URL=$(base_url "$1") BASE_REF=$2
-  # TODO(step hints): hint 'use a checkout outside mnt-workspaces/ and
-  # mnt-home/' (HN-03)
-  if [[ $BASE_URL == /* ]] && agent_writable "$BASE_URL" "$PROJECT_DIR"; then
-    die "base_repo $BASE_URL is writable by the agent"
+  p=$(base_writable_problem "$BASE_URL")
+  [ -z "$p" ] || die "$p"
+}
+
+# Prints the AD-75 problem of base URL $1, if any: a local path the agent
+# can write in the project PROJECT_DIR
+base_writable_problem() {
+  if [[ $1 == /* ]] && agent_writable "$1" "$PROJECT_DIR"; then
+    echo "base_repo $1 is writable by the agent; use a checkout outside mnt-workspaces/ and mnt-home/"
   fi
 }
 
@@ -933,12 +1003,20 @@ fetch_git() {
   git -c core.fsmonitor=false "$@"
 }
 
-# Dies with the SY-05 message for ref $1; the Git error is in FETCH_WORK
-# TODO(step hints): the fetch hint block of HN-05
+# HN-05: the hint block of a fetch error for the project root PROJECT_DIR
+fetch_hint() {
+  printf '%s\n' "check base_repo and base_ref in $PROJECT_DIR/sbxctr.toml (or --base-repo and --base-ref of init), then run '$RUN update'" \
+    '  # a local checkout works as well:' \
+    '  # base_repo = "/path/to/sandbox-container"' \
+    '  # base_ref = "<branch>"'
+}
+
+# Dies with the SY-05 message for ref $1 and the fetch hint; the Git error
+# is in FETCH_WORK
 fetch_failed() {
   local line=''
   IFS= read -r line <"$FETCH_WORK/git.err" || true
-  die "cannot fetch $1 from $BASE_URL: ${line:-git failed}"
+  die "cannot fetch $1 from $BASE_URL: ${line:-git failed}" "$(fetch_hint)"
 }
 
 # Resolves BASE_REF in BASE_URL with ls-remote (SY-03 step 1, MF-03) and
@@ -956,14 +1034,14 @@ resolve_base_ref() {
     M_COMMIT=$ref M_VERSION=${ref:0:7}
     return
   fi
-  [ -n "$ref" ] || die "ref '' not found in $BASE_URL"
+  [ -n "$ref" ] || die "ref '' not found in $BASE_URL" "$(fetch_hint)"
   if [ -n "${refs[refs/heads/$ref]+x}" ]; then
     M_COMMIT=${refs[refs/heads/$ref]} M_VERSION=$ref+${refs[refs/heads/$ref]:0:7}
     return
   fi
   if [ -n "${refs[refs/tags/$ref]+x}" ]; then r=refs/tags/$ref
   elif [ -n "${refs[$ref]+x}" ]; then r=$ref
-  else die "ref '$ref' not found in $BASE_URL"
+  else die "ref '$ref' not found in $BASE_URL" "$(fetch_hint)"
   fi
   # an annotated tag is listed twice; <tag>^{} names its commit
   k="$r^{}"
@@ -1048,7 +1126,7 @@ fetch_base() {
     [[ $f == images/* ]] || n=$((n + 1))
   done
   # MF-05: a snapshot without base files would leave up nothing to run
-  ((n)) || die "base snapshot check failed: no base files in $BASE_URL at $BASE_REF"
+  ((n)) || die "base snapshot check failed: no base files in $BASE_URL at $BASE_REF" "$(fetch_hint)"
   write_manifest "$FETCH_NEW" || die "cannot write the new MANIFEST"
   find "$FETCH_NEW" -type f -exec chmod 0444 {} +
   find "$FETCH_NEW" -type d -exec chmod 0555 {} +
@@ -1206,13 +1284,16 @@ validate_entries() {
   check_unique target "${ENTRY_TGT[@]}" "${LOOSE_TGT[@]}"
 }
 
-# Prints PROBLEMS with level $1 (error or warning); exits 1 on errors
+# Prints PROBLEMS with level $1 (error or warning); exits 1 on errors,
+# after the default hint (HN-04)
 report_problems() {
   local level=$1 msg
+  [ "$level" != error ] || ((${#PROBLEMS[@]} == 0)) || hints_on || true
   for msg in "${PROBLEMS[@]}"; do
     echo "$PROG: $level: $msg" >&2
   done
   if [ "$level" = error ] && [ ${#PROBLEMS[@]} -gt 0 ]; then
+    print_hint "$(default_hint)"
     exit 1
   fi
 }
@@ -1258,10 +1339,11 @@ warn_broker_mounts() {
 }
 
 # How a failed check reports: die (up, start) or report (config validate,
-# which prints every problem as an error line and sets VRC)
+# which prints every problem as an error line and sets VRC); $2 is the hint
+# of die, which a report line does not print
 CHECK_MODE=die VRC=0
 problem() {
-  [ "$CHECK_MODE" = report ] || die "$1"
+  [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
   echo "$PROG: error: $1" >&2
   VRC=1
 }
@@ -1281,10 +1363,9 @@ check_working_dir() {
 }
 
 # WS-02: up, start, and validate need the host folder of working_dir
-# TODO(step hints): hint 'clone the repo there, or set [agent] working_dir
-# in sbxctr.toml' (HN-03)
 check_working_dir_host() {
-  [ -d "$PROJECT_DIR/$WORK_REL" ] || problem "$WORK_REL missing"
+  [ -d "$PROJECT_DIR/$WORK_REL" ] ||
+    problem "$WORK_REL missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
 }
 
 # ST-01: sets STALE_MODE from the key stale_shadow (refuse or warn)
@@ -1298,11 +1379,15 @@ stale_mode() {
 
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
 check_keys() {
-  local p
-  # SY-01, SY-02: a value the next update would refuse; the writable
-  # check is in the subshell too, since check_base_source dies
-  p=$( (check_base_source "$(setting base_repo "$DEFAULT_BASE_REPO")" \
-    "$(setting base_ref "v$VERSION")") 2>&1) || problem "${p#"$PROG: "}"
+  local p repo
+  # SY-01, SY-02, AD-75: values the next update would refuse; each key is
+  # checked on its own, so validate reports both
+  repo=$(setting base_repo "$DEFAULT_BASE_REPO")
+  p=$(base_repo_problem "$repo")
+  [ -n "$p" ] || p=$(base_writable_problem "$(base_url "$repo")")
+  [ -z "$p" ] || problem "$p"
+  p=$(base_ref_problem "$(setting base_ref "v$VERSION")")
+  [ -z "$p" ] || problem "$p"
   if check_working_dir; then check_working_dir_host; fi
   stale_mode
   # IM-03, IM-05: the image keys and IMAGES.lock
@@ -1344,11 +1429,14 @@ check_stale() {
     for n in "${stale[@]}"; do warn "stale shadow: $n; see '$RUN diff $n'"; done
     return 0
   fi
-  for n in "${stale[@]}"; do
+  # ST-02, HN-01: the last stale line is the error line of die, and the
+  # step for the first stale shadow is its hint
+  for n in "${stale[@]:0:${#stale[@]}-1}"; do
     echo "$PROG: stale shadow: $n (base changed since the shadow)" >&2
   done
   n=${stale[0]}
-  die "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set stale_shadow = \"warn\""
+  die "stale shadow: ${stale[-1]} (base changed since the shadow)" \
+    "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set [project] stale_shadow = \"warn\""
 }
 
 # WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
@@ -1385,8 +1473,7 @@ set_relative_worktrees() {
   v=$(tool_version git)
   if [ -z "$v" ] || ! version_ge "$v" 2.48; then
     warn "host git ${v:-of unknown version} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container"
-    # TODO(step hints): print the hint line through the hint switch (HN-02)
-    echo "hint: install Git 2.48 or later on the host" >&2
+    print_hint "install Git 2.48 or later on the host"
     return 0
   fi
   for r in "${repos[@]}"; do
@@ -1883,7 +1970,7 @@ cf_gen() {
 check_start_config() {
   local out rc=0 bad=0
   local -a parts=(proxy)
-  out=$( { broker_is_on || exit 2; } 2>&1 ) || rc=$?
+  out=$( { DIE_WHOLE=1; broker_is_on || exit 2; } 2>&1 ) || rc=$?
   case $rc in
     0) parts+=(broker preflight) ;;
     2) ;;
@@ -2214,9 +2301,8 @@ build_services() {
   done
   ((${#BUILD_SVCS[@]} == 0)) || return 0
   if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
-  # TODO(step hints): print the hint line through the hint switch (HN-02)
   echo "$PROG: $CMD_NAME: nothing to build" >&2
-  echo "hint: set build in [agent], [proxy], or [broker] of sbxctr.toml" >&2
+  print_hint "set build in [agent], [proxy], or [broker] of sbxctr.toml"
   echo "see '$PROG help${SEE:+ $SEE}'" >&2
   exit 2
 }
@@ -2378,7 +2464,7 @@ br_problem() { BR_PROBLEMS+=("$1"); }
 # to BR_OUT, on failure its message (without the program name) is a problem
 br_try() {
   local out
-  if out=$("$@" 2>&1); then BR_OUT=$out; return 0; fi
+  if out=$(DIE_WHOLE=1 "$@" 2>&1); then BR_OUT=$out; return 0; fi
   br_problem "${out#"$PROG": }"
   return 1
 }
@@ -2516,9 +2602,18 @@ check_settings() {
       preflight) broker_preflight ;;
     esac
   done
+  # without a label (up, start, ...) each line is an error of HN-01: its step
+  # goes to a hint line, and the last line gets the default hint if it has none
+  [ -n "$label" ] || hints_on || true
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    echo "$PROG: $label$p" >&2
+    if [ -n "$label" ]; then echo "$PROG: $label$p" >&2; continue; fi
+    split_message "$p"
+    echo "$PROG: $ERR_MSG" >&2
+    print_hint "$ERR_HINT"
   done
+  if [ -z "$label" ] && ((${#BR_PROBLEMS[@]})) && [ -z "$ERR_HINT" ]; then
+    print_hint "$(default_hint)"
+  fi
   [ "${#BR_PROBLEMS[@]}" -eq 0 ]
 }
 
@@ -3430,12 +3525,20 @@ project_template() {
 
 ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
 
+# Prints the init error line "error: <message>" for message $1 (red on a
+# terminal) and its hint as die does (HN-01, HN-03); a given $2 keeps $1
+# whole and is the hint (empty: the default hint), else the step split off
+# $1, else the default hint; init goes on, but exits 1
 red_error() {
+  ERR_MSG=$1 ERR_HINT=''
+  (($# >= 2)) || split_message "$1"
+  hints_on || true
   if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[31m%s\e[0m\n' "$*" >&2
+    printf '\e[31m%s\e[0m\n' "error: $ERR_MSG" >&2
   else
-    printf '%s\n' "$*" >&2
+    printf '%s\n' "error: $ERR_MSG" >&2
   fi
+  print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
   INIT_FAILED=1
 }
 
@@ -3529,7 +3632,7 @@ init_toml() {
 # goes on (V7-14 step 5). An invalid value from env or the user file fails
 # here, as the options were checked before any change
 init_fetch() {
-  local out
+  local out err hint
   PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
   if out=$({
     check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
@@ -3539,8 +3642,16 @@ init_fetch() {
   } 2>&1); then
     echo "$out"
   else
-    out=${out##*$'\n'}
-    red_error "error: ${out#"$PROG: "}"
+    # the error of die is the last line with the program name, already split;
+    # its hint lines follow it, and red_error prints both again. Output that
+    # does not end so (no die) gives its last line as the error
+    out=$'\n'$out hint=''
+    err=${out##*$'\n'"$PROG: "}
+    if [[ $err == *$'\n'* ]]; then hint=${err#*$'\n'} err=${err%%$'\n'*}; fi
+    if [[ $out != *$'\n'"$PROG: "* || ( -n $hint && $hint != "hint: "* ) ]]; then
+      err=${out##*$'\n'} hint=''
+    fi
+    red_error "$err" "${hint#hint: }"
   fi
 }
 
@@ -3622,7 +3733,7 @@ init_main() {
   [ ! -d "$dir/.hidden" ] || die "$dir/.hidden exists and is a folder"
   # the swap of the fetch would remove an sbx-base/ without MANIFEST
   if [[ -e $dir/sbx-base || -L $dir/sbx-base ]] && [ ! -f "$dir/sbx-base/MANIFEST" ]; then
-    die "$dir/sbx-base exists without MANIFEST; move it away first"
+    die "$dir/sbx-base exists without MANIFEST" "move it away first"
   fi
   echo "Project folder: $dir"
   ((!here)) || echo "Project name: $name"
@@ -3664,10 +3775,10 @@ init_main() {
     if git clone -- "$repo" "$dir/$ws"; then
       if ((!norel)); then
         git -C "$dir/$ws" config worktree.useRelativePaths true ||
-          red_error "error: run: git -C $dir/$ws config worktree.useRelativePaths true"
+          red_error "run: git -C $dir/$ws config worktree.useRelativePaths true"
       fi
     else
-      red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
+      red_error "cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
     fi
   fi
   [ -f "$dir/sbx-base/MANIFEST" ] || init_fetch
@@ -4286,7 +4397,10 @@ dk_main() {
   case ${1:-} in
     -h | --help) CMD_NAME=dk SEE=dk; print_cmd_help dk; return ;;
   esac
-  die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md"
+  # IM-03: the message stays whole, as the e2e of spec-gh-test matches it;
+  # the hint ends with "is not implemented", which that e2e also accepts
+  die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md" \
+    "use '$RUN pm <command>' with podman; dk is not implemented"
 }
 
 install_main() {

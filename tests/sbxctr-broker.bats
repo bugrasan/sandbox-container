@@ -113,7 +113,11 @@ env_of_compose() {
 @test "broker off: COMPOSE_FILE has no broker file and the environment no broker variables" {
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
-  [ "$(compose_var COMPOSE_FILE)" = "$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" ]
+  # RS-04: the generated image override is always last, outside sbx-base/
+  local cf
+  cf=$(compose_var COMPOSE_FILE)
+  [ "${cf%:*}" = "$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" ]
+  [[ ${cf##*:} != "$BASE"/* ]]
   run ! grep -Eq 'SBXI_(G|BROKER)' "$STUB_LOG.env"
   log_lacks age
 }

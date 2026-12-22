@@ -369,11 +369,12 @@ see 'sbxctr.sh help config'" ]
   done
 }
 
-@test "ER-03 a runtime error is one stderr line with no see line" {
+@test "ER-03 HN-01 a runtime error is an error line and a hint line, no see line" {
   cd "$TMP/outside"
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 1 ]
-  [ "$(wc -l <<<"$stderr")" -eq 1 ]
+  [ "$(wc -l <<<"$stderr")" -eq 2 ]
+  [[ "$(sed -n 2p <<<"$stderr")" == "hint: "* ]]
   [[ "$stderr" != *"see '"* ]]
   [ -z "$output" ]
 }
