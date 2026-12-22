@@ -942,7 +942,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-14 Replaces IN-01 to IN-12 (`init`). Options: `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--base-repo`, `--base-ref`, `--no-relative-worktrees`, `--interactive`
   - name, folder, `--here`, `--interactive`, and usage rules stay as in IN-02, IN-03, IN-05, and IN-08; `--repo` is required without `--here` and `--interactive` (IN-01)
   - `--base-repo` and `--base-ref` are checked as SY-01 and SY-02 of `docs/spec-layout-v2.md` before any change (exit 2 on an invalid value, with the text of SY-01 or SY-02 after `init: --base-repo` or `init: --base-ref`); without them `init` uses env `SBXCTR_BASE_REPO` and `SBXCTR_BASE_REF`, then the user file, then the defaults of SY-01 (a project file above the current folder is never read for them)
-  - `--no-relative-worktrees` writes `relative_worktrees = "off"` under `[general]` (WS-04 of `docs/spec-layout-v2.md`); `init` itself never sets `worktree.useRelativePaths` (AD-69)
+  - `--no-relative-worktrees` writes `relative_worktrees = "off"` under `[project]` (WS-04 of `docs/spec-layout-v2.md`); `init` itself never sets `worktree.useRelativePaths` (AD-69)
   - `--here` keeps existing items; `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` that exists but is not a folder dies `<dir>/<item> exists and is not a folder`, exit 1, before any change; an existing `sbx-base/` with `MANIFEST` is kept; an `sbx-base` without `MANIFEST` dies `<dir>/sbx-base exists without MANIFEST; move it away first`, exit 1, before any change
   - plan, printed to stdout before any change (unchanged form; it says what `init` will do, not what it did):
 
@@ -964,7 +964,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - steps, in this order; a failing clone or fetch prints its error (with its hint, HN-01) and the run continues, ending with exit 1:
     1. create the missing folders `mnt-home`, `mnt-workspaces/worktrees`, `sbx-local`, and the file `sbx-local/SHADOWS` with its header line
     2. write `.hidden` (LY-07) when missing
-    3. write `sbxctr.toml` from the project template; with `--base-repo` or `--base-ref` the line `base_repo = "<v>"` or `base_ref = "<v>"` under `[general]` is not commented out
+    3. write `sbxctr.toml` from the project template; with `--base-repo` or `--base-ref` the line `base_repo = "<v>"` or `base_ref = "<v>"` under `[project]` is not commented out
        - the same holds for a valid value from env `SBXCTR_BASE_REPO` or `SBXCTR_BASE_REF` that differs from the default, so later commands use the same base; an invalid value is left to the fetch error of step 5
     4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`
@@ -1006,10 +1006,16 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     - `<repo-url>` stays the literal text `<repo-url>`; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
 - V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
-- V7-17 Changes IM-02: `pm build` and `build` build the local images (BI-03); `pm up --build` runs BI-04; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf`, then recreates only the proxy with `docker-compose up -d --no-deps --force-recreate proxy`, so a new or removed shadow takes effect (`restart` keeps the old mount)
+- V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=7`; `-v` prints `<PROG> version 7`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
+- V7-21 Config sections of version 7 (T10, `docs/spec-toml-config.md`, S13, AD-74):
+  - `config show` prints each key as `<section>.<key>` in the KEY column (for example `project.base_ref`, `agent.working_dir`), and the SCOPE column as today
+  - `config keys` prints the section in each block: `section: <section>` replaces the `sections:` line
+  - `config gen --user` writes the user body of S13, `config gen --project` and `init` the project body of S13
+  - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
+  - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
 
 ## Not in scope
 

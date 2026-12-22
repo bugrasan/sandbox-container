@@ -1,5 +1,7 @@
 # Spec: GitHub token broker sidecar (phase A)
 
+Version 7 note: the key `broker` is `[broker] enabled`, all broker keys live in the section `[broker]`, the `git_*` keys in `[agent]`, and `proxy_timeout` in `[proxy]`; the section fallback of CFG rules is gone (`docs/spec-toml-config.md`, S13; AD-74). Messages that name `broker = "on"` name `[broker] enabled = "on"`.
+
 - Status: v4 specification, 2026-12-02, branch `feat/gh-auth-token`, version `5-toml_conf_broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`
 - Base: an earlier handover (not in this repo) with scripts SCR-01 to SCR-03; this file replaces it and is the only spec for the implementation

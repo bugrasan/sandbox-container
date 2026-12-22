@@ -1,6 +1,7 @@
 # Spec – TOML config files (sbxctr.sh version `5-toml_conf`)
 
 This spec is the single source of truth for the switch from `KEY=value` config files to TOML.
+For version 7, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
 It is a hard break: there is no migration and no support for the old format or the old file names.
 The command line (verbs, options, help, messages) is specified in `docs/spec-cli.md`.
 
@@ -288,3 +289,105 @@ Project body; it holds only the keys whose file scope includes the project file:
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 7: `readonly VERSION=7`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check
+
+## S13 – version 7: sections by scope (T10, AD-74)
+
+### S13.1 Sections
+
+| section | files | holds |
+|---|---|---|
+| `[user]` | user only | personal settings of the tool |
+| `[project]` | both: a default in the user file, an override in the project file | settings of a project |
+| `[agent]` | both, as `[project]` | the `agent` service |
+| `[proxy]` | both, as `[project]` | the `proxy` service |
+| `[broker]` | both, as `[project]` | the token broker service |
+
+- Every key belongs to exactly one section; a key in another section warns `<file>:<n>: '<key>' belongs in [<section>]` and is skipped
+- `[user]` in the project file warns once `<file>:<n>: [user] belongs in <user file>` and its keys are skipped
+- `[general]`, `[container]`, and `[container.<name>]` are unknown sections (warning; their keys are skipped until the next valid header), so a v6 config file warns once per old section; `CHANGELOG.md` names the moves
+- The `socket` service has no section
+
+### S13.2 Keys
+
+| key | section | file scope | default | explanation |
+|---|---|---|---|---|
+| `code_dir` | user | user | `~/code` | folder that holds the project folders |
+| `install_dir` | user | user | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
+| `aliases` | user | user | empty | extra command names for install and completion, comma-separated |
+| `hints` | user | user | `on` | print a hint line after each error: on or off |
+| `runtime` | project | user, project | `podman` | container runtime for top-level commands: podman or docker |
+| `base_repo` | project | user, project | `bugrasan/sandbox-container` | Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path |
+| `base_ref` | project | user, project | `v<VERSION>` | branch, tag, or full commit hash of base_repo |
+| `stale_shadow` | project | user, project | `refuse` | up with a stale shadow: refuse or warn |
+| `relative_worktrees` | project | user, project | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
+| `down_now_timeout` | project | user, project | `3` | seconds per container for `down --now`, 1 to 3600 |
+| `working_dir` | agent | project | `/workspaces/<name>` | the agent's working directory, inside /workspaces |
+| `git_author` | agent | user, project | `host` | git author in the agent: host or app |
+| `git_app_name` | agent | user, project | empty | git author name when `git_author` is app |
+| `git_app_email` | agent | user, project | empty | git author email when `git_author` is app |
+| `base_image` | agent | user, project | empty | base image for building the agent (empty: the Dockerfile default) |
+| `image` | agent, proxy, broker | user, project | the published image | image name of the service (Compose `image`) |
+| `build` | agent, proxy, broker | user, project | empty | folder with a Dockerfile; set, the service is built (Compose `build`) |
+| `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
+| `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
+| `enabled` | broker | user, project | `off` | GitHub token broker: on or off (was `broker`) |
+| `gh_apps_token_repos` | broker | user, project | repo name of `origin` | repos the broker token may use |
+| `gh_apps_token_perms` | broker | user, project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
+| `broker_refresh` | broker | user, project | `2700` | seconds before the broker mints a new token, 300 to 3300 |
+| `broker_max_runtime` | broker | user, project | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d`; `0` for no limit |
+| `broker_revoke_grace` | broker | user, project | `600` | seconds the broker keeps the old token valid after a refresh, 60 to 3600 − `broker_refresh` − 60 |
+| `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
+| `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |
+| `gh_apps_key_file` | broker | user, project | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
+| `age_identity` | broker | user, project | empty | age identity file for the key (empty: passphrase) |
+| `broker_key_timeout` | broker | user, project | `120` | seconds the broker waits for the key, 10 to 600 |
+
+- Removed: `primary` (now `[agent] working_dir`), `broker` (now `[broker] enabled`), `images` (now the image keys), `base_source`, and `sandbox_url`; each is an unknown key (warning, skipped)
+- A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
+- Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, IM-03, HN-02); the broker keys as in `docs/spec-gh-token-broker.md`, section 8
+
+### S13.3 Environment names (O47)
+
+- A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
+- A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
+  - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`
+  - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
+
+### S13.4 Precedence
+
+For a key: command-line option where one exists, then the env name of S13.3, then the project file, then the user file (both in the key's one section), then the default.
+
+- There is no section fallback; the lookup reads one section per file
+- Empty values count as unset at every level (unchanged)
+- The options `--max-runtime` and `--revoke-grace` keep their rule (S6)
+
+### S13.5 Generated files
+
+The headers of S9 stay. User body (`config gen --user`), each key commented out with its explanation and default:
+
+```toml
+[user]
+# folder that holds the project folders
+# code_dir = "~/code"
+# folder that 'install' copies sbxctr.sh to
+# install_dir = "~/.local/bin"
+# extra command names for install and completion, comma-separated
+# aliases = ""
+# print a hint line after each error: on or off
+# hints = "on"
+
+[project]
+# (every [project] key; these are defaults for all projects)
+
+[agent]
+# (every [agent] key except working_dir)
+
+[proxy]
+# (every [proxy] key)
+
+[broker]
+# (every [broker] key)
+```
+
+Project body (`config gen --project` and `init`): `[project]`, `[agent]` (with `# working_dir = "/workspaces/<name>"` and the real project name), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
+

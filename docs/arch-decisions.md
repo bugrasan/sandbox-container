@@ -1224,3 +1224,58 @@ Decision:
 Consequences:
 - Supersedes the URL form of AD-67; the rest of AD-67 stays (fetch by Git, no base asset, `images/` fetched along, committed content only)
 - A dev build of `sbxctr.sh` whose version has no tag yet needs `base_ref` set until that release exists
+
+## AD-72 – images through Compose's `image`, `build`, and `pull_policy`
+
+Context:
+- Manual testing (todos T7 and T8): the first draft needed `images = "local"` plus a made-up local tag, had no config key for a ready-made image, and built without pulling newer base images
+- The Compose spec already defines `image`, `build`, and `pull_policy`, and devcontainers split `image` and `build` the same way ([Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [devcontainer.json reference](https://raw.githubusercontent.com/devcontainers/spec/main/docs/specs/devcontainerjson-reference.md))
+
+Decision:
+- `[agent]`, `[proxy]`, and `[broker]` each take `image`, `build`, and `pull_policy`; the key `images` is gone
+- With `build` and no `image`, the name is `localhost/sbx-<image>:<project>-<version>`, so projects never share a local image (O31)
+- `sbxctr` passes the fields to Compose in a generated override file; `build` and `up --build` run Compose's build
+- With Podman, `sbxctr` exports `DOCKER_BUILDKIT=0`: tested with docker-compose 5.8.1 and Podman 6.2.1, Compose's built-in BuildKit could not use an image from Podman's local storage, while the classic builder could, including `COPY --chmod` and build arguments
+- `IMAGES.lock` records the reference it pins, applies only while that reference is current, and never pins a built service
+
+Consequences:
+- Supersedes the `images` key and the local tag rules of AD-59 and the custom image rule of AD-64 (a custom image is now `build = "sbx-local/images/<image>"`)
+- `build --pull` of the classic builder was not verified (registry rate limit during the test)
+
+## AD-73 – no hash check of a fresh fetch
+
+Context:
+- After AD-67, `sbxctr` writes the `MANIFEST` hashes itself right after a Git fetch (todo T9)
+
+Decision:
+- A fetch only checks that the commit has base files; `MANIFEST` keeps the source, ref, commit, version, format, and hashes for edit detection
+
+Consequences:
+- Less code; edits in `sbx-base/` are still found by `config validate` and `update`
+
+## AD-74 – config sections by scope, and `[agent] working_dir`
+
+Context:
+- `[general]` mixed user-only, project-only, and shared keys; `[container]` and the `[general]` fallback served six keys, none of which applies to more than one container (todo T10)
+
+Decision:
+- Sections say the scope: `[user]` (user file only), `[project]`, `[agent]`, `[proxy]`, and `[broker]` (a default in the user file, an override in the project file)
+- Every key lives in exactly one section; `[general]`, `[container]`, and the section fallback are gone
+- `primary` becomes `[agent] working_dir`, a container path as in Compose's `working_dir`; `broker` becomes `[broker] enabled`
+- Env names stay `SBXCTR_<KEY>` for unique keys; keys in several sections, and `enabled` and `working_dir`, add the section (`SBXCTR_AGENT_BUILD`, `SBXCTR_BROKER_ENABLED`)
+
+Consequences:
+- Supersedes S2, S3, S5, S6, and S9 of `docs/spec-toml-config.md` and AD-35 for version 7
+- A v6 `config.toml` warns once per old section; its keys must move by hand, which `CHANGELOG.md` lists
+
+## AD-75 – Copilot review findings on PR #52, second round
+
+Context:
+- The re-review of `0564eed` reported 11 findings; with two earlier security findings, 13 were open
+
+Decision:
+- Fixed in version 7: a local `base_repo` inside `mnt-workspaces/` or `mnt-home/` is refused (agent-writable source); `config mounts --force` refreshes the ancestor; a non-empty agent `cap_add` fails the invariant check; a malformed `IMAGES.lock` record is an error
+- Accepted as edge cases and listed in `docs/tech-debt.md`: bind-backed named volumes and `volumes_from` in a self-written shadow, a literal image in a shadowed `compose.yaml` with `images lock`, the `images.yaml` range fallbacks on API errors or a first publish, `update --rebuild` with a missing working folder or a concurrent lifecycle command, and a failed hash or `MANIFEST` write in `init`
+
+Consequences:
+- The invariant check guards against mistakes in self-written shadows only as far as listed; the agent itself can never write them (LY-05)
