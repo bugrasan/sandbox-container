@@ -559,8 +559,7 @@ expect_config_error() {
   : >"$STUB_LOG"
   run "$SCRIPT" pm build
   [ "$status" -eq 0 ]
-  log_has "podman build -t localhost/sbx-agent:demo-custom "
-  no_compose_call
+  [ "$(compose_args)" = "build agent" ]
 }
 
 @test "broker on: down --now warns about token revocation and still runs" {

@@ -163,18 +163,30 @@ e2e_step() {
   return 1
 }
 
-# Sets images = "local" under [general] of the TOML file $1, so build and
-# up use the images built from the PR checkout (BI-01, BI-07); an existing
-# images line of that section is replaced; the file keeps its mode
-set_local_images() {
+# Sets build in [agent] and [proxy] of the TOML file $1 to the fetched build
+# trees, so build and up use images built from the PR checkout (BI-01); an
+# active build line of those sections is replaced, a missing section is
+# appended; the file keeps its mode
+set_build_keys() {
   local f=$1 tmp
   tmp=$(mktemp "$f.XXXXXX") || return 1
   awk '
-    /^[[:space:]]*\[/ { s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s) }
-    s == "[general]" && /^[[:space:]]*images[[:space:]]*=/ { next }
+    BEGIN { want["[agent]"] = "agent"; want["[proxy]"] = "proxy" }
+    /^[[:space:]]*\[/ {
+      s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s)
+      print
+      if ((s in want) && !(s in done)) {
+        printf "build = \"sbx-base/images/%s\"\n", want[s]; done[s] = 1
+      }
+      next
+    }
+    (s in want) && /^[[:space:]]*build[[:space:]]*=/ { next }
     { print }
-    s == "[general]" && !done { print "images = \"local\""; done = 1 }
-    END { if (!done) printf "\n[general]\nimages = \"local\"\n" }
+    END {
+      n = split("[agent] [proxy]", order, " ")
+      for (i = 1; i <= n; i++) if (!(order[i] in done))
+        printf "\n%s\nbuild = \"sbx-base/images/%s\"\n", order[i], want[order[i]]
+    }
   ' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
   cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
   rm -f "$tmp"
@@ -217,9 +229,9 @@ run_e2e() {
     echo "project folder $root missing" >>"$out/e2e.log"
     return 0
   fi
-  echo "+ set images = \"local\" in sbxctr.toml" >>"$out/e2e.log"
-  if ! set_local_images sbxctr.toml >>"$out/e2e.log" 2>&1; then
-    echo "cannot set images = \"local\" in $root/sbxctr.toml" >>"$out/e2e.log"
+  echo "+ set build in [agent] and [proxy] of sbxctr.toml" >>"$out/e2e.log"
+  if ! set_build_keys sbxctr.toml >>"$out/e2e.log" 2>&1; then
+    echo "cannot set build in $root/sbxctr.toml" >>"$out/e2e.log"
     cd "$src"
     return 0
   fi

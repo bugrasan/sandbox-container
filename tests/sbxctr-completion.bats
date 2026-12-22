@@ -663,8 +663,8 @@ bash_names() {
     check_line "$c " --help
     check_line "pm $c " --help
   done
-  check_line "build --pull "
-  check_line "pm build --pull "
+  check_line "build --pull " --help
+  check_line "pm build --pull " --help
 }
 
 @test "V7-21 build and pm build offer --pull and --help" {

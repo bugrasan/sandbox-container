@@ -304,7 +304,10 @@ Exit 1 if a required check fails.' ;;
       CI_DESC='Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
       CI_OPTS=('--update|merge new mount folders into the file (default)'
         "--force|$force" "$diff") ;;
-    build | 'pm build') CI_USAGE=$1 CI_DESC='Build the local images.' ;;
+    build | 'pm build')
+      CI_USAGE="$1 [--pull]"
+      CI_DESC='Build the local images.'
+      CI_OPTS=('--pull|pull newer base images') ;;
     up | 'pm up')
       CI_USAGE="$1 [--build] [--unsafe] [options]"
       CI_DESC='Start the sandbox.'
@@ -1025,7 +1028,7 @@ fetch_base() {
   local f n=0
   command -v git >/dev/null || die "git not found"
   # the lock of update (CMD-33), if any, is released on exit too
-  trap 'cleanup_fetch; release_lock' EXIT
+  trap 'cleanup_fetch; on_exit' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   # init runs the fetch in a condition, where set -e is off
@@ -1293,13 +1296,6 @@ stale_mode() {
   esac
 }
 
-# BI-07: sets IMAGES_MODE (published or local); the key images is removed
-# (S13.2), so it is published until the image keys replace it
-# TODO(step images): image, build, and pull_policy per service (IM-03)
-images_mode() {
-  IMAGES_MODE=published
-}
-
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
 check_keys() {
   local p
@@ -1309,7 +1305,8 @@ check_keys() {
     "$(setting base_ref "v$VERSION")") 2>&1) || problem "${p#"$PROG: "}"
   if check_working_dir; then check_working_dir_host; fi
   stale_mode
-  images_mode
+  # IM-03, IM-05: the image keys and IMAGES.lock
+  resolve_images check
 }
 
 # Step 2 of CM-09: SHADOWS against .ancestor/ (validate only), SH-05, and
@@ -1952,24 +1949,30 @@ missing_compose_file() {
 }
 
 # Exports what the compose files interpolate without an engine: the names,
-# the effective files (RS-04, RS-05), and the working_dir (RS-07); $1 = on
-# adds compose.broker.yaml whatever the broker setting is (images lock)
+# the effective files (RS-04, RS-05) with the generated override last
+# (BI-03), the working_dir (RS-07), and the images (IM-08)
 compose_env() {
-  local f list=''
+  local f list='' pair
   unset COMPOSE_PROJECT_NAME
   export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000 \
     SBX_WORKING_DIR=$WORKING_DIR
-  for f in $(compose_names "${1:-$BROKER}"); do
+  for f in $(compose_names "$BROKER"); do
     resolve "$f"
     list+=${list:+:}$EFF
   done
-  export COMPOSE_FILE=$list
+  write_override "$BROKER"
+  export COMPOSE_FILE=$list:$OVERRIDE
+  for pair in "${IMAGE_VARS[@]}"; do
+    export "${pair#*:}=${SVC_IMAGE[${pair%%:*}]}"
+  done
   resolve squid.conf
   export SBX_SQUID_CONF=$EFF
 }
 
 export_compose_env() {
   compose_env
+  # BI-03: the classic builder uses Podman's build API and local images
+  export DOCKER_BUILDKIT=0
   [ "$BROKER" != on ] || export_broker_env
   if [ "$OS" = Darwin ]; then
     machine_socket
@@ -1986,8 +1989,10 @@ export_compose_env() {
 # The image variables (IM-01) and their compose services, in lock order
 readonly IMAGE_VARS=(agent:SBX_AGENT_IMAGE proxy:SBX_PROXY_IMAGE broker:SBX_BROKER_IMAGE)
 readonly LOCK_FILE=sbx-local/IMAGES.lock
+readonly PULL_POLICY_RE='^(always|never|missing|build|daily|weekly|every_([0-9]+(ns|us|ms|s|m|h|d|w))+)$'
+readonly LOCK_RE=$'^(SBX_AGENT_IMAGE|SBX_PROXY_IMAGE|SBX_BROKER_IMAGE)\t([^[:space:]]+)\t([^[:space:]@]+@sha256:[0-9a-f]{64})$'
 
-# The image variables as the caller of sbxctr set them (IM-03 step 1), read
+# The image variables as the caller of sbxctr set them (IM-04 step 1), read
 # once at start, before any export; an empty value counts as unset
 declare -A USER_IMAGES=()
 for _v in "${IMAGE_VARS[@]}"; do
@@ -1996,107 +2001,182 @@ for _v in "${IMAGE_VARS[@]}"; do
 done
 unset _v
 
-# Sets IMG_CTX, IMG_DF, and IMG_TAG of image $1 and succeeds when the image
-# is local (BI-01, BI-02); the custom Dockerfile wins over a file: source
-local_image() {
-  local img=$1 vf ver=''
-  if [ -f "$LOCAL_DIR/images/$img/Dockerfile" ]; then
-    IMG_CTX=$LOCAL_DIR/images/$img IMG_DF=$IMG_CTX/Dockerfile
-    vf=$IMG_CTX/VERSION
-  else
-    # the key base_source is removed (S13.2), so there is no file: source
-    # to build from; TODO(step images): the build keys replace it (IM-03)
-    return 1
-  fi
-  [ ! -f "$vf" ] || { IFS= read -r ver <"$vf" || true; }
-  ver=${ver//[[:space:]]/}
-  IMG_TAG=localhost/sbx-$img:$NAME-${ver:-custom}
+# Per service, set by resolve_images: the image (IM-04), its step (env,
+# build, or published), the reference before the lock (IM-05), the pull
+# policy (IM-03), and the build context and Dockerfile of a build (BI-01)
+declare -A SVC_IMAGE=() SVC_STEP=() SVC_REF=() SVC_PULL=() SVC_CTX=() SVC_DF=()
+IMAGES_RESOLVED=0
+
+# Prints the default of key $1 in section $2 from the key table
+key_default() {
+  local row name files sec def
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r name files sec def _ <<<"$row"
+    [[ $name == "$1" && $sec == "$2" ]] || continue
+    echo "$def"
+    return 0
+  done
+  return 1
 }
 
-# Reads sbx-local/IMAGES.lock (IM-04) into LOCKED (variable -> reference)
-declare -A LOCKED=()
+# Reads sbx-local/IMAGES.lock (IM-05) into LOCK_REF and LOCK_PIN (variable
+# -> reference, pinned reference); $1 = check makes a malformed record a
+# problem (AD-75), else it is skipped
+declare -A LOCK_REF=() LOCK_PIN=()
 read_lock() {
-  local var ref rest line
-  LOCKED=()
+  local line n=0
+  LOCK_REF=() LOCK_PIN=()
   [ -f "$LOCK_FILE" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
-    [[ -z $line || $line == '#'* ]] && continue
-    IFS=$'\t' read -r var ref rest <<<"$line"
-    [[ " ${IMAGE_VARS[*]} " == *":$var "* && -n $ref && -z $rest ]] || continue
-    LOCKED[$var]=$ref
+    n=$((n + 1))
+    [[ $line =~ ^[[:space:]]*$ || $line == '#'* ]] && continue
+    if [[ $line =~ $LOCK_RE ]]; then
+      LOCK_REF[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+      LOCK_PIN[${BASH_REMATCH[1]}]=${BASH_REMATCH[3]}
+    elif [ "${1-}" = check ]; then
+      problem "$LOCK_FILE:$n: malformed record"
+    fi
   done <"$LOCK_FILE"
 }
 
-# IM-03 step 3: succeeds when image $1 (variable $2) resolves to its local
-# tag; needs images_mode and read_lock first
-uses_local_image() {
-  [ -z "${USER_IMAGES[$2]-}" ] && [ -z "${LOCKED[$2]-}" ] &&
-    [ "$IMAGES_MODE" = local ] && local_image "$1"
+# BI-01, BI-02: sets SVC_CTX, SVC_DF, and the local tag SVC_IMAGE of service
+# $1 from build folder $2; fails when the Dockerfile is missing (a problem
+# when $3 = 1). The context of a folder below sbx-base/images/ is sbx-base/
+build_folder() {
+  local img=$1 b=${2%%+(/)} abs ver=''
+  [ -n "$b" ] || b=/
+  if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
+  if [ ! -f "$abs/Dockerfile" ]; then
+    ((!$3)) || problem "$b/Dockerfile missing"
+    return 1
+  fi
+  SVC_CTX[$img]=$abs SVC_DF[$img]=$abs/Dockerfile
+  if [[ $(realpath -m -- "$abs") == "$(realpath -m -- "$BASE_DIR")"/images/?* ]]; then
+    SVC_CTX[$img]=$BASE_DIR
+  fi
+  [ ! -f "$abs/VERSION" ] || { IFS= read -r ver <"$abs/VERSION" || true; }
+  ver=${ver//[[:space:]]/}
+  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-${ver:-custom}
 }
 
-# IM-03, IM-07: exports each image variable, first match wins: the caller's
-# value, the lock, the local tag with images = "local", else unset (the
-# compose default). $1 = check: a local tag must exist (BI-05)
+# IM-03, IM-04: sets the SVC_* values of every service. $1 = check: invalid
+# keys and malformed lock records are problems and a lock record for another
+# reference warns (up, validate); build: keys only; else an invalid key
+# counts as unset and a malformed record is skipped (the other commands)
 resolve_images() {
-  local pair img var
-  images_mode
-  read_lock
+  local mode=${1-} keys=0 pair img var v b on=0 strict
+  [[ $mode != check && $mode != build ]] || keys=1
+  [ "$(setting enabled off broker)" != on ] || on=1
+  read_lock "$mode"
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
+    SVC_CTX[$img]='' SVC_DF[$img]='' SVC_REF[$img]=''
+    v=$(setting pull_policy missing "$img")
+    if [[ ! $v =~ $PULL_POLICY_RE ]]; then
+      ((!keys)) || problem "[$img] pull_policy '$v' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>"
+      v=missing
+    fi
+    SVC_PULL[$img]=$v
+    # step 1: the caller's variable ignores build and the lock
     if [ -n "${USER_IMAGES[$var]-}" ]; then
-      export "$var=${USER_IMAGES[$var]}"
-    elif [ -n "${LOCKED[$var]-}" ]; then
-      export "$var=${LOCKED[$var]}"
-    elif uses_local_image "$img" "$var"; then
-      if [ "${1-}" = check ] && { [ "$img" != broker ] || [ "$BROKER" = on ]; }; then
-        command -v podman >/dev/null || die "podman not found"
-        podman image exists "$IMG_TAG" 2>/dev/null ||
-          die "local image $IMG_TAG missing; run '$RUN build'"
-      fi
-      export "$var=$IMG_TAG"
-    else
-      unset "$var"
+      SVC_IMAGE[$img]=${USER_IMAGES[$var]} SVC_STEP[$img]=env
+      continue
+    fi
+    v=$(setting image '' "$img")
+    if [[ $v == *[[:space:]]* ]]; then
+      ((!keys)) || problem "[$img] image '$v' is invalid; use an image name without whitespace"
+      v=''
+    fi
+    b=$(setting build '' "$img")
+    if [ -z "$b" ] && ((keys)) && { [ -n "${PCONF[$img.build]+x}" ] || [ -n "${CONF[$img.build]+x}" ]; }; then
+      problem "[$img] build '' is invalid; use a folder that holds a Dockerfile"
+    fi
+    # step 2: a build; the Dockerfile of the broker counts only with it on
+    strict=$keys
+    [ "$img" != broker ] || ((on)) || strict=0
+    if [ -n "$b" ] && build_folder "$img" "$b" "$strict"; then
+      SVC_STEP[$img]=build
+      [ -z "$v" ] || SVC_IMAGE[$img]=$v
+      continue
+    fi
+    # step 3: the image key or the default, pinned by a matching record
+    SVC_STEP[$img]=published
+    SVC_REF[$img]=${v:-$(key_default image "$img")}
+    SVC_IMAGE[$img]=${SVC_REF[$img]}
+    [ -n "${LOCK_REF[$var]-}" ] || continue
+    if [ "${LOCK_REF[$var]}" = "${SVC_REF[$img]}" ]; then
+      SVC_IMAGE[$img]=${LOCK_PIN[$var]}
+    elif [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then
+      warn "IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}; run '$RUN images update'"
     fi
   done
+  IMAGES_RESOLVED=1
 }
 
-# BI-03: builds every local image with podman; the broker image only with
-# the broker on. No local image is a usage error of build (DF9). Image
-# names as arguments limit the build to them (update --rebuild, CM-05)
-build_images() {
-  local pair img base_image n=0
-  local -a args
-  for pair in "${IMAGE_VARS[@]}"; do
-    img=${pair%%:*}
-    [ "$img" != broker ] || [ "$BROKER" = on ] || continue
-    (($# == 0)) || [[ " $* " == *" $img "* ]] || continue
-    local_image "$img" || continue
-    n=$((n + 1))
-  done
-  if ((n == 0)); then
-    [[ $CMD_NAME == pm\ * ]] && CMD_NAME='pm build' || CMD_NAME=build
-    uerr "nothing to build: sbx-local/images/ has no Dockerfile"
+# A YAML double-quoted scalar of $1; $ is doubled, as Compose interpolates
+yaml_str() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '"%s"' "${s//\$/\$\$}"
+}
+
+# BI-03: writes the Compose override of the services to OVERRIDE in a temp
+# folder, removed at exit; image and pull_policy of each service, build of
+# a service with a build key; the broker only when $1 = on
+OVERRIDE='' OVERRIDE_DIR=''
+write_override() {
+  local pair img base_image
+  ((IMAGES_RESOLVED)) || resolve_images
+  if [ -z "$OVERRIDE_DIR" ]; then
+    OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") ||
+      die "cannot create a temp folder for the compose override"
+    lock_traps
   fi
-  command -v podman >/dev/null || die "podman not found"
-  images_mode
+  OVERRIDE=$OVERRIDE_DIR/compose.override.yaml
+  base_image=$(setting base_image '' agent)
+  {
+    echo '# generated by sbxctr (BI-03); removed at exit'
+    echo 'services:'
+    for pair in "${IMAGE_VARS[@]}"; do
+      img=${pair%%:*}
+      [ "$img" != broker ] || [ "$1" = on ] || continue
+      printf '  %s:\n    image: %s\n    pull_policy: %s\n' "$img" \
+        "$(yaml_str "${SVC_IMAGE[$img]}")" "$(yaml_str "${SVC_PULL[$img]}")"
+      [ "${SVC_STEP[$img]}" = build ] || continue
+      printf '    build:\n      context: %s\n      dockerfile: %s\n' \
+        "$(yaml_str "${SVC_CTX[$img]}")" "$(yaml_str "${SVC_DF[$img]}")"
+      [ "$img" = agent ] || continue
+      # O33: the UID and GID of compose_env; BASE_IMAGE only when set
+      printf '      args:\n        AGENT_UID: "1000"\n        AGENT_GID: "1000"\n'
+      [ -z "$base_image" ] || printf '        BASE_IMAGE: %s\n' "$(yaml_str "$base_image")"
+    done
+  } >"$OVERRIDE" || die "cannot write $OVERRIDE"
+}
+
+# Removes the override folder of write_override, if any
+remove_override() {
+  [ -z "$OVERRIDE_DIR" ] || rm -rf -- "$OVERRIDE_DIR"
+  OVERRIDE_DIR='' OVERRIDE=''
+}
+
+# BI-04: sets BUILD_SVCS to the services with a build key, the broker only
+# with it on; none is the usage error of build (DF9)
+BUILD_SVCS=()
+build_services() {
+  local pair img
+  BUILD_SVCS=()
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
-    (($# == 0)) || [[ " $* " == *" $img "* ]] || continue
-    local_image "$img" || continue
-    [ -f "$IMG_DF" ] || die "$IMG_DF missing; cannot build $IMG_TAG"
-    args=(build -t "$IMG_TAG" -f "$IMG_DF")
-    if [ "$img" = agent ]; then
-      args+=(--build-arg AGENT_UID=1000 --build-arg AGENT_GID=1000)
-      base_image=$(setting base_image '' agent)
-      [ -z "$base_image" ] || args+=(--build-arg "BASE_IMAGE=$base_image")
-    fi
-    podman "${args[@]}" "$IMG_CTX" || die "podman build failed for $IMG_TAG"
+    [ "${SVC_STEP[$img]}" != build ] || BUILD_SVCS+=("$img")
   done
-  # TODO(step images): the key images is removed; the build keys say what
-  # up uses (IM-03)
-  [ "$IMAGES_MODE" = local ] ||
-    echo "$PROG: note: up uses the published images, not these builds"
+  ((${#BUILD_SVCS[@]} == 0)) || return 0
+  if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
+  # TODO(step hints): print the hint line through the hint switch (HN-02)
+  echo "$PROG: $CMD_NAME: nothing to build" >&2
+  echo "hint: set build in [agent], [proxy], or [broker] of sbxctr.toml" >&2
+  echo "see '$PROG help${SEE:+ $SEE}'" >&2
+  exit 2
 }
 
 # Prints the image reference of compose service $1 in the merged config
@@ -2113,10 +2193,11 @@ short_digest() {
   echo "${d:0:19}"
 }
 
-# IM-05, IM-06: pulls the images that resolve to a published reference and
-# writes their digests to sbx-local/IMAGES.lock; $1 is lock or update
+# IM-05 to IM-07: pulls the reference of every service that IM-04 resolves
+# through step 3, the lock ignored, and writes the digests to
+# sbx-local/IMAGES.lock; $1 is lock or update
 images_lock_main() {
-  local verb=$1 pair img var ref digest json old tmp
+  local verb=$1 pair img var ref digest old tmp
   local -A new=()
   shift
   parse_opts "images $verb" images "$@"
@@ -2127,39 +2208,18 @@ images_lock_main() {
   else
     [ -f "$LOCK_FILE" ] || die "$LOCK_FILE missing; run '$RUN images lock'"
   fi
-  command -v docker-compose >/dev/null || die "docker-compose not found"
   command -v podman >/dev/null || die "podman not found"
-  command -v jq >/dev/null || die "jq not found"
-  check_working_dir
-  read_lock
-  local -A old_lock=()
-  for var in "${!LOCKED[@]}"; do old_lock[$var]=${LOCKED[$var]}; done
-  images_mode
-  # the broker image comes from compose.broker.yaml also with the broker off
-  BROKER=off
-  compose_env on
-  json=$(
-    broker_placeholders
-    export_broker_env
-    for pair in "${IMAGE_VARS[@]}"; do
-      var=${pair#*:}
-      if [ -n "${USER_IMAGES[$var]-}" ]; then export "$var=${USER_IMAGES[$var]}"; else unset "$var"; fi
-    done
-    docker-compose config --format json 2>/dev/null
-  ) || die "$CONFIG_FAILED"
+  # the old records stay in LOCK_PIN; step 3 references are SVC_REF
+  resolve_images build
+  read_lock check
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
-    if [ -n "${USER_IMAGES[$var]-}" ]; then
-      [[ ${USER_IMAGES[$var]} != localhost/* ]] || continue
-    elif [ "$IMAGES_MODE" = local ] && local_image "$img"; then
-      continue
-    fi
-    ref=$(jq -r --arg s "$img" '.services[$s].image // ""' <<<"$json")
-    [ -n "$ref" ] || die "no image for the service $img in the compose files"
+    [ "${SVC_STEP[$img]}" = published ] || continue
+    ref=${SVC_REF[$img]}
     podman pull "$ref" >&2 || die "cannot pull $ref"
     digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
     [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
-    new[$var]=$(image_repo "$ref")@$digest
+    new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
   done
   tmp=$LOCK_FILE.new
   {
@@ -2173,14 +2233,15 @@ images_lock_main() {
   for pair in "${IMAGE_VARS[@]}"; do
     var=${pair#*:}
     [ -n "${new[$var]-}" ] || continue
+    ref=${new[$var]#*$'\t'}
     if [ "$verb" = lock ]; then
-      echo "$PROG: locked $var ${new[$var]%@*}@$(short_digest "${new[$var]}")"
-    elif [ "${old_lock[$var]-}" = "${new[$var]}" ]; then
+      echo "$PROG: locked $var ${ref%@*}@$(short_digest "$ref")"
+    elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
       echo "$PROG: $var unchanged"
     else
       old=none
-      [ -z "${old_lock[$var]-}" ] || old=$(short_digest "${old_lock[$var]}")
-      echo "$PROG: $var $old -> $(short_digest "${new[$var]}")"
+      [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
+      echo "$PROG: $var $old -> $(short_digest "$ref")"
     fi
   done
 }
@@ -2504,9 +2565,15 @@ release_lock() {
     echo "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")" >&2
 }
 
-# EXIT releases the lock (also after die); a signal ends the command
+# Removes the compose override (BI-03) and releases the lock, at exit
+on_exit() {
+  remove_override
+  release_lock
+}
+
+# EXIT runs on_exit (also after die); a signal ends the command
 lock_traps() {
-  trap release_lock EXIT
+  trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
@@ -2605,9 +2672,11 @@ wait_proxy() {
 }
 
 # Starts the proxy (up) and waits for its health; compose would wait on the
-# health without a bound, so the wait is bounded here
+# health without a bound, so the wait is bounded here. UP_BUILD holds
+# --build for up --build (BI-05), so a service builds before it starts
+UP_BUILD=()
 proxy_up() {
-  docker-compose up -d proxy
+  docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"} proxy
   wait_proxy
 }
 
@@ -2756,7 +2825,7 @@ warn_reused_broker() {
 broker_up() {
   proxy_up
   # --no-deps keeps compose from waiting on the proxy health again
-  docker-compose up -d --no-deps broker
+  docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"} --no-deps broker
   broker_state
   [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
   case $BSTATE in
@@ -2842,7 +2911,7 @@ proxy_restart() {
     --network=none --http-proxy=false \
     -v "$EFF":/c.conf:ro "$img" \
     squid -k parse -f /c.conf || die "$EFF_REL check failed; proxy not restarted"
-  exec docker-compose up -d --no-deps --force-recreate proxy
+  docker-compose up -d --no-deps --force-recreate proxy
 }
 
 # CM-07: runs the effective acceptance.sh (RS-02) with bash
@@ -2857,7 +2926,8 @@ run_acceptance() {
   export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
   [ "$BROKER" != on ] || export SBXI_BROKER=on
   resolve acceptance.sh
-  exec bash "$EFF"
+  # no exec: the tests use COMPOSE_FILE, whose override is removed at exit
+  bash "$EFF"
 }
 
 check_agent_git() {
@@ -2872,19 +2942,13 @@ check_agent_git() {
   fi
 }
 
-# Runs the last command of a run: with a lock held it must return, so that
-# the EXIT trap releases the lock; otherwise it replaces this shell
-run_last() {
-  if [ -n "$LOCK_DIR" ]; then "$@"; else exec "$@"; fi
-}
-
 # Runs pm command $1 with its parsed options in OPTS (load_config and the
 # project lookup come after option parsing, so -h never needs a project)
 pm_exec() {
   local cmd=$1
   load_config
   load_context
-  [ "$cmd" = build ] || command -v docker-compose >/dev/null || die "docker-compose not found"
+  command -v docker-compose >/dev/null || die "docker-compose not found"
   case $cmd in
     # these must work with a broken config: the raw values, unchecked
     stop | down | ps) check_working_dir lax ;;
@@ -2927,11 +2991,12 @@ pm_exec() {
       # the keys and files of layout v2, before the settings checks
       check_working_dir_host
       stale_mode
-      images_mode
+      resolve_images check
       read_shadows
       check_shadow_files
       check_mounts ;;
     start) check_working_dir_host ;;
+    build) resolve_images build ;;
   esac
   if [ "$BROKER" = on ]; then
     case $cmd in
@@ -2947,16 +3012,21 @@ pm_exec() {
   fi
   # ST-02: after the settings checks, before any compose command
   [ "$cmd" != up ] || check_stale "$STALE_MODE"
-  if [ "$cmd" = build ]; then build_images; return; fi
-  # BI-04: up --build builds first; a build needs no compose environment
-  [ "$cmd" != up ] || ! opt_set --build || build_images
-  export_compose_env
-  if [ "$cmd" = up ]; then
-    resolve_images check
-    up_invariants
-  else
-    resolve_images
+  # BI-04, BI-05: build and up --build need a service with a build key
+  if [ "$cmd" = build ] || { [ "$cmd" = up ] && opt_set --build; }; then
+    build_services
+    [ "$cmd" != up ] || UP_BUILD=(--build)
   fi
+  export_compose_env
+  if [ "$cmd" = build ]; then
+    if opt_set --pull; then
+      docker-compose build --pull "${BUILD_SVCS[@]}"
+    else
+      docker-compose build "${BUILD_SVCS[@]}"
+    fi
+    return
+  fi
+  [ "$cmd" != up ] || up_invariants
   # TODO(v10): remove with remove_renamed_containers.
   case $cmd in
     up | start | stop | down | broker-restart)
@@ -2965,17 +3035,17 @@ pm_exec() {
   case $cmd in
     up)
       if [ "$BROKER" = on ]; then broker_up; else proxy_up; fi
-      docker-compose up -d
+      docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"}
       check_agent_git ;;
-    ps) exec docker-compose ps -a ;;
-    stop) run_last docker-compose stop ;;
+    ps) docker-compose ps -a ;;
+    stop) docker-compose stop ;;
     start)
       if [ "$BROKER" = on ]; then
         broker_start
         docker-compose start
       else
         proxy_start
-        run_last docker-compose start
+        docker-compose start
       fi ;;
     broker-restart) broker_restart ;;
     broker-check) broker_check ;;
@@ -2983,9 +3053,9 @@ pm_exec() {
       if opt_set --now; then
         [ "$BROKER" != on ] ||
           warn "down --now can stop the broker before it revokes its token"
-        run_last docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
+        docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
       else
-        run_last docker-compose down -v
+        docker-compose down -v
       fi ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
@@ -3097,8 +3167,8 @@ key_env() {
 }
 
 # Prints the env value of key $1 in section $2 and succeeds when it is set
-# and not empty; an image variable counts as the caller set it (IM-03),
-# since sbxctr exports the image variables itself
+# and not empty; an image variable counts as the caller set it (IM-04
+# step 1), since sbxctr exports the image variables itself (IM-08)
 env_value() {
   local env v
   env=$(key_env "$1" "$2")
@@ -3746,7 +3816,8 @@ _sbxctr_pick() {
       _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --help ;;
-    build|ps|stop|proxy-restart|broker-check|test)
+    build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --help ;;
+    ps|stop|proxy-restart|broker-check|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
@@ -3756,7 +3827,8 @@ _sbxctr_pick() {
           if [[ $verb == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
           _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --help ;;
-        build|ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
+        build) _sbxctr_opt --pull; _sbxctr_opt --help ;;
+        ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
            else _sbxctr_K=none; fi ;;
@@ -4269,7 +4341,9 @@ update_main() {
     # CM-05: the setting checks of up come before any change
     check_working_dir
     broker_is_on || true
-    images_mode
+    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock
+    resolve_images build
+    read_lock check
     stale_mode
   fi
   # CMD-33: no lifecycle command may run during the fetch and the swap;
@@ -4338,7 +4412,7 @@ update_main() {
       release_lock
       "$self" pm down || exit 1
       acquire_lock
-      trap 'cleanup_fetch; release_lock' EXIT
+      trap 'cleanup_fetch; on_exit' EXIT
     fi
     swap_base
     # pm up of --rebuild takes the lock itself
@@ -4364,27 +4438,26 @@ update_main() {
   # the messages of ST-02, against the new snapshot
   ((rebuild != 2)) || check_stale refuse
   ((rebuild)) || return 0
-  # UP-09 with the steps of CM-05: down (above), build of the local images,
-  # pull of the other images, up
+  # UP-09 with the steps of CM-05: down (above), build of the services with
+  # a build key, pull of the others, up; the images of the new base
   load_manifest
   BROKER=off
   ! broker_is_on || BROKER=on
-  # the rule of up (IM-03): local only with images = "local" and BI-01
-  read_lock
+  resolve_images build
   pull=(socket)
   for f in "${IMAGE_VARS[@]}"; do
     img=${f%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
     # a localhost/ image the caller set exists only here, as in images lock
-    [[ ${USER_IMAGES[${f#*:}]-} != localhost/* ]] || continue
-    if uses_local_image "$img" "${f#*:}"; then build+=("$img"); else pull+=("$img"); fi
+    [[ ${SVC_STEP[$img]} != env || ${SVC_IMAGE[$img]} != localhost/* ]] || continue
+    if [ "${SVC_STEP[$img]}" = build ]; then build+=("$img"); else pull+=("$img"); fi
   done
-  ((${#build[@]} == 0)) || build_images "${build[@]}"
   broker_placeholders
   export_compose_env
-  resolve_images
+  ((${#build[@]} == 0)) || docker-compose build "${build[@]}" || exit 1
   docker-compose pull "${pull[@]}" || exit 1
-  exec "$self" pm up
+  # no exec: the override of this run is removed at exit
+  "$self" pm up
 }
 
 completion_main() {
