@@ -1351,19 +1351,55 @@ check_stale() {
   die "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set stale_shadow = \"warn\""
 }
 
-# WS-04: warns once per repo in mnt-workspaces/ without relative worktrees
-warn_relative_worktrees() {
+# WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
+# worktree.useRelativePaths is not true, one name per line
+repos_without_relpaths() {
   local d
   for d in "$WS_DIR"/*/; do
     d=${d%/}
     { [ "${d##*/}" != worktrees ] && [ -e "$d/.git" ]; } || continue
-    [ "$(git -C "$d" config --bool worktree.useRelativePaths 2>/dev/null)" != true ] ||
-      continue
-    warn "mnt-workspaces/${d##*/}: worktree.useRelativePaths is not true; worktrees will not resolve in the container; run: git -C $d config worktree.useRelativePaths true"
+    [ "$(git -C "$d" config --bool worktree.useRelativePaths 2>/dev/null)" = true ] ||
+      echo "${d##*/}"
   done
 }
 
-# Step 5 of CM-09: the effective mounts file and mnt-home/, then WS-04
+# WS-04: config validate warns once per repo that up would set; nothing with
+# relative_worktrees = "off"
+warn_relative_worktrees() {
+  local r
+  [ "$(setting relative_worktrees on)" != off ] || return 0
+  while IFS= read -r r; do
+    warn "mnt-workspaces/$r: worktree.useRelativePaths is not true; 'up' sets it"
+  done < <(repos_without_relpaths)
+}
+
+# WS-04, AD-69: after the agent is up, sets relative worktrees inside it for
+# each repo without them. The setting turns on a repo extension that host Git
+# before 2.48 refuses, so then nothing is set. Only warns, never fails
+set_relative_worktrees() {
+  local v r
+  local -a repos
+  [ "$(setting relative_worktrees on)" != off ] || return 0
+  mapfile -t repos < <(repos_without_relpaths)
+  ((${#repos[@]})) || return 0
+  v=$(tool_version git)
+  if [ -z "$v" ] || ! version_ge "$v" 2.48; then
+    warn "host git ${v:-of unknown version} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container"
+    # TODO(step hints): print the hint line through the hint switch (HN-02)
+    echo "hint: install Git 2.48 or later on the host" >&2
+    return 0
+  fi
+  for r in "${repos[@]}"; do
+    if docker-compose exec -T agent git -C "/workspaces/$r" \
+      config worktree.useRelativePaths true </dev/null >/dev/null; then
+      echo "$PROG: set worktree.useRelativePaths in mnt-workspaces/$r"
+    else
+      warn "could not set worktree.useRelativePaths in mnt-workspaces/$r; worktrees will not resolve in the container; run: git -C $WS_DIR/$r config worktree.useRelativePaths true"
+    fi
+  done
+}
+
+# Step 5 of CM-09: the effective mounts file and mnt-home/
 check_mounts() {
   local msg
   if [ -f "$LOCAL_DIR/compose.mounts.yaml" ] || [ -f "$BASE_DIR/compose.mounts.yaml" ]; then
@@ -1380,7 +1416,6 @@ check_mounts() {
     ENTRY_SRC=()
     problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update'"
   fi
-  warn_relative_worktrees
 }
 
 # IV-01, IV-02: runs docker-compose config with the effective files and sets
@@ -1400,6 +1435,9 @@ check_invariants() {
   [ "$v" = none ] || INVARIANTS+=("agent network_mode is '$v', not none")
   jq -e '(.services.agent.cap_drop // []) | index("ALL") != null' <<<"$json" >/dev/null ||
     INVARIANTS+=("agent cap_drop does not contain ALL")
+  # AD-75: an added capability would undo cap_drop ALL, so cap_add stays empty
+  v=$(jq -r '(.services.agent.cap_add // []) | join(", ")' <<<"$json")
+  [ -z "$v" ] || INVARIANTS+=("agent cap_add adds $v")
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
   toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
@@ -1464,6 +1502,8 @@ validate_project() {
   # steps 4 and 5: keys, mounts, and relative worktrees
   check_keys
   check_mounts
+  # WS-04: validate only warns; up sets the value in the agent
+  warn_relative_worktrees
   ((VRC)) ||
     echo "$PROG: local files OK (${#ENTRY_SRC[@]} mounts, ${#SH_NAMES[@]} shadows)"
   # step 6: the start check, then the invariants
@@ -1633,7 +1673,10 @@ cf_mounts() {
   load_context
   read_shadows
   if ((update)); then
-    if [ -z "${SH_REC[$f]+x}" ] && ((!diff)); then
+    # SH-07: no record, or a record without its local file: shadow it (again),
+    # so the record and the ancestor match the current base file
+    if { [ -z "${SH_REC[$f]+x}" ] ||
+      { [ ! -e "$LOCAL_DIR/$f" ] && [ ! -L "$LOCAL_DIR/$f" ]; }; } && ((!diff)); then
       require_base_file "$f"
       make_shadow "$f"
     fi
@@ -1646,8 +1689,9 @@ cf_mounts() {
   fi
   if ((diff)); then show_diff "$EFF_REL"; return; fi
   [ ! -e "$MOUNTS_YAML" ] || ((update)) || backup_file "$MOUNTS_YAML"
-  # --force on an untracked file: record the base as its ancestor (SH-02)
-  [ -n "${SH_REC[$f]+x}" ] || set_ancestor "$f"
+  # SH-07, AD-75: --force regenerates from the current base file, so it sets
+  # the ancestor and the record to it; the result is never stale
+  ((update)) || set_ancestor "$f"
   printf '%s\n' "${RESULT[@]}" >"$MOUNTS_YAML"
   check_mounts_file "$MOUNTS_YAML"
   echo "$PROG: wrote $MOUNTS_YAML (${#ENTRY_SRC[@]} mounts)"
@@ -2113,20 +2157,15 @@ resolve_images() {
   IMAGES_RESOLVED=1
 }
 
-# A YAML double-quoted scalar of $1; $ is doubled, as Compose interpolates
-yaml_str() {
-  local s=${1//\\/\\\\}
-  s=${s//\"/\\\"}
-  printf '"%s"' "${s//\$/\$\$}"
-}
-
 # BI-03: writes the Compose override of the services to OVERRIDE in a temp
 # folder, removed at exit; image and pull_policy of each service, build of
-# a service with a build key; the broker only when $1 = on
+# a service with a build key; the broker only when $1 = on. The file is JSON
+# (valid YAML) built with jq; $ is doubled, as Compose interpolates
 OVERRIDE='' OVERRIDE_DIR=''
 write_override() {
-  local pair img base_image
+  local pair img base_image svcs='{}'
   ((IMAGES_RESOLVED)) || resolve_images
+  command -v jq >/dev/null || die "jq not found"
   if [ -z "$OVERRIDE_DIR" ]; then
     OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") ||
       die "cannot create a temp folder for the compose override"
@@ -2134,23 +2173,26 @@ write_override() {
   fi
   OVERRIDE=$OVERRIDE_DIR/compose.override.yaml
   base_image=$(setting base_image '' agent)
-  {
-    echo '# generated by sbxctr (BI-03); removed at exit'
-    echo 'services:'
-    for pair in "${IMAGE_VARS[@]}"; do
-      img=${pair%%:*}
-      [ "$img" != broker ] || [ "$1" = on ] || continue
-      printf '  %s:\n    image: %s\n    pull_policy: %s\n' "$img" \
-        "$(yaml_str "${SVC_IMAGE[$img]}")" "$(yaml_str "${SVC_PULL[$img]}")"
-      [ "${SVC_STEP[$img]}" = build ] || continue
-      printf '    build:\n      context: %s\n      dockerfile: %s\n' \
-        "$(yaml_str "${SVC_CTX[$img]}")" "$(yaml_str "${SVC_DF[$img]}")"
-      [ "$img" = agent ] || continue
-      # O33: the UID and GID of compose_env; BASE_IMAGE only when set
-      printf '      args:\n        AGENT_UID: "1000"\n        AGENT_GID: "1000"\n'
-      [ -z "$base_image" ] || printf '        BASE_IMAGE: %s\n' "$(yaml_str "$base_image")"
-    done
-  } >"$OVERRIDE" || die "cannot write $OVERRIDE"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*}
+    [ "$img" != broker ] || [ "$1" = on ] || continue
+    # O33: agent build args are the UID and GID of compose_env, BASE_IMAGE
+    # only when set
+    svcs=$(jq -n --argjson s "$svcs" --arg n "$img" \
+      --arg image "${SVC_IMAGE[$img]}" --arg pull "${SVC_PULL[$img]}" \
+      --arg step "${SVC_STEP[$img]}" --arg ctx "${SVC_CTX[$img]}" \
+      --arg df "${SVC_DF[$img]}" --arg base "$base_image" '
+      def esc: gsub("\\$"; "$$");
+      def args: {AGENT_UID: "1000", AGENT_GID: "1000"} +
+        if $base == "" then {} else {BASE_IMAGE: ($base | esc)} end;
+      def build: {context: ($ctx | esc), dockerfile: ($df | esc)} +
+        if $n == "agent" then {args: args} else {} end;
+      $s + {($n): ({image: ($image | esc), pull_policy: ($pull | esc)} +
+        if $step == "build" then {build: build} else {} end)}') ||
+      die "cannot build the compose override"
+  done
+  jq -n --argjson s "$svcs" '{services: $s}' >"$OVERRIDE" ||
+    die "cannot write $OVERRIDE"
 }
 
 # Removes the override folder of write_override, if any
@@ -3036,7 +3078,8 @@ pm_exec() {
     up)
       if [ "$BROKER" = on ]; then broker_up; else proxy_up; fi
       docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"}
-      check_agent_git ;;
+      check_agent_git
+      set_relative_worktrees ;;
     ps) docker-compose ps -a ;;
     stop) docker-compose stop ;;
     start)

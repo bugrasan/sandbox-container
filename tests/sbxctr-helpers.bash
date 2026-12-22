@@ -809,13 +809,13 @@ stub_digest() {
 }
 
 # jq filter $1 applied to the override of the last compose call (BI-03), or
-# of the last call of subcommand $2, read as JSON; "null" when missing
+# of the last call of subcommand $2; the override is JSON, so jq reads it
+# directly; "null" when missing
 ovr() {
   local f=$STUB_LOG.override
   [ -z "${2-}" ] || f=$STUB_LOG.override.$2
   [ -f "$f" ] || { echo "ovr: no override logged ($f)" >&2; return 1; }
-  python3 -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' \
-    "$f" | jq -r "$1"
+  jq -r "$1" "$f"
 }
 
 # Last docker-compose call in the stub log, except the image Git check (exec)
