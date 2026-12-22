@@ -538,6 +538,39 @@ log_git() {
   [ "$(manifest_value ref)" = refs/heads/dev ]
 }
 
+@test "SY-03 a server that refuses the commit gets a fetch of the full ref by name" {
+  local w=$TMP/base-work pr next real
+  real=$(command -v git)
+  # the commit of refs/pull/1/head is on no branch or tag
+  base_change pr 'printf "# pr\n" >>sbx-base/squid.conf'
+  pr=$NEW_SHA
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m next
+  next=$(git -C "$w" rev-parse HEAD)
+  git -C "$w" push -q origin HEAD:refs/tmp/next
+  git -C "$BASE_REPO" update-ref refs/pull/1/head "$pr"
+  git -C "$BASE_REPO" update-ref -d refs/heads/pr
+  git -C "$BASE_REPO" update-ref -d refs/tmp/next
+  git -C "$BASE_REPO" config uploadpack.allowReachableSHA1InWant false
+  git -C "$BASE_REPO" config uploadpack.allowAnySHA1InWant false
+  # A push to the pull request between ls-remote and the fetch: the listed
+  # commit is no tip any more, which protocol v0 refuses to send by hash
+  mkdir -p "$TMP/racegit"
+  printf '#!/usr/bin/env bash\ncase " $* " in\n*" ls-remote "*) %q "$@"; rc=$?; [ -e %q ] || { %q -C %q update-ref refs/pull/1/head %q; : >%q; }; exit $rc ;;\n*" fetch "*) %q "$@"; rc=$?; echo "fetch $rc" >>%q; exit $rc ;;\nesac\nexec %q "$@"\n' \
+    "$real" "$TMP/moved" "$real" "$BASE_REPO" "$next" "$TMP/moved" \
+    "$real" "$TMP/fetches" "$real" >"$TMP/racegit/git"
+  chmod +x "$TMP/racegit/git"
+  set_key project base_ref refs/pull/1/head
+  PATH=$TMP/racegit:$PATH GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version \
+    GIT_CONFIG_VALUE_0=0 sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; cat "$TMP/fetches" >&2; return 1; }
+  [ -e "$TMP/moved" ]
+  # the fetch by hash was refused; the fallback fetch found the commit
+  [ "$(head -n 1 "$TMP/fetches")" != "fetch 0" ] || { cat "$TMP/fetches" >&2; return 1; }
+  [ "$(manifest_value commit)" = "$pr" ]
+  [ "$(manifest_value ref)" = refs/pull/1/head ]
+  [ "$(tail -n 1 "$BASE/squid.conf")" = '# pr' ]
+}
+
 @test "SY-01 a partial commit hash is refused" {
   set_key project base_ref 8539a63
   tree_sum "$DEMO" >"$TMP/before"
@@ -646,6 +679,77 @@ log_git() {
   [ "$status" -eq 1 ]
   [[ ${stderr%%$'\n'*} == "sbxctr.sh: base_repo "*" is writable by the agent" ]] ||
     { echo "$stderr" >&2; return 1; }
+}
+
+# A work tree clone of the base repo in $WS/main with branch mybr; the
+# agent can move its refs
+agent_main_repo() {
+  git clone -q "$BASE_REPO" "$WS/main"
+  git -C "$WS/main" branch -q mybr
+}
+
+# Fails unless update refused base_repo $1 as agent-writable (SY-02) and
+# left sbx-base/ as it was (tree sum in $TMP/before)
+refused_writable() {
+  assert_error_hint "base_repo $1 is writable by the agent" \
+    "use a checkout outside mnt-workspaces/ and mnt-home/" || return 1
+  tree_sum "$BASE" | diff "$TMP/before" -
+}
+
+@test "SY-02 AD-75 a worktree whose Git folders are in mnt-workspaces/ is refused" {
+  agent_main_repo
+  git -C "$WS/main" worktree add -q "$TMP/sbx-wt" mybr
+  set_base_repo "$TMP/sbx-wt"
+  set_key project base_ref mybr
+  tree_sum "$BASE" >"$TMP/before"
+  sbx update
+  refused_writable "$TMP/sbx-wt"
+}
+
+@test "SY-02 AD-75 a gitdir outside whose commondir is in mnt-workspaces/ is refused" {
+  agent_main_repo
+  mkdir -p "$TMP/gd" "$TMP/wt2"
+  printf 'ref: refs/heads/mybr\n' >"$TMP/gd/HEAD"
+  printf '%s\n' "$WS/main/.git" >"$TMP/gd/commondir"
+  printf 'gitdir: %s\n' "$TMP/gd" >"$TMP/wt2/.git"
+  set_base_repo "$TMP/wt2"
+  tree_sum "$BASE" >"$TMP/before"
+  sbx update
+  refused_writable "$TMP/wt2"
+}
+
+@test "SY-02 AD-75 a .git symlink into mnt-workspaces/ is refused" {
+  agent_main_repo
+  mkdir -p "$TMP/sym-repo"
+  ln -s "$WS/main/.git" "$TMP/sym-repo/.git"
+  set_base_repo "$TMP/sym-repo"
+  tree_sum "$BASE" >"$TMP/before"
+  sbx update
+  refused_writable "$TMP/sym-repo"
+}
+
+@test "SY-02 AD-75 a relative gitdir resolves against the repo folder" {
+  agent_main_repo
+  git -C "$WS/main" worktree add -q "$TMP/a/b/rel-wt" mybr
+  # from the folder the command runs in ($DEMO), the path leads elsewhere
+  printf 'gitdir: %s\n' "$(realpath --relative-to="$TMP/a/b/rel-wt" \
+    "$WS/main/.git/worktrees/rel-wt")" >"$TMP/a/b/rel-wt/.git"
+  set_base_repo "$TMP/a/b/rel-wt"
+  set_key project base_ref mybr
+  tree_sum "$BASE" >"$TMP/before"
+  sbx update
+  refused_writable "$TMP/a/b/rel-wt"
+}
+
+@test "SY-02 a worktree of a repo outside the project is accepted" {
+  git clone -q "$BASE_REPO" "$TMP/outside"
+  git -C "$TMP/outside" worktree add -q -b mybr "$TMP/outside-wt"
+  set_base_repo "$TMP/outside-wt"
+  set_key project base_ref mybr
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(manifest_value ref)" = mybr ]
+  [ "$(manifest_value commit)" = "$FIX_COMMIT" ]
 }
 
 @test "S13 SY-01 env SBXCTR_BASE_REF beats the project file" {
@@ -1787,6 +1891,32 @@ EOF2
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -q '^sbxctr\.sh: warning: stale shadow: squid.conf' <<<"$stderr"
   no_hint
+}
+
+@test "HN-01 CM-09 config validate problem lines get no hint line" {
+  write_mounts_file .gone .dup .dup
+  mkdir -p "$DEMO/mnt-home/.dup"
+  set_key project stale_shadow maybe
+  set_key project relative_worktrees no
+  set_key agent working_dir /workspaces/nowhere
+  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: error: source missing: mnt-home/.gone"
+  stderr_has_line "sbxctr.sh: error: duplicate source '.dup'"
+  stderr_has_line "sbxctr.sh: error: mnt-workspaces/nowhere missing"
+  grep -q "^sbxctr.sh: error: stale_shadow 'maybe' is invalid" <<<"$stderr"
+  grep -q "^sbxctr.sh: error: \[project\] relative_worktrees is 'no'" <<<"$stderr"
+  no_hint
+}
+
+@test "HN-01 HN-04 the same mount problem keeps its hint line in up" {
+  write_mounts_file .gone
+  sbx up
+  [ "$status" -eq 1 ]
+  hint_after "error: source missing: mnt-home/.gone" \
+    "run '$RUN_HINT config validate' to check the project, or '$RUN_HINT help up' for the command"
+  no_compose_call
 }
 
 @test "HN-02 [user] hints = off drops only the hint lines" {

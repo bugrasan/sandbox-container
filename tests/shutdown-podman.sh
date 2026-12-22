@@ -28,8 +28,10 @@ read -ra compose <<< "${COMPOSE:-podman compose}"
 old_ref=${OLD_REF:-9fc87fb^}
 id=sbxshut$$
 orig_path=$PATH
-tmp=$here/.sbxshut-$$
-mkdir -m 700 "$tmp" || { echo "FAIL cannot create $tmp" >&2; exit 1; }
+# Outside the repo: SY-02 refuses a local base_repo ($here) that contains a
+# project's mnt-workspaces/; mktemp -d makes the folder with mode 700
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbxshut.XXXXXX") || { echo "FAIL cannot create a temp folder" >&2; exit 1; }
+chmod 700 "$tmp" || { echo "FAIL cannot set the mode of $tmp" >&2; rm -rf "$tmp"; exit 1; }
 built=
 fail=0
 projects=()

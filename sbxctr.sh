@@ -981,12 +981,57 @@ check_base_source() {
   [ -z "$p" ] || die "$p"
 }
 
-# Prints the AD-75 problem of base URL $1, if any: a local path the agent
-# can write in the project PROJECT_DIR
-base_writable_problem() {
-  if [[ $1 == /* ]] && agent_writable "$1" "$PROJECT_DIR"; then
-    echo "base_repo $1 is writable by the agent; use a checkout outside mnt-workspaces/ and mnt-home/"
+# Prints the first line of file $1 without "gitdir: " (with $2 = gitdir)
+# and trailing blanks, made absolute against folder $3; fails without one
+git_link() {
+  local line=''
+  IFS= read -r line 2>/dev/null <"$1" || [ -n "$line" ] || return 1
+  if [ -n "${2-}" ]; then
+    [[ $line == "gitdir: "* ]] || return 1
+    line=${line#gitdir: }
   fi
+  line=${line%%+([[:space:]])}
+  [ -n "$line" ] || return 1
+  [[ $line == /* ]] || line=$3/$line
+  realpath -m -- "$line"
+}
+
+# SY-02, AD-75: the folders Git reads for local repo $1, found without
+# running Git in it (SY-03), one per line: the repo (also a bare one), the
+# target of a .git symlink, the gitdir of a .git file (relative to the
+# repo), and the commondir of either (relative to its folder)
+repo_git_dirs() {
+  local r g d
+  local -a dirs
+  r=$(realpath -m -- "$1")
+  dirs=("$r")
+  g=$r/.git
+  # a .git folder can hold a commondir as well
+  if [ -L "$g" ]; then
+    g=$(realpath -m -- "$g")
+    dirs+=("$g")
+  elif [ -d "$g" ]; then
+    dirs+=("$g")
+  fi
+  if [ -f "$g" ] && g=$(git_link "$g" gitdir "$r"); then dirs+=("$g"); fi
+  for d in "${dirs[@]}"; do
+    echo "$d"
+    [ ! -f "$d/commondir" ] || git_link "$d/commondir" '' "$d" || true
+  done
+}
+
+# Prints the AD-75 problem of base URL $1, if any: a local repo that the
+# agent can write in the project PROJECT_DIR, by its path or by a folder
+# that Git reads for it (repo_git_dirs)
+base_writable_problem() {
+  local d
+  [[ $1 == /* ]] || return 0
+  while IFS= read -r d; do
+    if agent_writable "$d" "$PROJECT_DIR"; then
+      echo "base_repo $1 is writable by the agent; use a checkout outside mnt-workspaces/ and mnt-home/"
+      return 0
+    fi
+  done < <(repo_git_dirs "$1")
 }
 
 # Sets BASE_URL and BASE_REF from the keys base_repo and base_ref (SY-01)
@@ -1031,10 +1076,13 @@ fetch_failed() {
 
 # Resolves BASE_REF in BASE_URL with ls-remote (SY-03 step 1, MF-03) and
 # sets M_COMMIT and M_VERSION: a branch, then a tag (peeled), then a full
-# ref; a 40-hex ref is the commit itself
+# ref; a 40-hex ref is the commit itself. BASE_FULL_REF is the listed ref
+# name (empty for a hash), for the fallback fetch of fetch_commit
+BASE_FULL_REF=''
 resolve_base_ref() {
   local ref=$BASE_REF out s r k
   local -A refs=()
+  BASE_FULL_REF=''
   out=$(fetch_git ls-remote "$BASE_URL" 2>"$FETCH_WORK/git.err") ||
     fetch_failed "$ref"
   while IFS=$'\t' read -r s r; do
@@ -1047,12 +1095,14 @@ resolve_base_ref() {
   [ -n "$ref" ] || die "ref '' not found in $BASE_URL" "$(fetch_hint)"
   if [ -n "${refs[refs/heads/$ref]+x}" ]; then
     M_COMMIT=${refs[refs/heads/$ref]} M_VERSION=$ref+${refs[refs/heads/$ref]:0:7}
+    BASE_FULL_REF=refs/heads/$ref
     return
   fi
   if [ -n "${refs[refs/tags/$ref]+x}" ]; then r=refs/tags/$ref
   elif [ -n "${refs[$ref]+x}" ]; then r=$ref
   else die "ref '$ref' not found in $BASE_URL" "$(fetch_hint)"
   fi
+  BASE_FULL_REF=$r
   # an annotated tag is listed twice; <tag>^{} names its commit
   k="$r^{}"
   M_COMMIT=${refs[$k]:-${refs[$r]}}
@@ -1068,14 +1118,20 @@ resolve_base_ref() {
 # server that refuses a commit no ref names gets a full fetch of the refs
 fetch_commit() {
   local repo=$1
+  local -a specs=('+refs/heads/*:refs/sbx/heads/*' '+refs/tags/*:refs/sbx/tags/*')
   fetch_git init -q --bare "$repo" 2>"$FETCH_WORK/git.err" || fetch_failed "$BASE_REF"
   if fetch_git -C "$repo" fetch -q --no-tags --depth 1 "$BASE_URL" "$M_COMMIT" \
     2>"$FETCH_WORK/git.err"; then
     return
   fi
   mv "$FETCH_WORK/git.err" "$FETCH_WORK/git.err.first"
-  if ! fetch_git -C "$repo" fetch -q --no-tags "$BASE_URL" \
-    '+refs/heads/*:refs/sbx/heads/*' '+refs/tags/*:refs/sbx/tags/*' \
+  # a full ref outside heads and tags (such as refs/pull/<n>/head) is
+  # fetched by its name too, so that its commit is found
+  case $BASE_FULL_REF in
+    '' | refs/heads/* | refs/tags/*) ;;
+    *) specs+=("+$BASE_FULL_REF:refs/sbx/target") ;;
+  esac
+  if ! fetch_git -C "$repo" fetch -q --no-tags "$BASE_URL" "${specs[@]}" \
     2>"$FETCH_WORK/git.err" ||
     ! fetch_git -C "$repo" cat-file -e "$M_COMMIT^{commit}" 2>/dev/null; then
     # the error of the first try names the commit; report that one
@@ -1387,6 +1443,17 @@ stale_mode() {
   esac
 }
 
+# WS-04, S13.2: relative_worktrees takes on or off; any other value is a
+# problem (up: exit 1 before any compose call; validate: an error line)
+relative_worktrees_mode() {
+  local v
+  v=$(setting relative_worktrees on)
+  case $v in
+    on | off) ;;
+    *) problem "[project] relative_worktrees is '$v'; use \"on\" or \"off\"" ;;
+  esac
+}
+
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
 check_keys() {
   local p repo
@@ -1400,6 +1467,7 @@ check_keys() {
   [ -z "$p" ] || problem "$p"
   if check_working_dir; then check_working_dir_host; fi
   stale_mode
+  relative_worktrees_mode
   # IM-03, IM-05: the image keys and IMAGES.lock
   resolve_images check
 }
@@ -1462,10 +1530,10 @@ repos_without_relpaths() {
 }
 
 # WS-04: config validate warns once per repo that up would set; nothing with
-# relative_worktrees = "off"
+# relative_worktrees = "off" or an invalid value (reported by check_keys)
 warn_relative_worktrees() {
   local r
-  [ "$(setting relative_worktrees on)" != off ] || return 0
+  [ "$(setting relative_worktrees on)" = on ] || return 0
   while IFS= read -r r; do
     warn "mnt-workspaces/$r: worktree.useRelativePaths is not true; 'up' sets it"
   done < <(repos_without_relpaths)
@@ -1477,7 +1545,8 @@ warn_relative_worktrees() {
 set_relative_worktrees() {
   local v r
   local -a repos
-  [ "$(setting relative_worktrees on)" != off ] || return 0
+  # only "on" sets it; up has already refused an invalid value
+  [ "$(setting relative_worktrees on)" = on ] || return 0
   mapfile -t repos < <(repos_without_relpaths)
   ((${#repos[@]})) || return 0
   v=$(tool_version git)
@@ -2103,7 +2172,8 @@ compose_env() {
     list+=${list:+:}$EFF
   done
   write_override "$BROKER"
-  export COMPOSE_FILE=$list:$OVERRIDE
+  # an empty OVERRIDE: the lax commands run without it (override_failed)
+  export COMPOSE_FILE=$list${OVERRIDE:+:$OVERRIDE}
   for pair in "${IMAGE_VARS[@]}"; do
     export "${pair#*:}=${SVC_IMAGE[${pair%%:*}]}"
   done
@@ -2203,11 +2273,12 @@ build_folder() {
 
 # IM-03, IM-04: sets the SVC_* values of every service. $1 = check: invalid
 # keys and malformed lock records are problems and a lock record for another
-# reference warns (up, validate); build: keys only; else an invalid key
+# reference warns (up, validate); build: keys only; prefetch: as build, but
+# a missing Dockerfile below sbx-base/ is no problem; else an invalid key
 # counts as unset and a malformed record is skipped (the other commands)
 resolve_images() {
-  local mode=${1-} keys=0 pair img var v b on=0 strict
-  [[ $mode != check && $mode != build ]] || keys=1
+  local mode=${1-} keys=0 pair img var v b on=0 strict base abs
+  [[ $mode != check && $mode != build && $mode != prefetch ]] || keys=1
   [ "$(setting enabled off broker)" != on ] || on=1
   read_lock "$mode"
   for pair in "${IMAGE_VARS[@]}"; do
@@ -2236,6 +2307,13 @@ resolve_images() {
     # step 2: a build; the Dockerfile of the broker counts only with it on
     strict=$keys
     [ "$img" != broker ] || ((on)) || strict=0
+    # CM-05: before the fetch of update --rebuild, the new base may add a
+    # folder below sbx-base/; resolve_images build after the swap checks it
+    if [ "$mode" = prefetch ] && [ -n "$b" ]; then
+      abs=$b base=$(realpath -m -- "$BASE_DIR")
+      [[ $abs == /* ]] || abs=$PROJECT_DIR/$abs
+      [[ $(realpath -m -- "$abs") != "$base"/* ]] || strict=0
+    fi
     if [ -n "$b" ] && build_folder "$img" "$b" "$strict"; then
       SVC_STEP[$img]=build
       [ -z "$v" ] || SVC_IMAGE[$img]=$v
@@ -2258,15 +2336,19 @@ resolve_images() {
 # BI-03: writes the Compose override of the services to OVERRIDE in a temp
 # folder, removed at exit; image and pull_policy of each service, build of
 # a service with a build key; the broker only when $1 = on. The file is JSON
-# (valid YAML) built with jq; $ is doubled, as Compose interpolates
-OVERRIDE='' OVERRIDE_DIR=''
+# (valid YAML) built with jq; $ is doubled, as Compose interpolates. A
+# failure dies, or leaves OVERRIDE empty with OVERRIDE_LAX (override_failed)
+OVERRIDE='' OVERRIDE_DIR='' OVERRIDE_LAX=0
 write_override() {
   local pair img base_image svcs='{}'
   ((IMAGES_RESOLVED)) || resolve_images
-  command -v jq >/dev/null || die "jq not found"
+  command -v jq >/dev/null || { override_failed "jq not found"; return 0; }
   if [ -z "$OVERRIDE_DIR" ]; then
-    OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") ||
-      die "cannot create a temp folder for the compose override"
+    OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") || {
+      OVERRIDE_DIR=''
+      override_failed "cannot create a temp folder for the compose override"
+      return 0
+    }
     lock_traps
   fi
   OVERRIDE=$OVERRIDE_DIR/compose.override.yaml
@@ -2287,10 +2369,19 @@ write_override() {
         if $n == "agent" then {args: args} else {} end;
       $s + {($n): ({image: ($image | esc), pull_policy: ($pull | esc)} +
         if $step == "build" then {build: build} else {} end)}') ||
-      die "cannot build the compose override"
+      { override_failed "cannot build the compose override"; return 0; }
   done
   jq -n --argjson s "$svcs" '{services: $s}' >"$OVERRIDE" ||
-    die "cannot write $OVERRIDE"
+    { override_failed "cannot write $OVERRIDE"; return 0; }
+}
+
+# BI-03: an override that cannot be written dies, except with OVERRIDE_LAX
+# (stop, down, ps): they must work on a broken setup, so that a running
+# broker can be stopped; they warn and run Compose without the override
+override_failed() {
+  ((OVERRIDE_LAX)) || die "$1"
+  warn "$1; running without the image override"
+  OVERRIDE=''
 }
 
 # Removes the override folder of write_override, if any
@@ -3098,8 +3189,9 @@ pm_exec() {
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
   case $cmd in
-    # these must work with a broken config: the raw values, unchecked
-    stop | down | ps) check_working_dir lax ;;
+    # these must work with a broken config: the raw values, unchecked, and
+    # no override when it cannot be written (BI-03)
+    stop | down | ps) check_working_dir lax; OVERRIDE_LAX=1 ;;
     *) check_working_dir ;;
   esac
   # the project is known: the lock comes before any preflight, also with the
@@ -3139,6 +3231,7 @@ pm_exec() {
       # the keys and files of layout v2, before the settings checks
       check_working_dir_host
       stale_mode
+      relative_worktrees_mode
       resolve_images check
       read_shadows
       check_shadow_files
@@ -4559,8 +4652,9 @@ update_main() {
     # CM-05: the setting checks of up come before any change
     check_working_dir
     broker_is_on || true
-    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock
-    resolve_images build
+    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
+    # A build folder below sbx-base/ is checked after the swap (prefetch)
+    resolve_images prefetch
     read_lock check
     stale_mode
   fi

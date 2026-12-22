@@ -143,6 +143,53 @@ build_args() {
   done
 }
 
+# Fails unless the last compose call ran subcommand $1 without the override
+# and stderr warns with reason $2 (stop, down, and ps on a broken setup)
+ran_without_override() {
+  [ "$status" -eq 0 ] || { echo "$1: status $status: $stderr" >&2; return 1; }
+  grep -q "^docker-compose $1 " "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
+  [[ $(compose_var COMPOSE_FILE) != *compose.override.yaml* ]] ||
+    { echo "$1: $(compose_var COMPOSE_FILE)" >&2; return 1; }
+  grep -q "^sbxctr.sh: warning: $2" <<<"$stderr" || { echo "$1: $stderr" >&2; return 1; }
+  no_hint
+}
+
+@test "BI-03 without jq, stop, down, and ps warn and run without the override" {
+  local c
+  hide_command jq
+  for c in stop down ps; do
+    : >"$STUB_LOG"
+    sbx "$c"
+    ran_without_override "$c" 'jq not found'
+  done
+}
+
+@test "BI-03 with an unwritable TMPDIR, stop, down, and ps warn and run without the override" {
+  local c
+  for c in stop down ps; do
+    : >"$STUB_LOG"
+    run --separate-stderr env TMPDIR="$TMP/no/such/dir" "$SCRIPT" "$c"
+    ran_without_override "$c" 'cannot create a temp folder for the compose override'
+  done
+}
+
+@test "BI-03 up and start still die without jq or with an unwritable TMPDIR" {
+  local c
+  for c in up start; do
+    : >"$STUB_LOG"
+    run --separate-stderr env TMPDIR="$TMP/no/such/dir" "$SCRIPT" "$c"
+    [ "$status" -eq 1 ] || { echo "$c: status $status: $stderr" >&2; return 1; }
+    [[ $stderr == *"cannot create a temp folder for the compose override"* ]] ||
+      { echo "$c: $stderr" >&2; return 1; }
+  done
+  hide_command jq
+  for c in up start; do
+    sbx "$c"
+    [ "$status" -eq 1 ] || { echo "$c: status $status: $stderr" >&2; return 1; }
+    [[ $stderr == *"jq not found"* ]] || { echo "$c: $stderr" >&2; return 1; }
+  done
+}
+
 @test "IM-03 IM-04 the image key of a section sets the image of its service" {
   set_key agent image ghcr.io/me/agent:5
   set_key proxy image localhost/my-proxy:dev

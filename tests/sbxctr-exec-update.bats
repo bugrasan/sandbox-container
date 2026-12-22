@@ -690,6 +690,36 @@ STUB
   run ! grep -q '^docker-compose pull [^|]*\(agent\|proxy\)' "$STUB_LOG"
 }
 
+@test "CM-05 --rebuild accepts a build folder below sbx-base/ that only the new base provides" {
+  base_change main 'mkdir -p images/extra && printf "FROM scratch\n" >images/extra/Dockerfile'
+  base_tag v8
+  export SBXCTR_BASE_REF=v8
+  set_key agent build sbx-base/images/extra
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -f "$BASE/images/extra/Dockerfile" ]
+  grep -q '^docker-compose build agent ' "$STUB_LOG" ||
+    { cat "$STUB_LOG" >&2; return 1; }
+}
+
+@test "CM-05 --rebuild still refuses a missing build folder outside sbx-base/ before pm down" {
+  set_key agent build sbx-local/images/nope
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"sbx-local/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
+  no_compose_call
+}
+
+@test "CM-05 --rebuild checks a build folder below sbx-base/ after the swap" {
+  release_v8_squid
+  set_key agent build sbx-base/images/nope
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"sbx-base/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
+  [ "$(manifest_value version)" = v8 ]
+  run ! grep -q '^docker-compose \(build\|pull\|up\) ' "$STUB_LOG"
+}
+
 @test "UP-09 --rebuild asks no question" {
   run --separate-stderr bash -c '"$1" update --rebuild </dev/null' _ "$SCRIPT"
   [ "$status" -eq 0 ]
