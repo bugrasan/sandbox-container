@@ -1,0 +1,81 @@
+# Threat model – agent sandbox
+
+This file says what the sandbox defends against, and what it does not.
+It is the yardstick for security findings from reviews, human or automated ([AD-76](arch-decisions.md#ad-76--a-threat-model-as-the-yardstick-for-review-findings)).
+It follows the four questions of the [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/), as summarized in the [OWASP Threat Modeling Cheat Sheet](https://raw.githubusercontent.com/OWASP/CheatSheetSeries/master/cheatsheets/Threat_Modeling_Cheat_Sheet.md):
+what are we working on, what can go wrong, what are we going to do about it, and did we do a good enough job.
+There is no single industry standard for threat models; the cheat sheet says so too.
+
+## TM-01 – System (what are we working on)
+
+Components:
+- the host: you, `sbxctr.sh`, Podman or Docker, and the project folder (`docs/spec-layout-v2.md`, LY)
+- `agent`: the container the AI agent works in
+- `proxy`: Squid with an allowlist, the only way out to the network
+- `broker`: mints short-lived GitHub App tokens, when `[broker] enabled = "on"` (`docs/spec-gh-token-broker.md`)
+- `socket`: a one-shot helper that sets the owner of the proxy socket volume
+
+Trust boundaries:
+- B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06)
+- B2 agent ↔ network: the agent has `network_mode: none` and reaches the proxy only through a Unix socket
+- B3 agent ↔ GitHub credentials: the agent reads a token from the broker socket; the App private key stays in the broker's memory
+- B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, and the base fetch from `base_repo`
+
+## TM-02 – Assets
+
+- host files outside the mounts, and the rights of the host user
+- credentials: the GitHub App private key, the host Git identity, and SSH keys
+- the network policy: only allowlisted hosts are reachable
+- the sandbox config, because it defines the walls of TM-04
+
+## TM-03 – Attacker
+
+The agent is untrusted.
+A prompt injection, for example in a README, an issue, or a web page it reads, can steer it.
+It can:
+- read and write everything below its mounts, including the Git data of the repos in `mnt-workspaces/`
+- run any code in the container as its user
+- send requests through the proxy, and read a token from the broker when the broker is on
+- wait until you run `sbxctr.sh` later, for example `update`, `build`, or `up`
+
+## TM-04 – Threats and responses (what can go wrong, and what we do about it)
+
+Each threat uses a STRIDE category; each response is mitigate, eliminate, transfer, or accept.
+
+| Boundary | Threat (STRIDE) | Response | Rules |
+|---|---|---|---|
+| B1 | Tampering: the agent writes files that define the sandbox | Mitigate: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config are never mounted into the agent; `up` refuses a compose config that mounts them | LY-05, IV-01 |
+| B2 | Information disclosure: the agent sends data to any host | Mitigate: agent `network_mode: none`; Squid allows only the hosts in `squid.conf` | IV-01, `sbx-base/squid.conf` |
+| B3 | Information disclosure, elevation of privilege: the agent gets the App key or a broad token | Mitigate: the key never enters the agent; tokens are short-lived and limited to named repos and permissions | `docs/spec-gh-token-broker.md`, BR-04, BR-05 |
+| B4 | Tampering: agent-written data becomes sandbox config | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir the agent can write is refused; invariant checks run before every `up` | SH-01 to SH-07, MF-01, CM-09, SY-02, IV-01 |
+| All | Elevation of privilege: Linux capabilities in the agent | Mitigate: `cap_drop: ALL`, an empty `cap_add`, and `no-new-privileges` | IV-01, `sbx-base/compose.yaml` |
+| All | Denial of service inside the container (CPU, disk, a fetch that fails) | Accept | – |
+
+## TM-05 – Out of scope (trusted by assumption)
+
+- you, the host, the kernel, and the container runtime; container escapes through their bugs
+- setups you build by hand on the host, for example symlinks inside a `.git` folder, `git-new-workdir` copies, or compose shadows that add mounts or volumes
+- `up --unsafe`, which you choose knowingly (IV-04)
+- the sources you choose: `base_repo` and `base_ref`, GHCR, and the base images
+- code that you push, merge, or publish after your own review
+- side channels between containers on the same host
+
+## TM-06 – Triage of review findings
+
+Apply these steps to each security finding:
+1. Can the agent (TM-03) cause it across a boundary of TM-01 without a precondition from TM-05?
+   - no: out of scope; close it with a reference to TM-05, and add a docs note when users could build the setup by mistake
+2. If yes: rate it with SSVC (Stakeholder-specific Vulnerability Categorization), using the CISA decision table `data/csv/cisa/cisa_coordinator_2_0_3.csv` of [CERTCC/SSVC](https://github.com/CERTCC/SSVC)
+   - decision points: Exploitation (none, public PoC, active), Automatable (yes, no), Technical Impact (partial, total), and Mission and Well-Being Impact (low, medium, high)
+   - outcome act or attend: fix it in the current change
+   - outcome track or track\*: fix it when a TM-04 rule promises the opposite, else add a `docs/tech-debt.md` entry with the SSVC path and a CVSS vector
+3. Record the response of TM-04: mitigate, eliminate, transfer, or accept
+
+Examples from PR #52:
+- a local `base_repo` that is a `git worktree` of a repo in `mnt-workspaces/`: in scope, and SY-02 promised to refuse it, so it was fixed
+- a local `base_repo` with symlinked `refs/` inside `.git`: needs a hand-made setup (TM-05), so it is out of scope ([TD-21](tech-debt.md#td-21--local-base_repo-with-symlinked-refs-or-objects-inside-git))
+
+## TM-07 – Review (did we do a good enough job)
+
+- Check this file when a boundary, a service, a mount, or a credential path changes
+- A change that adds a boundary or an asset updates TM-01 to TM-04 in the same pull request

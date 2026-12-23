@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Shutdown behavior of the proxy and agent services in cfg-01-compose.yaml:
+# Shutdown behavior of the proxy and agent services in sbx-base/compose.yaml:
 # init: true, TERM forwarding to the background children, waiting for them,
 # fail-fast when a child exits, and the optional broker bridge; the service
 # command scripts run for real against fake squid and socat; no container
@@ -9,7 +9,7 @@
 
 bats_require_minimum_version 1.5.0
 
-COMPOSE=$BATS_TEST_DIRNAME/../cfg-01-compose.yaml
+COMPOSE=$BATS_TEST_DIRNAME/../sbx-base/compose.yaml
 
 # Prints the YAML block of service $1 (from "  name:" to the next service)
 service_block() {
@@ -117,8 +117,8 @@ children_termed() {
   service_block agent | grep -qx '    init: true'
 }
 
-@test "proxy grace period exceeds the template's 15 s shutdown_lifetime" {
-  l=$(sed -n 's/^shutdown_lifetime \([0-9]*\) seconds$/\1/p' "$BATS_TEST_DIRNAME/../templates/squid.conf")
+@test "proxy grace period exceeds the base squid.conf's 15 s shutdown_lifetime" {
+  l=$(sed -n 's/^shutdown_lifetime \([0-9]*\) seconds$/\1/p' "$BATS_TEST_DIRNAME/../sbx-base/squid.conf")
   [ "$l" -eq 15 ]
   g=$(service_block proxy | sed -n 's/^    stop_grace_period: \([0-9]*\)s$/\1/p')
   [ "${g:-0}" -gt "$l" ]

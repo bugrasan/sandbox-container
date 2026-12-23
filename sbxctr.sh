@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# sbxctr.sh – sandbox control: set up a project folder (init), run the sandbox
-# with rootless Podman (pm), manage config and local files (config), and print
-# completion
+# sbxctr.sh – sandbox control: set up a project folder (init), fetch its base
+# snapshot (update), shadow base files (shadow, diff), run the sandbox with
+# rootless Podman (pm), manage config files (config), lock images (images),
+# and print completion
 # Messages and generated code contain literal $(...) and backticks on purpose
 # shellcheck disable=SC2016
 
@@ -29,11 +30,10 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=6
+readonly VERSION=7
 readonly PROG=${0##*/}
-# How a user runs this script in hints: the project copy needs './'
-RUN=$PROG
-[ "$PROG" != sbxctr.sh ] || RUN=./sbxctr.sh
+# How a user runs this script in hints; a project holds no copy (V7-20)
+readonly RUN=$PROG
 
 # Both variables change getopt parsing (operand order, exit codes of -T)
 unset POSIXLY_CORRECT GETOPT_COMPATIBLE
@@ -48,15 +48,15 @@ if [ "$getopt_rc" -ne 4 ]; then
 fi
 unset getopt_rc
 
-readonly DEFAULT_SANDBOX_URL=https://github.com/bugrasan/sandbox-container
+readonly DEFAULT_BASE_REPO=bugrasan/sandbox-container
 readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
-readonly MOUNTS_YAML=local/compose.mounts.yaml
-readonly LOCAL_FILES=(squid.conf compose.mounts.yaml)
-readonly TVERSION_RE='^# sbxctr-template: ([0-9]+)$'
-readonly ENTRY_RE='^[[:space:]]*-[[:space:]]+"?\.\./mounts/([^":]+):/home/vscode/([^":]+)(:[a-zA-Z,]+)?"?[[:space:]]*(#.*)?$'
+readonly NAME_HINT="use lowercase letters, digits, and '-'; start with a letter; max 40"
+# The local mounts file that 'config mounts' writes (SH-07)
+readonly MOUNTS_YAML=sbx-local/compose.mounts.yaml
+readonly ENTRY_RE='^[[:space:]]*-[[:space:]]+"?\.\./mnt-home/([^":]+):/home/vscode/([^":]+)(:[a-zA-Z,]+)?"?[[:space:]]*(#.*)?$'
 readonly COMMENTED_RE='^([[:space:]]*)#[[:space:]]*(-[[:space:]]+.*)$'
 readonly MODE_RE='^(ro|rw|z|Z)(,(ro|rw|z|Z))*$'
-readonly LOOSE_SRC_RE="\.\./mounts/([^\"':,[:space:]]+)"
+readonly LOOSE_SRC_RE="\.\./mnt-home/([^\"':,[:space:]]+)"
 readonly LOOSE_TGT_RE="/home/vscode/([^\"':,[:space:]]+)"
 readonly IGNORED_RE='^[[:space:]]*((#.*)?|(services|agent|volumes):[[:space:]]*(\[\])?[[:space:]]*(#.*)?)$'
 readonly VOLUMES_RE='^([[:space:]]*)volumes:[[:space:]]*(\[\])?[[:space:]]*(#.*)?$'
@@ -83,26 +83,29 @@ Usage: $PROG <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         pull the sandbox repo and show template changes
+  update         fetch the base snapshot again and list stale shadows
+  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
+  diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
   doctor         check the tools and settings on this host
 
 Sandbox (see '$PROG help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the images
+  build          build the local images
   up             start the sandbox (--build: build first)
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see '$PROG help config'):
   config         show, generate, and validate config and policy files
+  images         lock the image digests (see '$PROG help images')
 
 Other:
   completion     print or install shell completion for bash or zsh
@@ -113,7 +116,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), pm (alias podman)
+Groups: config (alias cf), images, pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$PROG help <group>' for the commands of a group.
 HELP
@@ -128,19 +131,20 @@ Each command also works at top level: $PROG up, $PROG ps, ...
 The top-level form follows the runtime key (podman or docker).
 
 Commands:
-  build          build the images
+  build          build the local images
   up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
-  proxy-restart  check local/squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs broker = "on")
-  broker-check   check the broker and gh in the agent (needs broker = "on")
+  proxy-restart  check squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
+  --unsafe       up: start despite failed invariant checks
   --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
   --revoke-grace up, start, broker-restart: old-token grace, seconds
   --now          down: stop fast, per-container timeout (default 3 s)
@@ -154,7 +158,7 @@ config_help() {
   cat <<HELP
 Usage: $PROG config <command> [options]        alias: cf
 
-Manage the TOML config files and the local policy files.
+Manage the TOML config files and the local files of the project.
 
 Files:
   user     $(user_config_path)
@@ -167,16 +171,15 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config files, policy files, mounts, and broker settings
-  policy    create or compare the local policy files
-  mounts    generate or merge local/compose.mounts.yaml
+  validate  check the config, base, shadows, mounts, and broker settings
+  mounts    generate or merge sbx-local/compose.mounts.yaml
 
 Options:
   --user       use the user file (show, path, gen, validate)
   --project    use the project file (show, path, gen, validate)
   --dry-run    gen: print the template to stdout; write nothing
-  --diff       gen, policy, mounts: print a diff; write nothing
-  --force      gen, policy, mounts: overwrite; keep a backup
+  --diff       gen, mounts: print a diff; write nothing
+  --force      gen, mounts: overwrite; keep a backup
   --update     mounts: merge new mount folders into the file (default)
   -h, --help   show this help
 
@@ -184,6 +187,25 @@ Read commands (show, path, validate) default to both scopes.
 The write command gen needs --user or --project.
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$PROG config <command> -h' for the options of one command.
+HELP
+}
+
+images_help() {
+  cat <<HELP
+Usage: $PROG images <command> [options]
+
+Lock the published images of this project to their digests.
+The lock is sbx-local/IMAGES.lock; up uses it unless an image variable is set.
+
+Commands:
+  lock      pull the images and write their digests to the lock
+  update    pull the images again and rewrite the lock
+
+Options:
+  -h, --help   show this help
+
+Exit codes: 0 ok, 1 error, 2 usage
+Run '$PROG images <command> -h' for the options of one command.
 HELP
 }
 
@@ -200,19 +222,33 @@ cmd_info() {
   case $1 in
     init)
       CI_USAGE='init [--here|--name <n>|--dir <p>] [--repo <url>] [options]'
-      CI_DESC='Create a project folder with the repo and the sandbox clones.'
+      CI_DESC='Create a project folder with the base snapshot and the repo.'
       CI_OPTS=('--here|use the current folder as the project folder'
         '--name <name>|project name; folder is <code-dir>/_<name>'
         '--dir <path>|project folder; name is its basename'
-        '--repo <url>|repo to clone (required unless --here)'
+        '--repo <url>|repo to clone into mnt-workspaces/<name>'
         '--code-dir <path>|folder that holds projects; excludes --dir'
-        '--sandbox-url <url>|sandbox repo to clone'
+        '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
+        "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
         '--interactive|ask for missing values and confirm the plan') ;;
     update)
       CI_USAGE='update [--dry-run]'
-      CI_DESC='Pull the sandbox repo and compare changed templates with local/.'
+      CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
       CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout') ;;
+    shadow)
+      CI_USAGE='shadow [--ack] <file>'
+      CI_DESC='Copy a base file to sbx-local/ to edit it, or accept a changed base.'
+      CI_OPTS=('--ack|accept the current base file as the new ancestor') ;;
+    diff)
+      CI_USAGE='diff <file>'
+      CI_DESC='Show a 3-way merge of the shadow, its ancestor, and the base file.' ;;
+    'images lock')
+      CI_USAGE='images lock'
+      CI_DESC='Pull the published images and write their digests to the lock.' ;;
+    'images update')
+      CI_USAGE='images update'
+      CI_DESC='Pull the images again and rewrite the lock.' ;;
     exec)
       CI_USAGE='exec [--service agent|proxy|broker] [--] [<command>...]'
       CI_DESC='Run a command in a running container of this project (default: bash).'
@@ -261,22 +297,22 @@ Exit 1 if a required check fails.' ;;
       CI_DESC='List every key with sections, default, and explanation.' ;;
     'config validate')
       CI_USAGE='config validate [--user|--project]'
-      CI_DESC='Check the config files; in a project also policy, mounts, and broker.'
+      CI_DESC='Check the config files; in a project also base, shadows, and mounts.'
       CI_OPTS=("$user" "$project") ;;
-    'config policy')
-      CI_USAGE='config policy [--force|--diff]'
-      CI_DESC='Create or compare the local policy files (squid.conf, mounts).'
-      CI_OPTS=("--force|$force" "$diff") ;;
     'config mounts')
       CI_USAGE='config mounts [--update|--force] [--diff]'
-      CI_DESC='Generate or merge local/compose.mounts.yaml from ../mounts/.'
+      CI_DESC='Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
       CI_OPTS=('--update|merge new mount folders into the file (default)'
         "--force|$force" "$diff") ;;
-    build | 'pm build') CI_USAGE=$1 CI_DESC='Build the images.' ;;
+    build | 'pm build')
+      CI_USAGE="$1 [--pull]"
+      CI_DESC='Build the local images.'
+      CI_OPTS=('--pull|pull newer base images') ;;
     up | 'pm up')
-      CI_USAGE="$1 [--build] [--max-runtime <dur>] [--revoke-grace <sec>]"
+      CI_USAGE="$1 [--build] [--unsafe] [options]"
       CI_DESC='Start the sandbox.'
-      CI_OPTS=('--build|build the images first' "$rt" "$grace") ;;
+      CI_OPTS=('--build|build the images first'
+        '--unsafe|start despite failed invariant checks' "$rt" "$grace") ;;
     ps | 'pm ps') CI_USAGE=$1 CI_DESC='List the containers.' ;;
     stop | 'pm stop') CI_USAGE=$1 CI_DESC='Stop the containers.' ;;
     start | 'pm start')
@@ -288,14 +324,14 @@ Exit 1 if a required check fails.' ;;
       CI_DESC='Remove the containers and their volumes.'
       CI_OPTS=('--now|stop fast; per-container timeout, default 3 s') ;;
     proxy-restart | 'pm proxy-restart')
-      CI_USAGE=$1 CI_DESC='Check local/squid.conf with squid and restart the proxy.' ;;
+      CI_USAGE=$1 CI_DESC='Check squid.conf with squid and restart the proxy.' ;;
     broker-restart | 'pm broker-restart')
       CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
-      CI_DESC='Restart the token broker and load the GitHub App key (needs broker = "on").'
+      CI_DESC='Restart the token broker and load the GitHub App key (needs [broker] enabled).'
       CI_OPTS=("$rt" "$grace") ;;
     broker-check | 'pm broker-check')
       CI_USAGE=$1
-      CI_DESC='Check the broker, the token, and gh in the agent (needs broker = "on").
+      CI_DESC='Check the broker, the token, and gh in the agent (needs [broker] enabled).
 Report only; exit 1 if a check fails.' ;;
     test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
     *) die "internal error: no help for '$1'" ;;
@@ -391,7 +427,7 @@ parse_opts() {
   done
   ARGS=("$@")
   case $display in
-    exec | completion | help) ;;
+    exec | completion | help | shadow | diff) ;;
     *) [ ${#ARGS[@]} -eq 0 ] || uerr "unexpected argument '${ARGS[0]}'" ;;
   esac
   case $display in
@@ -435,7 +471,8 @@ excl() {
 
 group_cmds() {
   case $1 in
-    config) echo 'show path gen keys validate policy mounts' ;;
+    config) echo 'show path gen keys validate mounts' ;;
+    images) echo 'lock update' ;;
     pm) echo 'build up ps stop start down proxy-restart broker-restart broker-check test' ;;
   esac
 }
@@ -447,25 +484,89 @@ help_main() {
   a=${ARGS[0]-} b=${ARGS[1]-}
   if [ ${#ARGS[@]} -eq 0 ]; then short_help; return; fi
   case $a in
-    config | cf | pm | podman)
-      g=config
-      [ "$a" != pm ] && [ "$a" != podman ] || g=pm
+    config | cf | pm | podman | images)
+      case $a in cf) g=config ;; podman) g=pm ;; *) g=$a ;; esac
       if [ -z "$b" ]; then
-        if [ "$g" = pm ]; then pm_help; else config_help; fi
+        "${g}_help"
       elif [[ " $(group_cmds "$g") " == *" $b "* ]]; then
         print_cmd_help "$g $b"
       else
         uerr "unknown topic '$b'"
       fi ;;
-    init | update | exec | completion | install | doctor | help | dk | docker | build | up | ps | \
-      stop | start | down | proxy-restart | broker-restart | broker-check | test)
+    init | update | shadow | diff | exec | completion | install | doctor | help | dk | docker | \
+      build | up | ps | stop | start | down | proxy-restart | broker-restart | broker-check | test)
       [ -z "$b" ] || uerr "unknown topic '$b'"
       print_cmd_help "${a/docker/dk}" ;;
     *) uerr "unknown topic '$a'" ;;
   esac
 }
 
-die() { echo "$PROG: $*" >&2; exit 1; }
+# --- errors and hints (HN, AD-68) ---
+
+# HN-04: the hint of an error without a specific next step
+default_hint() {
+  echo "run '$RUN config validate' to check the project, or '$RUN help${SEE:+ $SEE}' for the command"
+}
+
+# HN-02: the hint switch, on or off; empty until hints_on first reads it.
+# ERR_MSG and ERR_HINT are the parts of a message that split_message sets
+HINTS='' ERR_MSG='' ERR_HINT=''
+
+# Succeeds unless hints are off (HN-02): env SBXCTR_HINTS, then [user] hints
+# of the user file, read quietly when CONF lacks it (not every command
+# loads the user file); an invalid value warns once and counts as on
+hints_on() {
+  local v=${SBXCTR_HINTS:-}
+  local -A ucf=()
+  if [ -z "$HINTS" ]; then
+    [ -n "$v" ] || v=${CONF[user.hints]:-}
+    if [ -z "$v" ]; then
+      parse_config_file "$(user_config_path)" ucf user 2>/dev/null || true
+      v=${ucf[user.hints]:-}
+    fi
+    case ${v:-on} in
+      on | off) HINTS=${v:-on} ;;
+      *) HINTS=on; warn "hints '$v' is invalid; use on or off" ;;
+    esac
+  fi
+  [ "$HINTS" = on ]
+}
+
+# Prints hint $1 (HN-01: "hint: " and its first line; later lines come
+# indented) on stderr, cyan on a terminal without NO_COLOR (HN-06);
+# nothing for an empty hint or with hints off
+print_hint() {
+  { [ -n "$1" ] && hints_on; } || return 0
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[36m%s\e[0m\n' "hint: $1" >&2
+  else
+    printf '%s\n' "hint: $1" >&2
+  fi
+}
+
+# HN-03: splits message $1 at its last '; run', '; use', or '; see' into
+# ERR_MSG (what failed) and ERR_HINT (the step); the last, as a value the
+# user gave comes before the step. No such step leaves ERR_MSG whole
+split_message() {
+  ERR_MSG=${1%; @(run|use|see)[ :]*} ERR_HINT=''
+  [ "$ERR_MSG" = "$1" ] || ERR_HINT=${1:${#ERR_MSG}+2}
+}
+
+# Prints error $1 and its hint, then exits 1 (HN-01): the hint is $2 (then
+# $1 stays whole), else the step split off $1 (HN-03), else the default
+# hint. With DIE_WHOLE set (a caller that captures the message) it prints
+# $1 as one line and no hint
+DIE_WHOLE=''
+die() {
+  if [ -n "$DIE_WHOLE" ]; then echo "$PROG: $1" >&2; exit 1; fi
+  ERR_MSG=$1 ERR_HINT=''
+  [ -n "${2-}" ] || split_message "$1"
+  # the switch is read first, so its warning comes before the error line
+  hints_on || true
+  echo "$PROG: $ERR_MSG" >&2
+  print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
+  exit 1
+}
 
 # config validate sets WARN_AS=error to report TOML problems as errors
 WARN_AS=warning WARN_COUNT=0
@@ -479,20 +580,16 @@ warn() {
   fi
 }
 
+# A project name may not be a folder name of mnt-workspaces/ that sbxctr uses
 is_reserved() {
   case $1 in
-    sandbox | worktrees | mounts | sandbox-local) return 0 ;;
+    worktrees) return 0 ;;
   esac
   return 1
 }
 
 reject_reserved() {
   ! is_reserved "$1" || die "'$1' is reserved"
-}
-
-# Prints <n> or <n>-<tag> of the 'readonly VERSION=' line of file $1 (never sourced)
-script_version() {
-  sed -n '/^readonly VERSION=[0-9][0-9]*\(-[a-z0-9][a-z0-9_]*\)\{0,1\}$/{s/^readonly VERSION=//p;q;}' "$1"
 }
 
 # Sets PROJECT_DIR to the first folder at or above $PWD that holds a file sbxctr.toml
@@ -526,41 +623,630 @@ project_name() {
   local base=${PROJECT_DIR##*/}
   NAME=${base#_}
   [[ $NAME =~ $NAME_RE ]] ||
-    die "invalid project name '$NAME' from $PROJECT_DIR: use lowercase letters, digits, and '-'; start with a letter; max 40"
+    die "invalid project name '$NAME' from $PROJECT_DIR: $NAME_HINT"
   reject_reserved "$NAME"
 }
 
-load_context() {
-  local theirs
+# Sets the folder variables of the layout (LY-01) and runs from the root
+# (CM-01); needs no sbx-base/, so update can fetch a missing one
+project_paths() {
   load_project_config
   project_name
-  SBX_DIR=$PROJECT_DIR/sandbox
-  [ -d "$SBX_DIR" ] || die "$SBX_DIR missing; the project root has an sbxctr.toml but no sandbox/ folder"
-  [ -f "$SBX_DIR/sbxctr.sh" ] || die "$SBX_DIR/sbxctr.sh missing"
-  theirs=$(script_version "$SBX_DIR/sbxctr.sh")
-  if [[ $theirs =~ ^[0-9]+$ && $VERSION =~ ^[0-9]+$ ]] && ((VERSION < theirs)); then
-    warn "installed sbxctr.sh version $VERSION is older than the project copy version $theirs in $SBX_DIR/sbxctr.sh; run '$SBX_DIR/sbxctr.sh install --force'"
+  BASE_DIR=$PROJECT_DIR/sbx-base
+  LOCAL_DIR=$PROJECT_DIR/sbx-local
+  MOUNTS_DIR=$PROJECT_DIR/mnt-home
+  WS_DIR=$PROJECT_DIR/mnt-workspaces
+  cd "$PROJECT_DIR"
+}
+
+# Every project command needs the base snapshot (CM-02); with $1 = lax, a
+# MANIFEST it cannot read is left to the caller (config validate)
+load_context() {
+  project_paths
+  [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update'"
+  [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update'"
+  [ "${1-}" = lax ] || load_manifest
+}
+
+# --- base snapshot (MF, SY) and shadows (SH) ---
+
+# Names that are never base files and never shadows (LY-04)
+readonly RESERVED_NAMES=' MANIFEST SHADOWS IMAGES.lock .ancestor images '
+readonly SHA_RE='^[0-9a-f]{64}$'
+
+# Prints the lowercase hex sha256 of file $1
+sha256_of() {
+  local s
+  s=$(sha256sum <"$1") || die "cannot hash $1"
+  echo "${s%% *}"
+}
+
+# Succeeds when $1 may name a base file: one plain name, not reserved
+plain_name() {
+  [[ -n $1 && $1 != . && $1 != .. && $1 != */* && $1 != *[$'\t\n']* ]] &&
+    [[ $RESERVED_NAMES != *" $1 "* ]]
+}
+
+# Succeeds when $1 is a file path below images/ (MF-01, LY-02): hashed in
+# MANIFEST, but never a base file, so never shadowed or resolved
+image_path() {
+  local c
+  local -a parts
+  [[ $1 == images/?* && $1 != *[$'\t\n']* && $1 != */ ]] || return 1
+  IFS=/ read -ra parts <<<"${1#images/}"
+  for c in "${parts[@]}"; do
+    [[ -n $c && $c != . && $c != .. ]] || return 1
+  done
+}
+
+# Reads the MANIFEST file $1 (MF-01, MF-02); $2 names it in messages. Sets
+# M_FORMAT, M_VERSION, M_SOURCE, M_REF, M_COMMIT, M_FILES (name -> sha256),
+# and M_NAMES (sorted); on a problem sets M_ERR and fails. The format is
+# checked first, since a newer format may change everything else
+read_manifest() {
+  local file=$1 label=$2 line rec a b err='' r
+  local -A seen=()
+  M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
+  M_FILES=() M_NAMES=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ -z $line || $line == '#'* ]] && continue
+    IFS=$'\t' read -r rec a b <<<"$line"
+    case $rec in
+      file)
+        if [[ ! $a =~ $SHA_RE ]] || ! { plain_name "$b" || image_path "$b"; }; then
+          err=${err:-"$label has an invalid file record: $line"}
+        elif [ -n "${M_FILES[$b]+x}" ]; then
+          err=${err:-"$label lists the file $b twice"}
+        else
+          M_FILES[$b]=$a
+        fi ;;
+      format | version | source | ref | commit)
+        [ -z "${seen[$rec]+x}" ] || err=${err:-"$label lists $rec twice"}
+        seen[$rec]=1
+        printf -v "M_${rec^^}" '%s' "$a" ;;
+    esac
+  done <"$file"
+  [ -n "$M_FORMAT" ] || { M_ERR="$label has no format record"; return 1; }
+  [[ $M_FORMAT =~ ^[0-9]+$ ]] || { M_ERR="$label has an invalid format '$M_FORMAT'"; return 1; }
+  if [ "${M_FORMAT##+(0)}" != 1 ]; then
+    M_ERR="$label has format $M_FORMAT; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+    return 1
   fi
-  [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local/ missing; it is part of the repo: git -C $SBX_DIR checkout -- local"
-  MOUNTS_DIR=$PROJECT_DIR/mounts
-  cd "$SBX_DIR"
+  [ -z "$err" ] || { M_ERR=$err; return 1; }
+  for r in version commit source; do
+    [ -n "${seen[$r]+x}" ] || { M_ERR="$label has no $r record"; return 1; }
+  done
+  if ((${#M_FILES[@]})); then
+    mapfile -t M_NAMES < <(printf '%s\n' "${!M_FILES[@]}" | LC_ALL=C sort)
+  fi
+}
+declare -A M_FILES=()
+M_NAMES=()
+
+# Reads sbx-base/MANIFEST or dies (CM-02, MF-02)
+load_manifest() {
+  read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST || die "$M_ERR"
+}
+
+# Sets BASE_FILES to the base files in sbx-base/: the regular files
+# directly in it, without MANIFEST, sorted
+list_base_files() {
+  BASE_FILES=()
+  [ -d "$BASE_DIR" ] || return 0
+  mapfile -t BASE_FILES < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -type f \
+    ! -name MANIFEST -printf '%f\n' | LC_ALL=C sort)
+}
+
+# Sets IMAGE_FILES to the files below sbx-base/images/ as "images/<path>",
+# sorted; MANIFEST records them, but they are never base files (LY-02), so
+# only the MANIFEST check of config validate lists them (CM-09 step 1)
+list_image_files() {
+  IMAGE_FILES=()
+  [ -d "$BASE_DIR/images" ] || return 0
+  mapfile -t IMAGE_FILES < <(find "$BASE_DIR/images" -type f -printf 'images/%P\n' |
+    LC_ALL=C sort)
+}
+
+# Sets EFF to the absolute path of the effective file for base file name $1
+# (RS-01) and EFF_REL to it relative to the root; dies when neither exists
+resolve() {
+  if [ -f "$LOCAL_DIR/$1" ]; then EFF_REL=sbx-local/$1
+  elif [ -f "$BASE_DIR/$1" ]; then EFF_REL=sbx-base/$1
+  else die "$1 missing in sbx-base/ and sbx-local/; run '$RUN update'"
+  fi
+  EFF=$PROJECT_DIR/$EFF_REL
+}
+
+# Reads sbx-local/SHADOWS (SH-01) into SH_NAMES (sorted) and SH_REC
+# (name -> source, commit, and ancestor sha256, tab-separated); lines that
+# are not records go to SH_BAD as "<n>: <line>"
+read_shadows() {
+  local f=$LOCAL_DIR/SHADOWS line n=0 name src commit hash rest
+  SH_NAMES=() SH_REC=() SH_BAD=()
+  [ -f "$f" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ -z $line || $line == '#'* ]] && continue
+    IFS=$'\t' read -r name src commit hash rest <<<"$line"
+    if [[ -z $rest && $hash =~ $SHA_RE && -n $commit && -n $src ]] && plain_name "$name"; then
+      SH_REC[$name]=$src$'\t'$commit$'\t'$hash
+    else
+      SH_BAD+=("$n: $line")
+    fi
+  done <"$f"
+  if ((${#SH_REC[@]})); then
+    mapfile -t SH_NAMES < <(printf '%s\n' "${!SH_REC[@]}" | LC_ALL=C sort)
+  fi
+}
+declare -A SH_REC=()
+SH_NAMES=() SH_BAD=()
+
+# Writes SH_REC to sbx-local/SHADOWS, sorted by name, through a temp file
+write_shadows() {
+  local f=$LOCAL_DIR/SHADOWS n
+  mkdir -p "$LOCAL_DIR"
+  {
+    echo '# sbxctr shadows'
+    for n in "${!SH_REC[@]}"; do printf '%s\t%s\n' "$n" "${SH_REC[$n]}"; done |
+      LC_ALL=C sort
+  } >"$f.new"
+  mv -f "$f.new" "$f"
+  read_shadows
+}
+
+# Prints the ancestor sha256 of the record of shadow $1
+shadow_hash() {
+  echo "${SH_REC[$1]##*$'\t'}"
+}
+
+# Succeeds when shadow $1 is stale (SH-04): its ancestor differs from the
+# base file $2 (default sbx-base/<f>), or that file does not exist
+is_stale() {
+  local base=${2:-$BASE_DIR/$1}
+  [ -f "$base" ] || return 0
+  [ "$(sha256_of "$base")" != "$(shadow_hash "$1")" ]
+}
+
+# Prints the shadows whose local file exists (SH-05: the others are ignored)
+live_shadows() {
+  local n
+  for n in ${SH_NAMES[@]+"${SH_NAMES[@]}"}; do
+    [ ! -f "$LOCAL_DIR/$n" ] || echo "$n"
+  done
+}
+
+# Prints the base files that sbx-local/ overrides without a record (SH-06)
+untracked_overrides() {
+  local f
+  list_base_files
+  for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
+    [ -f "$LOCAL_DIR/$f" ] && [ -z "${SH_REC[$f]+x}" ] && echo "$f"
+  done
+  return 0
+}
+
+untracked_text() {
+  echo "sbx-local/$1 overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN shadow $1', and copy your changes back"
+}
+
+# The record of a new or acknowledged shadow $1: source and commit from
+# MANIFEST (a -dirty version marks the commit), the sha256 of the ancestor
+shadow_record() {
+  local commit=$M_COMMIT
+  [[ $M_VERSION != *-dirty ]] || commit+=-dirty
+  SH_REC[$1]=$M_SOURCE$'\t'$commit$'\t'$(sha256_of "$LOCAL_DIR/.ancestor/$1")
+  write_shadows
+}
+
+# Copies the base file $1 to sbx-local/.ancestor/ and writes its record
+set_ancestor() {
+  mkdir -p "$LOCAL_DIR/.ancestor"
+  rm -f -- "$LOCAL_DIR/.ancestor/$1"
+  cp -- "$BASE_DIR/$1" "$LOCAL_DIR/.ancestor/$1"
+  chmod 0644 "$LOCAL_DIR/.ancestor/$1"
+  shadow_record "$1"
+}
+
+# SH-02: copies base file $1 to sbx-local/ and sbx-local/.ancestor/ and
+# records it; a leftover record or ancestor is replaced. Needs read_shadows:
+# an existing local file without a record gets the SH-06 text
+make_shadow() {
+  local f=$1
+  if [ -e "$LOCAL_DIR/$f" ] || [ -L "$LOCAL_DIR/$f" ]; then
+    [ -n "${SH_REC[$f]+x}" ] || die "$(untracked_text "$f")"
+    die "sbx-local/$f exists; edit it, or use --ack after an update"
+  fi
+  set_ancestor "$f"
+  cp -- "$BASE_DIR/$f" "$LOCAL_DIR/$f"
+  chmod 0644 "$LOCAL_DIR/$f"
+  echo "$PROG: shadowed $f: edit sbx-local/$f"
+}
+
+# Dies unless $1 names a base file (SH-02)
+require_base_file() {
+  { plain_name "$1" && [ -f "$BASE_DIR/$1" ]; } ||
+    die "'$1' is not a base file; see 'ls $BASE_DIR'"
+}
+
+# The one file operand of shadow and diff (V7-19)
+one_file_operand() {
+  ((${#ARGS[@]})) || uerr "file required"
+  ((${#ARGS[@]} == 1)) || uerr "unexpected argument '${ARGS[1]}'"
+}
+
+shadow_main() {
+  local f
+  parse_opts shadow shadow "$@"
+  one_file_operand
+  f=${ARGS[0]}
+  load_config
+  load_context
+  read_shadows
+  if ! opt_set --ack; then
+    require_base_file "$f"
+    make_shadow "$f"
+    return
+  fi
+  { plain_name "$f" && [ -n "${SH_REC[$f]+x}" ]; } || die "$f is not shadowed"
+  if [ -f "$BASE_DIR/$f" ]; then
+    set_ancestor "$f"
+    echo "$PROG: acknowledged $f at $M_VERSION"
+  else
+    unset "SH_REC[$f]"
+    write_shadows
+    rm -f -- "$LOCAL_DIR/.ancestor/$f"
+    echo "$PROG: $f is no longer in the base; sbx-local/$f is now an extra file"
+  fi
+}
+
+# DF-01 to DF-04: a 3-way merge of the shadow, its ancestor, and the base
+# file; only local files, so it works offline
+diff_main() {
+  local f base rc=0
+  parse_opts diff diff "$@"
+  one_file_operand
+  f=${ARGS[0]}
+  load_config
+  load_context
+  read_shadows
+  { plain_name "$f" && [ -n "${SH_REC[$f]+x}" ] && [ -f "$LOCAL_DIR/$f" ] &&
+    [ -f "$LOCAL_DIR/.ancestor/$f" ]; } || die "$f is not shadowed"
+  command -v git >/dev/null || die "git not found"
+  base=sbx-base/$f
+  # a removed base file compares as an empty file
+  [ -f "$base" ] || base=/dev/null
+  git merge-file -p --diff3 -L "sbx-local/$f" -L ancestor -L "sbx-base/$f" \
+    "sbx-local/$f" "sbx-local/.ancestor/$f" "$base" || rc=$?
+  ((rc <= 127)) || die "git merge-file failed for $f"
+  ((rc == 0)) || exit 1
+}
+
+# Prints the SY-02 problem of base_repo value $1, if any; $2 is the name in
+# the message (default base_repo; init passes its option)
+base_repo_problem() {
+  local v=$1
+  # a tab or newline would break the source record of MANIFEST (MF-01)
+  if [[ $v != *[[:cntrl:]]* ]]; then
+    [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ && ${v#*/} != . &&
+      ${v#*/} != .. ]] && return 0
+    [[ $v =~ ^(https|ssh)://[^[:space:]]+$ ]] && return 0
+    [[ $v =~ ^git@[A-Za-z0-9.-]+:[^[:space:]]+$ ]] && return 0
+    [[ $v == /* || $v == \~/* ]] && return 0
+  fi
+  echo "${2:-base_repo} '$v' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path"
+}
+
+# Prints the SY-01 problem of base_ref value $1, if any; $2 as above. Only
+# a partial hash is refused here; any other unknown ref fails the fetch
+base_ref_problem() {
+  [[ ! $1 =~ ^[0-9a-f]{7,39}$ ]] ||
+    echo "${2:-base_ref} '$1' looks like a partial commit hash; use the full 40-character hash"
+}
+
+# Prints the Git URL of valid base_repo value $1 (SY-02): a shorthand is a
+# GitHub https URL, ~/ is $HOME, anything else is used as it is
+base_url() {
+  local v=$1
+  if [[ $v != *:* && $v != /* && $v != \~/* ]]; then
+    echo "https://github.com/$v.git"
+  elif [[ $v == \~/* ]]; then
+    echo "$HOME/${v#\~/}"
+  else
+    echo "$v"
+  fi
+}
+
+# Succeeds when local path $1 is inside, equals, or contains a folder the
+# agent can write, mnt-workspaces/ or mnt-home/ of root $2 (SY-02, AD-75)
+agent_writable() {
+  local p d w
+  p=$(realpath -m -- "$1")
+  for d in mnt-workspaces mnt-home; do
+    w=$(realpath -m -- "$2/$d")
+    [[ ${p%/}/ == "${w%/}"/* || ${w%/}/ == "${p%/}"/* ]] && return 0
+  done
+  return 1
+}
+
+# Checks base_repo $1 and base_ref $2 (SY-01, SY-02) for the project root
+# PROJECT_DIR and sets BASE_URL and BASE_REF; dies on a problem
+check_base_source() {
+  local p
+  p=$(base_repo_problem "$1")
+  [ -z "$p" ] || die "$p"
+  p=$(base_ref_problem "$2")
+  [ -z "$p" ] || die "$p"
+  BASE_URL=$(base_url "$1") BASE_REF=$2
+  p=$(base_writable_problem "$BASE_URL")
+  [ -z "$p" ] || die "$p"
+}
+
+# Prints the first line of file $1 without "gitdir: " (with $2 = gitdir)
+# and trailing blanks, made absolute against folder $3; fails without one
+git_link() {
+  local line=''
+  IFS= read -r line 2>/dev/null <"$1" || [ -n "$line" ] || return 1
+  if [ -n "${2-}" ]; then
+    [[ $line == "gitdir: "* ]] || return 1
+    line=${line#gitdir: }
+  fi
+  line=${line%%+([[:space:]])}
+  [ -n "$line" ] || return 1
+  [[ $line == /* ]] || line=$3/$line
+  realpath -m -- "$line"
+}
+
+# SY-02, AD-75: the folders Git reads for local repo $1, found without
+# running Git in it (SY-03), one per line: the repo (also a bare one), the
+# target of a .git symlink, the gitdir of a .git file (relative to the
+# repo), and the commondir of either (relative to its folder)
+repo_git_dirs() {
+  local r g d
+  local -a dirs
+  r=$(realpath -m -- "$1")
+  dirs=("$r")
+  g=$r/.git
+  # a .git folder can hold a commondir as well
+  if [ -L "$g" ]; then
+    g=$(realpath -m -- "$g")
+    dirs+=("$g")
+  elif [ -d "$g" ]; then
+    dirs+=("$g")
+  fi
+  if [ -f "$g" ] && g=$(git_link "$g" gitdir "$r"); then dirs+=("$g"); fi
+  for d in "${dirs[@]}"; do
+    echo "$d"
+    [ ! -f "$d/commondir" ] || git_link "$d/commondir" '' "$d" || true
+  done
+}
+
+# Prints the AD-75 problem of base URL $1, if any: a local repo that the
+# agent can write in the project PROJECT_DIR, by its path or by a folder
+# that Git reads for it (repo_git_dirs)
+base_writable_problem() {
+  local d
+  [[ $1 == /* ]] || return 0
+  while IFS= read -r d; do
+    if agent_writable "$d" "$PROJECT_DIR"; then
+      echo "base_repo $1 is writable by the agent; use a checkout outside mnt-workspaces/ and mnt-home/"
+      return 0
+    fi
+  done < <(repo_git_dirs "$1")
+}
+
+# Sets BASE_URL and BASE_REF from the keys base_repo and base_ref (SY-01)
+load_base_source() {
+  check_base_source "$(setting base_repo "$DEFAULT_BASE_REPO")" \
+    "$(setting base_ref "v$VERSION")"
+}
+
+# The temp folders of a fetch (SY-06), removed on any exit
+FETCH_WORK='' FETCH_NEW=''
+cleanup_fetch() {
+  local d
+  for d in "$FETCH_WORK" "$FETCH_NEW"; do
+    { [ -n "$d" ] && [ -d "$d" ]; } || continue
+    chmod -R u+w "$d" 2>/dev/null || true
+    rm -rf -- "$d"
+  done
+  FETCH_WORK='' FETCH_NEW=''
+}
+
+# Host Git for a fetch (SY-03): never an fsmonitor hook of a source repo;
+# the -c value also reaches the upload-pack that reads a local source
+fetch_git() {
+  git -c core.fsmonitor=false "$@"
+}
+
+# HN-05: the hint block of a fetch error for the project root PROJECT_DIR
+fetch_hint() {
+  printf '%s\n' "check base_repo and base_ref in $PROJECT_DIR/sbxctr.toml (or --base-repo and --base-ref of init), then run '$RUN update'" \
+    '  # a local checkout works as well:' \
+    '  # base_repo = "/path/to/sandbox-container"' \
+    '  # base_ref = "<branch>"'
+}
+
+# Dies with the SY-05 message for ref $1 and the fetch hint; the Git error
+# is in FETCH_WORK
+fetch_failed() {
+  local line=''
+  IFS= read -r line <"$FETCH_WORK/git.err" || true
+  die "cannot fetch $1 from $BASE_URL: ${line:-git failed}" "$(fetch_hint)"
+}
+
+# Resolves BASE_REF in BASE_URL with ls-remote (SY-03 step 1, MF-03) and
+# sets M_COMMIT and M_VERSION: a branch, then a tag (peeled), then a full
+# ref; a 40-hex ref is the commit itself. BASE_FULL_REF is the listed ref
+# name (empty for a hash), for the fallback fetch of fetch_commit
+BASE_FULL_REF=''
+resolve_base_ref() {
+  local ref=$BASE_REF out s r k
+  local -A refs=()
+  BASE_FULL_REF=''
+  out=$(fetch_git ls-remote "$BASE_URL" 2>"$FETCH_WORK/git.err") ||
+    fetch_failed "$ref"
+  while IFS=$'\t' read -r s r; do
+    [ -z "$r" ] || refs[$r]=$s
+  done <<<"$out"
+  if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+    M_COMMIT=$ref M_VERSION=${ref:0:7}
+    return
+  fi
+  [ -n "$ref" ] || die "ref '' not found in $BASE_URL" "$(fetch_hint)"
+  if [ -n "${refs[refs/heads/$ref]+x}" ]; then
+    M_COMMIT=${refs[refs/heads/$ref]} M_VERSION=$ref+${refs[refs/heads/$ref]:0:7}
+    BASE_FULL_REF=refs/heads/$ref
+    return
+  fi
+  if [ -n "${refs[refs/tags/$ref]+x}" ]; then r=refs/tags/$ref
+  elif [ -n "${refs[$ref]+x}" ]; then r=$ref
+  else die "ref '$ref' not found in $BASE_URL" "$(fetch_hint)"
+  fi
+  BASE_FULL_REF=$r
+  # an annotated tag is listed twice; <tag>^{} names its commit
+  k="$r^{}"
+  M_COMMIT=${refs[$k]:-${refs[$r]}}
+  # a full ref gets the version of the branch or tag it names
+  case $r in
+    refs/tags/*) M_VERSION=${r#refs/tags/} ;;
+    refs/heads/*) M_VERSION=${r#refs/heads/}+${M_COMMIT:0:7} ;;
+    *) M_VERSION=$r+${M_COMMIT:0:7} ;;
+  esac
+}
+
+# Fetches M_COMMIT of BASE_URL into the new repo $1 (SY-03 step 2); a
+# server that refuses a commit no ref names gets a full fetch of the refs
+fetch_commit() {
+  local repo=$1
+  local -a specs=('+refs/heads/*:refs/sbx/heads/*' '+refs/tags/*:refs/sbx/tags/*')
+  fetch_git init -q --bare "$repo" 2>"$FETCH_WORK/git.err" || fetch_failed "$BASE_REF"
+  if fetch_git -C "$repo" fetch -q --no-tags --depth 1 "$BASE_URL" "$M_COMMIT" \
+    2>"$FETCH_WORK/git.err"; then
+    return
+  fi
+  mv "$FETCH_WORK/git.err" "$FETCH_WORK/git.err.first"
+  # a full ref outside heads and tags (such as refs/pull/<n>/head) is
+  # fetched by its name too, so that its commit is found
+  case $BASE_FULL_REF in
+    '' | refs/heads/* | refs/tags/*) ;;
+    *) specs+=("+$BASE_FULL_REF:refs/sbx/target") ;;
+  esac
+  if ! fetch_git -C "$repo" fetch -q --no-tags "$BASE_URL" "${specs[@]}" \
+    2>"$FETCH_WORK/git.err" ||
+    ! fetch_git -C "$repo" cat-file -e "$M_COMMIT^{commit}" 2>/dev/null; then
+    # the error of the first try names the commit; report that one
+    mv "$FETCH_WORK/git.err.first" "$FETCH_WORK/git.err"
+    fetch_failed "$BASE_REF"
+  fi
+}
+
+# Copies the files of commit M_COMMIT in repo $1 into FETCH_NEW (SY-03 step
+# 3, LY-02): the regular files directly in sbx-base/, and the regular files
+# of the tree images/; symlinks, submodules, and names that MANIFEST cannot
+# hold (reserved or with a tab or newline) are skipped
+copy_base_files() {
+  local repo=$1 ent meta path mode type oid dest
+  while IFS= read -r -d '' ent; do
+    meta=${ent%%$'\t'*} path=${ent#*$'\t'}
+    read -r mode type oid <<<"$meta"
+    [[ $type == blob && $mode == 100* ]] || continue
+    if [[ $path == sbx-base/* ]]; then
+      dest=${path#sbx-base/}
+      plain_name "$dest" || continue
+    else
+      dest=$path
+      image_path "$dest" || continue
+      mkdir -p -- "$FETCH_NEW/${dest%/*}" || die "cannot copy $path from $BASE_URL"
+    fi
+    fetch_git -C "$repo" cat-file blob "$oid" >"$FETCH_NEW/$dest" 2>/dev/null ||
+      die "cannot copy $path from $BASE_URL"
+    M_FILES[$dest]=$(sha256_of "$FETCH_NEW/$dest") || exit 1
+  done < <(fetch_git -C "$repo" ls-tree -z "$M_COMMIT" -- sbx-base/
+    fetch_git -C "$repo" ls-tree -r -z "$M_COMMIT" -- images/)
+}
+
+# Builds the new snapshot of BASE_URL at BASE_REF in FETCH_NEW, a temp
+# folder in the root (SY-03 to SY-06): files, MANIFEST, and the modes of
+# LY-06. Sets the M_* values of the new MANIFEST; sbx-base/ is not touched
+fetch_base() {
+  local f n=0
+  command -v git >/dev/null || die "git not found"
+  # the lock of update (CMD-33), if any, is released on exit too
+  trap 'cleanup_fetch; on_exit' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # init runs the fetch in a condition, where set -e is off
+  if ! FETCH_WORK=$(mktemp -d "$PROJECT_DIR/.sbx-fetch.XXXXXX") ||
+    ! FETCH_NEW=$(mktemp -d "$PROJECT_DIR/.sbx-base.new.XXXXXX"); then
+    die "cannot create a temp folder in $PROJECT_DIR"
+  fi
+  resolve_base_ref
+  fetch_commit "$FETCH_WORK/repo"
+  M_FILES=() M_SOURCE=$BASE_URL M_REF=$BASE_REF
+  copy_base_files "$FETCH_WORK/repo"
+  M_NAMES=()
+  if ((${#M_FILES[@]})); then
+    mapfile -t M_NAMES < <(printf '%s\n' "${!M_FILES[@]}" | LC_ALL=C sort)
+  fi
+  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
+    [[ $f == images/* ]] || n=$((n + 1))
+  done
+  # MF-05: a snapshot without base files would leave up nothing to run
+  ((n)) || die "base snapshot check failed: no base files in $BASE_URL at $BASE_REF" "$(fetch_hint)"
+  write_manifest "$FETCH_NEW" || die "cannot write the new MANIFEST"
+  find "$FETCH_NEW" -type f -exec chmod 0444 {} +
+  find "$FETCH_NEW" -type d -exec chmod 0555 {} +
+}
+
+# Writes the final MANIFEST (MF-01) of the M_* values into folder $1
+write_manifest() {
+  local f
+  {
+    printf '# sbxctr base manifest\nformat\t1\nversion\t%s\nsource\t%s\n' \
+      "$M_VERSION" "$M_SOURCE"
+    printf 'ref\t%s\ncommit\t%s\n' "$M_REF" "$M_COMMIT"
+    for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
+      printf 'file\t%s\t%s\n' "${M_FILES[$f]}" "$f"
+    done
+  } >"$1/MANIFEST"
+}
+
+# Replaces sbx-base/ with FETCH_NEW by two renames in the root, then removes
+# the old snapshot (SY-06); write access comes back only to remove it (LY-06)
+swap_base() {
+  local old=''
+  if [ -e "$BASE_DIR" ] || [ -L "$BASE_DIR" ]; then
+    old=$(mktemp -u "$PROJECT_DIR/.sbx-base.old.XXXXXX")
+    mv -- "$BASE_DIR" "$old" || die "cannot move $BASE_DIR away"
+  fi
+  if ! mv -- "$FETCH_NEW" "$BASE_DIR"; then
+    [ -z "$old" ] || mv -- "$old" "$BASE_DIR" || true
+    die "cannot move the new snapshot to $BASE_DIR"
+  fi
+  FETCH_NEW=''
+  if [ -n "$old" ]; then
+    chmod -R u+w "$old" 2>/dev/null || true
+    rm -rf -- "$old"
+  fi
+  cleanup_fetch
+  trap - EXIT INT TERM
 }
 
 # --- mount entries ---
 
-# Sets CANDIDATES to the top-level entries of mounts/ that can be auto-mounted
+# Sets CANDIDATES to the top-level entries of mnt-home/ that can be auto-mounted
 list_candidates() {
   local name
   CANDIDATES=()
   if [ ! -d "$MOUNTS_DIR" ]; then
-    warn "mounts/ missing: $MOUNTS_DIR"
+    warn "mnt-home/ missing: $MOUNTS_DIR"
     return
   fi
   while IFS= read -r -d '' name; do
     if [[ $name == *[\":\\]* || $name == *$'\n'* ]]; then
-      warn "skipping mounts/${name@Q}: the name contains ':', '\"', '\\', or a newline"
+      warn "skipping mnt-home/${name@Q}: the name contains ':', '\"', '\\', or a newline"
     elif [ -L "$MOUNTS_DIR/$name" ]; then
-      warn "skipping mounts/$name: symlink"
+      warn "skipping mnt-home/$name: symlink"
     else
       CANDIDATES+=("$name")
     fi
@@ -614,7 +1300,7 @@ check_relative() {
 }
 
 # Short syntax would make the engine create a missing source as a folder;
-# a symlink could point outside mounts/
+# a symlink could point outside mnt-home/
 check_source() {
   local src=$1 path=$MOUNTS_DIR part
   local -a parts
@@ -622,11 +1308,11 @@ check_source() {
   for part in "${parts[@]}"; do
     path+=/$part
     if [ -L "$path" ]; then
-      PROBLEMS+=("source mounts/${path#"$MOUNTS_DIR"/} is a symlink")
+      PROBLEMS+=("source mnt-home/${path#"$MOUNTS_DIR"/} is a symlink")
       return
     fi
   done
-  [ -e "$MOUNTS_DIR/$src" ] || PROBLEMS+=("source missing: mounts/$src")
+  [ -e "$MOUNTS_DIR/$src" ] || PROBLEMS+=("source missing: mnt-home/$src")
 }
 
 # Adds a problem for each duplicate or nested pair in $2...; $1 names them
@@ -664,13 +1350,16 @@ validate_entries() {
   check_unique target "${ENTRY_TGT[@]}" "${LOOSE_TGT[@]}"
 }
 
-# Prints PROBLEMS with level $1 (error or warning); exits 1 on errors
+# Prints PROBLEMS with level $1 (error or warning); exits 1 on errors,
+# after the default hint (HN-04)
 report_problems() {
   local level=$1 msg
+  [ "$level" != error ] || ((${#PROBLEMS[@]} == 0)) || hints_on || true
   for msg in "${PROBLEMS[@]}"; do
     echo "$PROG: $level: $msg" >&2
   done
   if [ "$level" = error ] && [ ${#PROBLEMS[@]} -gt 0 ]; then
+    print_hint "$(default_hint)"
     exit 1
   fi
 }
@@ -682,28 +1371,9 @@ check_mounts_file() {
   report_problems error
 }
 
-mount_line() { printf '%s- "../mounts/%s:/home/vscode/%s"' "$1" "$2" "$2"; }
+mount_line() { printf '%s- "../mnt-home/%s:/home/vscode/%s"' "$1" "$2" "$2"; }
 
-# --- local files ---
-
-file_version() {
-  local first=''
-  [ -f "$1" ] || return 0
-  IFS= read -r first <"$1" || true
-  [[ $first =~ $TVERSION_RE ]] && echo "${BASH_REMATCH[1]}"
-  return 0
-}
-
-is_outdated() {
-  local lv tv
-  lv=$(file_version "local/$1")
-  tv=$(file_version "templates/$1")
-  [ -z "$lv" ] || ((lv < ${tv:-0}))
-}
-
-warn_outdated_one() {
-  warn "local/$1 is older than templates/$1; see '$RUN config policy --diff'"
-}
+# --- project checks, shared by up, start, and config validate (CM-09) ---
 
 # Copies file $1 to $1.bak-<UTC time>, adding -<n> if that name exists;
 # never overwrites a backup
@@ -719,19 +1389,12 @@ backup_file() {
   echo "saved $bak"
 }
 
-require_local_files() {
-  local f
-  for f in "${LOCAL_FILES[@]}"; do
-    [ -f "local/$f" ] || die "local/$f missing; create it with '$RUN config policy'"
-  done
-}
-
 # With the broker on, a mount of the user's gh settings would give the agent
 # personal credentials that bypass the broker (CMD-20)
 warn_broker_mounts() {
   local i t
   # Not broker_is_on: an invalid value is reported by the setting checks
-  [ "$(setting broker off)" = on ] || return 0
+  [ "$(setting enabled off broker)" = on ] || return 0
   for i in "${!ENTRY_TGT[@]}"; do
     t=${ENTRY_TGT[i]%%+(/)}
     case $t in
@@ -741,23 +1404,296 @@ warn_broker_mounts() {
   done
 }
 
-cf_check_logic() {
-  local f
-  require_local_files
-  for f in "${LOCAL_FILES[@]}"; do
-    if is_outdated "$f"; then warn_outdated_one "$f"; fi
+# How a failed check reports: die (up, start) or report (config validate,
+# which prints every problem as an error line and sets VRC); $2 is the hint
+# of die, which a report line does not print
+CHECK_MODE=die VRC=0
+problem() {
+  [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
+  echo "$PROG: error: $1" >&2
+  VRC=1
+}
+
+# WS-02: sets WORKING_DIR from [agent] working_dir (default:
+# /workspaces/<name>) and WORK_REL to its host folder below the root;
+# $1 = lax (stop, down, ps) takes the value unchecked
+check_working_dir() {
+  WORKING_DIR=$(setting working_dir "/workspaces/$NAME" agent)
+  WORK_REL=mnt-workspaces/${WORKING_DIR#/workspaces/}
+  [ "${1-}" != lax ] || return 0
+  if [[ ! $WORKING_DIR =~ ^/workspaces/[^/]+(/[^/]+)*$ ||
+    /$WORKING_DIR/ == */./* || /$WORKING_DIR/ == */../* ]]; then
+    problem "[agent] working_dir '$WORKING_DIR' is invalid: use /workspaces/<repo>[/<path>]"
+    return 1
+  fi
+}
+
+# WS-02: up, start, and validate need the host folder of working_dir
+check_working_dir_host() {
+  [ -d "$PROJECT_DIR/$WORK_REL" ] ||
+    problem "$WORK_REL missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
+}
+
+# ST-01: sets STALE_MODE from the key stale_shadow (refuse or warn)
+stale_mode() {
+  STALE_MODE=$(setting stale_shadow refuse)
+  case $STALE_MODE in
+    refuse | warn) ;;
+    *) problem "stale_shadow '$STALE_MODE' is invalid; use refuse or warn" ;;
+  esac
+}
+
+# WS-04, S13.2: relative_worktrees takes on or off; any other value is a
+# problem (up: exit 1 before any compose call; validate: an error line)
+relative_worktrees_mode() {
+  local v
+  v=$(setting relative_worktrees on)
+  case $v in
+    on | off) ;;
+    *) problem "[project] relative_worktrees is '$v'; use \"on\" or \"off\"" ;;
+  esac
+}
+
+# Step 4 of CM-09: the keys of layout v2 and the working_dir folder
+check_keys() {
+  local p repo
+  # SY-01, SY-02, AD-75: values the next update would refuse; each key is
+  # checked on its own, so validate reports both
+  repo=$(setting base_repo "$DEFAULT_BASE_REPO")
+  p=$(base_repo_problem "$repo")
+  [ -n "$p" ] || p=$(base_writable_problem "$(base_url "$repo")")
+  [ -z "$p" ] || problem "$p"
+  p=$(base_ref_problem "$(setting base_ref "v$VERSION")")
+  [ -z "$p" ] || problem "$p"
+  if check_working_dir; then check_working_dir_host; fi
+  stale_mode
+  relative_worktrees_mode
+  # IM-03, IM-05: the image keys and IMAGES.lock
+  resolve_images check
+}
+
+# Step 2 of CM-09: SHADOWS against .ancestor/ (validate only), SH-05, and
+# untracked overrides (SH-06, also up)
+check_shadow_files() {
+  local n bad
+  if [ "$CHECK_MODE" = report ]; then
+    for bad in ${SH_BAD[@]+"${SH_BAD[@]}"}; do
+      problem "sbx-local/SHADOWS:${bad%%: *}: not a record: ${bad#*: }"
+    done
+    for n in ${SH_NAMES[@]+"${SH_NAMES[@]}"}; do
+      if [ ! -f "$LOCAL_DIR/.ancestor/$n" ]; then
+        problem "SHADOWS lists $n, but sbx-local/.ancestor/$n is missing"
+      elif [ "$(sha256_of "$LOCAL_DIR/.ancestor/$n")" != "$(shadow_hash "$n")" ]; then
+        problem "sbx-local/.ancestor/$n does not match its SHADOWS hash"
+      fi
+      [ -f "$LOCAL_DIR/$n" ] ||
+        warn "SHADOWS lists $n, but sbx-local/$n is missing; the base file applies"
+    done
+  fi
+  while IFS= read -r n; do
+    problem "$(untracked_text "$n")"
+  done < <(untracked_overrides)
+}
+
+# Step 3 of CM-09 and ST-02: the stale shadows; $1 is refuse or warn
+check_stale() {
+  local mode=$1 n
+  local -a stale=()
+  while IFS= read -r n; do
+    ! is_stale "$n" || stale+=("$n")
+  done < <(live_shadows)
+  ((${#stale[@]})) || return 0
+  if [ "$mode" = warn ]; then
+    for n in "${stale[@]}"; do warn "stale shadow: $n; see '$RUN diff $n'"; done
+    return 0
+  fi
+  # ST-02, HN-01: the last stale line is the error line of die, and the
+  # step for the first stale shadow is its hint
+  for n in "${stale[@]:0:${#stale[@]}-1}"; do
+    echo "$PROG: stale shadow: $n (base changed since the shadow)" >&2
   done
-  check_mounts_file "$MOUNTS_YAML"
-  warn_broker_mounts
-  echo "$PROG: local files OK (${#ENTRY_SRC[@]} mounts)"
+  n=${stale[0]}
+  die "stale shadow: ${stale[-1]} (base changed since the shadow)" \
+    "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set [project] stale_shadow = \"warn\""
+}
+
+# WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
+# worktree.useRelativePaths is not true, one name per line
+repos_without_relpaths() {
+  local d
+  for d in "$WS_DIR"/*/; do
+    d=${d%/}
+    { [ "${d##*/}" != worktrees ] && [ -e "$d/.git" ]; } || continue
+    [ "$(git -C "$d" config --bool worktree.useRelativePaths 2>/dev/null)" = true ] ||
+      echo "${d##*/}"
+  done
+}
+
+# WS-04: config validate warns once per repo that up would set; nothing with
+# relative_worktrees = "off" or an invalid value (reported by check_keys)
+warn_relative_worktrees() {
+  local r
+  [ "$(setting relative_worktrees on)" = on ] || return 0
+  while IFS= read -r r; do
+    warn "mnt-workspaces/$r: worktree.useRelativePaths is not true; 'up' sets it"
+  done < <(repos_without_relpaths)
+}
+
+# WS-04, AD-69: after the agent is up, sets relative worktrees inside it for
+# each repo without them. The setting turns on a repo extension that host Git
+# before 2.48 refuses, so then nothing is set. Only warns, never fails
+set_relative_worktrees() {
+  local v r
+  local -a repos
+  # only "on" sets it; up has already refused an invalid value
+  [ "$(setting relative_worktrees on)" = on ] || return 0
+  mapfile -t repos < <(repos_without_relpaths)
+  ((${#repos[@]})) || return 0
+  v=$(tool_version git)
+  if [ -z "$v" ] || ! version_ge "$v" 2.48; then
+    warn "host git ${v:-of unknown version} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container"
+    print_hint "install Git 2.48 or later on the host"
+    return 0
+  fi
+  for r in "${repos[@]}"; do
+    if docker-compose exec -T agent git -C "/workspaces/$r" \
+      config worktree.useRelativePaths true </dev/null >/dev/null; then
+      echo "$PROG: set worktree.useRelativePaths in mnt-workspaces/$r"
+    else
+      warn "could not set worktree.useRelativePaths in mnt-workspaces/$r; worktrees will not resolve in the container; run: git -C $WS_DIR/$r config worktree.useRelativePaths true"
+    fi
+  done
+}
+
+# Step 5 of CM-09: the effective mounts file and mnt-home/
+check_mounts() {
+  local msg
+  if [ -f "$LOCAL_DIR/compose.mounts.yaml" ] || [ -f "$BASE_DIR/compose.mounts.yaml" ]; then
+    resolve compose.mounts.yaml
+    parse_mounts_file "$EFF_REL"
+    validate_entries
+    if [ "$CHECK_MODE" = report ]; then
+      for msg in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do problem "$msg"; done
+    else
+      report_problems error
+    fi
+    warn_broker_mounts
+  else
+    ENTRY_SRC=()
+    problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update'"
+  fi
+}
+
+# IV-01, IV-02: runs docker-compose config with the effective files and sets
+# INVARIANTS to the failed checks; fails when config fails (IV-05). With the
+# broker off, or $1 = placeholders, the broker values are placeholders (IV-06)
+INVARIANTS=()
+check_invariants() {
+  local json v src real base loc toml ucd ucf in
+  INVARIANTS=()
+  command -v jq >/dev/null || die "jq not found"
+  json=$(
+    if [ "$BROKER" != on ] || [ "${1-}" = placeholders ]; then broker_placeholders; fi
+    export_broker_env
+    docker-compose config --format json 2>/dev/null
+  ) || return 1
+  v=$(jq -r '.services.agent.network_mode // ""' <<<"$json")
+  [ "$v" = none ] || INVARIANTS+=("agent network_mode is '$v', not none")
+  jq -e '(.services.agent.cap_drop // []) | index("ALL") != null' <<<"$json" >/dev/null ||
+    INVARIANTS+=("agent cap_drop does not contain ALL")
+  # AD-75: an added capability would undo cap_drop ALL, so cap_add stays empty
+  v=$(jq -r '(.services.agent.cap_add // []) | join(", ")' <<<"$json")
+  [ -z "$v" ] || INVARIANTS+=("agent cap_add adds $v")
+  base=$(realpath -m -- "$BASE_DIR")
+  loc=$(realpath -m -- "$LOCAL_DIR")
+  toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
+  # the user config holds the same keys as sbxctr.toml; it may not exist
+  ucf=$(realpath -m -- "$(user_config_path)")
+  ucd=$(realpath -m -- "$(dirname -- "$(user_config_path)")")
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    real=$(realpath -m -- "$src")
+    # a source inside a protected path, or one that contains it (.., /)
+    in=${real%/}/
+    if [[ $real == "$base" || $real == "$base"/* || $real == "$loc" ||
+      $real == "$loc"/* || $real == "$toml" || $real == "$ucd" ||
+      $real == "$ucd"/* || $real == "$ucf" || $base == "$in"* ||
+      $loc == "$in"* || $toml == "$in"* || $ucd == "$in"* ||
+      $ucf == "$in"* ]]; then
+      INVARIANTS+=("agent mounts $src, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config")
+    fi
+  done < <(jq -r '.services.agent.volumes[]? | select(.type == "bind") | .source' <<<"$json")
+}
+
+readonly CONFIG_FAILED='docker-compose config failed; run it with COMPOSE_FILE set to see why'
+
+# IV-03, IV-04: up refuses on a failed invariant, or warns with --unsafe
+up_invariants() {
+  local t
+  check_invariants || die "$CONFIG_FAILED"
+  ((${#INVARIANTS[@]})) || return 0
+  if opt_set --unsafe; then
+    for t in "${INVARIANTS[@]}"; do warn "invariant: $t"; done
+    warn "--unsafe: starting despite failed invariant checks"
+    return 0
+  fi
+  for t in "${INVARIANTS[@]}"; do echo "$PROG: invariant: $t" >&2; done
+  die "refusing to start; fix the compose files or pass --unsafe"
+}
+
+# The project part of config validate, steps 1 to 6 of CM-09, in report mode
+validate_project() {
+  local f t
+  CHECK_MODE=report VRC=0
+  # step 1: MANIFEST against sbx-base/
+  if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
+    for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
+      if [ ! -f "$BASE_DIR/$f" ]; then
+        problem "sbx-base/$f missing"
+      elif [ "$(sha256_of "$BASE_DIR/$f")" != "${M_FILES[$f]}" ]; then
+        problem "sbx-base/$f was edited (hash differs from MANIFEST)"
+      fi
+    done
+    list_base_files
+    list_image_files
+    for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"} ${IMAGE_FILES[@]+"${IMAGE_FILES[@]}"}; do
+      [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST"
+    done
+  else
+    problem "$M_ERR"
+  fi
+  # steps 2 and 3: shadows
+  read_shadows
+  check_shadow_files
+  check_stale warn
+  # steps 4 and 5: keys, mounts, and relative worktrees
+  check_keys
+  check_mounts
+  # WS-04: validate only warns; up sets the value in the agent
+  warn_relative_worktrees
+  ((VRC)) ||
+    echo "$PROG: local files OK (${#ENTRY_SRC[@]} mounts, ${#SH_NAMES[@]} shadows)"
+  # step 6: the start check, then the invariants
+  check_start_config || VRC=1
+  BROKER=off
+  [ "$(setting enabled off broker)" != on ] || BROKER=on
+  if ! command -v docker-compose >/dev/null; then
+    problem "docker-compose not found"
+  elif f=$(missing_compose_file); then
+    problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update'"
+  else
+    compose_env
+    if check_invariants placeholders; then
+      for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do problem "invariant: $t"; done
+    else
+      problem "$CONFIG_FAILED"
+    fi
+  fi
+  CHECK_MODE=die
+  return "$VRC"
 }
 
 show_line() { printf '%-13s%s\n' "$1" "$2"; }
-local_mark() {
-  if [ ! -f "local/$1" ]; then echo '   [missing]'
-  elif is_outdated "$1"; then echo '   [outdated]'
-  fi
-}
 
 # CF-09: decide once, in the script's own shell, so $(...) cannot hide the tty
 DIFF_COLOR=0
@@ -780,33 +1716,6 @@ run_diff() {
       /^\+/ { printf "\033[32m%s\033[0m\n", $0; next }
       { print }' && rc=${PIPESTATUS[0]} || rc=${PIPESTATUS[0]}
   return "$rc"
-}
-
-cf_policy() {
-  local force=0 diff=0 f
-  parse_opts 'config policy' config "$@"
-  ! opt_set --force || force=1
-  ! opt_set --diff || diff=1
-  load_config
-  load_context
-  set_diff_color
-  for f in "${LOCAL_FILES[@]}"; do
-    if ((diff)); then
-      local cur=/dev/null
-      [ ! -f "local/$f" ] || cur=local/$f
-      run_diff "a/local/$f" "b/templates/$f" "$cur" "templates/$f" || [ $? -eq 1 ]
-    elif ((force)); then
-      [ ! -e "local/$f" ] || backup_file "local/$f"
-      cp "templates/$f" "local/$f"
-      echo "wrote local/$f"
-    elif [ -e "local/$f" ]; then
-      echo "kept local/$f"
-      if is_outdated "$f"; then warn_outdated_one "$f"; fi
-    else
-      cp "templates/$f" "local/$f"
-      echo "created local/$f"
-    fi
-  done
 }
 
 is_covered() {
@@ -907,20 +1816,21 @@ enable_nested() {
     list+=${list:+, }$src
   done
   ((n == 0)) || return 0
-  warn "skipping $name: the template lists only deeper paths ($list); create one of them in mounts/ or add a line by hand"
+  warn "skipping $name: the base file lists only deeper paths ($list); create one of them in mnt-home/ or add a line by hand"
   return 2
 }
 
+# CF-74, V7-10: the diff of the effective mounts file $1 against the result
 show_diff() {
-  local current=/dev/null
-  [ ! -f "$MOUNTS_YAML" ] || current=$MOUNTS_YAML
   set_diff_color
   run_diff "a/$MOUNTS_YAML" "b/$MOUNTS_YAML" \
-    "$current" <(printf '%s\n' "${RESULT[@]}") || [ $? -eq 1 ]
+    "$1" <(printf '%s\n' "${RESULT[@]}") || [ $? -eq 1 ]
 }
 
+# CF-70 to CF-75, SH-07: writes sbx-local/compose.mounts.yaml, a shadow of
+# the base file; without a record it is shadowed first (--diff writes nothing)
 cf_mounts() {
-  local force=0 update=0 diff=0
+  local force=0 update=0 diff=0 f=compose.mounts.yaml
   parse_opts 'config mounts' config "$@"
   excl '--update --force'
   ! opt_set --force || force=1
@@ -928,14 +1838,27 @@ cf_mounts() {
   if opt_set --update || ((!force)); then update=1; fi
   load_config
   load_context
+  read_shadows
   if ((update)); then
-    [ -f "$MOUNTS_YAML" ] || die "$MOUNTS_YAML missing; create it with '$RUN config policy'"
-    merge_mounts "$MOUNTS_YAML" update
+    # SH-07: no record, or a record without its local file: shadow it (again),
+    # so the record and the ancestor match the current base file
+    if { [ -z "${SH_REC[$f]+x}" ] ||
+      { [ ! -e "$LOCAL_DIR/$f" ] && [ ! -L "$LOCAL_DIR/$f" ]; }; } && ((!diff)); then
+      require_base_file "$f"
+      make_shadow "$f"
+    fi
+    resolve "$f"
+    merge_mounts "$EFF_REL" update
   else
-    merge_mounts templates/compose.mounts.yaml fresh
+    require_base_file "$f"
+    merge_mounts "sbx-base/$f" fresh
+    resolve "$f"
   fi
-  if ((diff)); then show_diff; return; fi
-  if ((force)) && [ -e "$MOUNTS_YAML" ]; then backup_file "$MOUNTS_YAML"; fi
+  if ((diff)); then show_diff "$EFF_REL"; return; fi
+  [ ! -e "$MOUNTS_YAML" ] || ((update)) || backup_file "$MOUNTS_YAML"
+  # SH-07, AD-75: --force regenerates from the current base file, so it sets
+  # the ancestor and the record to it; the result is never stale
+  ((update)) || set_ancestor "$f"
   printf '%s\n' "${RESULT[@]}" >"$MOUNTS_YAML"
   check_mounts_file "$MOUNTS_YAML"
   echo "$PROG: wrote $MOUNTS_YAML (${#ENTRY_SRC[@]} mounts)"
@@ -976,22 +1899,40 @@ expand_home() {
   fi
 }
 
-# Prints the value of key $2 in map $1 and succeeds if set; $3 lists the
-# allowed sections (comma-separated), tried from the last, most specific one
-section_value() {
-  local -n map=$1
-  local -a names
-  local i v
-  IFS=, read -ra names <<<"$3"
-  for ((i = ${#names[@]} - 1; i >= 0; i--)); do
-    v=${map[${names[i]}.$2]:-}
-    [ -z "$v" ] || { echo "$v"; return 0; }
+# The project name of PROJECT_DIR, unchecked (for templates and show)
+name_of_root() {
+  local base=${PROJECT_DIR##*/}
+  echo "${base#_}"
+}
+
+# CM-08: one line per base file with the file that applies and its state,
+# then the base version; reads only, so a broken snapshot shows less
+show_base_files() {
+  local f w=13 val
+  local -a rows=()
+  BASE_DIR=$PROJECT_DIR/sbx-base LOCAL_DIR=$PROJECT_DIR/sbx-local
+  list_base_files
+  read_shadows
+  for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
+    if [ ! -f "$LOCAL_DIR/$f" ]; then val=sbx-base/$f
+    elif [ -z "${SH_REC[$f]+x}" ]; then val="sbx-local/$f   [override, untracked]"
+    elif is_stale "$f"; then val="sbx-local/$f   [shadow, stale]"
+    else val="sbx-local/$f   [shadow]"
+    fi
+    rows+=("$f:"$'\t'"$val")
+    ((${#f} + 2 < w)) || w=$((${#f} + 2))
   done
-  return 1
+  if [ -f "$BASE_DIR/MANIFEST" ] &&
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST 2>/dev/null; then
+    rows+=("base:"$'\t'"$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})")
+  fi
+  for f in ${rows[@]+"${rows[@]}"}; do
+    printf '%-*s%s\n' "$w" "${f%%$'\t'*}" "${f#*$'\t'}"
+  done
 }
 
 cf_show() {
-  local scope=both row key secs def help val origin env w1=3 w2=5 mark
+  local scope=both row key sec def help val origin w1=3 w2=5 mark
   local -a rows=()
   parse_opts 'config show' config "$@"
   excl '--user --project'
@@ -1010,36 +1951,30 @@ cf_show() {
   if [ "$scope" != user ]; then
     if find_root_quiet; then
       show_line project: "$PROJECT_DIR/sbxctr.toml"
-      if [ -d "$PROJECT_DIR/sandbox/local" ]; then
-        for key in squid.conf compose.mounts.yaml; do
-          mark=$(cd "$PROJECT_DIR/sandbox" && local_mark "$key")
-          show_line "${key/compose.mounts.yaml/mounts file}:" "sandbox/local/$key$mark"
-        done
-      fi
+      show_base_files
     else
       show_line project: '(none)'
     fi
   fi
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
+  # one row per key and section, named <section>.<key> (V7-21)
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key _ secs def help <<<"$row"
-    env=SBXCTR_${key^^}
+    IFS='|' read -r key _ sec def help <<<"$row"
     case $scope in
-      user) val=$(section_value CONF "$key" "$secs") || continue; origin=user ;;
-      project) val=$(section_value PCONF "$key" "$secs") || continue; origin=project ;;
+      user) val=${CONF[$sec.$key]:-}; [ -n "$val" ] || continue; origin=user ;;
+      project) val=${PCONF[$sec.$key]:-}; [ -n "$val" ] || continue; origin=project ;;
       both)
-        if [ -n "${!env:-}" ]; then val=${!env} origin=env
-        else
-          # Project file before user file (as setting does)
-          if val=$(section_value PCONF "$key" "$secs"); then origin=project
-          elif val=$(section_value CONF "$key" "$secs"); then origin=user
-          else val=$def origin=default
-            [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
-          fi
+        # The order of setting (S13.4)
+        if val=$(env_value "$key" "$sec"); then origin='env'
+        elif [ -n "${PCONF[$sec.$key]:-}" ]; then val=${PCONF[$sec.$key]} origin=project
+        elif [ -n "${CONF[$sec.$key]:-}" ]; then val=${CONF[$sec.$key]} origin=user
+        else val=$def origin=default
+          [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
+          [ -z "${PROJECT_DIR-}" ] || val=${val//<name>/$(name_of_root)}
         fi ;;
     esac
     [ -n "$val" ] || val='""'
-    rows+=("$key"$'\x1f'"$val"$'\x1f'"$origin")
+    rows+=("$sec.$key"$'\x1f'"$val"$'\x1f'"$origin")
   done
   for row in "${rows[@]}"; do
     IFS=$'\x1f' read -r key val origin <<<"$row"
@@ -1053,16 +1988,17 @@ cf_show() {
   done
 }
 
+# One block per key and section (V7-21), with the env name of S13.3
 cf_keys() {
-  local row key files secs def help first=1
+  local row key files sec def help first=1
   parse_opts 'config keys' config "$@"
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r key files secs def help <<<"$row"
+    IFS='|' read -r key files sec def help <<<"$row"
     ((first)) || echo
     first=0
     [ -n "$def" ] || def='""'
-    printf '%s\n  env:       SBXCTR_%s\n  files:     %s\n  sections:  %s\n  default:   %s\n  %s\n' \
-      "$key" "${key^^}" "${files//,/, }" "${secs//,/, }" "$def" "$help"
+    printf '%s\n  env:       %s\n  files:     %s\n  section:   %s\n  default:   %s\n  %s\n' \
+      "$key" "$(key_env "$key" "$sec")" "${files//,/, }" "$sec" "$def" "$help"
   done
 }
 
@@ -1074,7 +2010,7 @@ cf_gen() {
   if opt_set --user; then
     tpl=user_template target=$(user_config_path)
   else
-    tpl=marker_template
+    tpl=project_template
     find_root
     target=$PROJECT_DIR/sbxctr.toml
   fi
@@ -1114,7 +2050,7 @@ cf_gen() {
 check_start_config() {
   local out rc=0 bad=0
   local -a parts=(proxy)
-  out=$( { broker_is_on || exit 2; } 2>&1 ) || rc=$?
+  out=$( { DIE_WHOLE=1; broker_is_on || exit 2; } 2>&1 ) || rc=$?
   case $rc in
     0) parts+=(broker preflight) ;;
     2) ;;
@@ -1156,9 +2092,8 @@ cf_validate() {
   if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
     # Already parsed above; load_context must not report the file again
     PCONF_LOADED=1
-    load_context
-    cf_check_logic
-    check_start_config || rc=1
+    load_context lax
+    validate_project || rc=1
   fi
   exit "$rc"
 }
@@ -1173,7 +2108,6 @@ cf_main() {
   shift
   case $verb in
     path) cf_path "$@" ;;
-    policy) cf_policy "$@" ;;
     mounts) cf_mounts "$@" ;;
     show) cf_show "$@" ;;
     keys) cf_keys "$@" ;;
@@ -1184,11 +2118,6 @@ cf_main() {
 }
 
 # --- pm ---
-
-require_project_dirs() {
-  [ -d "$PROJECT_DIR/$NAME" ] || die "$PROJECT_DIR/$NAME missing; clone the repo"
-  [ -d "$PROJECT_DIR/worktrees" ] || die "$PROJECT_DIR/worktrees missing; mkdir it"
-}
 
 # Sets DOCKER_HOST from the running Podman machine (macOS); untested on macOS
 # (MAC-06)
@@ -1204,20 +2133,59 @@ machine_socket() {
 
 SKIP_SOCKET_START=0
 
-export_compose_env() {
-  local files
+# Exports the broker values that compose.broker.yaml interpolates
+export_broker_env() {
+  export SBXI_GH_APPS_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_APPS_INSTALLATION_ID=$BR_INSTALL_ID \
+    SBXI_GH_APPS_TOKEN_REPOS=$BR_REPOS SBXI_GH_APPS_TOKEN_PERMS_JSON=$BR_PERMS_JSON \
+    SBXI_BROKER_REFRESH=$BR_REFRESH SBXI_BROKER_MAX_RUNTIME=$BR_MAX_RUNTIME \
+    SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_BROKER_REVOKE_GRACE=$BR_REVOKE_GRACE \
+    SBXI_GIT_NAME=$BR_GIT_NAME SBXI_GIT_EMAIL=$BR_GIT_EMAIL
+}
+
+# The base files of COMPOSE_FILE in the order of RS-04; $1 = on adds the
+# broker file
+compose_names() {
+  echo compose.yaml compose.podman.yaml
+  [ "$1" != on ] || echo compose.broker.yaml
+  echo compose.mounts.yaml
+}
+
+# Prints the first file that compose_env needs and cannot resolve (RS-03)
+missing_compose_file() {
+  local f
+  for f in $(compose_names "$BROKER") squid.conf; do
+    [ -f "$LOCAL_DIR/$f" ] || [ -f "$BASE_DIR/$f" ] || { echo "$f"; return 0; }
+  done
+  return 1
+}
+
+# Exports what the compose files interpolate without an engine: the names,
+# the effective files (RS-04, RS-05) with the generated override last
+# (BI-03), the working_dir (RS-07), and the images (IM-08)
+compose_env() {
+  local f list='' pair
   unset COMPOSE_PROJECT_NAME
-  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
-  files=$SBX_DIR/cfg-01-compose.yaml:$SBX_DIR/cfg-01-compose-podman.yaml
-  if [ "$BROKER" = on ]; then
-    files+=:$SBX_DIR/cfg-02-broker.yaml
-    export SBXI_GH_APPS_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_APPS_INSTALLATION_ID=$BR_INSTALL_ID \
-      SBXI_GH_APPS_TOKEN_REPOS=$BR_REPOS SBXI_GH_APPS_TOKEN_PERMS_JSON=$BR_PERMS_JSON \
-      SBXI_BROKER_REFRESH=$BR_REFRESH SBXI_BROKER_MAX_RUNTIME=$BR_MAX_RUNTIME \
-      SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_BROKER_REVOKE_GRACE=$BR_REVOKE_GRACE \
-      SBXI_GIT_NAME=$BR_GIT_NAME SBXI_GIT_EMAIL=$BR_GIT_EMAIL
-  fi
-  export COMPOSE_FILE=$files:$SBX_DIR/$MOUNTS_YAML
+  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000 \
+    SBX_WORKING_DIR=$WORKING_DIR
+  for f in $(compose_names "$BROKER"); do
+    resolve "$f"
+    list+=${list:+:}$EFF
+  done
+  write_override "$BROKER"
+  # an empty OVERRIDE: the lax commands run without it (override_failed)
+  export COMPOSE_FILE=$list${OVERRIDE:+:$OVERRIDE}
+  for pair in "${IMAGE_VARS[@]}"; do
+    export "${pair#*:}=${SVC_IMAGE[${pair%%:*}]}"
+  done
+  resolve squid.conf
+  export SBX_SQUID_CONF=$EFF
+}
+
+export_compose_env() {
+  compose_env
+  # BI-03: the classic builder uses Podman's build API and local images
+  export DOCKER_BUILDKIT=0
+  [ "$BROKER" != on ] || export_broker_env
   if [ "$OS" = Darwin ]; then
     machine_socket
   else
@@ -1228,6 +2196,310 @@ export_compose_env() {
   fi
 }
 
+# --- images (IM) and local builds (BI) ---
+
+# The image variables (IM-01) and their compose services, in lock order
+readonly IMAGE_VARS=(agent:SBX_AGENT_IMAGE proxy:SBX_PROXY_IMAGE broker:SBX_BROKER_IMAGE)
+readonly LOCK_FILE=sbx-local/IMAGES.lock
+readonly PULL_POLICY_RE='^(always|never|missing|build|daily|weekly|every_([0-9]+(ns|us|ms|s|m|h|d|w))+)$'
+readonly LOCK_RE=$'^(SBX_AGENT_IMAGE|SBX_PROXY_IMAGE|SBX_BROKER_IMAGE)\t([^[:space:]]+)\t([^[:space:]@]+@sha256:[0-9a-f]{64})$'
+
+# The image variables as the caller of sbxctr set them (IM-04 step 1), read
+# once at start, before any export; an empty value counts as unset
+declare -A USER_IMAGES=()
+for _v in "${IMAGE_VARS[@]}"; do
+  _v=${_v#*:}
+  [ -z "${!_v:-}" ] || USER_IMAGES[$_v]=${!_v}
+done
+unset _v
+
+# Per service, set by resolve_images: the image (IM-04), its step (env,
+# build, or published), the reference before the lock (IM-05), the pull
+# policy (IM-03), and the build context and Dockerfile of a build (BI-01)
+declare -A SVC_IMAGE=() SVC_STEP=() SVC_REF=() SVC_PULL=() SVC_CTX=() SVC_DF=()
+IMAGES_RESOLVED=0
+
+# Prints the default of key $1 in section $2 from the key table
+key_default() {
+  local row name files sec def
+  for row in "${CONF_KEYS[@]}"; do
+    IFS='|' read -r name files sec def _ <<<"$row"
+    [[ $name == "$1" && $sec == "$2" ]] || continue
+    echo "$def"
+    return 0
+  done
+  return 1
+}
+
+# Reads sbx-local/IMAGES.lock (IM-05) into LOCK_REF and LOCK_PIN (variable
+# -> reference, pinned reference); $1 = check makes a malformed record a
+# problem (AD-75), else it is skipped
+declare -A LOCK_REF=() LOCK_PIN=()
+read_lock() {
+  local line n=0
+  LOCK_REF=() LOCK_PIN=()
+  [ -f "$LOCK_FILE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ $line =~ ^[[:space:]]*$ || $line == '#'* ]] && continue
+    if [[ $line =~ $LOCK_RE ]]; then
+      LOCK_REF[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+      LOCK_PIN[${BASH_REMATCH[1]}]=${BASH_REMATCH[3]}
+    elif [ "${1-}" = check ]; then
+      problem "$LOCK_FILE:$n: malformed record"
+    fi
+  done <"$LOCK_FILE"
+}
+
+# BI-01, BI-02: sets SVC_CTX, SVC_DF, and the local tag SVC_IMAGE of service
+# $1 from build folder $2; fails when the Dockerfile is missing (a problem
+# when $3 = 1). The context of a folder below sbx-base/images/ is sbx-base/
+build_folder() {
+  local img=$1 b=${2%%+(/)} abs ver=''
+  [ -n "$b" ] || b=/
+  if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
+  if [ ! -f "$abs/Dockerfile" ]; then
+    ((!$3)) || problem "$b/Dockerfile missing"
+    return 1
+  fi
+  SVC_CTX[$img]=$abs SVC_DF[$img]=$abs/Dockerfile
+  if [[ $(realpath -m -- "$abs") == "$(realpath -m -- "$BASE_DIR")"/images/?* ]]; then
+    SVC_CTX[$img]=$BASE_DIR
+  fi
+  [ ! -f "$abs/VERSION" ] || { IFS= read -r ver <"$abs/VERSION" || true; }
+  ver=${ver//[[:space:]]/}
+  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-${ver:-custom}
+}
+
+# IM-03, IM-04: sets the SVC_* values of every service. $1 = check: invalid
+# keys and malformed lock records are problems and a lock record for another
+# reference warns (up, validate); build: keys only; prefetch: as build, but
+# a missing Dockerfile below sbx-base/ is no problem; else an invalid key
+# counts as unset and a malformed record is skipped (the other commands)
+resolve_images() {
+  local mode=${1-} keys=0 pair img var v b on=0 strict base abs
+  [[ $mode != check && $mode != build && $mode != prefetch ]] || keys=1
+  [ "$(setting enabled off broker)" != on ] || on=1
+  read_lock "$mode"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    SVC_CTX[$img]='' SVC_DF[$img]='' SVC_REF[$img]=''
+    v=$(setting pull_policy missing "$img")
+    if [[ ! $v =~ $PULL_POLICY_RE ]]; then
+      ((!keys)) || problem "[$img] pull_policy '$v' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>"
+      v=missing
+    fi
+    SVC_PULL[$img]=$v
+    # step 1: the caller's variable ignores build and the lock
+    if [ -n "${USER_IMAGES[$var]-}" ]; then
+      SVC_IMAGE[$img]=${USER_IMAGES[$var]} SVC_STEP[$img]=env
+      continue
+    fi
+    v=$(setting image '' "$img")
+    if [[ $v == *[[:space:]]* ]]; then
+      ((!keys)) || problem "[$img] image '$v' is invalid; use an image name without whitespace"
+      v=''
+    fi
+    b=$(setting build '' "$img")
+    if [ -z "$b" ] && ((keys)) && { [ -n "${PCONF[$img.build]+x}" ] || [ -n "${CONF[$img.build]+x}" ]; }; then
+      problem "[$img] build '' is invalid; use a folder that holds a Dockerfile"
+    fi
+    # step 2: a build; the Dockerfile of the broker counts only with it on
+    strict=$keys
+    [ "$img" != broker ] || ((on)) || strict=0
+    # CM-05: before the fetch of update --rebuild, the new base may add a
+    # Dockerfile in sbx-base/ or a folder below it; check_new_build_folders
+    # checks the fetched one
+    if [ "$mode" = prefetch ] && [ -n "$b" ]; then
+      abs=$b base=$(realpath -m -- "$BASE_DIR")
+      [[ $abs == /* ]] || abs=$PROJECT_DIR/$abs
+      abs=$(realpath -m -- "$abs")
+      [[ $abs != "$base" && $abs != "$base"/* ]] || strict=0
+    fi
+    if [ -n "$b" ] && build_folder "$img" "$b" "$strict"; then
+      SVC_STEP[$img]=build
+      [ -z "$v" ] || SVC_IMAGE[$img]=$v
+      continue
+    fi
+    # step 3: the image key or the default, pinned by a matching record
+    SVC_STEP[$img]=published
+    SVC_REF[$img]=${v:-$(key_default image "$img")}
+    SVC_IMAGE[$img]=${SVC_REF[$img]}
+    [ -n "${LOCK_REF[$var]-}" ] || continue
+    if [ "${LOCK_REF[$var]}" = "${SVC_REF[$img]}" ]; then
+      SVC_IMAGE[$img]=${LOCK_PIN[$var]}
+    elif [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then
+      warn "IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}; run '$RUN images update'"
+    fi
+  done
+  IMAGES_RESOLVED=1
+}
+
+# BI-03: writes the Compose override of the services to OVERRIDE in a temp
+# folder, removed at exit; image and pull_policy of each service, build of
+# a service with a build key; the broker only when $1 = on. The file is JSON
+# (valid YAML) built with jq; $ is doubled, as Compose interpolates. A
+# failure dies, or leaves OVERRIDE empty with OVERRIDE_LAX (override_failed)
+OVERRIDE='' OVERRIDE_DIR='' OVERRIDE_LAX=0
+write_override() {
+  local pair img base_image svcs='{}'
+  ((IMAGES_RESOLVED)) || resolve_images
+  command -v jq >/dev/null || { override_failed "jq not found"; return 0; }
+  if [ -z "$OVERRIDE_DIR" ]; then
+    OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") || {
+      OVERRIDE_DIR=''
+      override_failed "cannot create a temp folder for the compose override"
+      return 0
+    }
+    lock_traps
+  fi
+  OVERRIDE=$OVERRIDE_DIR/compose.override.yaml
+  base_image=$(setting base_image '' agent)
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*}
+    [ "$img" != broker ] || [ "$1" = on ] || continue
+    # O33: agent build args are the UID and GID of compose_env, BASE_IMAGE
+    # only when set
+    svcs=$(jq -n --argjson s "$svcs" --arg n "$img" \
+      --arg image "${SVC_IMAGE[$img]}" --arg pull "${SVC_PULL[$img]}" \
+      --arg step "${SVC_STEP[$img]}" --arg ctx "${SVC_CTX[$img]}" \
+      --arg df "${SVC_DF[$img]}" --arg base "$base_image" '
+      def esc: gsub("\\$"; "$$");
+      def args: {AGENT_UID: "1000", AGENT_GID: "1000"} +
+        if $base == "" then {} else {BASE_IMAGE: ($base | esc)} end;
+      def build: {context: ($ctx | esc), dockerfile: ($df | esc)} +
+        if $n == "agent" then {args: args} else {} end;
+      $s + {($n): ({image: ($image | esc), pull_policy: ($pull | esc)} +
+        if $step == "build" then {build: build} else {} end)}') ||
+      { override_failed "cannot build the compose override"; return 0; }
+  done
+  jq -n --argjson s "$svcs" '{services: $s}' >"$OVERRIDE" ||
+    { override_failed "cannot write $OVERRIDE"; return 0; }
+}
+
+# BI-03: an override that cannot be written dies, except with OVERRIDE_LAX
+# (stop, down, ps): they must work on a broken setup, so that a running
+# broker can be stopped; they warn and run Compose without the override
+override_failed() {
+  ((OVERRIDE_LAX)) || die "$1"
+  warn "$1; running without the image override"
+  OVERRIDE=''
+}
+
+# Removes the override folder of write_override, if any
+remove_override() {
+  [ -z "$OVERRIDE_DIR" ] || rm -rf -- "$OVERRIDE_DIR"
+  OVERRIDE_DIR='' OVERRIDE=''
+}
+
+# BI-04: sets BUILD_SVCS to the services with a build key, the broker only
+# with it on; none is the usage error of build (DF9)
+BUILD_SVCS=()
+build_services() {
+  local pair img
+  BUILD_SVCS=()
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*}
+    [ "$img" != broker ] || [ "$BROKER" = on ] || continue
+    [ "${SVC_STEP[$img]}" != build ] || BUILD_SVCS+=("$img")
+  done
+  ((${#BUILD_SVCS[@]} == 0)) || return 0
+  if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
+  echo "$PROG: $CMD_NAME: nothing to build" >&2
+  print_hint "set build in [agent], [proxy], or [broker] of sbxctr.toml"
+  echo "see '$PROG help${SEE:+ $SEE}'" >&2
+  exit 2
+}
+
+# Prints the image reference of compose service $1 in the merged config
+compose_image() {
+  local json
+  command -v jq >/dev/null || die "jq not found"
+  json=$(docker-compose config --format json 2>/dev/null) || die "$CONFIG_FAILED"
+  jq -r --arg s "$1" '.services[$s].image // ""' <<<"$json"
+}
+
+# The short form of a digest in messages: sha256: and 12 hex digits
+short_digest() {
+  local d=${1##*@}
+  echo "${d:0:19}"
+}
+
+# IM-05 to IM-07: pulls the reference of every service that IM-04 resolves
+# through step 3, the lock ignored, and writes the digests to
+# sbx-local/IMAGES.lock; $1 is lock or update
+images_lock_main() {
+  local verb=$1 pair img var ref digest old tmp
+  local -A new=()
+  shift
+  parse_opts "images $verb" images "$@"
+  load_config
+  load_context
+  if [ "$verb" = lock ]; then
+    [ ! -e "$LOCK_FILE" ] || die "$LOCK_FILE exists; run '$RUN images update'"
+  else
+    [ -f "$LOCK_FILE" ] || die "$LOCK_FILE missing; run '$RUN images lock'"
+  fi
+  command -v podman >/dev/null || die "podman not found"
+  # the old records stay in LOCK_PIN; step 3 references are SVC_REF
+  resolve_images build
+  read_lock check
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    [ "${SVC_STEP[$img]}" = published ] || continue
+    ref=${SVC_REF[$img]}
+    podman pull "$ref" >&2 || die "cannot pull $ref"
+    digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
+    [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
+    new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
+  done
+  tmp=$LOCK_FILE.new
+  {
+    echo '# sbxctr image lock'
+    for pair in "${IMAGE_VARS[@]}"; do
+      var=${pair#*:}
+      [ -z "${new[$var]-}" ] || printf '%s\t%s\n' "$var" "${new[$var]}"
+    done
+  } >"$tmp"
+  mv -f "$tmp" "$LOCK_FILE"
+  for pair in "${IMAGE_VARS[@]}"; do
+    var=${pair#*:}
+    [ -n "${new[$var]-}" ] || continue
+    ref=${new[$var]#*$'\t'}
+    if [ "$verb" = lock ]; then
+      echo "$PROG: locked $var ${ref%@*}@$(short_digest "$ref")"
+    elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
+      echo "$PROG: $var unchanged"
+    else
+      old=none
+      [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
+      echo "$PROG: $var $old -> $(short_digest "$ref")"
+    fi
+  done
+}
+
+# The repository of image reference $1: without its tag or digest
+image_repo() {
+  local ref=${1%%@*} last
+  last=${ref##*/}
+  [[ $last != *:* ]] || ref=${ref%:*}
+  echo "$ref"
+}
+
+images_main() {
+  local verb=${1:-}
+  CMD_NAME=images SEE=images
+  if [ $# -eq 0 ] || [ "$verb" = -h ] || [ "$verb" = --help ]; then
+    images_help
+    return
+  fi
+  shift
+  case $verb in
+    lock | update) images_lock_main "$verb" "$@" ;;
+    *) uerr "unknown command '$verb'" ;;
+  esac
+}
+
 # --- broker settings (CFG-10 to CFG-12, CFG-21) ---
 
 BROKER=off
@@ -1235,26 +2507,26 @@ DEFAULT_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,ch
 
 broker_is_on() {
   local v
-  v=$(setting broker off)
+  v=$(setting enabled off broker)
   case $v in
     on) return 0 ;;
     off) return 1 ;;
-    *) die "broker is '$v'; use \"on\" or \"off\"" ;;
+    *) die "[broker] enabled is '$v'; use \"on\" or \"off\"" ;;
   esac
 }
 
-# Prints the repo name of origin: the part after the last '/' or ':', without
-# a trailing '/' and '.git'
+# Prints the repo name of the origin of the working_dir repo (WS-05): the part
+# after the last '/' or ':', without a trailing '/' and '.git'
 default_broker_repo() {
   local url
-  url=$(git -C "$PROJECT_DIR/$NAME" remote get-url origin 2>/dev/null) || url=
+  url=$(git -C "$PROJECT_DIR/$WORK_REL" remote get-url origin 2>/dev/null) || url=
   url=${url%%+(/)}
   url=${url%.git}
   url=${url%%+(/)}
   url=${url##*/}
   url=${url##*:}
   [ -n "$url" ] ||
-    die "cannot read the repo name from the origin of $PROJECT_DIR/$NAME; set gh_apps_token_repos in [container.broker]"
+    die "cannot read the repo name from the origin of $PROJECT_DIR/$WORK_REL; set gh_apps_token_repos in [broker]"
   echo "$url"
 }
 
@@ -1296,7 +2568,7 @@ br_problem() { BR_PROBLEMS+=("$1"); }
 # to BR_OUT, on failure its message (without the program name) is a problem
 br_try() {
   local out
-  if out=$("$@" 2>&1); then BR_OUT=$out; return 0; fi
+  if out=$(DIE_WHOLE=1 "$@" 2>&1); then BR_OUT=$out; return 0; fi
   br_problem "${out#"$PROG": }"
   return 1
 }
@@ -1320,10 +2592,10 @@ load_broker_settings() {
   local v refresh_ok=1 repo_ok=1
   BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
-    br_problem "gh_apps_client_id is not set; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_client_id is not set; set it in [broker] of $(user_config_path)"
   BR_INSTALL_ID=$(setting gh_apps_installation_id '' broker)
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
-    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [container.broker] of $(user_config_path)"
+    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
   if [ -z "$BR_REPOS" ]; then
     if br_try default_broker_repo; then BR_REPOS=$BR_OUT; else repo_ok=0; fi
@@ -1373,12 +2645,12 @@ load_broker_settings() {
   v=$(setting git_author host agent)
   case $v in
     host)
-      BR_GIT_NAME=$(git -C "$PROJECT_DIR/$NAME" config user.name || true)
+      BR_GIT_NAME=$(git -C "$PROJECT_DIR/$WORK_REL" config user.name || true)
       [ -n "$BR_GIT_NAME" ] ||
-        br_problem "git user.name is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\""
-      BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$NAME" config user.email || true)
+        br_problem "git user.name is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\""
+      BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$WORK_REL" config user.email || true)
       [ -n "$BR_GIT_EMAIL" ] ||
-        br_problem "git user.email is not set in $PROJECT_DIR/$NAME; set it, or use git_author = \"app\"" ;;
+        br_problem "git user.email is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\"" ;;
     app)
       BR_GIT_NAME=$(setting git_app_name '' agent)
       [ -n "$BR_GIT_NAME" ] || br_problem "git_app_name is not set; git_author = \"app\" needs it"
@@ -1389,22 +2661,31 @@ load_broker_settings() {
 }
 
 # Sets placeholder BR_* values for commands that start no broker (stop, down,
-# ps, build, proxy-restart), so cfg-02-broker.yaml still interpolates
+# ps, build, proxy-restart), so compose.broker.yaml still interpolates
 broker_placeholders() {
   BR_CLIENT_ID=- BR_INSTALL_ID=0 BR_REPOS=- BR_PERMS_JSON='{}' BR_REFRESH=2700
   BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
 }
 
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
-# problem in BR_PROBLEMS
+# problem in BR_PROBLEMS; $1 = host skips squid.conf, which is a base file
 broker_preflight() {
-  grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' local/squid.conf ||
-    br_problem "local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see '$RUN config policy --diff'"
+  local hint="run '$RUN update'"
+  if [ "${1-}" = host ]; then
+    : # update --rebuild checks it in pm up, after the swap
+  elif [ -f "$LOCAL_DIR/squid.conf" ] || [ -f "$BASE_DIR/squid.conf" ]; then
+    resolve squid.conf
+    [[ $EFF_REL != sbx-local/* ]] || hint="see '$RUN diff squid.conf'"
+    grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' "$EFF" ||
+      br_problem "$EFF_REL has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: $hint"
+  else
+    br_problem "squid.conf missing in sbx-base/ and sbx-local/; $hint"
+  fi
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
-    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [container.broker] (see docs/github-app-setup.md)"
+    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [broker] (see docs/github-app-setup.md)"
   fi
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
-    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [container.broker]"
+    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [broker]"
   command -v age >/dev/null || br_problem "age not found; install it to decrypt the GitHub App key"
   if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY" 2>/dev/null; then
     command -v age-plugin-yubikey >/dev/null ||
@@ -1425,11 +2706,22 @@ check_settings() {
       proxy) load_proxy_settings ;;
       broker) load_broker_settings ;;
       preflight) broker_preflight ;;
+      # update --rebuild before the swap: the preflight without squid.conf
+      host) broker_preflight host ;;
     esac
   done
+  # without a label (up, start, ...) each line is an error of HN-01: its step
+  # goes to a hint line, and the last line gets the default hint if it has none
+  [ -n "$label" ] || hints_on || true
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    echo "$PROG: $label$p" >&2
+    if [ -n "$label" ]; then echo "$PROG: $label$p" >&2; continue; fi
+    split_message "$p"
+    echo "$PROG: $ERR_MSG" >&2
+    print_hint "$ERR_HINT"
   done
+  if [ -z "$label" ] && ((${#BR_PROBLEMS[@]})) && [ -z "$ERR_HINT" ]; then
+    print_hint "$(default_hint)"
+  fi
   [ "${#BR_PROBLEMS[@]}" -eq 0 ]
 }
 
@@ -1518,15 +2810,22 @@ release_lock() {
     echo "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")" >&2
 }
 
-# EXIT releases the lock (also after die); a signal ends the command
+# Removes the compose override (BI-03) and releases the lock, at exit
+on_exit() {
+  remove_override
+  release_lock
+}
+
+# EXIT runs on_exit (also after die); a signal ends the command
 lock_traps() {
-  trap release_lock EXIT
+  trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
 
 acquire_lock() {
-  local dir=$SBX_DIR/local/.lifecycle.lock i
+  local dir=$LOCAL_DIR/.lifecycle.lock i
+  mkdir -p "$LOCAL_DIR"
   for ((i = 0; i < 5; i++)); do
     if mkdir "$dir" 2>/dev/null; then
       if ! echo "$$" >"$dir/pid"; then
@@ -1537,7 +2836,7 @@ acquire_lock() {
       lock_traps
       return 0
     fi
-    [ -d "$SBX_DIR/local" ] || die "$SBX_DIR/local missing"
+    [ -d "$LOCAL_DIR" ] || die "$LOCAL_DIR missing"
     recover_lock "$dir"
   done
   die "cannot take the lock $dir; $(lock_hint "$dir")"
@@ -1618,11 +2917,11 @@ wait_proxy() {
 }
 
 # Starts the proxy (up) and waits for its health; compose would wait on the
-# health without a bound, so the wait is bounded here
+# health without a bound, so the wait is bounded here. UP_BUILD holds
+# --build for up --build (BI-05), so a service builds before it starts
+UP_BUILD=()
 proxy_up() {
-  local -a build=()
-  ! opt_set --build || build=(--build)
-  docker-compose up -d ${build[@]+"${build[@]}"} proxy
+  docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"} proxy
   wait_proxy
 }
 
@@ -1769,11 +3068,9 @@ warn_reused_broker() {
 
 # Starts the broker, loads the key when needed, and waits for serving (up)
 broker_up() {
-  local -a build=()
-  ! opt_set --build || build=(--build)
   proxy_up
   # --no-deps keeps compose from waiting on the proxy health again
-  docker-compose up -d --no-deps ${build[@]+"${build[@]}"} broker
+  docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"} --no-deps broker
   broker_state
   [ "$BSTATE" != none ] || die "the broker is not running; see 'podman logs $NAME.broker'"
   case $BSTATE in
@@ -1847,25 +3144,35 @@ broker_check() {
   exit "$rc"
 }
 
+# Checks the effective squid.conf with squid in the proxy image, then
+# recreates the proxy: restart would keep the mount source of the old file
+# (a new or removed shadow)
 proxy_restart() {
+  local img
   command -v podman >/dev/null || die "podman not found"
+  img=$(compose_image proxy)
+  resolve squid.conf
   podman run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
     --network=none --http-proxy=false \
-    -v "$SBX_DIR/local/squid.conf":/c.conf:ro "${SQUID_IMAGE:-localhost/squid:1}" \
-    squid -k parse -f /c.conf || die "local/squid.conf check failed; proxy not restarted"
-  exec docker-compose restart proxy
+    -v "$EFF":/c.conf:ro "$img" \
+    squid -k parse -f /c.conf || die "$EFF_REL check failed; proxy not restarted"
+  docker-compose up -d --no-deps --force-recreate proxy
 }
 
+# CM-07: runs the effective acceptance.sh (RS-02) with bash
 run_acceptance() {
   local target
   SBXI_MOUNT_TARGETS=
-  parse_mounts_file "$MOUNTS_YAML" 2>/dev/null
+  resolve compose.mounts.yaml
+  parse_mounts_file "$EFF_REL" 2>/dev/null
   for target in "${ENTRY_TGT[@]}"; do
     SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
   export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
   [ "$BROKER" != on ] || export SBXI_BROKER=on
-  exec "$SBX_DIR/tests/acceptance.sh"
+  resolve acceptance.sh
+  # no exec: the tests use COMPOSE_FILE, whose override is removed at exit
+  bash "$EFF"
 }
 
 check_agent_git() {
@@ -1880,12 +3187,6 @@ check_agent_git() {
   fi
 }
 
-# Runs the last command of a run: with a lock held it must return, so that
-# the EXIT trap releases the lock; otherwise it replaces this shell
-run_last() {
-  if [ -n "$LOCK_DIR" ]; then "$@"; else exec "$@"; fi
-}
-
 # Runs pm command $1 with its parsed options in OPTS (load_config and the
 # project lookup come after option parsing, so -h never needs a project)
 pm_exec() {
@@ -1893,7 +3194,12 @@ pm_exec() {
   load_config
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
-  require_local_files
+  case $cmd in
+    # these must work with a broken config: the raw values, unchecked, and
+    # no override when it cannot be written (BI-03)
+    stop | down | ps) check_working_dir lax; OVERRIDE_LAX=1 ;;
+    *) check_working_dir ;;
+  esac
   # the project is known: the lock comes before any preflight, also with the
   # broker off, so that such a command cannot race a broker-on one
   case $cmd in up | start | broker-restart | stop | down) acquire_lock ;; esac
@@ -1901,7 +3207,7 @@ pm_exec() {
   # checked before any Compose command; plain down ignores the setting
   if [ "$cmd" = down ] && opt_set --now; then
     local v
-    v=$(setting down_now_timeout 3 general)
+    v=$(setting down_now_timeout 3)
     in_range "$v" 1 3600 ||
       die "down_now_timeout '$v' is invalid; use whole seconds from 1 to 3600"
     DOWN_NOW_TIMEOUT=$((10#$v))
@@ -1910,7 +3216,7 @@ pm_exec() {
     stop | down)
       # a broker must stay stoppable (it revokes its token), so an invalid
       # value counts as on
-      [ "$(setting broker off)" = off ] || BROKER=on
+      [ "$(setting enabled off broker)" = off ] || BROKER=on
       # a broker started earlier keeps its key in memory until stopped
       [ "$BROKER" = on ] || ! command -v podman >/dev/null ||
         ! podman container exists "$NAME.broker" 2>/dev/null ||
@@ -1918,18 +3224,27 @@ pm_exec() {
     *) ! broker_is_on || BROKER=on ;;
   esac
   [[ $cmd != broker-restart || $BROKER == on ]] ||
-    die "broker-restart needs broker = \"on\""
+    die "broker-restart needs [broker] enabled = \"on\""
   [[ $cmd != broker-check || $BROKER == on ]] ||
-    die "broker-check needs broker = \"on\""
+    die "broker-check needs [broker] enabled = \"on\""
   if [ "$BROKER" != on ]; then
     if opt_set --max-runtime || opt_set --revoke-grace; then
       warn "--max-runtime and --revoke-grace have no effect with the broker off"
     fi
   fi
-  if [ "$cmd" = up ]; then
-    cf_check_logic
-    require_project_dirs
-  fi
+  case $cmd in
+    up)
+      # the keys and files of layout v2, before the settings checks
+      check_working_dir_host
+      stale_mode
+      relative_worktrees_mode
+      resolve_images check
+      read_shadows
+      check_shadow_files
+      check_mounts ;;
+    start) check_working_dir_host ;;
+    build) resolve_images build ;;
+  esac
   if [ "$BROKER" = on ]; then
     case $cmd in
       up | start) check_settings '' proxy broker preflight || exit 1 ;;
@@ -1942,27 +3257,43 @@ pm_exec() {
   else
     case $cmd in up | start) check_settings '' proxy || exit 1 ;; esac
   fi
+  # ST-02: after the settings checks, before any compose command
+  [ "$cmd" != up ] || check_stale "$STALE_MODE"
+  # BI-04, BI-05: build and up --build need a service with a build key
+  if [ "$cmd" = build ] || { [ "$cmd" = up ] && opt_set --build; }; then
+    build_services
+    [ "$cmd" != up ] || UP_BUILD=(--build)
+  fi
   export_compose_env
+  if [ "$cmd" = build ]; then
+    if opt_set --pull; then
+      docker-compose build --pull "${BUILD_SVCS[@]}"
+    else
+      docker-compose build "${BUILD_SVCS[@]}"
+    fi
+    return
+  fi
+  [ "$cmd" != up ] || up_invariants
   # TODO(v10): remove with remove_renamed_containers.
   case $cmd in
     up | start | stop | down | broker-restart)
       remove_renamed_containers ;;
   esac
   case $cmd in
-    build) exec docker-compose build ;;
     up)
       if [ "$BROKER" = on ]; then broker_up; else proxy_up; fi
-      if opt_set --build; then docker-compose up -d --build; else docker-compose up -d; fi
-      check_agent_git ;;
-    ps) exec docker-compose ps -a ;;
-    stop) run_last docker-compose stop ;;
+      docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"}
+      check_agent_git
+      set_relative_worktrees ;;
+    ps) docker-compose ps -a ;;
+    stop) docker-compose stop ;;
     start)
       if [ "$BROKER" = on ]; then
         broker_start
         docker-compose start
       else
         proxy_start
-        run_last docker-compose start
+        docker-compose start
       fi ;;
     broker-restart) broker_restart ;;
     broker-check) broker_check ;;
@@ -1970,9 +3301,9 @@ pm_exec() {
       if opt_set --now; then
         [ "$BROKER" != on ] ||
           warn "down --now can stop the broker before it revokes its token"
-        run_last docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
+        docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
       else
-        run_last docker-compose down -v
+        docker-compose down -v
       fi ;;
     proxy-restart) proxy_restart ;;
     test) run_acceptance ;;
@@ -1997,33 +3328,54 @@ pm_main() {
 
 # --- config ---
 
-readonly SECTIONS=(general container container.agent container.proxy container.broker)
+# The config sections (S13.1): [user] only in the user file, the others in
+# both files; the socket service has no section
+readonly SECTIONS=(user project agent proxy broker)
 
-# The key table: name|files (user or user,project)|allowed sections
-# (comma-separated)|default|explanation
+# The key table (S13.2) in table order: name|files (user, project, or
+# user,project)|section|default|explanation; a key of several sections has
+# one row per section; <name> in a default is the project name
 CONF_KEYS=(
-  "code_dir|user|general|~/code|folder that holds the project folders"
-  "sandbox_url|user|general|$DEFAULT_SANDBOX_URL|sandbox repository that init clones"
-  "aliases|user|general||extra command names for install and completion, comma-separated"
-  "install_dir|user|general|~/.local/bin|folder that 'install' copies sbxctr.sh to"
-  "runtime|user,project|general|podman|container runtime for top-level commands: podman or docker"
-  "broker|user,project|general|off|GitHub token broker: on or off"
-  "git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app"
-  "git_app_name|user,project|general,container,container.agent||git author name when git_author is app"
-  "git_app_email|user,project|general,container,container.agent||git author email when git_author is app"
-  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
-  "gh_apps_token_perms|user,project|container.broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
-  "broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300"
-  "broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
-  "broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
-  "gh_apps_client_id|user,project|container.broker||client ID of the GitHub App"
-  "gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App"
-  "gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
-  "age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)"
-  "broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600"
-  "down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600"
-  "proxy_timeout|user,project|general,container,container.proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
+  "code_dir|user|user|~/code|folder that holds the project folders"
+  "install_dir|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  "aliases|user|user||extra command names for install and completion, comma-separated"
+  "hints|user|user|on|print a hint line after each error: on or off"
+  "runtime|user,project|project|podman|container runtime for top-level commands: podman or docker"
+  "base_repo|user,project|project|$DEFAULT_BASE_REPO|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
+  "base_ref|user,project|project|v$VERSION|branch, tag, or full commit hash of base_repo"
+  "stale_shadow|user,project|project|refuse|up with a stale shadow: refuse or warn"
+  "relative_worktrees|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off"
+  "down_now_timeout|user,project|project|3|seconds per container for down --now, 1 to 3600"
+  "working_dir|project|agent|/workspaces/<name>|the agent's working directory, inside /workspaces"
+  "git_author|user,project|agent|host|git author in the agent: host (your git identity) or app"
+  "git_app_name|user,project|agent||git author name when git_author is app"
+  "git_app_email|user,project|agent||git author email when git_author is app"
+  "base_image|user,project|agent||base image for building the agent (empty: the Dockerfile default)"
+  "image|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)"
+  "image|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)"
+  "image|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)"
+  "build|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)"
+  "build|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)"
+  "build|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)"
+  "pull_policy|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "pull_policy|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "pull_policy|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
+  "proxy_timeout|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
+  "enabled|user,project|broker|off|GitHub token broker: on or off (was broker)"
+  "gh_apps_token_repos|user,project|broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_perms|user,project|broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
+  "broker_refresh|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300"
+  "broker_max_runtime|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
+  "broker_revoke_grace|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
+  "gh_apps_client_id|user,project|broker||client ID of the GitHub App"
+  "gh_apps_installation_id|user,project|broker||installation ID of the GitHub App"
+  "gh_apps_key_file|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
+  "age_identity|user,project|broker||age identity file for the key (empty: passphrase)"
+  "broker_key_timeout|user,project|broker|120|seconds the broker waits for the key, 10 to 600"
 )
+# Keys whose env name carries the section (S13.3): in several sections, or
+# a name that is not specific; image uses SBX_<SECTION>_IMAGE instead
+readonly SECTION_ENV_KEYS=" build pull_policy enabled working_dir "
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
 # Keys whose relative value resolves against ~ (user file) or the project root
@@ -2041,16 +3393,35 @@ is_section() {
   return 1
 }
 
-# Sets KEY_FILES and KEY_SECTIONS (both comma-separated) of key $1; fails for
-# an unknown key
+# Sets KEY_FILES and KEY_SECTIONS (both comma-separated; the sections of
+# every row of the key, in table order) of key $1; fails for an unknown key
 key_sections() {
-  local row name
+  local row name files sec
+  KEY_FILES='' KEY_SECTIONS=''
   for row in "${CONF_KEYS[@]}"; do
-    IFS='|' read -r name KEY_FILES KEY_SECTIONS _ <<<"$row"
+    IFS='|' read -r name files sec _ <<<"$row"
     [ "$name" = "$1" ] || continue
-    return 0
+    KEY_FILES=$files KEY_SECTIONS+=${KEY_SECTIONS:+,}$sec
   done
-  return 1
+  [ -n "$KEY_SECTIONS" ]
+}
+
+# Prints the env name of key $1 in section $2 (S13.3)
+key_env() {
+  if [ "$1" = image ]; then echo "SBX_${2^^}_IMAGE"
+  elif [[ $SECTION_ENV_KEYS == *" $1 "* ]]; then echo "SBXCTR_${2^^}_${1^^}"
+  else echo "SBXCTR_${1^^}"
+  fi
+}
+
+# Prints the env value of key $1 in section $2 and succeeds when it is set
+# and not empty; an image variable counts as the caller set it (IM-04
+# step 1), since sbxctr exports the image variables itself (IM-08)
+env_value() {
+  local env v
+  env=$(key_env "$1" "$2")
+  if [ "$1" = image ]; then v=${USER_IMAGES[$env]-}; else v=${!env:-}; fi
+  [ -n "$v" ] && echo "$v"
 }
 
 user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml"; }
@@ -2112,7 +3483,7 @@ parse_value() {
 # Parses file $1 (never sourced) into the associative array named $2;
 # $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
-  local file=$1 line n=0 key sec='' rest
+  local file=$1 line n=0 key sec='' rest where
   local -A hdrs=()
   local -n out=$2
   local scope=${3:-user}
@@ -2126,6 +3497,12 @@ parse_config_file() {
       if [[ $line =~ ^\[[[:space:]]*([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)[[:space:]]*\][[:space:]]*(#.*)?$ ]] &&
         is_section "${BASH_REMATCH[1]}"; then
         sec=${BASH_REMATCH[1]}
+        # S13.1: [user] holds settings of the tool, never of a project
+        if [ "$scope" = project ] && [ "$sec" = user ]; then
+          warn "$file:$n: [user] belongs in $(readlink -m "$(user_config_path)")"
+          sec=SKIP
+          continue
+        fi
         if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
         hdrs[$sec]=1
       else
@@ -2158,8 +3535,16 @@ parse_config_file() {
       warn "$file:$n: '$key' is a user setting; put it in $(readlink -m "$(user_config_path)")"
       continue
     fi
+    if [ "$scope" = user ] && [[ ",$KEY_FILES," != *,user,* ]]; then
+      warn "$file:$n: '$key' is a project setting; put it in the sbxctr.toml of the project"
+      continue
+    fi
+    # S13.1: every key belongs to one section; image, build, and pull_policy
+    # belong to the three service sections
     if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
-      warn "$file:$n: key '$key' is not allowed in [$sec]; allowed: ${KEY_SECTIONS//,/, }"
+      where="[${KEY_SECTIONS//,/], [}]"
+      [[ $where != *,*,* ]] || where="${where%, *}, or ${where##*, }"
+      warn "$file:$n: '$key' belongs in $where"
       continue
     fi
     if [ -n "${out[$sec.$key]+x}" ]; then
@@ -2195,39 +3580,37 @@ load_config() {
   fi
 }
 
-# Prints the value of key $1 for container $3 (optional); $2 is the default.
-# Order: env SBXCTR_<KEY> > project file > user file, each by section
-# [container.<c>], [container], [general] > default; empty = unset
-# The container section order is untested until a key allows one; that adds it
+# Prints the value of key $1 in section $3 (default: the key's one section);
+# $2 is the default. Order (S13.4): env name (S13.3) > project file > user
+# file, both in that one section (no fallback) > default; empty = unset
 setting() {
-  local key=$1 default=$2 c=${3:-} env sec file v
-  local -a secs=()
-  env=SBXCTR_${key^^}
-  if [ -n "${!env:-}" ]; then echo "${!env}"; return; fi
-  [ -z "$c" ] || secs+=("container.$c" container)
-  secs+=(general)
+  local key=$1 default=$2 sec=${3:-} file v
+  if [ -z "$sec" ]; then
+    key_sections "$key" || die "internal error: unknown key '$key'"
+    sec=${KEY_SECTIONS%%,*}
+  fi
+  if env_value "$key" "$sec"; then return; fi
   for file in PCONF CONF; do
     local -n map=$file
-    for sec in "${secs[@]}"; do
-      v=${map[$sec.$key]:-}
-      if [ -n "$v" ]; then echo "$v"; return; fi
-    done
+    v=${map[$sec.$key]:-}
+    if [ -n "$v" ]; then echo "$v"; return; fi
     unset -n map
   done
   echo "$default"
 }
 
 # Prints the commented-out keys of every section for file scope $1 (user
-# or project); the key table is the source
+# or project); the key table is the source, and a section without a key of
+# the scope is left out (S13.5). $2 is the project name
 conf_body() {
-  local sec row name files secs def help
+  local sec row name files ksec def help
   for sec in "${SECTIONS[@]}"; do
+    [ "$1" = user ] || [ "$sec" != user ] || continue
     printf '\n[%s]\n' "$sec"
     for row in "${CONF_KEYS[@]}"; do
-      IFS='|' read -r name files secs def help <<<"$row"
-      [[ ",$secs," == *",$sec,"* ]] || continue
-      [ "$1" = user ] || [[ ",$files," == *,project,* ]] || continue
-      printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+      IFS='|' read -r name files ksec def help <<<"$row"
+      [[ $ksec == "$sec" && ",$files," == *",$1,"* ]] || continue
+      printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/${2-}}"
     done
   done
 }
@@ -2239,24 +3622,33 @@ user_template() {
   conf_body user
 }
 
-# Prints the project file: the project header and the project-scope keys
-marker_template() {
+# Prints the project file: the project header and the project-scope keys;
+# $1 is the project name (default: that of PROJECT_DIR)
+project_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
-  conf_body project
+  conf_body project "${1:-$(name_of_root)}"
 }
 
 # --- init ---
 
 ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
 
+# Prints the init error line "error: <message>" for message $1 (red on a
+# terminal) and its hint as die does (HN-01, HN-03); a given $2 keeps $1
+# whole and is the hint (empty: the default hint), else the step split off
+# $1, else the default hint; init goes on, but exits 1
 red_error() {
+  ERR_MSG=$1 ERR_HINT=''
+  (($# >= 2)) || split_message "$1"
+  hints_on || true
   if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[31m%s\e[0m\n' "$*" >&2
+    printf '\e[31m%s\e[0m\n' "error: $ERR_MSG" >&2
   else
-    printf '%s\n' "$*" >&2
+    printf '%s\n' "error: $ERR_MSG" >&2
   fi
+  print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
   INIT_FAILED=1
 }
 
@@ -2286,15 +3678,146 @@ check_name() {
   reject_reserved "$1"
 }
 
+# Prints the plan line of folder $2 ("<item>/"), or dies when item $1 of the
+# project folder exists and is not a folder (V7-14)
+plan_dir() {
+  if [ -d "$INIT_DIR/$1" ]; then echo "  keep $2"
+  elif [ -e "$INIT_DIR/$1" ] || [ -L "$INIT_DIR/$1" ]; then
+    die "$INIT_DIR/$1 exists and is not a folder"
+  else echo "  create $2"
+  fi
+}
+
+# Sets INIT_BASE_REPO and INIT_BASE_REF (V7-14): option, then env, then the
+# user file, then the default; INIT_WRITE_REPO and INIT_WRITE_REF are the
+# values that init writes uncommented: an option, or a valid env value
+# other than the default, so later commands use the same base
+init_base_source() {
+  local key opt def v
+  for key in repo ref; do
+    opt=--base-$key
+    if [ "$key" = repo ]; then def=$DEFAULT_BASE_REPO; else def=v$VERSION; fi
+    if [ -n "${OPTS[$opt]-}" ]; then
+      v=${OPTS[$opt]}
+      printf -v "INIT_WRITE_${key^^}" '%s' "$v"
+    else
+      v=$(setting "base_$key" "$def" project)
+      printf -v "INIT_WRITE_${key^^}" '%s' ''
+      if [ "$v" != "$def" ] && env_value "base_$key" project >/dev/null &&
+        [ -z "$("base_${key}_problem" "$v")" ]; then
+        printf -v "INIT_WRITE_${key^^}" '%s' "$v"
+      fi
+    fi
+    printf -v "INIT_BASE_${key^^}" '%s' "$v"
+  done
+}
+
+# Prints $1 as a TOML basic string, with the escapes parse_value reads
+toml_string() {
+  local v=$1
+  v=${v//\\/\\\\}
+  v=${v//\"/\\\"}
+  v=${v//$'\t'/\\t}
+  v=${v//$'\n'/\\n}
+  v=${v//$'\r'/\\r}
+  printf '"%s"\n' "$v"
+}
+
+# Prints the project file of init for project name $1 (V7-14 step 3):
+# the template, with base_repo and base_ref uncommented when they are set,
+# and relative_worktrees = "off" when $2 is 1 (--no-relative-worktrees, WS-04)
+init_toml() {
+  local line
+  while IFS= read -r line; do
+    case $line in
+      '# base_repo = '*)
+        [ -z "$INIT_WRITE_REPO" ] || line="base_repo = $(toml_string "$INIT_WRITE_REPO")" ;;
+      '# base_ref = '*)
+        [ -z "$INIT_WRITE_REF" ] || line="base_ref = $(toml_string "$INIT_WRITE_REF")" ;;
+      '# relative_worktrees = '*)
+        [ "${2:-0}" != 1 ] || line='relative_worktrees = "off"' ;;
+    esac
+    printf '%s\n' "$line"
+  done < <(project_template "$1")
+}
+
+# Result lines of init (AD-70), "<marker><TAB><text>" in plan order; the
+# fetch sets INIT_FETCH_FAILED for the next steps (HN-03)
+INIT_RES=() INIT_FETCH_FAILED=0
+
+# Adds the result line with marker $1 (ok, keep, skip, fail) and text $2
+init_result() {
+  INIT_RES+=("$1"$'\t'"$2")
+}
+
+# Prints the result block (V7-14, T4): markers padded to 6 columns, [ok]
+# green and [fail] red when stdout is a terminal and NO_COLOR is unset (CF-09)
+init_results() {
+  local row mark text on='' off='' pad
+  echo "Result:"
+  for row in ${INIT_RES[@]+"${INIT_RES[@]}"}; do
+    mark=${row%%$'\t'*} text=${row#*$'\t'} on='' off=''
+    if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then
+      case $mark in
+        ok) on=$'\e[32m' off=$'\e[0m' ;;
+        fail) on=$'\e[31m' off=$'\e[0m' ;;
+      esac
+    fi
+    printf -v pad '%*s' $((4 - ${#mark})) ''
+    printf '  %s[%s]%s%s %s\n' "$on" "$mark" "$off" "$pad" "$text"
+  done
+}
+
+# Fetches sbx-base/ for init (SY-06); a failure is an error line, and init
+# goes on (V7-14 step 5). An invalid value from env or the user file fails
+# here, as the options were checked before any change. The outcome is a
+# result line; other output of a good fetch goes to stderr, off the plan
+init_fetch() {
+  local out err hint
+  PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
+  if out=$({
+    check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
+    fetch_base
+    swap_base
+    echo "$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})"
+  } 2>&1); then
+    [[ $out != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}" >&2
+    init_result ok "fetched sbx-base/: ${out##*$'\n'}"
+  else
+    # the error of die is the last line with the program name, already split;
+    # its hint lines follow it, and red_error prints both again. Output that
+    # does not end so (no die) gives its last line as the error
+    out=$'\n'$out hint=''
+    err=${out##*$'\n'"$PROG: "}
+    if [[ $err == *$'\n'* ]]; then hint=${err#*$'\n'} err=${err%%$'\n'*}; fi
+    if [[ $out != *$'\n'"$PROG: "* || ( -n $hint && $hint != "hint: "* ) ]]; then
+      err=${out##*$'\n'} hint=''
+    fi
+    red_error "$err" "${hint#hint: }"
+    init_result fail "fetch sbx-base/: $err"
+    INIT_FETCH_FAILED=1
+  fi
+}
+
 init_main() {
-  local name='' dir='' repo='' sburl='' cdir='' norel=0 inter=0 here=0 answer version
+  local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version p
+  local ws item
   parse_opts init init "$@"
   excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
   name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
-  sburl=${OPTS[--sandbox-url]-} cdir=${OPTS[--code-dir]-}
+  cdir=${OPTS[--code-dir]-}
   ! opt_set --no-relative-worktrees || norel=1
   ! opt_set --interactive || inter=1
   ! opt_set --here || here=1
+  # V7-14: the base options are checked as SY-01 and SY-02 before any change
+  if opt_set --base-repo; then
+    p=$(base_repo_problem "${OPTS[--base-repo]}" --base-repo)
+    [ -z "$p" ] || uerr "$p"
+  fi
+  if opt_set --base-ref; then
+    p=$(base_ref_problem "${OPTS[--base-ref]}" --base-ref)
+    [ -z "$p" ] || uerr "$p"
+  fi
   if ((!inter && !here)); then
     [ -n "$repo" ] || uerr "--repo required, not empty"
     if [[ -z $name && -z $dir ]]; then
@@ -2302,12 +3825,15 @@ init_main() {
       [ -n "$name" ] || uerr "no name can be derived from '$repo'; give --name"
     fi
   fi
+  # V7-14: a project file above the current folder is never read, so the
+  # base of a new project never comes from another project
+  PCONF_LOADED=1
   load_config
-  local code_dir sandbox_url
+  local code_dir
   if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
   else code_dir=$(setting code_dir "$HOME/code")
   fi
-  sandbox_url=${sburl:-$(setting sandbox_url "$DEFAULT_SANDBOX_URL")}
+  init_base_source
   if ((here)); then
     dir=$(pwd -P)
     name=${dir##*/}
@@ -2340,95 +3866,94 @@ init_main() {
     fi
     [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
   fi
+  INIT_DIR=$dir
+  ws=mnt-workspaces/$name
 
-  echo "Project folder: $dir"
-  if ((here)); then
-    local item
-    echo "Project name: $name"
-    for item in mounts worktrees; do
-      if [ -d "$dir/$item" ]; then echo "  keep $item/"
-      elif [ -e "$dir/$item" ] || [ -L "$dir/$item" ]; then
-        die "$dir/$item exists and is not a folder"
-      else echo "  create $item/"
-      fi
-    done
-    if [ -d "$dir/.hidden" ]; then die "$dir/.hidden exists and is a folder"
-    elif [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
-    echo "  create sbxctr.toml (project root marker and config)"
-    if [ -d "$dir/$name" ]; then echo "  keep $name/"
-    elif [ -n "$repo" ]; then echo "  clone $name/ from $repo"
-    else echo "  skip $name/ (no --repo; see the commands below)"
-    fi
-    if [ -d "$dir/sandbox" ]; then echo "  keep sandbox/"
-    else echo "  clone sandbox/ from $sandbox_url"
-    fi
-    if [ -e "$dir/sandbox/local/squid.conf" ] &&
-      [ -e "$dir/sandbox/local/compose.mounts.yaml" ]; then
-      echo "  keep sandbox/local/ files"
-    else echo "  create sandbox/local/ files (missing ones)"
-    fi
-    if [ -e "$dir/sandbox-local" ] || [ -L "$dir/sandbox-local" ]; then
-      echo "  keep sandbox-local symlink"
-    else echo "  create sandbox-local symlink"
-    fi
-  else
-    echo "  git clone -- $repo $dir/$name"
-    echo "  git clone -- $sandbox_url $dir/sandbox"
-    echo "  creates mounts/, worktrees/, .hidden, local/ files, sandbox-local"
-    echo "  writes $dir/sbxctr.toml (project root marker and config)"
+  # The plan; every check that can fail runs before the first line
+  plan_dir mnt-home mnt-home/ >/dev/null
+  plan_dir mnt-workspaces mnt-workspaces/ >/dev/null
+  plan_dir mnt-workspaces/worktrees mnt-workspaces/worktrees/ >/dev/null
+  plan_dir sbx-local sbx-local/ >/dev/null
+  [ ! -d "$dir/.hidden" ] || die "$dir/.hidden exists and is a folder"
+  # the swap of the fetch would remove an sbx-base/ without MANIFEST
+  if [[ -e $dir/sbx-base || -L $dir/sbx-base ]] && [ ! -f "$dir/sbx-base/MANIFEST" ]; then
+    die "$dir/sbx-base exists without MANIFEST" "move it away first"
   fi
-  ((norel)) && echo "relative worktrees: skipped" || echo "relative worktrees: git -C $dir/$name config worktree.useRelativePaths true"
+  echo "Project folder: $dir"
+  ((!here)) || echo "Project name: $name"
+  plan_dir mnt-home mnt-home/
+  plan_dir mnt-workspaces/worktrees mnt-workspaces/worktrees/
+  if [ -e "$dir/sbx-local/SHADOWS" ]; then echo "  keep sbx-local/SHADOWS"
+  else echo "  create sbx-local/SHADOWS"
+  fi
+  if [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
+  echo "  create sbxctr.toml (project root marker and config)"
+  if [ -d "$dir/$ws" ]; then echo "  keep $ws/"
+  elif [ -n "$repo" ]; then echo "  clone $ws/ from $repo"
+  else echo "  skip $ws/ (no --repo; see \"Clone the repo later\" at the end)"
+  fi
+  if [ -f "$dir/sbx-base/MANIFEST" ]; then echo "  keep sbx-base/"
+  else echo "  fetch sbx-base/ from $INIT_BASE_REPO at $INIT_BASE_REF"
+  fi
+  # AD-69: up sets relative worktrees in the agent, which needs a host Git
+  # of 2.48 or later (WS-04); init only warns
   version=$(git --version)
   echo "Git on this machine: $version"
   if [[ $version =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
-    echo "warning: worktrees will use absolute paths; Git inside the container fails on them"
+    echo "warning: Git is older than 2.48; 'up' will not set worktree.useRelativePaths, so worktrees will not resolve in the container"
   fi
   if ((inter)); then
     ask answer 'Proceed? [y/N] '
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
+
+  # Steps 1 to 5 of V7-14; each plan item gets its result line (AD-70)
   ((here)) || [ -n "${base-}" ] || mkdir -p "$code_dir"
-  local d
-  for d in mounts worktrees; do [ -d "$dir/$d" ] || mkdir -p "$dir/$d"; done
-  [ -e "$dir/.hidden" ] || printf 'mounts\n' >"$dir/.hidden"
-  marker_template >"$dir/sbxctr.toml"
-  if [ -n "$repo" ] && [ ! -d "$dir/$name" ]; then
-    if git clone -- "$repo" "$dir/$name"; then
-      if ((!norel)); then
-        git -C "$dir/$name" config worktree.useRelativePaths true ||
-          red_error "error: run: git -C $dir/$name config worktree.useRelativePaths true"
-      fi
-    else
-      red_error "error: cloning $repo failed; clone it manually: git clone -- $repo $dir/$name"
+  for item in mnt-home mnt-workspaces/worktrees; do
+    if [ -d "$dir/$item" ]; then init_result keep "$item/"
+    else mkdir -p "$dir/$item"; init_result ok "created $item/"
     fi
-  fi
-  if [ ! -d "$dir/sandbox" ]; then
-    git clone -- "$sandbox_url" "$dir/sandbox" ||
-      red_error "error: cloning $sandbox_url failed; clone it manually: git clone -- $sandbox_url $dir/sandbox"
-  fi
-  if [ -d "$dir/sandbox/local" ] && [ -d "$dir/sandbox/templates" ]; then
-    local f
-    for f in "${LOCAL_FILES[@]}"; do
-      [ -e "$dir/sandbox/local/$f" ] || cp "$dir/sandbox/templates/$f" "$dir/sandbox/local/$f"
-    done
-    if [ ! -e "$dir/sandbox-local" ] && [ ! -L "$dir/sandbox-local" ]; then
-      ln -s sandbox/local/ "$dir/sandbox-local"
-    fi
+  done
+  [ -d "$dir/sbx-local" ] || mkdir -p "$dir/sbx-local"
+  if [ -e "$dir/sbx-local/SHADOWS" ]; then init_result keep sbx-local/SHADOWS
   else
-    red_error "error: $dir/sandbox has no local/ or templates/; then run: cd $dir/sandbox && ./sbxctr.sh config policy; cd $dir && ln -s sandbox/local/ sandbox-local"
+    echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
+    init_result ok "created sbx-local/SHADOWS"
   fi
-  if ((here)) && [ -z "$repo" ] && [ ! -d "$dir/$name" ]; then
-    echo "Clone the repo later:"
-    echo "  git clone -- <repo-url> $dir/$name"
-    ((norel)) ||
-      echo "  git -C $dir/$name config worktree.useRelativePaths true"
+  if [ -e "$dir/.hidden" ]; then init_result keep .hidden
+  else
+    printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
+    init_result ok "created .hidden"
   fi
-  cat <<NEXT
-Next steps:
-  cd $dir/sandbox
-  edit local/squid.conf and local/compose.mounts.yaml (also as sandbox-local/)
-  ./sbxctr.sh pm up --build
-NEXT
+  init_toml "$name" "$norel" >"$dir/sbxctr.toml"
+  init_result ok "created sbxctr.toml"
+  # AD-69: init sets no worktree.useRelativePaths; up does it in the agent
+  if [ -d "$dir/$ws" ]; then init_result keep "$ws/"
+  elif [ -z "$repo" ]; then init_result skip "$ws/ (no --repo)"
+  elif git clone -- "$repo" "$dir/$ws"; then init_result ok "cloned $ws/"
+  else
+    red_error "cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
+    init_result fail "clone $ws/: git clone failed"
+  fi
+  if [ -f "$dir/sbx-base/MANIFEST" ]; then init_result keep sbx-base/
+  else init_fetch
+  fi
+  init_results
+  # Command blocks (T3): commands unprefixed, text as '# ' comments; a blank
+  # line ends the clone block
+  if [ -z "$repo" ] && [ ! -d "$dir/$ws" ]; then
+    printf 'Clone the repo later:\n  git clone -- <repo-url> %s\n\n' "$dir/$ws"
+  fi
+  echo "Next steps:"
+  echo "  cd $dir"
+  # HN-03, HN-05: a failed fetch puts its next step first
+  if ((INIT_FETCH_FAILED)); then
+    echo "  # fix base_repo or base_ref in sbxctr.toml, then:"
+    echo "  $RUN update"
+  fi
+  echo "  # put home mount sources in mnt-home/, then:"
+  echo "  $RUN config mounts"
+  echo "  $RUN up"
   exit "$INIT_FAILED"
 }
 
@@ -2502,13 +4027,41 @@ _sbxctr_opt() {
   _sbxctr_R+=" $f"
   return 0
 }
+_sbxctr_root() {
+  local d=$PWD
+  while :; do
+    if [[ -f $d/sbxctr.toml ]]; then _sbxctr_D=$d; return 0; fi
+    [[ -n $d && $d != / ]] || return 1
+    d=${d%/*}
+  done
+}
+_sbxctr_base_files() {
+  local f
+  _sbxctr_root || return 0
+  if [[ -n ${ZSH_VERSION-} ]]; then setopt localoptions nullglob; fi
+  for f in "$_sbxctr_D"/sbx-base/*; do
+    [[ -f $f && ! -L $f ]] || continue
+    f=${f##*/}
+    [[ $f == MANIFEST ]] || _sbxctr_R+=" $f"
+  done
+  return 0
+}
+_sbxctr_shadowed() {
+  local n rest
+  _sbxctr_root || return 0
+  [[ -f $_sbxctr_D/sbx-local/SHADOWS ]] || return 0
+  while IFS=$'\t' read -r n rest; do
+    [[ -z $n || $n == '#'* ]] || _sbxctr_R+=" $n"
+  done <"$_sbxctr_D/sbx-local/SHADOWS"
+  return 0
+}
 _sbxctr_pick() {
   local n=$# sub=${1-} prev= f= verb=
   _sbxctr_K=none _sbxctr_R= _sbxctr_used=" "
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff images exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -2524,17 +4077,26 @@ _sbxctr_pick() {
     init)
       case $prev in
         --dir|--code-dir) _sbxctr_K=dirs; return 0 ;;
-        --name|--repo|--sandbox-url) return 0 ;;
+        --name|--repo|--base-repo|--base-ref) return 0 ;;
       esac
       _sbxctr_K=words
       _sbxctr_opt --here --name --dir --code-dir
       _sbxctr_opt --name --here --dir
       _sbxctr_opt --dir --here --name --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --sandbox-url --no-relative-worktrees --interactive --help; do
+      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --help; do
         _sbxctr_opt $f
       done ;;
     update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --help ;;
+    shadow)
+      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --help; _sbxctr_base_files ;;
+    diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
+    images)
+      _sbxctr_K=words
+      case $verb in
+        lock|update) _sbxctr_opt --help ;;
+        *) if (( n == 2 )); then _sbxctr_R='lock update --help'; else _sbxctr_K=none; fi ;;
+      esac ;;
     exec)
       _sbxctr_K=words
       if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
@@ -2564,21 +4126,23 @@ _sbxctr_pick() {
     up|start|broker-restart)
       case $prev in --max-runtime|--revoke-grace) return 0 ;; esac
       _sbxctr_K=words
-      if [[ $sub == up ]]; then _sbxctr_opt --build; fi
+      if [[ $sub == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
       _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --help ;;
-    build|ps|stop|proxy-restart|broker-check|test)
+    build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --help ;;
+    ps|stop|proxy-restart|broker-check|test)
       _sbxctr_K=words; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
         up|start|broker-restart)
           case $prev in --max-runtime|--revoke-grace) _sbxctr_K=none; return 0 ;; esac
-          if [[ $verb == up ]]; then _sbxctr_opt --build; fi
+          if [[ $verb == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
           _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --help ;;
-        build|ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
+        build) _sbxctr_opt --pull; _sbxctr_opt --help ;;
+        ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
            else _sbxctr_K=none; fi ;;
@@ -2596,21 +4160,21 @@ _sbxctr_pick() {
           _sbxctr_opt --force --dry-run --diff
           _sbxctr_opt --help ;;
         keys) _sbxctr_opt --help ;;
-        policy) _sbxctr_opt --force; _sbxctr_opt --diff; _sbxctr_opt --help ;;
         mounts)
           _sbxctr_opt --update --force; _sbxctr_opt --force --update
           _sbxctr_opt --diff; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='show path gen keys validate policy mounts --help'
+             _sbxctr_R='show path gen keys validate mounts --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
+        _sbxctr_R='init update shadow diff images exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
       elif (( n == 3 )); then
         case $prev in
-          config|cf) _sbxctr_R='show path gen keys validate policy mounts' ;;
+          config|cf) _sbxctr_R='show path gen keys validate mounts' ;;
+          images) _sbxctr_R='lock update' ;;
           pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test' ;;
         esac
       fi ;;
@@ -2825,6 +4389,28 @@ tool_version() {
   } < <("$1" --version 2>/dev/null) || true
 }
 
+# A doctor line that warns and never fails (yellow on a terminal)
+doctor_warn() {
+  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
+    printf '\e[33m%-6s\e[0m %s\n' warn "$1"
+  else
+    printf '%-6s %s\n' warn "$1"
+  fi
+}
+
+# CM-10: git must exist; older than 2.48 only warns, since only relative
+# worktrees (worktree.useRelativePaths) need it
+doctor_git() {
+  local v
+  command -v git >/dev/null 2>&1 || { doctor_check 1 'git not found'; return; }
+  v=$(tool_version git)
+  if version_ge "$v" 2.48; then
+    doctor_check 0 "git $v (2.48 or later for relative worktrees)"
+  else
+    doctor_warn "git ${v:-of unknown version}: relative worktrees need 2.48 or later"
+  fi
+}
+
 # Checks that tool $1 exists; with floor $2, also its version
 doctor_tool() {
   local name=$1 floor=${2:-} v rc=0
@@ -2916,9 +4502,10 @@ doctor_main() {
   doctor_check "$rc" "bash $have (needs $BASH_MIN or later)" || true
   doctor_tool podman || rc=1
   doctor_tool docker-compose || rc=1
-  doctor_tool git 2.48 || rc=1
+  doctor_git || rc=1
   doctor_tool jq || rc=1
   doctor_tool age || rc=1
+  doctor_tool sha256sum || rc=1
   if [ "$OS" = Darwin ]; then
     if realpath -m / >/dev/null 2>&1 && readlink -f / >/dev/null 2>&1 &&
       find / -maxdepth 0 -printf '' >/dev/null 2>&1; then
@@ -2970,7 +4557,10 @@ dk_main() {
   case ${1:-} in
     -h | --help) CMD_NAME=dk SEE=dk; print_cmd_help dk; return ;;
   esac
-  die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md"
+  # IM-03: the message stays whole, as the e2e of spec-gh-test matches it;
+  # the hint ends with "is not implemented", which that e2e also accepts
+  die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md" \
+    "use '$RUN pm <command>' with podman; dk is not implemented"
 }
 
 install_main() {
@@ -3027,12 +4617,12 @@ exec_main() {
   ! opt_set --service || svc=${OPTS[--service]}
   [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
     uerr "--service must be agent, proxy, or broker, got '$svc'"
-  # The broker service is named broker in cfg-02-broker.yaml
+  # The broker service is named broker in compose.broker.yaml
   [ "$svc" != broker ] || svc=broker
   find_root
   if [ "$svc" = broker ]; then
     load_config
-    broker_is_on || die "the broker is off; set broker = \"on\" in sbxctr.toml or config.toml"
+    broker_is_on || die "the broker is off; set [broker] enabled = \"on\" in sbxctr.toml or config.toml"
   fi
   project_name
   command -v podman >/dev/null || die "podman not found"
@@ -3041,85 +4631,196 @@ exec_main() {
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
 }
 
+# CM-05: before pm down of update --rebuild, sbx-base/ or a build folder below
+# it must hold a Dockerfile in the fetched snapshot FETCH_NEW, so that a missing
+# one fails with no change; resolve_images build checks again after the swap
+check_new_build_folders() {
+  local pair img b abs base on=0
+  [ "$(setting enabled off broker)" != on ] || on=1
+  base=$(realpath -m -- "$BASE_DIR")
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*}
+    # as resolve_images: the caller's variable ignores build, and the
+    # Dockerfile of the broker counts only with it on
+    [ -z "${USER_IMAGES[${pair#*:}]-}" ] || continue
+    [ "$img" != broker ] || ((on)) || continue
+    b=$(setting build '' "$img")
+    b=${b%%+(/)}
+    [ -n "$b" ] || continue
+    if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
+    abs=$(realpath -m -- "$abs")
+    # sbx-base/ itself: its Dockerfile is a top-level file of the snapshot
+    if [ "$abs" = "$base" ]; then
+      [ -f "$FETCH_NEW/Dockerfile" ] || problem "$b/Dockerfile missing"
+      continue
+    fi
+    [[ $abs == "$base"/* ]] || continue
+    [ -f "$FETCH_NEW/${abs#"$base"/}/Dockerfile" ] || problem "$b/Dockerfile missing"
+  done
+}
+
+# UP-10: the warning of update --rebuild, orange on a terminal
+rebuild_warning() {
+  local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
+    printf '\e[38;5;208m%s\e[0m\n' "$w" >&2
+  else
+    printf '%s\n' "$w" >&2
+  fi
+}
+
 update_main() {
-  local self dry=0 rebuild=0 sbx up old new n f t line shown any=0
-  local tmp='' st err
+  local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
+  local h diff=0
+  local -A old_files=()
+  local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
   excl '--rebuild --dry-run'
   ! opt_set --dry-run || dry=1
   ! opt_set --rebuild || rebuild=1
   self=$(realpath -- "$0")
   load_config
-  load_context
-  sbx=$SBX_DIR
-  [ "$(git -C "$sbx" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -- "$sbx")" ] ||
-    die "$sbx is not a git repository"
-  st=$(git -C "$sbx" status --porcelain) || die "git status failed in $sbx"
-  [ -z "$st" ] ||
-    die "$sbx has uncommitted changes; commit or stash them first"
-  err=$(git -C "$sbx" fetch 2>&1 >/dev/null) ||
-    { printf '%s\n' "$err" >&2; die "git fetch failed in $sbx"; }
-  up=$(git -C "$sbx" rev-parse --verify -q '@{upstream}' 2>/dev/null) ||
-    die "$sbx has no upstream branch; set one with git branch --set-upstream-to"
-  old=$(git -C "$sbx" rev-parse HEAD)
-  if [ "$old" = "$up" ]; then
-    echo "$PROG: sandbox is up to date"
-  else
-    git -C "$sbx" merge-base --is-ancestor "$old" "$up" ||
-      die "$sbx cannot fast-forward; merge or rebase it by hand"
-    n=$(git -C "$sbx" rev-list --count "$old..$up")
-    old=$(git -C "$sbx" rev-parse --short=7 "$old")
-    new=$(git -C "$sbx" rev-parse --short=7 "$up")
-    if ((dry)); then
-      echo "$PROG: would pull $old..$new ($n commits)"
+  project_paths
+  load_base_source
+  if ((rebuild)); then
+    # CM-05: the setting checks of up come before any change
+    check_working_dir
+    check_working_dir_host
+    BROKER=off
+    ! broker_is_on || BROKER=on
+    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
+    # A build folder below sbx-base/ is checked after the fetch (prefetch)
+    resolve_images prefetch
+    read_lock check
+    stale_mode
+    relative_worktrees_mode
+    # the settings checks of pm up; the squid.conf listener of the broker
+    # depends on the new base, so only the host part of the preflight
+    if [ "$BROKER" = on ]; then
+      check_settings '' proxy broker host || exit 1
     else
-      err=$(git -C "$sbx" pull --ff-only 2>&1 >/dev/null) ||
-        { printf '%s\n' "$err" >&2; die "git pull failed in $sbx"; }
-      echo "$PROG: pulled $old..$new ($n commits)"
+      check_settings '' proxy || exit 1
     fi
-    t=()
-    while IFS= read -r -d '' f; do t+=("$f"); done < <(
-      git -C "$sbx" -c core.quotepath=off diff --name-only -z "$old" "$new" -- templates)
-    if ((${#t[@]} == 0)); then
-      echo "$PROG: no template changes"
-    else
-      echo "changed templates:"
-      if ((dry)); then
-        tmp=$(mktemp)
-        trap 'rm -f "$tmp"' EXIT
+    # BI-03: pm up needs jq and a temp folder for the override, while pm
+    # down runs without them (OVERRIDE_LAX); write it once, strict
+    write_override "$BROKER"
+    remove_override
+  fi
+  # CMD-33: no lifecycle command may run during the fetch and the swap;
+  # --dry-run writes nothing
+  ((dry)) || acquire_lock
+  # the snapshot to compare with; a missing or unreadable one counts as none
+  if [ -f "$BASE_DIR/MANIFEST" ] &&
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
+    have_old=1 old_version=$M_VERSION
+    old_commit=$M_COMMIT
+    for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
+    # CM-05: edited, missing, or extra files are lost in the swap; a
+    # shadow made now would record the edited file as its ancestor
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -z "${old_files[$f]+x}" ]; then
+        warn "sbx-base/$f is not in MANIFEST; update removes it"
+      elif [ ! -f "$BASE_DIR/$f" ]; then
+        warn "sbx-base/$f is missing; update restores it"
+      # a file that cannot be read counts as edited: the warning only
+      elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
+        [ "${h%% *}" != "${old_files[$f]}" ]; then
+        warn "sbx-base/$f was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN shadow $f' and reapply them"
       fi
-      for f in "${t[@]}"; do
-        if [ -e "$sbx/local/${f#templates/}" ]; then echo "  $f"
-        else echo "  $f   [no local copy]"
-        fi
-      done
-      set_diff_color
-      for f in "${t[@]}"; do
-        [ -e "$sbx/local/${f#templates/}" ] || continue
-        if ((dry)); then
-          git -C "$sbx" show "$new:$f" >"$tmp" 2>/dev/null || continue
-          shown=$tmp
-        else
-          [ -e "$sbx/$f" ] || continue
-          shown=$sbx/$f
-        fi
-        line=$(cd "$sbx" && run_diff "a/local/${f#templates/}" "b/$f" \
-          "local/${f#templates/}" "$shown") || true
-        [ -z "$line" ] || { echo "$line"; any=1; }
-      done
-      if [ -n "$tmp" ]; then rm -f "$tmp"; trap - EXIT; fi
-      ((!any)) || echo "$PROG: update never edits local/; merge the changes by hand"
+    done < <({
+      printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
+      find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
+    } | LC_ALL=C sort -u)
+  fi
+  fetch_base
+  # CM-05: added, removed, and changed base files in name order; a changed
+  # file below images/ is not listed, but the base is not up to date
+  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
+    if [ -z "${old_files[$f]+x}" ]; then
+      diff=1
+      [[ $f == images/* ]] || changed+=("$f   [added]")
+    elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then
+      diff=1
+      [[ $f == images/* ]] || changed+=("$f")
     fi
+  done
+  for f in "${!old_files[@]}"; do
+    [ -z "${M_FILES[$f]+x}" ] || continue
+    diff=1
+    [[ $f == images/* ]] || changed+=("$f   [removed]")
+  done
+  if ((${#changed[@]})); then
+    mapfile -t changed < <(printf '%s\n' "${changed[@]}" | LC_ALL=C sort)
   fi
-  ((rebuild)) || return 0
-  line='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
-  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
+  ((have_old && !diff)) && [ "$old_commit" = "$M_COMMIT" ] || same=0
+  # ST-03: the shadows that are stale against the new snapshot
+  read_shadows
+  while IFS= read -r f; do
+    ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
+  done < <(live_shadows)
+  # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
+  if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
+  # CM-05: build folders below sbx-base/ against the new snapshot, before
+  # pm down; a failure exits 1 and the exit trap removes the temp folders
+  ((rebuild != 1)) || check_new_build_folders
+  if ((dry)); then
+    cleanup_fetch
+    trap - EXIT INT TERM
   else
-    printf '%s\n' "$line" >&2
+    if ((rebuild == 1)); then
+      rebuild_warning
+      # CM-05: down with the old compose files, so that a service the new
+      # base removes or renames goes too; pm down takes the lock itself
+      release_lock
+      "$self" pm down || exit 1
+      acquire_lock
+      trap 'cleanup_fetch; on_exit' EXIT
+    fi
+    swap_base
+    # pm up of --rebuild takes the lock itself
+    release_lock
   fi
-  "$self" pm down || exit 1
-  "$self" pm up --build
+  if ((same)); then
+    echo "$PROG: sbx-base is up to date ($M_VERSION)"
+  elif ((have_old)); then
+    if ((dry)); then f='would update'; else f=updated; fi
+    echo "$PROG: $f sbx-base: $old_version -> $M_VERSION"
+  else
+    if ((dry)); then f='would fetch'; else f=fetched; fi
+    echo "$PROG: $f sbx-base: $M_VERSION"
+  fi
+  if ((${#changed[@]})) && ((have_old)); then
+    echo "changed:"
+    printf '  %s\n' "${changed[@]}"
+  fi
+  if ((${#stale[@]})); then
+    echo "stale shadows:"
+    for f in "${stale[@]}"; do echo "  $f   (run '$RUN diff $f')"; done
+  fi
+  # the messages of ST-02, against the new snapshot
+  ((rebuild != 2)) || check_stale refuse
+  ((rebuild)) || return 0
+  # UP-09 with the steps of CM-05: down (above), build of the services with
+  # a build key, pull of the others, up; the images of the new base
+  load_manifest
+  BROKER=off
+  ! broker_is_on || BROKER=on
+  resolve_images build
+  pull=(socket)
+  for f in "${IMAGE_VARS[@]}"; do
+    img=${f%%:*}
+    [ "$img" != broker ] || [ "$BROKER" = on ] || continue
+    # a localhost/ image the caller set exists only here, as in images lock
+    [[ ${SVC_STEP[$img]} != env || ${SVC_IMAGE[$img]} != localhost/* ]] || continue
+    if [ "${SVC_STEP[$img]}" = build ]; then build+=("$img"); else pull+=("$img"); fi
+  done
+  broker_placeholders
+  export_compose_env
+  ((${#build[@]} == 0)) || docker-compose build "${build[@]}" || exit 1
+  docker-compose pull "${pull[@]}" || exit 1
+  # no exec: the override of this run is removed at exit
+  "$self" pm up
 }
 
 completion_main() {
@@ -3188,6 +4889,9 @@ main() {
     install) install_main "$@" ;;
     exec) exec_main "$@" ;;
     update) update_main "$@" ;;
+    shadow) shadow_main "$@" ;;
+    diff) diff_main "$@" ;;
+    images) images_main "$@" ;;
     completion) completion_main "$@" ;;
     *) uerr "unknown command '$group'" ;;
   esac

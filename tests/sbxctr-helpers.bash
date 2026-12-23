@@ -1,33 +1,87 @@
 # Fixture and assertion helpers for the sbxctr*.bats files (plain bats, no
 # bats-assert); $output, $stderr, and $status are set by bats `run`
+# Layout v2 (docs/spec-layout-v2.md, version 7); there is no v6 fixture
 # shellcheck shell=bash disable=SC2034,SC2154
 
-# Builds the per-file template $BATS_FILE_TMPDIR/fixture: sbx/ (a copy of this
-# sandbox folder), stubs/, and repos/ (project.git, sandbox.git); each test
-# copies it; call it from setup_file
+# RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
+RUN_HINT=sbxctr.sh
+
+# Builds the per-file template $BATS_FILE_TMPDIR/fixture once (AD-52; call
+# it from setup_file; no test may change it): checkout/ (this repo as one
+# commit; commit holds its sha), base.git (the base repo, see
+# build_template), project/ (copied by setup_fixture), repos/project.git
+# (for init --repo), and stubs/ (see write_stubs)
 fixture_template() {
   local tpl=$BATS_FILE_TMPDIR/fixture wip=$BATS_FILE_TMPDIR/fixture.wip
-  mkdir -p "$wip/sbx" "$wip/stubs" "$wip/repos"
-  # local/ as in a fresh clone: only .gitkeep; /.git exists when this folder
-  # is the root of the sandbox-container repo and must not be copied
-  rsync -a --exclude=/.git --include=/local/.gitkeep --exclude='/local/*' \
-    "$BATS_TEST_DIRNAME/../" "$wip/sbx/"
+  mkdir -p "$wip/stubs" "$wip/repos"
   write_stubs "$wip/stubs"
   # HOME and XDG_CONFIG_HOME hide the user's git config, as in the tests
   HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg \
-    make_repo "$wip/repos/project.git"
-  HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg \
-    make_repo "$wip/repos/sandbox.git" "$wip/sbx"
+    build_template "$wip" "$tpl"
   mv "$wip" "$tpl"
 }
 
-# Copies $BATS_FILE_TMPDIR/fixture to $TMP/_demo/sandbox with local/ seeded
-# from templates/ and the sbxctr.toml marker in $TMP/_demo; stubs
-# docker-compose, systemctl, and podman; HOME and XDG_* point into the test's
-# temp dir; the test starts in the project's sandbox/ folder, where detection
-# finds the root
+# The git and file part of fixture_template, in folder $1; $2 is the final
+# template folder. base.git is a bare clone of the checkout commit with the
+# annotated tag v7 (VERSION 7, the default base_ref of SY-01) and the branch
+# dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
+build_template() {
+  local wip=$1 tpl=$2 sha p demo
+  local -a who=(-c user.name=t -c user.email=t@t)
+  rsync -a --exclude=/.git "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
+  git init -q -b main "$wip/checkout"
+  git -C "$wip/checkout" add -A
+  GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' \
+    git -C "$wip/checkout" "${who[@]}" commit -q -m fixture
+  sha=$(git -C "$wip/checkout" rev-parse HEAD)
+  echo "$sha" >"$wip/commit"
+  make_repo "$wip/repos/project.git"
+  git clone -q --bare "$wip/checkout" "$wip/base.git"
+  git -C "$wip/base.git" "${who[@]}" tag -a -m v7 v7 "$sha"
+  git -C "$wip/base.git" branch dev "$sha"
+
+  # The LY-01 project; base modes (LY-06) are set per test in setup_fixture
+  p=$wip/project
+  mkdir -p "$p/mnt-home" "$p/mnt-workspaces/worktrees" "$p/sbx-local"
+  printf '# test marker\n' >"$p/sbxctr.toml"
+  printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
+  printf '# sbxctr shadows\n' >"$p/sbx-local/SHADOWS"
+  copy_base "$wip/checkout" "$p/sbx-base"
+  write_manifest "$p/sbx-base" v7 "$tpl/base.git" v7 "$sha"
+  demo=$p/mnt-workspaces/demo
+  make_workspace_repo "$demo" https://github.com/acme/widgets.git \
+    'Test User' test@example.com
+}
+
+# Copies what a fetch takes from the repo folder $1 into the new folder $2
+# (SY-03 step 3, LY-02): the regular files directly in sbx-base/, and images/
+copy_base() {
+  mkdir -p "$2"
+  find "$1/sbx-base" -maxdepth 1 -type f -exec cp {} "$2/" \;
+  cp -a "$1/images" "$2/images"
+}
+
+# Git repo $1 with origin $2, identity $3 <$4>, relative worktrees on, and
+# one commit, as a repo in mnt-workspaces/ looks after a first up (WS-04)
+make_workspace_repo() {
+  git init -q -b main "$1"
+  git -C "$1" remote add origin "$2"
+  git -C "$1" config user.name "$3"
+  git -C "$1" config user.email "$4"
+  git -C "$1" config worktree.useRelativePaths true
+  echo "${1##*/}" >"$1/README"
+  git -C "$1" add README
+  git -C "$1" commit -q -m init
+}
+
+# Copies the template project to $TMP/_demo (LY-01) and starts the test
+# there, with the stubs first on PATH and HOME and XDG_* in the test's temp
+# dir; exports SCRIPT (a copy of sbxctr.sh in $TMP/bin), DEMO, BASE
+# (sbx-base), LOCAL (sbx-local), WS (mnt-workspaces), and SBXCTR_BASE_REPO
+# (the template's base.git; private_base_repo makes a writable copy)
 setup_fixture() {
-  [ -d "$BATS_FILE_TMPDIR/fixture" ] || {
+  FIXTURE=$BATS_FILE_TMPDIR/fixture
+  [ -d "$FIXTURE" ] || {
     echo "setup_fixture: setup_file must call fixture_template" >&2
     return 1
   }
@@ -57,35 +111,253 @@ setup_fixture() {
     STUB_BROKER_ADVANCE STUB_BROKER_UP_RECREATES STUB_UP_BROKER_RC \
     STUB_PROBE_FAIL STUB_PROXY_HEALTH STUB_AGENT_RUNNING STUB_CHECK_OUT \
     STUB_CHECK_RC STUB_HOLD SBXCTR_BROKER_REVOKE_GRACE SBXI_BROKER_MAX_RUNTIME \
-    SBXI_BROKER_REVOKE_GRACE SBXCTR_DOWN_NOW_TIMEOUT STUB_OLD_CONTAINERS
+    SBXI_BROKER_REVOKE_GRACE SBXCTR_DOWN_NOW_TIMEOUT STUB_OLD_CONTAINERS \
+    SBXCTR_PROXY_TIMEOUT AGENT_IMAGE BROKER_IMAGE DOCKER_BUILDKIT \
+    SBX_PRIMARY SBX_WORKING_DIR SBX_AGENT_IMAGE SBX_PROXY_IMAGE SBX_BROKER_IMAGE \
+    SBXCTR_BASE_SOURCE SBXCTR_PRIMARY SBXCTR_STALE_SHADOW SBXCTR_IMAGES \
+    SBXCTR_BASE_REPO SBXCTR_BASE_REF SBXCTR_BASE_IMAGE SBXCTR_GITHUB_URL \
+    SBXCTR_RELATIVE_WORKTREES SBXCTR_HINTS SBXCTR_BROKER_ENABLED \
+    SBXCTR_AGENT_WORKING_DIR SBXCTR_AGENT_BUILD SBXCTR_PROXY_BUILD \
+    SBXCTR_BROKER_BUILD SBXCTR_AGENT_PULL_POLICY SBXCTR_PROXY_PULL_POLICY \
+    SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
+    SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
+    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT
 
+  FIX_COMMIT=$(<"$FIXTURE/commit")
+  BASE_REPO=$FIXTURE/base.git
+  export SBXCTR_BASE_REPO=$BASE_REPO
+  mkdir -p "$TMP/bin"
+  cp "$FIXTURE/checkout/sbxctr.sh" "$TMP/bin/sbxctr.sh"
+  SCRIPT=$TMP/bin/sbxctr.sh
   DEMO=$TMP/_demo
-  SBX=$DEMO/sandbox
-  mkdir -p "$SBX"
-  cp -a "$BATS_FILE_TMPDIR/fixture/sbx/." "$SBX/"
-  mkdir "$DEMO/demo" "$DEMO/worktrees" "$DEMO/mounts"
+  BASE=$DEMO/sbx-base
+  LOCAL=$DEMO/sbx-local
+  WS=$DEMO/mnt-workspaces
   PROJFILE=$DEMO/sbxctr.toml
-  printf '# test marker\n' >"$PROJFILE"
-  SCRIPT=$SBX/sbxctr.sh
-  LOCAL=$SBX/local
-  TEMPLATES=$SBX/templates
-  SQUID_FILE=$LOCAL/squid.conf
   MOUNTS_FILE=$LOCAL/compose.mounts.yaml
-  seed_local
+  cp -a "$FIXTURE/project" "$DEMO"
+  base_lock
+  export SCRIPT DEMO BASE LOCAL WS
 
   export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$TMP/xdg
   : >"$STUB_LOG"
   mkdir -p "$XDG_RUNTIME_DIR" "$TMP/stubs"
-  cp -a "$BATS_FILE_TMPDIR/fixture/stubs/." "$TMP/stubs/"
+  cp -a "$FIXTURE/stubs/." "$TMP/stubs/"
   export PATH="$TMP/stubs:$PATH"
-  cd "$SBX" || return 1
+  cd "$DEMO" || return 1
 }
 
-# Copies both templates to local/, as 'config policy' does
-seed_local() {
-  cp "$TEMPLATES/squid.conf" "$SQUID_FILE"
-  cp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
+# For teardown: sbx-base/ is read-only (LY-06); without write permission a
+# non-root bats run could not remove the temp dir
+teardown_fixture() {
+  [ -z "${TMP-}" ] || chmod -R u+w "$TMP" 2>/dev/null || true
 }
+
+# --- base snapshot, shadows, and keys ---
+
+# Writes <dir>/MANIFEST (MF-01) for folder $1: version $2, source $3, ref
+# $4, and commit $5; one file record per regular file below the folder
+# (base files and images/...), sorted by path in the C locale
+# shellcheck disable=SC2094 # find skips MANIFEST, the file it writes
+write_manifest() {
+  local dir=$1 f
+  {
+    printf '# sbxctr base manifest\nformat\t1\nversion\t%s\nsource\t%s\n' "$2" "$3"
+    printf 'ref\t%s\ncommit\t%s\n' "$4" "$5"
+    while IFS= read -r f; do
+      printf 'file\t%s\t%s\n' "$(sha_of "$dir/$f")" "$f"
+    done < <(find "$dir" -type f ! -path "$dir/MANIFEST" -printf '%P\n' |
+      LC_ALL=C sort)
+  } >"$dir/MANIFEST"
+}
+
+# The lowercase hex sha256 of file $1
+sha_of() {
+  local s
+  s=$(sha256sum <"$1")
+  echo "${s%% *}"
+}
+
+# The value of the first record $1 of the MANIFEST in folder $2 (default
+# sbx-base/)
+manifest_value() {
+  awk -F '\t' -v r="$1" '$1 == r { print $2; exit }' "${2:-$BASE}/MANIFEST"
+}
+
+# The paths of the file records of the MANIFEST in folder $1 (default
+# sbx-base/), one per line
+manifest_files() {
+  awk -F '\t' '$1 == "file" { print $3 }' "${1:-$BASE}/MANIFEST"
+}
+
+# Makes sbx-base/ writable, for tests that edit the base on purpose
+base_unlock() {
+  chmod u+w "$BASE"
+  find "$BASE" -type f -exec chmod u+w {} +
+}
+
+# Modes of LY-06: files 0444, the folder 0555
+base_lock() {
+  find "$BASE" -type f -exec chmod 0444 {} +
+  chmod 0555 "$BASE"
+}
+
+# Appends line $2 to the base file $1, so its hash no longer matches
+edit_base() {
+  base_unlock
+  printf '%s\n' "$2" >>"$BASE/$1"
+  base_lock
+}
+
+# Removes the base file $1 (as if it were gone upstream; MANIFEST unchanged)
+remove_base() {
+  base_unlock
+  rm -f "$BASE/$1"
+  base_lock
+}
+
+# Rewrites sbx-base/MANIFEST for the current files; the arguments are those
+# of write_manifest after the folder (version, source, ref, commit); missing
+# ones keep the current values
+# shellcheck disable=SC2120 # the .bats files pass arguments
+rewrite_manifest() {
+  local ver=${1:-$(manifest_value version)} src=${2:-$(manifest_value source)}
+  local ref=${3:-$(manifest_value ref)} commit=${4:-$(manifest_value commit)}
+  base_unlock
+  write_manifest "$BASE" "$ver" "$src" "$ref" "$commit"
+  base_lock
+}
+
+# Does what SH-02 specifies for base file $1, without the script: copies it
+# to sbx-local/ (0644) and sbx-local/.ancestor/, and writes the SHADOWS
+# record (source and commit from MANIFEST)
+make_shadow() {
+  local f=$1 src commit tab=$'\t'
+  mkdir -p "$LOCAL/.ancestor"
+  cp "$BASE/$f" "$LOCAL/$f"
+  cp "$BASE/$f" "$LOCAL/.ancestor/$f"
+  chmod 0644 "$LOCAL/$f" "$LOCAL/.ancestor/$f"
+  src=$(manifest_value source)
+  commit=$(manifest_value commit)
+  {
+    grep -v -e '^#' -e '^$' -e "^$f$tab" "$LOCAL/SHADOWS" || true
+    printf '%s\t%s\t%s\t%s\n' "$f" "$src" "$commit" \
+      "$(sha_of "$LOCAL/.ancestor/$f")"
+  } | LC_ALL=C sort >"$TMP/shadows.new"
+  { printf '# sbxctr shadows\n'; cat "$TMP/shadows.new"; } >"$LOCAL/SHADOWS"
+  rm -f "$TMP/shadows.new"
+}
+
+# The SHADOWS records, without comments and empty lines
+shadow_records() {
+  grep -v -e '^#' -e '^$' "$LOCAL/SHADOWS" || true
+}
+
+# Sets key $3 to the string $4 in section [$2] of TOML file $1: replaces the
+# key in that section, or adds the section at the end
+set_key_in() {
+  local file=$1 sec="[$2]" key=$3 line
+  line="$3 = \"$4\""
+  [ -f "$file" ] || { mkdir -p "${file%/*}"; : >"$file"; }
+  awk -v sec="$sec" -v key="$key" -v line="$line" '
+    $0 == sec { print; print line; done = 1; insec = 1; next }
+    /^\[/ { insec = 0 }
+    insec && index($0, key " =") == 1 { next }
+    { print }
+    END { if (!done) { print sec; print line } }' "$file" >"$file.new"
+  mv "$file.new" "$file"
+}
+
+# set_key <section> <key> <value>: in the project file sbxctr.toml
+set_key() {
+  set_key_in "$PROJFILE" "$@"
+}
+
+# set_user_key <section> <key> <value>: in the user file config.toml
+set_user_key() {
+  set_key_in "$CONF" "$@"
+}
+
+# Appends line $2 to the base file $1 and rewrites MANIFEST to match, as if
+# an update had changed the file (source, version, and commit stay)
+change_base() {
+  edit_base "$1" "$2"
+  rewrite_manifest ''
+}
+
+# --- the base repo (SY-02 form 3: a local bare repo) ---
+
+# Switches base_repo to a writable copy of the template's base.git in
+# $TMP/base.git; BASE_REPO and SBXCTR_BASE_REPO follow
+private_base_repo() {
+  [ "$BASE_REPO" != "$TMP/base.git" ] || return 0
+  cp -a "$FIXTURE/base.git" "$TMP/base.git"
+  BASE_REPO=$TMP/base.git
+  export SBXCTR_BASE_REPO=$BASE_REPO
+}
+
+# base_change <branch> <shell code>: runs the code in a work tree of the
+# private base repo at the head of <branch> (a new branch starts at main),
+# commits the result, and pushes it; NEW_SHA is the new commit
+base_change() {
+  local b=$1 w=$TMP/base-work
+  private_base_repo
+  [ -d "$w" ] || git clone -q "$BASE_REPO" "$w"
+  git -C "$w" fetch -q origin
+  if git -C "$w" rev-parse -q --verify "origin/$b" >/dev/null; then
+    git -C "$w" checkout -q -B "$b" "origin/$b"
+  else
+    git -C "$w" checkout -q -B "$b" origin/main
+  fi
+  (cd "$w" && eval "$2")
+  git -C "$w" add -A
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q -m "change on $b"
+  git -C "$w" push -q origin "HEAD:refs/heads/$b"
+  NEW_SHA=$(git -C "$w" rev-parse HEAD)
+}
+
+# base_tag <tag> [<commit>]: adds the lightweight tag <tag> at <commit>
+# (default NEW_SHA) to the private base repo
+base_tag() {
+  private_base_repo
+  git -C "$BASE_REPO" tag "$1" "${2:-$NEW_SHA}"
+}
+
+# Tag v8 of the base repo: main plus a line '# v8' in sbx-base/squid.conf,
+# selected with env SBXCTR_BASE_REF=v8 (the default ref is v7); NEW_SHA is
+# its commit
+release_v8_squid() {
+  base_change main 'printf "# v8\n" >>sbx-base/squid.conf'
+  base_tag v8
+  export SBXCTR_BASE_REF=v8
+}
+
+# A 40-hex fake commit sha derived from $1
+fake_sha() {
+  local s
+  s=$(printf '%s' "$1" | sha1sum)
+  echo "${s%% *}"
+}
+
+# --- running the script ---
+# --- running the script ---
+
+# Runs the script with stdout in $output and stderr in $stderr
+sbx() {
+  run --separate-stderr "$SCRIPT" "$@"
+}
+
+# The entries of folder $1 (also hidden ones), sorted, on one line
+entries() {
+  (cd "$1" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')
+}
+
+# Escapes the ERE special characters of $1
+re_escape() {
+  sed 's/[][\.*^$+?(){}|/]/\\&/g' <<<"$1"
+}
+
+# --- stubs ---
 
 # The stubs emulate the broker container as a state machine (CMD-31); the
 # state lives in $STUB_LOG.ctr/logical and persists across commands of a test:
@@ -118,9 +390,11 @@ seed_local() {
 # to a fake folder that shows the state, and with a stub broker-health on PATH,
 # so any probe made of sh, cat, test, and broker-health works. Waits use sleep
 # and `date +%s`, both stubbed with a fake clock ($STUB_LOG.sleep lists the
-# sleeps); loops must not use $SECONDS. docker-compose logs its arguments and
-# the exported SBXI_G* and SBXI_BROKER* variables; `exec` prints
-# $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC; the
+# sleeps); loops must not use $SECONDS. docker-compose logs its arguments,
+# COMPOSE_FILE, SBX_WORKING_DIR, SBX_SQUID_CONF, the three image variables
+# (SBX_AGENT_IMAGE, SBX_PROXY_IMAGE, SBX_BROKER_IMAGE; "(unset)" when unset),
+# and more, plus the exported SBXI_G* and SBXI_BROKER* variables; `exec`
+# prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC; the
 # key-load call logs its stdin; age logs its arguments and prints a fake key
 # (STUB_AGE_RC); uname prints $STUB_UNAME (default Linux); `podman machine
 # inspect` prints $STUB_MACHINE_STATE (default running) or $STUB_MACHINE_SOCK,
@@ -130,14 +404,36 @@ seed_local() {
 # to $STUB_LOG.ctr/load.pid; STUB_IGNORE_TERM=1 makes age and the key-load
 # call ignore TERM; STUB_STOP_PROBE_AGE=1 logs whether age still ran at `stop`;
 # STUB_STOP_RC makes a stop of the broker fail with that code
+#
+# Layout v2 additions:
+#   docker-compose config  runs the real docker-compose with the same
+#                       arguments and environment (IV-01, IM-05 read its
+#                       JSON); it writes the SBXI_* environment of the call to
+#                       $STUB_LOG.env.config; STUB_CONFIG_RC makes it fail
+#                       with that status instead (IV-05)
+#   docker-compose build  logs like every call and exits $STUB_BUILD_RC
+#                       (default 0); `pull` exits $STUB_COMPOSE_PULL_RC
+#   override (BI-03)    every logged call copies the last file of
+#                       COMPOSE_FILE, the generated override, to
+#                       $STUB_LOG.override and $STUB_LOG.override.<subcommand>,
+#                       as the script removes it at exit (see ovr); the log
+#                       line also shows DOCKER_BUILDKIT
+#   podman pull         exits $STUB_PULL_RC (default 0)
+#   podman image inspect --format '{{.Digest}}' <ref>  prints the fake digest
+#                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> (see
+#                       stub_digest); change STUB_DIGEST_SALT to make a pull
+#                       return a new digest
+# There is no curl stub: version 7 fetches with Git only (SY-03)
 write_stubs() {
-  local real_sleep real_date
+  local real_sleep real_date real_compose
   real_sleep=$(command -v sleep)
   real_date=$(command -v date)
+  real_compose=$(command -v docker-compose || true)
   cat >"$1/_stublib.bash" <<STUB
 # shellcheck shell=bash
 REAL_SLEEP=$real_sleep
 REAL_DATE=$real_date
+REAL_COMPOSE=$real_compose
 STUB
   cat >>"$1/_stublib.bash" <<'STUB'
 ctr=$STUB_LOG.ctr
@@ -234,7 +530,16 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 sub=${1-}
 log_call() {
-  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_WORKING_DIR=${SBX_WORKING_DIR-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+  # The override is the last file, outside sbx-base/ and sbx-local/ (RS-04);
+  # cat, not cp, so the copies are writable; silent for read-only tests
+  local ovr=${COMPOSE_FILE##*:} f
+  case $ovr in */sbx-base/* | */sbx-local/*) ovr='' ;; esac
+  if [ -n "$ovr" ] && [ -f "$ovr" ]; then
+    for f in "$STUB_LOG.override" "$STUB_LOG.override.$1"; do
+      { rm -f "$f" && cat "$ovr" >"$f"; } 2>/dev/null || true
+    done
+  fi
   echo "$PATH" >"$STUB_LOG.path"
   { echo; env | grep -E '^SBXI_(G|BROKER)'; } >"$STUB_LOG.env"
   echo "$* :: runtime=${SBXI_BROKER_MAX_RUNTIME-unset} grace=${SBXI_BROKER_REVOKE_GRACE-unset} refresh=${SBXI_BROKER_REFRESH-unset}" >>"$STUB_LOG.calls"
@@ -248,6 +553,17 @@ if [ "$sub" = ps ] && [[ " $* " == *" -q "* ]]; then
     *) echo "$svc-1" ;;
   esac
   exit 0
+fi
+# The merged config comes from the real docker-compose, which needs no engine
+if [ "$sub" = config ]; then
+  log_call "$@"
+  { echo; env | grep -E '^SBXI_' | LC_ALL=C sort; } >"$STUB_LOG.env.config"
+  if [ "${STUB_CONFIG_RC:-0}" != 0 ]; then
+    echo 'stub: docker-compose config failed' >&2
+    exit "$STUB_CONFIG_RC"
+  fi
+  [ -n "$REAL_COMPOSE" ] || { echo 'stub: no real docker-compose' >&2; exit 98; }
+  exec "$REAL_COMPOSE" "$@"
 fi
 # Models the depends_on service_healthy wait of compose: 40 checks 2 s apart,
 # then the failure
@@ -309,6 +625,12 @@ case $sub in
     if broker_targeted; then ctr_set none; fi
     exit 0 ;;
   exec) ;;
+  build)
+    log_call "$@"
+    exit "${STUB_BUILD_RC:-0}" ;;
+  pull)
+    log_call "$@"
+    exit "${STUB_COMPOSE_PULL_RC:-0}" ;;
   *)
     log_call "$@"
     exit 0 ;;
@@ -394,6 +716,24 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
+case ${1-} in
+  pull) exit "${STUB_PULL_RC:-0}" ;;
+  image)
+    case ${2-} in
+      inspect)
+        fmt='' prev=''
+        for a in "${@:3}"; do
+          [ "$prev" != --format ] || fmt=$a
+          case $a in --format=*) fmt=${a#--format=} ;; esac
+          prev=$a
+        done
+        if [ "$fmt" = '{{.Digest}}' ]; then
+          d=$(printf '%s%s' "${*: -1}" "${STUB_DIGEST_SALT-}" | sha256sum)
+          echo "sha256:${d%% *}"
+          exit 0
+        fi ;;
+    esac ;;
+esac
 if [ "${1-} ${2-}" = "container exists" ]; then
   name=${3-}
   case "$name" in
@@ -457,8 +797,25 @@ if [ "$*" = +%s ]; then
 fi
 exec "$REAL_DATE" "$@"
 STUB
-  chmod +x "$1/docker-compose" "$1/systemctl" "$1/podman" "$1/age" "$1/uname" \
-    "$1/sleep" "$1/date"
+  chmod +x "$1/docker-compose" "$1/systemctl" "$1/podman" "$1/age" \
+    "$1/uname" "$1/sleep" "$1/date"
+}
+
+# The digest the podman stub reports for reference $1 (STUB_DIGEST_SALT $2)
+stub_digest() {
+  local d
+  d=$(printf '%s%s' "$1" "${2-}" | sha256sum)
+  echo "sha256:${d%% *}"
+}
+
+# jq filter $1 applied to the override of the last compose call (BI-03), or
+# of the last call of subcommand $2; the override is JSON, so jq reads it
+# directly; "null" when missing
+ovr() {
+  local f=$STUB_LOG.override
+  [ -z "${2-}" ] || f=$STUB_LOG.override.$2
+  [ -f "$f" ] || { echo "ovr: no override logged ($f)" >&2; return 1; }
+  jq -r "$1" "$f"
 }
 
 # Last docker-compose call in the stub log, except the image Git check (exec)
@@ -488,6 +845,13 @@ output_has_line() {
   grep -Fxq -- "$1" <<<"$output"
 }
 
+stderr_has_line() {
+  grep -Fxq -- "$1" <<<"$stderr" || {
+    printf 'stderr lacks the line: %s\nstderr:\n%s\n' "$1" "$stderr" >&2
+    return 1
+  }
+}
+
 # True if $output contains $1 as a whole word (not part of e.g. sh-file)
 output_has_word() {
   local re="(^|[^[:alnum:]_.-])$1([^[:alnum:]_.-]|\$)"
@@ -515,15 +879,53 @@ assert_usage_error() {
   [ -z "$output" ] || { echo "stdout not empty: $output" >&2; return 1; }
 }
 
-# Asserts a runtime error (ER-03) after `run --separate-stderr`: exit 1 and
-# exactly one stderr line "<PROG>: $1"; $2 is PROG (default sbxctr.sh)
+# Asserts a runtime error (ER-03, HN-01) after `run --separate-stderr`:
+# exit 1, the stderr line "<PROG>: $1", then one "hint: " line, continued
+# only by lines indented two spaces (HN-03), and nothing else; $2 is PROG
+# (default sbxctr.sh); with $3 the hint line must be "hint: $3"
 assert_runtime_error() {
-  local want="${2:-sbxctr.sh}: $1"
+  local want="${2:-sbxctr.sh}: $1" l n=0 bad=0
   [ "$status" -eq 1 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
-  [ "$stderr" = "$want" ] || {
-    printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2
+  while IFS= read -r l; do
+    n=$((n + 1))
+    case $n in
+      1) [ "$l" = "$want" ] || bad=1 ;;
+      2) [[ $l == "hint: "* ]] || bad=1
+        [ -z "${3-}" ] || [ "$l" = "hint: $3" ] || bad=1 ;;
+      *) [[ $l == "  "* ]] || bad=1 ;;
+    esac
+  done <<<"$stderr"
+  ((n >= 2 && bad == 0)) || {
+    printf 'stderr differs\nwant: %s\nhint: %s\ngot:  %s\n' "$want" \
+      "${3:-<any>}" "$stderr" >&2
     return 1
   }
+}
+
+# assert_error_hint <message> <hint>: assert_runtime_error with PROG
+# sbxctr.sh and the hint line "hint: <hint>"
+assert_error_hint() {
+  assert_runtime_error "$1" '' "$2"
+}
+
+# Fails unless the stderr line right after "<PROG>: $1" is "hint: $2"
+# (HN-01; for errors that are not the only stderr line)
+hint_after() {
+  local next
+  next=$(awk -v l="sbxctr.sh: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
+  [ "$next" = "hint: $2" ] || {
+    printf 'line after "%s" is "%s", not "hint: %s"\nstderr:\n%s\n' "$1" \
+      "$next" "$2" "$stderr" >&2
+    return 1
+  }
+}
+
+# Fails if stderr has a hint line (HN-02 hints = "off", warnings)
+no_hint() {
+  if grep -q '^hint: ' <<<"$stderr"; then
+    printf 'unexpected hint line\nstderr:\n%s\n' "$stderr" >&2
+    return 1
+  fi
 }
 
 file_has_line() {
@@ -541,34 +943,30 @@ checksum() {
   sha256sum <"$1"
 }
 
-# Paths, types, and checksums below folder $1, for "writes nothing" checks
+# Paths, types, modes, and checksums below folder $1, for "writes nothing"
+# checks
 tree_sum() {
   # bats leaves separate-stderr-* files here after run --separate-stderr
-  (cd "$1" && find . ! -name 'separate-stderr-*' -printf '%y %p\n' | LC_ALL=C sort &&
+  (cd "$1" && find . ! -name 'separate-stderr-*' -printf '%y %m %p\n' | LC_ALL=C sort &&
     find . -type f ! -name 'separate-stderr-*' -exec sha256sum {} + | LC_ALL=C sort)
 }
 
-# Entry line for source $1 and target $2 (default: same as source)
+# Entry line for source $1 and target $2 (default: same as source) (WS-06)
 entry() {
-  printf '      - "../mounts/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
+  printf '      - "../mnt-home/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
 }
 
 # Commented entry line, as 'config mounts --update' disables an entry
 commented_entry() {
-  printf '      # - "../mounts/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
+  printf '      # - "../mnt-home/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
 }
 
-# Version line of templates/compose.mounts.yaml, so test files are current
-template_version_line() {
-  head -n 1 "$TEMPLATES/compose.mounts.yaml"
-}
-
-# Writes local/compose.mounts.yaml with the version line and one entry per
-# argument (source = target)
+# Shadows compose.mounts.yaml and writes it with one entry per argument
+# (source = target)
 write_mounts_file() {
   local p
+  [ -f "$MOUNTS_FILE" ] || make_shadow compose.mounts.yaml
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
     for p in "$@"; do entry "$p"; done
   } >"$MOUNTS_FILE"
@@ -576,7 +974,7 @@ write_mounts_file() {
 
 # Prints file $1 with the commented entry line of source $2 uncommented
 uncommented() {
-  awk -v p="# - \"../mounts/$2:" '{
+  awk -v p="# - \"../mnt-home/$2:" '{
     i = index($0, p)
     if (i && substr($0, 1, i - 1) ~ /^[ ]*$/) $0 = substr($0, 1, i - 1) substr($0, i + 2)
     print
@@ -621,20 +1019,18 @@ make_repo() {
   git -C "$work" push -q "$bare" main
 }
 
-# Copies the template repos: project.git and sandbox.git, made from the
-# fixture copy (its .gitignore keeps only local/.gitkeep); env defaults for init
+# Env defaults for init: code_dir in $TMP/code and the repo project.git of
+# the template (read only); PROJ is the folder of `init --name demo`
 init_fixture() {
-  mkdir -p "$TMP/repos"
-  cp -a "$BATS_FILE_TMPDIR/fixture/repos/." "$TMP/repos/"
-  REPO=$TMP/repos/project.git
-  export SBXCTR_CODE_DIR=$TMP/code SBXCTR_SANDBOX_URL=$TMP/repos/sandbox.git
+  REPO=$FIXTURE/repos/project.git
+  export SBXCTR_CODE_DIR=$TMP/code
   PROJ=$SBXCTR_CODE_DIR/_demo
 }
 
 # Runs `sbxctr.sh init <args>` from $TMP with stdin from /dev/null
 run_init() {
   cd "$TMP" || return 1
-  run "$SCRIPT" init "$@" </dev/null
+  run --separate-stderr "$SCRIPT" init "$@" </dev/null
 }
 
 # Runs `sbxctr.sh init <args>` from $TMP; stdin is $1, one answer per line
@@ -664,6 +1060,14 @@ log_lacks() {
   fi
 }
 
+# Fails unless the stub log has a line starting with $1
+log_has() {
+  grep -q "^$1" "$STUB_LOG" || {
+    printf 'no call starts with: %s\n--- log\n%s\n' "$1" "$(cat "$STUB_LOG")" >&2
+    return 1
+  }
+}
+
 # Sets PATH to one folder with links to all commands on PATH except $1, so
 # the stub and the host copy of $1 are both hidden. One GNU cp -s per folder;
 # -n keeps the first match, as a PATH lookup does
@@ -675,6 +1079,16 @@ hide_command() {
   for d in "${dirs[@]}"; do cp -sn -- "$d"/* "$farm"/ 2>/dev/null || true; done
   rm -f -- "$farm/$1"
   export PATH=$farm
+}
+
+# Puts a git first on PATH that reports version $1 for `git --version` and
+# runs $REAL_GIT otherwise, so tests do not depend on the host Git version
+fake_git_version() {
+  mkdir -p "$TMP/fakegit"
+  printf '#!/usr/bin/env bash\n[ "$*" != --version ] || { echo %q; exit 0; }\nexec %q "$@"\n' \
+    "git version $1" "$REAL_GIT" >"$TMP/fakegit/git"
+  chmod +x "$TMP/fakegit/git"
+  export PATH=$TMP/fakegit:$PATH
 }
 
 # Runs the shell command string $1 on a pseudo terminal and returns its exit
@@ -689,25 +1103,16 @@ run_in_tty() {
   fi
 }
 
-# Turns the broker on for the fixture: app keys in [container.broker] of the
-# user file, broker in [general] of the project file, a key file, a git origin and
-# identity in the repo folder, and a squid.conf with the broker listener
+# Turns the broker on for the fixture (S13): app keys in [broker] of the
+# user file, [broker] enabled in the project file, and a key file; the repo
+# of [agent] working_dir already has an origin and a git identity, and the
+# base squid.conf has the broker listener (PRX-07)
 broker_fixture() {
   mkdir -p "$HOME/.config/sbxctr"
   printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
-  write_conf '[container.broker]' 'gh_apps_client_id = "Iv1.abc"' \
+  write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"'
-  write_proj '[general]' 'broker = "on"'
-  git init -q -b main "$DEMO/demo"
-  git -C "$DEMO/demo" remote add origin https://github.com/acme/widgets.git
-  git -C "$DEMO/demo" config user.name 'Test User'
-  git -C "$DEMO/demo" config user.email test@example.com
-  add_broker_listener
-}
-
-# Adds the PRX-07 line to local/squid.conf
-add_broker_listener() {
-  printf 'http_port 127.0.0.1:3129 name=broker\n' >>"$SQUID_FILE"
+  write_proj '[broker]' 'enabled = "on"'
 }
 
 # Prints the stub log without the compose environment. load_broker_key runs
@@ -723,10 +1128,12 @@ stub_log() {
 }
 
 # Prints the stub log lines for docker-compose, age, without the Git check
-# and without the broker probes, proxy health checks, and ps -q lookups
+# and without the broker probes, proxy health checks, ps -q lookups, and the
+# config call of the invariant checks
 call_log() {
   stub_log | awk '
     /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
+    /^docker-compose config/ { next }
     /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
     /^(broker-probe|proxy-health): / { next }
     /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }

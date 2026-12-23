@@ -1,0 +1,371 @@
+# Spec – layout v2: base snapshot, local shadows, workspaces, published images (version `7`)
+
+This spec is the single source of truth for the project layout of `sbxctr.sh` version `7`.
+It is a hard break: there is no migration from the v6 layout and no support for it.
+A v6 project is created again with `init`.
+The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
+Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-75 in `docs/arch-decisions.md`.
+AD-67 to AD-71 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources and the `init` output of the first draft; AD-71 sets the source keys `base_repo` and `base_ref`; AD-72 to AD-75 (todos T7, T9, T10, and Copilot findings) set the image keys, the config sections, and `working_dir`.
+Keys are named with their section, as `[agent] working_dir`; the sections are in `docs/spec-toml-config.md`, S13.
+
+## Conventions
+
+- `<root>` is the project folder, the folder that holds `sbxctr.toml`; `<name>` is its basename without a leading `_`
+- `sbx-base/<f>`, `sbx-local/<f>`, and so on are paths below `<root>`
+- a "base file" is a regular file directly in `sbx-base/` other than `MANIFEST`
+- `<short>` is the first 7 characters of a commit sha; files store full 40-character shas
+- `sha256` is the lowercase hex sha256 of a file's bytes (`sha256sum`)
+- record files (`MANIFEST`, `SHADOWS`, `IMAGES.lock`) hold one record per line, fields separated by one tab; empty lines and lines that start with `#` are ignored
+- exit codes: 0 ok, 1 runtime error, 2 usage error (unchanged)
+
+## LY – layout
+
+- LY-01 The project root holds `sbxctr.toml`, `.hidden`, and four folders:
+
+  ```text
+  <root>/
+  ├── sbxctr.toml
+  ├── .hidden                    # mnt-home, sbx-base, sbx-local
+  ├── mnt-home/                  # entries → /home/vscode/<target>
+  ├── mnt-workspaces/            # → /workspaces (one bind mount, read-write)
+  │   ├── <repo>/                # [agent] working_dir points into one of them
+  │   └── worktrees/<repo>/<branch>/
+  ├── sbx-base/                  # read-only snapshot; replaced by update
+  │   ├── MANIFEST
+  │   ├── acceptance.sh
+  │   ├── compose.yaml
+  │   ├── compose.podman.yaml
+  │   ├── compose.broker.yaml
+  │   ├── compose.mounts.yaml
+  │   ├── squid.conf
+  │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
+  └── sbx-local/
+      ├── SHADOWS
+      ├── IMAGES.lock            # optional (IM-*)
+      ├── .ancestor/<f>          # one per shadow
+      ├── images/<image>/        # optional custom Dockerfile (BI-*)
+      └── <f>                    # shadows and extra files
+  ```
+
+- LY-02 The repo folder `sbx-base/` holds exactly the base files a project gets in `sbx-base/`; the repo folder `images/` becomes `sbx-base/images/`; the repo never contains `MANIFEST` (D11)
+  - `sbx-base/images/` is not a base file: it is never shadowed and never resolved by RS-01; its files are hashed in `MANIFEST` (MF-01)
+- LY-03 `tests/acceptance.sh` moves to `sbx-base/acceptance.sh`: `test` runs the copy that matches the compose files of the snapshot (AD-60)
+- LY-04 Reserved names, never shadowable and never base files: `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images`
+- LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts the resolved `squid.conf` read-only
+- LY-06 Write protection: after a fetch, every file in `sbx-base/` has mode `0444` and the folder `0555`
+  - `update` gives the folder `u+w` back only to remove it (SY-06)
+- LY-07 `.hidden` lists `mnt-home`, `sbx-base`, and `sbx-local`, one per line
+
+## RS – resolution of base files (D9)
+
+- RS-01 For a base file name `<f>`, the effective file is `sbx-local/<f>` when that is a regular file, else `sbx-base/<f>`
+  - no merge: a shadow replaces the whole file
+  - removing `sbx-local/<f>` makes `sbx-base/<f>` effective again
+- RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
+- RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update'`, exit 1
+- RS-04 Compose files are passed as absolute resolved paths in `COMPOSE_FILE`, in this order (F5):
+  1. `compose.yaml`
+  2. `compose.podman.yaml`
+  3. `compose.broker.yaml`, only when the broker is on
+  4. `compose.mounts.yaml`
+  5. the generated image override of BI-03 (always, last)
+- RS-05 Paths inside compose files that point at base files come from exported variables (F4); `compose.yaml` uses `${SBX_SQUID_CONF:?run through sbxctr}`
+  - `sbxctr` exports `SBX_SQUID_CONF`, the absolute resolved path of `squid.conf`
+- RS-06 Relative paths inside compose files start at the folder of the first compose file, which is `sbx-base/` or `sbx-local/`; `../` is `<root>` in both cases
+- RS-07 `sbxctr` exports `SBX_WORKING_DIR` (WS-02); `compose.yaml` mounts `../mnt-workspaces:/workspaces` and sets `working_dir: ${SBX_WORKING_DIR:?run through sbxctr}` (O48; was `SBX_PRIMARY`)
+- RS-08 `SBXI_NAME`, `AGENT_UID`, and `AGENT_GID` stay as in v6
+
+## WS – workspaces and home mounts
+
+- WS-01 `mnt-workspaces/` is mounted read-write at `/workspaces` as one bind mount (D2); a repo added there appears at `/workspaces/<repo>` without a compose change
+- WS-02 The key `[agent] working_dir` is the agent's working directory, a path inside the container (D4, O13, AD-74); it replaces `primary`
+  - the default is `/workspaces/<name>`
+  - the value matches `^/workspaces/[^/]+(/[^/]+)*$` with no `.` or `..` component; else `[agent] working_dir '<v>' is invalid: use /workspaces/<repo>[/<path>]`, exit 1
+  - `sbxctr` maps it to the host folder `mnt-workspaces/<path after /workspaces/>`; a worktree such as `/workspaces/worktrees/demo/feat` is allowed
+  - only `up`, `start`, `build`, `test`, `proxy-restart`, `broker-restart`, `broker-check`, and `config validate` check the value; `down`, `stop`, and `ps` export it unchecked as `SBX_WORKING_DIR`, so a broken config never blocks a stop
+  - `up`, `start`, and `config validate` need the mapped host folder; missing: `mnt-workspaces/<path> missing` with the hint `clone the repo there, or set [agent] working_dir in sbxctr.toml`, exit 1 (`validate`: error line, exit 1 at the end)
+  - the key is a project setting only (file scope `project`): in `config.toml` it warns and is skipped (S13 of `docs/spec-toml-config.md`)
+- WS-03 Worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/` (D3); `sbxctr` does not create them
+- WS-04 Relative worktrees (O12, AD-69): after the agent has started, `up` sets `worktree.useRelativePaths` to `true` inside the agent for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where the value is not `true` yet
+  - command: `docker-compose exec -T agent git -C /workspaces/<repo> config worktree.useRelativePaths true`; it prints `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<repo>`
+  - the setting turns on the repo extension `relativeWorktrees`, which Git before 2.48 refuses; so with a host Git older than 2.48 `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container` with the hint `install Git 2.48 or later on the host`
+  - the key `[project] relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
+  - `config validate` warns for each such repo without the setting: `warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; 'up' sets it` (or, with `relative_worktrees = "off"`, nothing)
+  - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error
+- WS-05 Code that used `$PROJECT_DIR/$NAME` as the repo uses the host folder of `[agent] working_dir` (F10, WS-02): the `origin` lookup for the `gh_apps_token_repos` default and the git author lookup of `git_author = "host"`
+- WS-06 Home mount lines in the effective `compose.mounts.yaml` (F6) read `- "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"`
+  - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
+  - the source folder for candidates and the source check is `mnt-home/` (was `mounts/`)
+  - every other mounts rule of v6 stays (one line per entry, modes, checks, `~/` itself never a mount)
+- WS-07 The only reserved project name is `worktrees`, because it would clash with `mnt-workspaces/worktrees/` as the default `[agent] working_dir`; `sandbox`, `mounts`, and `sandbox-local` are no longer reserved
+
+## MF – MANIFEST
+
+- MF-01 Format (O4, O16):
+
+  ```text
+  # sbxctr base manifest
+  format	1
+  version	<base version>
+  source	<repo URL>
+  ref	<ref>
+  commit	<40-hex sha>
+  file	<sha256>	<f>
+  ```
+
+  - one `file` record per base file and per regular file below `images/` (path relative to `sbx-base/`, such as `images/agent/Dockerfile`), sorted by path (C locale)
+  - the record names are fixed; unknown record names are ignored; a record other than `file` that appears twice is an error
+- MF-02 `format` is an integer; `sbxctr` supports format `1` and refuses a higher one: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`, exit 1
+- MF-03 Base version, source, ref, and commit (D13, D14, AD-71):
+
+  | `base_ref` resolves to | `version` | `ref` | `commit` |
+  |---|---|---|---|
+  | a tag `<t>` | `<t>` | `<t>` | the commit of the tag |
+  | a branch `<b>` | `<b>+<short>` | `<b>` | the branch head at fetch time |
+  | a full commit hash | `<short>` | the hash | that commit |
+
+  - `source` is the repo URL after SY-02 (shorthand expanded); `ref` keeps `base_ref` as written, so `update` follows a branch; `commit` records what was fetched
+  - there is no `-dirty` version: a local repo holds committed content only (AD-67)
+- MF-04 `init` and `update` hash every fetched file and write `MANIFEST` with all six record types; there is no release `MANIFEST` (AD-67)
+- MF-05 A fetch fails, and writes nothing, when the fetched commit has no base file: `base snapshot check failed: no base files in <repo> at <ref>`, exit 1 (T9, AD-73)
+  - the hashes of `MANIFEST` are written by `sbxctr` right after the fetch, and Git verifies the content, so a fetch does not check them again; `config validate` (CM-09) and `update` (CM-05) use them to find edits in `sbx-base/`
+
+## SY – sources and fetch
+
+- SY-01 Two keys select the base (D12, AD-71), in the style of `chezmoi init <repo>` with its separate `--branch`, `--tag`, and `--revision` flags ([chezmoi init](https://raw.githubusercontent.com/twpayne/chezmoi/master/assets/chezmoi.io/docs/reference/commands/init.md)):
+  - `base_repo`: the Git repo, as SY-02 describes; the default is `bugrasan/sandbox-container`
+  - `base_ref`: a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`, so script and base come from the same release
+  - a partial hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`, exit 1
+  - examples: `base_ref = "v7"`, `base_ref = "claude/practical-johnson-wgp6ol"`, `base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"`
+- SY-02 `base_repo` takes, checked in this order:
+  1. a shorthand `<owner>/<name>` (exactly one `/`, no scheme, no leading `/` or `~`): `https://github.com/<owner>/<name>.git` (GitHub when the host is omitted)
+  2. a URL with the scheme `https://` or `ssh://`, or the SSH form `git@<host>:<path>`: used as it is
+  3. an absolute path or one that starts with `~/`: a local repo, used as it is after `~` expansion
+  - a local path that is inside, equals, or contains `<root>/mnt-workspaces` or `<root>/mnt-home` (after `realpath`) is refused, because the agent can write there (Copilot finding 4935946177, AD-75): `base_repo <path> is writable by the agent`, with the hint `use a checkout outside mnt-workspaces/ and mnt-home/`, exit 1
+  - `http://`, `git://`, and `file://` are refused, as is anything else: `base_repo '<v>' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path`, exit 1
+  - examples: `bugrasan/sandbox-container`, `https://github.com/bugrasan/sandbox-container.git`, `git@github.com:bugrasan/sandbox-container.git`, `/Users/u/code/sandbox-container`
+- SY-03 Fetch, with `<url>` the repo of SY-02 and `<ref>` the value of `base_ref`:
+  1. resolve the ref with `git ls-remote <url>`: a branch (`refs/heads/<ref>`), then a tag (`refs/tags/<ref>`, peeled), then a full ref; a 40-hex ref is used as the commit
+  2. fetch that commit with `git fetch --depth 1` into a new repo in the temp folder of SY-06; when the server refuses a commit that no ref names, fetch again without `--depth`
+  3. copy the regular files directly in `sbx-base/` and the tree `images/` of that commit into the new snapshot
+  - every host Git call of a fetch runs with `-c core.fsmonitor=false` and never in the source repo (the fetch reads it only through `git ls-remote` and `git fetch`)
+  - a ref that `ls-remote` does not list and that is not 40-hex: `ref '<ref>' not found in <url>`, exit 1
+- SY-04 Removed: the test variable `SBXCTR_GITHUB_URL`; tests use local repos as `base_repo` (AD-67)
+- SY-05 A failed `ls-remote` or `fetch` dies `cannot fetch <ref> from <url>: <first line of the Git error>`, exit 1, with the hint of HN-05 (T1)
+  - the default `base_ref` names a tag that exists only after the release of that version; so a dev build fails with `ref 'v<VERSION>' not found in <url>` until `base_ref` is set
+- SY-06 Every fetch builds the new snapshot in a temp folder inside `<root>`, verifies it (MF-05), writes `MANIFEST`, sets the modes of LY-06, and only then replaces `sbx-base/` (rename of the old folder, rename of the new one, removal of the old one); an error leaves `sbx-base/` as it was
+  - a file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
+
+## SH – shadows
+
+- SH-01 `SHADOWS` format (D16):
+
+  ```text
+  # sbxctr shadows
+  <f>	<source>	<40-hex commit>	<sha256 of the ancestor>
+  ```
+
+  - one record per shadowed file, sorted by name; the source and commit come from `MANIFEST` at shadow time
+- SH-02 `shadow <f>` (D15)
+  - `<f>` must be a base file name (no `/`, not reserved): else `'<f>' is not a base file; see 'ls <root>/sbx-base'`, exit 1
+  - `sbx-local/<f>` exists: `sbx-local/<f> exists; edit it, or use --ack after an update`, exit 1
+    - without a `SHADOWS` record for `<f>` the text is that of SH-06 instead (`sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`), also when `config mounts` runs SH-02 (SH-07)
+  - copies `sbx-base/<f>` to `sbx-local/<f>` (mode `0644`) and to `sbx-local/.ancestor/<f>`, writes the `SHADOWS` record, prints `<PROG>: shadowed <f>: edit sbx-local/<f>`
+  - a leftover record or ancestor for `<f>` is replaced
+- SH-03 `shadow --ack <f>` (O7) needs a record for `<f>`: else `<f> is not shadowed`, exit 1
+  - with a base file: copies the current `sbx-base/<f>` to `.ancestor/<f>` and rewrites the record; the local file is not touched; prints `<PROG>: acknowledged <f> at <version>`
+  - without a base file (removed upstream): removes the record and the ancestor; `sbx-local/<f>` stays as an extra file; prints `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file`
+- SH-04 A shadow is stale when its ancestor sha256 differs from the current `sbx-base/<f>`, or `sbx-base/<f>` no longer exists (D17)
+- SH-05 A record whose `sbx-local/<f>` is missing is ignored by `up` and the stale check; `config validate` warns `SHADOWS lists <f>, but sbx-local/<f> is missing; the base file applies`
+- SH-06 Untracked files in `sbx-local/` (O6)
+  - a top-level regular file with the name of a base file and no record is an error in `config validate`: `sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`
+  - `up` refuses the same case with the same text, exit 1 (an untracked override would never be reported as stale)
+  - other files and folders are extra files and are allowed
+- SH-07 `config mounts` writes `sbx-local/compose.mounts.yaml`; when the file has no record, it runs SH-02 first (F6)
+  - `--force` regenerates from `sbx-base/compose.mounts.yaml`, keeps a backup of the old local file (v6 behavior), and sets the ancestor and the record to the current base file, so the result is never stale (Copilot finding 4936578185, AD-75)
+  - `--update` with a record but no `sbx-local/compose.mounts.yaml` runs SH-02 again, so the record and the ancestor are current
+
+## DF – `diff <f>` (D18, O8)
+
+- DF-01 Needs a record for `<f>` and the files `sbx-local/<f>` and `sbx-local/.ancestor/<f>`: else `<f> is not shadowed`, exit 1
+- DF-02 Runs `git merge-file -p --diff3 -L sbx-local/<f> -L ancestor -L sbx-base/<f> sbx-local/<f> sbx-local/.ancestor/<f> sbx-base/<f>` and prints the result to stdout
+  - a removed base file compares as an empty file
+- DF-03 Exit 0 when the merge is clean, 1 when it has conflicts; a `git merge-file` error (status above 127) dies `git merge-file failed for <f>`, exit 1
+- DF-04 It reads only local files, so it works offline
+
+## ST – stale shadows on `up` (D19, O5)
+
+- ST-01 The key `[project] stale_shadow` takes `refuse` (default) or `warn`; any other value: `stale_shadow '<v>' is invalid; use refuse or warn`, exit 1
+- ST-02 `up` checks the shadows after the settings checks and before any compose command
+  - `refuse`: prints `<PROG>: stale shadow: <f> (base changed since the shadow)` per file, then `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
+  - `warn`: prints `warning: stale shadow: <f>; see '<RUN> diff <f>'` per file and continues
+- ST-03 `update` never refuses for stale shadows; it lists the shadows that became stale and exits 0 (O5)
+- ST-04 `--unsafe` does not skip the stale check
+
+## IV – invariant checks (D20)
+
+- IV-01 `up` and `config validate` run `docker-compose config --format json` with the effective `COMPOSE_FILE` and the exported variables, and check with `jq`:
+  - `services.agent.network_mode` is `none`
+  - `services.agent.cap_drop` contains `ALL`
+  - `services.agent.cap_add` is missing or empty (Copilot finding 4936577719, AD-75)
+  - no `services.agent.volumes[]` entry of type `bind` has a source inside `<root>/sbx-base` or `<root>/sbx-local` (the folder itself included; compared after `realpath`)
+    - nor a source that contains either folder or `<root>/sbxctr.toml`, or equals `<root>/sbxctr.toml` (for example `..`, `<root>`, or `/`)
+    - nor a source inside or containing the user config folder `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr`, or one that equals or contains the user config file (both compared after `realpath -m`, as they may not exist), because the user config holds the same keys as `sbxctr.toml`
+  - `read_only` is not checked (D7)
+- IV-02 Each failed check prints `<PROG>: invariant: <text>`:
+  - `agent network_mode is '<v>', not none`
+  - `agent cap_drop does not contain ALL`
+  - `agent cap_add adds <caps>` (comma-separated)
+  - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
+- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
+- IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
+- IV-05 A failing `docker-compose config` dies `docker-compose config failed; run it with COMPOSE_FILE set to see why`, exit 1 (`validate`: error line)
+- IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
+
+## IM – images
+
+- IM-01 The image variables are `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, and `SBX_BROKER_IMAGE` (F8); `AGENT_IMAGE`, `SQUID_IMAGE`, and `BROKER_IMAGE` are gone (O9)
+- IM-02 `sbx-base/compose.yaml` and `compose.broker.yaml` reference the floating major through a default (D23): `${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}`, `${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}`, `${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}`
+  - the `socket` service keeps `docker.io/library/debian:trixie-slim` (no section, no image keys)
+  - no base compose file has a `build:` section (F9); builds come only from the generated override of BI-03
+- IM-03 Each of the sections `[agent]`, `[proxy]`, and `[broker]` takes the Compose fields `image`, `build`, and `pull_policy` for its service (T7, AD-72; [Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [build](https://raw.githubusercontent.com/compose-spec/compose-spec/main/build.md)):
+  - `image`: the image name, remote (`ghcr.io/...`) or local (`localhost/...`)
+  - `build`: a folder, relative to `<root>` or absolute, that holds a `Dockerfile`; set, it builds the image (BI-01)
+  - `pull_policy`: one of Compose's values `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`; the default is `missing` (O46)
+  - an invalid `pull_policy`: `[<section>] pull_policy '<v>' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>`, exit 1
+  - an `image` with whitespace or an empty `build` folder name is invalid the same way
+- IM-04 The image of a service, first match wins (F8, O46, AD-72):
+  1. the variable `SBX_<IMAGE>_IMAGE` set in the environment of `sbxctr` (not empty); it ignores `build` and the lock
+  2. with `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (BI-02); the lock does not apply
+  3. without `build`: `image`, else the default of IM-02; a matching record of `IMAGES.lock` (IM-05) replaces it with the pinned digest
+- IM-05 `IMAGES.lock` format (D25, AD-72):
+
+  ```text
+  # sbxctr image lock
+  SBX_AGENT_IMAGE	<reference>	<repo>@sha256:<64 hex>
+  ```
+
+  - `<reference>` is the image of IM-04 step 3 before the lock (the `image` key or the default of IM-02); a record applies only when it equals the current reference; else `up` warns `IMAGES.lock pins <old reference>, not <reference>; run '<RUN> images update'` and uses the unpinned reference
+  - only the three image variables; the `socket` image is never locked; a service with `build` is never locked
+  - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up`, `images update`, and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, exit 1 (Copilot finding 4936577823, AD-75)
+- IM-06 `images lock` writes `IMAGES.lock` for every service whose image IM-04 resolves through step 3
+  - the reference is pulled with `podman pull` and resolved with `podman image inspect --format '{{.Digest}}'`; the record is `<VAR>`, the reference, and `<repo>@<digest>`, where `<repo>` is the reference without its tag
+  - `IMAGES.lock` exists: `sbx-local/IMAGES.lock exists`, with the hint `run '<RUN> images update'`, exit 1
+  - prints one line `<PROG>: locked <VAR> <repo>@<short digest>` per record
+- IM-07 `images update` needs `IMAGES.lock` (`sbx-local/IMAGES.lock missing`, hint `run '<RUN> images lock'`, exit 1), resolves as IM-06 with the lock ignored, rewrites the file, and prints `<PROG>: <VAR> <old short> -> <new short>` or `<PROG>: <VAR> unchanged`
+- IM-08 `up` exports the variables resolved by IM-04 before any compose command (D25)
+
+## BI – local builds
+
+- BI-01 A service builds when its `build` key is set (T7, AD-72); there is no `images` key any more
+  - the Dockerfile is `<build>/Dockerfile`; missing: `<build>/Dockerfile missing`, exit 1
+  - the build context is the `build` folder, except for a folder below `sbx-base/images/`, whose context is `sbx-base/` because those Dockerfiles copy `images/broker/...` (O17, O44)
+  - examples: `[agent] build = "sbx-base/images/agent"` builds the fetched agent image; `[agent] build = "sbx-local/images/agent"` builds a custom image (D26 as changed by AD-64)
+- BI-02 With `build` set and no `image`, the image is `localhost/sbx-<image>:<name>-<version>` (O31); `<version>` is the first line of `VERSION` in the `build` folder, without that file `custom`
+  - so two projects on one machine never share a local image
+- BI-03 `sbxctr` writes a Compose override for the three services and adds it as the last file of `COMPOSE_FILE` (RS-04); every Compose command sees it
+  - it sets `image` (IM-04) and `pull_policy` (IM-03) of each service, and `build` (`context`, `dockerfile`, `args`) of each service with a `build` key
+  - agent build arguments: `AGENT_UID`, `AGENT_GID`, and `BASE_IMAGE` when `[agent] base_image` is set (O33)
+  - the broker service is in the override only when the broker is on
+  - the file is generated for every command in a temp folder and removed at exit; its content depends only on the config
+  - with the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API (verified with docker-compose 5.8.1 and Podman 6.2.1, AD-72)
+- BI-04 `build [--pull]` runs `docker-compose build [--pull]` for the services with a `build` key (T8 folded into T7)
+  - no service with `build`: `build: nothing to build`, with the hint `set build in [agent], [proxy], or [broker] of sbxctr.toml`, exit 2 (DF9)
+- BI-05 `up --build` runs `docker-compose up --build`; without a service with `build` it is the usage error of BI-04, exit 2
+- BI-06 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`
+- BI-07 Removed: the key `images` (AD-72)
+
+## CM – commands
+
+- CM-01 Every project command finds `<root>` by walking up (unchanged) and runs from `<root>`; the project holds no `sbxctr.sh` copy, so the project-copy version warning is gone
+- CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update'`, exit 1
+- CM-03 New top-level commands and a new group:
+  - `shadow [--ack] <f>` (SH-02, SH-03)
+  - `diff <f>` (DF-*)
+  - `images lock`, `images update` (IM-06, IM-07); `images` alone prints the group help
+- CM-04 `up` gets `--unsafe` (IV-04)
+- CM-05 `update [--dry-run]` (F2)
+  - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
+    - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
+    - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
+      - edited: `warning: sbx-base/<f> was edited; update replaces it; to keep the edits, copy the file away, run update, then '<PROG> shadow <f>' and reapply them` (a `shadow` before `update` would record the edited file as the ancestor)
+      - missing: `warning: sbx-base/<f> is missing; update restores it`
+      - a file that cannot be read counts as edited: the warning only, no error line (review finding of round 2)
+      - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it`
+  - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
+  - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
+  - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
+  - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
+    - before the lock it checks `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
+    - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
+    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
+    - it builds the services with a `build` key (BI-04) and pulls the others
+    - a service whose image the caller set in the environment (IM-04 step 1) to a `localhost/` reference is neither built nor pulled
+- CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
+- CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
+  - `AT-L2-source` compares the source of the agent's `/workspaces` mount, as `ENGINE inspect` (default `podman`) reports it, with the physical path of `<root>/mnt-workspaces`
+- CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`
+- CM-09 `config validate` (F3), project part, in this order; each problem is one `<PROG>: error: <text>` line on stderr, warnings stay warnings, and the exit status is 1 when any error was printed:
+  1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
+  2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
+  3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
+  4. keys `[project] base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir`, and its host folder (WS-02)
+  5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
+  6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
+  - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
+- CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
+
+## RL – releases and images in CI
+
+- RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the `VERSION` of `sbxctr.sh`
+- RL-02 Removed: the base snapshot asset and `.github/scripts/base-manifest.sh`; a project fetches the base from Git (SY-03, AD-67)
+  - a CI check (in `image-checks.sh` or its own step) fails when the repo folder `sbx-base/` holds a reserved name of LY-04 or a folder
+- RL-03 It creates the GitHub release `<tag>` with the asset `sbxctr.sh` (O11); integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)
+- RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
+- RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
+- RL-06 Triggers (O15, O36, D22):
+  - `pull_request` and `push` to `main` with changes under `images/**`, `sbx-base/compose.yaml`, `sbx-base/compose.broker.yaml`, or the workflow: checks (RL-07), then build; push only on `push`
+  - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: checks (RL-07), then build every image with `--no-cache` and push
+  - every run except `pull_request` checks the range from the head of the last successful run of the workflow on `main` (not a `pull_request` run) to its own head; without such a run, or when its commit is gone, from the parent of head
+    - so a failed run, a pending run that GitHub replaced in the concurrency group, or a scheduled rebuild never publishes an image change that the checks did not pass, and a push builds every image that changed since the last successful run
+  - no build runs unless the checks succeed
+- RL-07 `.github/scripts/image-checks.sh <base sha> <head sha>` fails (exit 1, one `error:` line per problem) when (D24, O36, AC8):
+  - the files of an image changed but its `VERSION` did not
+  - a `VERSION` is not `^[0-9]+\.[0-9]+\.[0-9]+$` or is not higher than before
+  - the major of a `VERSION` at `<head>` differs from the major that `sbx-base/compose.yaml` or `compose.broker.yaml` references for that image
+- RL-08 Image names `ghcr.io/<owner>/sbx-<image>` with `<owner>` in lowercase (O15)
+  - a push publishes `:<X.Y.Z>`, `:<X.Y>`, `:<X>`, and the immutable `:<X.Y.Z>-<yyyymmdd>.<run number>.<run attempt>`; a re-run keeps the run number, so the attempt keeps the tag of an earlier attempt
+  - the weekly rebuild pushes the same four tags with a new date and run number
+  - each image carries the label `org.opencontainers.image.source` with the repo URL
+- RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`
+
+## HN – hints on errors (T1, T5, AD-68)
+
+- HN-01 Every error that exits 1 prints, right after its error line, one line `hint: <next step>` on stderr
+  - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
+  - warnings get no hint line; a warning that names a step keeps it in its text
+  - `config validate` problem lines (CM-09) get no hint line: each stays one `error:` line and keeps its step in its text, so the report reads as a list
+- HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
+  - `off` drops only the `hint:` lines; the error line and the exit status do not change
+  - an invalid value prints `warning: hints '<v>' is invalid; use on or off` once and counts as `on`
+- HN-03 Message split: an error line says what failed; the next step goes to the hint line
+  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
+  - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
+  - every rule of this spec and of section V7 of `docs/spec-cli.md` that quotes a message with `; run ...`, `; use ...`, or `; see ...` follows this split; the tests change with it
+- HN-04 An error without a specific next step gets the default hint `hint: run '<PROG> config validate' to check the project, or '<PROG> help <command>' for the command`
+- HN-05 Fetch errors (T1; SY-03, SY-05) name the repo and the ref they used and get this hint block:
+
+  ```text
+  hint: check base_repo and base_ref in <root>/sbxctr.toml (or --base-repo and --base-ref of init), then run '<PROG> update'
+    # a local checkout works as well:
+    # base_repo = "/path/to/sandbox-container"
+    # base_ref = "<branch>"
+  ```
+
+- HN-06 `hint:` is cyan (`\e[36m`) when stderr is a terminal and `NO_COLOR` is unset; captured output has no escape codes
+
+## Not in scope
+
+- Migration of v6 projects (withdrawn O1)
+- Signing of release assets
+- The `dk` (Docker) runtime stays a stub

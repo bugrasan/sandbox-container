@@ -1,0 +1,44 @@
+name: release
+
+# Publishes the release of a tag v<n> with the asset sbxctr.sh (RL-01 to
+# RL-03 of docs/spec-layout-v2.md); projects fetch the base from Git (SY-03)
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag against the VERSION of sbxctr.sh
+        run: |
+          # AD-62: a release tag is v<n> and equals the script VERSION
+          if [[ ! $TAG =~ ^v[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' does not match ^v[0-9]+\$"
+            exit 1
+          fi
+          version=$(sed -n 's/^readonly VERSION=\([^[:space:]]*\)$/\1/p' \
+            sbxctr.sh | head -n 1)
+          if [[ $TAG != "v$version" ]]; then
+            echo "::error::tag '$TAG' is not v + VERSION of sbxctr.sh ('$version')"
+            exit 1
+          fi
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" --verify-tag --generate-notes sbxctr.sh

@@ -163,9 +163,39 @@ e2e_step() {
   return 1
 }
 
-# Step 2: end-to-end test in a throwaway project with the PR as sandbox
+# Sets build in [agent] and [proxy] of the TOML file $1 to the fetched build
+# trees, so build and up use images built from the PR checkout (BI-01); an
+# active build line of those sections is replaced, a missing section is
+# appended; the file keeps its mode
+set_build_keys() {
+  local f=$1 tmp
+  tmp=$(mktemp "$f.XXXXXX") || return 1
+  awk '
+    BEGIN { want["[agent]"] = "agent"; want["[proxy]"] = "proxy" }
+    /^[[:space:]]*\[/ {
+      s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s)
+      print
+      if ((s in want) && !(s in done)) {
+        printf "build = \"sbx-base/images/%s\"\n", want[s]; done[s] = 1
+      }
+      next
+    }
+    (s in want) && /^[[:space:]]*build[[:space:]]*=/ { next }
+    { print }
+    END {
+      n = split("[agent] [proxy]", order, " ")
+      for (i = 1; i <= n; i++) if (!(order[i] in done))
+        printf "\n%s\nbuild = \"sbx-base/images/%s\"\n", order[i], want[order[i]]
+    }
+  ' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+
+# Step 2: end-to-end test in a throwaway project whose base snapshot and
+# local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
-  local group e2e=$tmp/e2e repo sb
+  local group e2e=$tmp/e2e repo root
   case $runtime in
     podman) group=pm ;;
     docker) group=dk ;;
@@ -178,7 +208,7 @@ run_e2e() {
     return 0
   fi
   repo=$e2e/repo
-  sb=$e2e/code/_demo/sandbox
+  root=$e2e/code/_demo
   e2e_status=error
   {
     rm -rf "$e2e"
@@ -186,25 +216,33 @@ run_e2e() {
     git init -q "$repo"
     git -C "$repo" -c user.name=gh-test -c user.email=gh-test@example.com \
       commit -q --allow-empty -m "init"
-    git -C "$src" checkout -q -B gh-test
   } >>"$out/e2e.log" 2>&1 || return 0
+  # SY-02: the checkout is a local base_repo; the fetch reads its commits
   e2e_step "$src/sbxctr.sh" init --name demo --repo "$repo" \
-    --code-dir "$e2e/code" --sandbox-url "$src" || {
+    --code-dir "$e2e/code" --base-repo "$src" \
+    --base-ref "$(git -C "$src" rev-parse HEAD)" || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }
-  e2e_status=pass
-  if ! cd "$sb"; then
-    echo "sandbox folder $sb missing" >>"$out/e2e.log"
-    e2e_status=error
+  # The project holds no sbxctr.sh: the PR copy runs from the project root
+  if ! cd "$root"; then
+    echo "project folder $root missing" >>"$out/e2e.log"
     return 0
   fi
-  if e2e_step ./sbxctr.sh "$group" build &&
-    e2e_step ./sbxctr.sh "$group" up; then
-    e2e_step ./sbxctr.sh "$group" test || true
+  echo "+ set build in [agent] and [proxy] of sbxctr.toml" >>"$out/e2e.log"
+  if ! set_build_keys sbxctr.toml >>"$out/e2e.log" 2>&1; then
+    echo "cannot set build in $root/sbxctr.toml" >>"$out/e2e.log"
+    cd "$src"
+    return 0
+  fi
+  e2e_status=pass
+  if e2e_step "$src/sbxctr.sh" "$group" build &&
+    e2e_step "$src/sbxctr.sh" "$group" up; then
+    e2e_step "$src/sbxctr.sh" "$group" test || true
   fi
   # The sandbox is always taken down, whatever the outcome or budget
-  timeout -k 10s 120s ./sbxctr.sh "$group" down >>"$out/e2e.log" 2>&1 || true
+  timeout -k 10s 120s "$src/sbxctr.sh" "$group" down >>"$out/e2e.log" 2>&1 ||
+    true
   cd "$src"
 }
 

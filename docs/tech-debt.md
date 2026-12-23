@@ -1,35 +1,42 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
-TD-01 to TD-09 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-21 are not workarounds for upstream defects, so no upstream issue exists.
+TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
+TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
+TD-03 is resolved and stays here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-01 – Docker UID remap changes owners only under `/home/vscode`
 
-- `Dockerfile.agent` remaps `vscode` to `AGENT_UID` and `AGENT_GID` and runs `chown -R` on `/home/vscode` only
+- `images/agent/Dockerfile` remaps `vscode` to `AGENT_UID` and `AGENT_GID` and runs `chown -R` on `/home/vscode` only
 - Files elsewhere in the image that belong to UID 1000 keep that owner, so the remapped user may lose write access to them
+- Published agent images are built with UID 1000, and a local `build` passes `AGENT_UID=1000` too (AD-57 in `docs/arch-decisions.md`)
+  - On Docker with another host UID, the published image therefore loses the remap that a local build with `AGENT_UID=$(id -u)` gave in version 6: with `AGENT_UID=$(id -u)` the container user does not own `/home/vscode`, and with `AGENT_UID=1000` the files that the agent writes in `mnt-workspaces/` belong to host UID 1000
+  - Workaround: build the agent image by hand with your IDs and set `SBX_AGENT_IMAGE` (`INSTRUCTIONS.md`, section 11)
+  - Rootless Podman is not affected: `compose.podman.yaml` maps UID 1000 to the host user
 - Untested: no container engine was available
 - Decision: [AD-05](arch-decisions.md#ad-05--docker-uid-mapping-via-build-arguments-that-remap-vscode)
 
 ## TD-02 – the mounts parser checks only one-line short-syntax entries
 
-- `sbxctr.sh` reads `local/compose.mounts.yaml` line by line, without a YAML parser
-- It checks only lines of the form `- "../mounts/<S>:/home/vscode/<T>"`, with an optional mode and trailing comment
+- `sbxctr.sh` reads the effective `compose.mounts.yaml` (`sbx-local/` or `sbx-base/`) line by line, without a YAML parser
+- It checks only lines of the form `- "../mnt-home/<S>:/home/vscode/<T>"`, with an optional mode and trailing comment
 - It warns about other lines, and compose applies them unchecked, for example long-syntax mounts or extra settings
-- In those lines it only finds `../mounts/<X>` and `/home/vscode/<Y>` by pattern: `--update` adds no duplicate of `X`, and a repeated or nested `Y` is an error
+- In those lines it only finds `../mnt-home/<X>` and `/home/vscode/<Y>` by pattern: `--update` adds no duplicate of `X`, and a repeated or nested `Y` is an error
 - The checks ignore commented entry lines; `config mounts` uses them only to find a line to uncomment
 - Decision: [AD-02](arch-decisions.md#ad-02--localcomposemountsyaml-as-a-compose-override-with-one-line-entries)
 
-## TD-03 – local copies of templates need a manual merge
+## TD-03 – local copies of templates need a manual merge (resolved)
 
-- `init` and `config policy` copy `templates/squid.conf` and `templates/compose.mounts.yaml` into `local/` once and never merge later template changes
-- A version line on line 1 only reports outdated copies; `config policy --diff` shows the change (`update` diffs the templates changed by a pull), and the user merges it by hand or overwrites with `config policy --force`
-- After a manual merge, the user must also update the version line, or the warning stays
-- Decision: [AD-06](arch-decisions.md#ad-06--templates-seeded-into-a-committed-but-ignored-local-with-fixed-paths)
+- Version 6 copied `squid.conf` and `compose.mounts.yaml` into the project once and never merged later changes; a version line on line 1 only reported outdated copies, and the user merged by hand
+- Resolved in version 7 by shadows: `sbx-local/SHADOWS` and `sbx-local/.ancestor/` record the base file of each shadow, `update` lists stale shadows, `diff` shows a 3-way merge, and `shadow --ack` accepts the new base
+- The merge itself is still done by hand, but the tool now detects every stale shadow, also without version lines
+- Decision: [AD-54](arch-decisions.md#ad-54--base-snapshot-with-systemd-style-shadows)
 
 ## TD-04 – fixed container names allow one project per name and one container per service
 
-- `cfg-01-compose.yaml` sets `container_name` to `<name>.<service>`
+- `sbx-base/compose.yaml` sets `container_name` to `<name>.<service>`
 - Compose does not scale a service beyond one container when `container_name` is set; it reports an error ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name))
 - Two project folders with the same `<name>`, for example in two code folders, cannot run at the same time: they share the container names, and the compose project name `<name>`, which also names the network and the volume
 - How compose reports the clash is untested
@@ -38,7 +45,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-05 – `socket` uses an unpinned image tag
 
-- `cfg-01-compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy
+- `sbx-base/compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy; `images lock` never locks it
 - The container runs as root with `CHOWN`, so a changed image runs with those rights
 - Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
@@ -55,7 +62,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 - The app key is decrypted by `age` on the host and held in the memory of the host pipeline and of `gh-app-token` in the broker
 - The operating system can write that memory to swap; an unencrypted swap area then holds the key on disk
-- `./sbxctr.sh doctor` reports the swap state (`no swap`, `zram (in memory)`, `encrypted`, `not encrypted`, `encryption unknown`, or `unknown`); it never fails on it
+- `sbxctr doctor` reports the swap state (`no swap`, `zram (in memory)`, `encrypted`, `not encrypted`, `encryption unknown`, or `unknown`); it never fails on it
 - `encryption unknown` also covers a device-mapper swap that is not dm-crypt, and swap files and other devices
 - A process that runs as UID 10015 in the broker may read the memory of `gh-app-token`; whether `no-new-privileges` prevents it is unverified
 - Fix: sign outside process memory with Azure Key Vault or a YubiKey (FUT-01, FUT-02), or enable encrypted swap on the host
@@ -95,3 +102,90 @@ TD-10 is a workaround for an upstream defect and links it.
 - The risk is low: `sbxctr.sh` is Bash, and the bats tests stub the runtime tools
 - Fix: add a `linux-arm64:unit` cell when an arm64-only defect shows up
 - Decision: [AD-51](arch-decisions.md#ad-51--gh-test-splits-cells-into-unit-and-e2e-cells)
+
+## TD-12 – the invariant check misses bind-backed named volumes (F5)
+
+- `up` and `config validate` check only `services.agent.volumes[]` entries of type `bind` against `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config (IV-01 in `spec-layout-v2.md`)
+- A named volume whose `driver_opts` bind a host path (`type: none`, `o: bind`, `device: <path>`) mounts that path too, and the check does not follow it
+- Why accepted: only a shadow that you write yourself can add such a volume; the agent can never write a shadow (LY-05), so the check guards against mistakes, not against the agent
+- Fix: resolve the named volumes of the agent and check their `device` as a bind source
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-13 – the invariant check ignores `volumes_from` (F6)
+
+- `volumes_from` gives the agent every mount of another service or container, but the check reads only the agent's own `volumes[]`
+- A self-written shadow could so mount `sbx-local/` into the agent through another service
+- Why accepted: the same reason as TD-12; no base compose file uses `volumes_from`
+- Fix: fail the check when `services.agent.volumes_from` is set, or check the mounts of the named services
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-14 – `images lock` ignores a literal image in a shadowed `compose.yaml` (F7)
+
+- `images lock` resolves each image from the `image` key or the published default, not from the compose files (IM-04, IM-06 in `spec-layout-v2.md`)
+- A shadowed `compose.yaml` that names a literal image in place of `${SBX_<IMAGE>_IMAGE:-...}` is not seen by `images lock`, so the lock pins the default image, not the literal one
+- Why accepted: the generated override sets the image of each service as the last file of `COMPOSE_FILE` (BI-03), so the `image` key, not a literal in a shadow, is the way to change an image
+- Workaround: set `image` in `[agent]`, `[proxy]`, or `[broker]` instead of a literal in the shadow
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-15 – `images.yaml` falls back to the parent of head on an API error (F8)
+
+- A publishing run of `images.yaml` checks the range from the head of the last successful run on `main` (RL-06 in `spec-layout-v2.md`)
+- When `gh run list` fails, the workflow uses the parent of head, so it checks and builds only the changes of the last commit
+- An image change in an earlier commit of the same push then stays unpublished until a later run
+- Why accepted: the weekly scheduled run and `workflow_dispatch` rebuild and push every image, and the workflow prints a notice with the base it used
+- Fix: fail the run when `gh run list` fails, instead of the fallback
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-16 – the first publish of `images.yaml` checks only the last commit (F9)
+
+- Without any successful run on `main`, for example the first run in a fork, the range starts at the parent of head (RL-06)
+- Image changes in earlier commits are neither checked nor built by that run
+- Why accepted: it happens once per repository, and the weekly or a manual run builds every image
+- Workaround: start the workflow with `workflow_dispatch` after the first push
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-17 – `update --rebuild` does not check the working folder first (F10)
+
+- Before any change, `update --rebuild` checks the value of `[agent] working_dir`, but not its host folder in `mnt-workspaces/` (CM-05 in `spec-layout-v2.md`)
+- With the folder missing, it runs `pm down`, replaces `sbx-base/`, and only then fails in `pm up`, so the sandbox stays down
+- Why accepted: `--rebuild` is a hidden option, and the error names the folder; clone the repo there or fix the key, then run `sbxctr up`
+- Fix: check the host folder before the fetch, as `up` does
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-18 – `update --rebuild` releases the project lock between its steps (F11)
+
+- `update` holds the project lock of CMD-33 during the fetch and the swap, but `--rebuild` releases it for `pm down` and again before `pm up`, which take the lock themselves
+- A lifecycle command started in such a gap, for example `pm up` in a second shell, can run between the steps
+- Why accepted: it needs two commands on one project at the same moment; each step still holds the lock while it runs
+- Fix: let `pm down` and `pm up` run under the lock that `update` holds
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-19 – a failed hash during the fetch of `init` (F12)
+
+- `init` runs the fetch of `sbx-base/` inside a condition, where Bash's `set -e` is off
+- A failed `sha256sum` of a fetched file may then go unnoticed, so `MANIFEST` could hold a wrong hash
+- Why accepted: it needs a read error right after the fetch; `config validate` reports the mismatch (CM-09), and `sbxctr update` fetches the snapshot again
+- Unverified: no test forces the read error
+- Fix: check the status of each hash explicitly in the fetch
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-20 – a failed `MANIFEST` write during the fetch of `init` (F13)
+
+- For the same reason as TD-19, a write error of `sbx-base/MANIFEST` in the middle of the file may go unnoticed in `init`
+- `sbx-base/` could then hold a short `MANIFEST`
+- Why accepted: it needs a write error, such as a full disk, during `init`; `config validate` reports the missing records, and `sbxctr update` writes the file again
+- Unverified: no test forces the write error
+- Fix: write `MANIFEST` to a temporary file, check every write, then rename it
+- Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-21 – local `base_repo` with symlinked refs or objects inside `.git`
+
+- The SY-02 check resolves the repo folder, a `.git` symlink, the `gitdir:` of a `.git` file, and its `commondir`, then refuses any of them that the agent can write
+- It does not follow symlinks inside those folders (`refs/`, `packed-refs`, `objects/`), nor `objects/info/alternates`
+- Symlinked `refs/` or `packed-refs` into `mnt-workspaces/` would let the agent move `base_ref` when it is a branch or tag; the legacy `git-new-workdir` script creates such symlinks
+- Symlinked `objects/` or alternates only let the agent break the fetch: Git checks object hashes, and a test with a replaced object failed with `fatal: missing blob object`
+- Rating: SSVC (CISA table) none, no, partial, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:L/I:L/A:N` gives 3.9
+- Why accepted: it needs a setup you build by hand on the host, which the threat model puts out of scope ([TM-05](threat-model.md#tm-05--out-of-scope-trusted-by-assumption))
+- Workaround: for a local `base_repo`, use a plain clone or `git worktree`, or set `base_ref` to a full commit hash
+- Fix: also run the check on the real path of `refs/`, `packed-refs`, and `objects/` in each resolved folder, and on each alternates entry
+- Decision: [AD-76](arch-decisions.md#ad-76--a-threat-model-as-the-yardstick-for-review-findings)

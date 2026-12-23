@@ -1,8 +1,9 @@
-# Spec – sbxctr command line (version `6`)
+# Spec – sbxctr command line (version `7`)
 
 This spec is the single source of truth for the command-line redesign: option parsing, help, `config`, `init --here`, `completion`, `exec`, and `update`.
 Test writers and implementers work from this file and from `docs/spec-toml-config.md` (file formats, keys, precedence).
 Every rule has an ID (for example `H-03`) so tests can cite it.
+Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section V7; a V7 rule replaces every rule it names, and the named rule stays here only for its ID.
 
 ## Conventions
 
@@ -827,6 +828,194 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 - VE-03 `-v` and the `--version` print `<PROG> version 6`
 - VE-04 The project-copy check still compares only plain numbers (`^[0-9]+$` on both) and skips silently otherwise; `6` is a plain number, so the comparison runs when the other copy is also a plain number
 - VE-05 `install` and `completion --write` accept the plain version `6` without `--force`, and refuse a tagged version such as `7-my_tag` without `--force` (IM-09)
+
+## V7 – changes for layout v2
+
+The layout, file formats, and messages of the new behavior are in `docs/spec-layout-v2.md`; this section names the command-line changes.
+
+- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `images`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts; `images` is a group (`images lock`, `images update`); bare `images` prints its group help (exit 0); an unknown verb is `images: unknown command '<verb>'`, exit 2
+- V7-02 Replaces H-12 (short help), verbatim:
+
+  ```text
+  Usage: sbxctr <command> [options]
+
+  Project:
+    init           create a project folder (--here: use the current folder)
+    update         fetch the base snapshot again and list stale shadows
+    shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
+    diff           3-way diff of a shadow, its ancestor, and the base file
+    exec           run a command in a container (default: bash in agent)
+    doctor         check the tools and settings on this host
+
+  Sandbox (see 'sbxctr help pm'):
+    pm             sandbox commands with podman (alias podman)
+    dk             sandbox commands with docker (alias docker; not implemented)
+    build          build the local images
+    up             start the sandbox (--build: build first)
+    ps             list the containers
+    stop           stop the containers
+    start          start stopped containers
+    down           remove the containers and their volumes
+    proxy-restart  check squid.conf and restart the proxy
+    broker-restart restart the GitHub token broker (needs broker = "on")
+    broker-check   check the broker and gh in the agent (needs broker = "on")
+    test           run the acceptance tests
+
+  Config (see 'sbxctr help config'):
+    config         show, generate, and validate config and policy files
+    images         lock the image digests (see 'sbxctr help images')
+
+  Other:
+    completion     print or install shell completion for bash or zsh
+    install        install sbxctr.sh, the sbxctr link, aliases, and completion
+    help           show this text, or help for a group or command
+
+  Options:
+    -h, --help     show this help
+    -v, --version  show the version
+
+  Groups: config (alias cf), images, pm (alias podman)
+  Exit codes: 0 ok, 1 error, 2 usage
+  Run 'sbxctr help <group>' for the commands of a group.
+  ```
+
+- V7-03 Changes H-06 (group help of `pm`): the lines `build          build the local images` and `proxy-restart  check squid.conf and restart the proxy`; after `--build` the option line `--unsafe       up: start despite failed invariant checks`
+- V7-04 Changes H-07 (group help of `config`): the line `policy ...` is removed; the lines read
+  - `Manage the TOML config files and the local files of the project.`
+  - `validate  check the config, base, shadows, mounts, and broker settings`
+  - `mounts    generate or merge sbx-local/compose.mounts.yaml`
+  - `--diff       gen, mounts: print a diff; write nothing` and `--force      gen, mounts: overwrite; keep a backup`
+- V7-05 Group help of `images` (`sbxctr help images`, `sbxctr images`, `sbxctr images -h`), verbatim:
+
+  ```text
+  Usage: sbxctr images <command> [options]
+
+  Lock the published images of this project to their digests.
+  The lock is sbx-local/IMAGES.lock; up uses it unless an image variable is set.
+
+  Commands:
+    lock      pull the images and write their digests to the lock
+    update    pull the images again and rewrite the lock
+
+  Options:
+    -h, --help   show this help
+
+  Exit codes: 0 ok, 1 error, 2 usage
+  Run 'sbxctr images <command> -h' for the options of one command.
+  ```
+
+- V7-06 Replaces these rows of H-09 and adds new ones:
+
+  | words | `<usage>` | `<description>` |
+  |---|---|---|
+  | `init` | `init [--here\|--name <n>\|--dir <p>] [--repo <url>] [options]` | `Create a project folder with the base snapshot and the repo.` |
+  | `update` | `update [--dry-run]` | `Fetch the base snapshot again and list the shadows that became stale.` |
+  | `shadow` | `shadow [--ack] <file>` | `Copy a base file to sbx-local/ to edit it, or accept a changed base.` |
+  | `diff` | `diff <file>` | `Show a 3-way merge of the shadow, its ancestor, and the base file.` |
+  | `images lock` | `images lock` | `Pull the published images and write their digests to the lock.` |
+  | `images update` | `images update` | `Pull the images again and rewrite the lock.` |
+  | `config validate` | `config validate [--user\|--project]` | `Check the config files; in a project also base, shadows, and mounts.` |
+  | `config mounts` | `config mounts [--update\|--force] [--diff]` | `Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.` |
+  | `pm build`, `build` | `pm build` | `Build the local images.` |
+  | `pm up`, `up` | `pm up [--build] [--unsafe] [options]` | `Start the sandbox.` |
+  | `pm proxy-restart`, `proxy-restart` | `pm proxy-restart` | `Check squid.conf with squid and restart the proxy.` |
+
+  - the row `config policy` is removed
+  - the `pm up` usage line uses `[options]` for the broker run options so it stays within 80 columns (H-03)
+- V7-07 Changes H-10 (options):
+
+  | option | used by | description |
+  |---|---|---|
+  | `--base-repo <repo>` | init | `base repo: <owner>/<name>, Git URL, or path` |
+  | `--base-ref <ref>` | init | `base branch, tag, or commit (default v<VERSION>)` |
+  | `--ack` | shadow | `accept the current base file as the new ancestor` |
+  | `--unsafe` | pm up, up | `start despite failed invariant checks` |
+
+  - `--sandbox-url` is removed; `--force` and `--diff` no longer list `config policy`
+  - `--repo <url>` reads `repo to clone into mnt-workspaces/<name>`
+- V7-08 Changes H-11: the topics add `shadow`, `diff`, `images`, `images lock`, and `images update`; `config policy` is no longer a topic
+- V7-09 Changes CF-02, CF-05, and CF-06: there is no `policy` verb (`config: unknown command 'policy'`, exit 2); `mounts` needs a project and the checks of `load_context` (`docs/spec-layout-v2.md`, CM-02) and runs from `<root>`
+- V7-10 Replaces CF-08 and CF-09 for `config mounts --diff`: the labels are `a/sbx-local/compose.mounts.yaml` and `b/sbx-local/compose.mounts.yaml`; the rows `config policy` and `update` are gone; color rules stay
+- V7-11 Replaces CF-53: the project part of `config validate` is CM-09 of `docs/spec-layout-v2.md`
+- V7-12 Replaces CF-60 to CF-63 (`config policy`): removed
+- V7-13 Changes CF-70 to CF-75 (`config mounts`): the file is `sbx-local/compose.mounts.yaml` (SH-07); `--update` without the file shadows `compose.mounts.yaml` first (SH-02) and then merges; `--force` regenerates from `sbx-base/compose.mounts.yaml`
+- V7-14 Replaces IN-01 to IN-12 (`init`). Options: `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--base-repo`, `--base-ref`, `--no-relative-worktrees`, `--interactive`
+  - name, folder, `--here`, `--interactive`, and usage rules stay as in IN-02, IN-03, IN-05, and IN-08; `--repo` is required without `--here` and `--interactive` (IN-01)
+  - `--base-repo` and `--base-ref` are checked as SY-01 and SY-02 of `docs/spec-layout-v2.md` before any change (exit 2 on an invalid value, with the text of SY-01 or SY-02 after `init: --base-repo` or `init: --base-ref`); without them `init` uses env `SBXCTR_BASE_REPO` and `SBXCTR_BASE_REF`, then the user file, then the defaults of SY-01 (a project file above the current folder is never read for them)
+  - `--no-relative-worktrees` writes `relative_worktrees = "off"` under `[project]` (WS-04 of `docs/spec-layout-v2.md`); `init` itself never sets `worktree.useRelativePaths` (AD-69)
+  - `--here` keeps existing items; `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` that exists but is not a folder dies `<dir>/<item> exists and is not a folder`, exit 1, before any change; an existing `sbx-base/` with `MANIFEST` is kept; an `sbx-base` without `MANIFEST` dies `<dir>/sbx-base exists without MANIFEST; move it away first`, exit 1, before any change
+  - plan, printed to stdout before any change (unchanged form; it says what `init` will do, not what it did):
+
+    ```text
+    Project folder: <dir>
+    Project name: <name>
+      create mnt-home/
+      create mnt-workspaces/worktrees/
+      create sbx-local/SHADOWS
+      create .hidden
+      create sbxctr.toml (project root marker and config)
+      clone mnt-workspaces/<name>/ from <repo>
+      fetch sbx-base/ from <base-repo> at <base-ref>
+    ```
+
+    - an item that exists prints `  keep <item>`; without `--repo` and without the repo folder the line is `  skip mnt-workspaces/<name>/ (no --repo; see "Clone the repo later" at the end)`
+    - the `Project name:` line appears only with `--here` (as in v6)
+    - then `Git on this machine: ...` with the warning for Git older than 2.48 (IN-07); the `relative worktrees: ...` line is gone
+  - steps, in this order; a failing clone or fetch prints its error (with its hint, HN-01) and the run continues, ending with exit 1:
+    1. create the missing folders `mnt-home`, `mnt-workspaces/worktrees`, `sbx-local`, and the file `sbx-local/SHADOWS` with its header line
+    2. write `.hidden` (LY-07) when missing
+    3. write `sbxctr.toml` from the project template; with `--base-repo` or `--base-ref` the line `base_repo = "<v>"` or `base_ref = "<v>"` under `[project]` is not commented out
+       - the same holds for a valid value from env `SBXCTR_BASE_REPO` or `SBXCTR_BASE_REF` that differs from the default, so later commands use the same base; an invalid value is left to the fetch error of step 5
+    4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`
+    5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`
+  - result block (T4, AD-70), printed to stdout after the steps: `Result:`, then one line per plan item in plan order:
+
+    ```text
+    Result:
+      [ok]   created mnt-home/
+      [ok]   created mnt-workspaces/worktrees/
+      [ok]   created sbx-local/SHADOWS
+      [ok]   created .hidden
+      [ok]   created sbxctr.toml
+      [skip] mnt-workspaces/<name>/ (no --repo)
+      [fail] fetch sbx-base/: <short reason>
+    ```
+
+    - the markers are `[ok]`, `[keep]`, `[skip]`, and `[fail]`, padded to 6 columns; a kept item reads `  [keep] <item>`
+    - color, by the rule of CF-09 (stdout a terminal and `NO_COLOR` unset): `[ok]` green, `[keep]` and `[skip]` plain, `[fail]` red; captured output has no escape codes
+    - the error lines of failed steps stay on stderr, where they appear while the steps run
+  - command blocks (T3, AD-70): every block of lines the user may copy has commands without a prefix, so they can be pasted as they are, and text lines as shell comments starting with `# `
+    - without `--repo` and without the repo folder:
+
+      ```text
+      Clone the repo later:
+        git clone -- <repo-url> <dir>/mnt-workspaces/<name>
+      ```
+
+    - final block:
+
+      ```text
+      Next steps:
+        cd <dir>
+        # put home mount sources in mnt-home/, then:
+        sbxctr config mounts
+        sbxctr up
+      ```
+
+    - after a failed fetch, the final block starts with the fetch hint as a comment and command, for example `# fix base_repo or base_ref in sbxctr.toml, then:` and `sbxctr update`
+    - `<repo-url>` stays the literal text `<repo-url>`; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
+- V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
+- V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
+- V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
+- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=7`; `-v` prints `<PROG> version 7`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
+- V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
+- V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
+- V7-21 Config sections of version 7 (T10, `docs/spec-toml-config.md`, S13, AD-74):
+  - `config show` prints each key as `<section>.<key>` in the KEY column (for example `project.base_ref`, `agent.working_dir`), and the SCOPE column as today
+  - `config keys` prints the section in each block: `section: <section>` replaces the `sections:` line
+  - `config gen --user` writes the user body of S13, `config gen --project` and `init` the project body of S13
+  - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
+  - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
 
 ## Not in scope
 

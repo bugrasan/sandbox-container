@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 6:
-# docs/spec-cli.md (PR, OP, ER, H, CF rules) and docs/spec-toml-config.md
-# (S1, S4, S9); the group covers show, path, gen, keys, validate, policy, and
-# mounts, plus the mount entry validation; no container engine needed
+# Tests of the sbxctr.sh `config` group (alias cf), version 7:
+# docs/spec-cli.md (PR, OP, ER, H, CF rules, with V7-04 and V7-09 to V7-13)
+# and docs/spec-toml-config.md (S1, S3, S4, S13); the group covers show,
+# path, gen, keys, validate, and mounts, plus the mount entry validation; the
+# base, shadow, and invariant parts of validate (CM-09) are in
+# tests/sbxctr-shadow.bats; no container engine needed
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -12,15 +14,16 @@ setup_file() {
   fixture_template
 }
 
-# The shared fixture still carries the old marker name until the helpers
-# change; the files here follow the spec: marker sbxctr.toml, user file
-# config.toml
 setup() {
   setup_fixture
-  rm -f "$DEMO/sbxctr.conf" "$DEMO/.sbxctr"
-  printf '# test marker\n' >"$DEMO/sbxctr.toml"
+  # config show lists the env value; no test of this file fetches
+  unset SBXCTR_BASE_REPO
   USER_CFG=$XDG_CONFIG_HOME/sbxctr/config.toml
   PROJ_CFG=$DEMO/sbxctr.toml
+}
+
+teardown() {
+  teardown_fixture
 }
 
 # --- local helpers ---
@@ -35,9 +38,10 @@ usage_err_is() {
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
 }
 
-# ER-07 line for the working folder $1
+# ER-07 lines for the working folder $1 (V7-20: the hint names PROG; HN-03:
+# the next step moves to the hint line)
 no_project_msg() {
-  printf "sbxctr.sh: no project root found: no sbxctr.toml in %s or above; run './sbxctr.sh init --here' in the project folder, or create a project with 'init'" "$1"
+  printf "sbxctr.sh: no project root found: no sbxctr.toml in %s or above\nhint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" "$1"
 }
 
 # Rows KEY|VALUE|SCOPE as the table of config show (CF-12): columns padded to
@@ -56,66 +60,97 @@ fmt_table() {
   done
 }
 
-# ROWS: all keys with their defaults, in table order (HOME is the test home)
-default_rows() {
-  ROWS=("code_dir|$HOME/code|default"
-    'sandbox_url|https://github.com/bugrasan/sandbox-container|default'
-    'aliases|""|default'
-    "install_dir|$HOME/.local/bin|default"
-    'runtime|podman|default'
-    'broker|off|default'
-    'git_author|host|default'
-    'git_app_name|""|default'
-    'git_app_email|""|default'
-    'gh_apps_token_repos|""|default'
-    'gh_apps_token_perms|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|default'
-    'broker_refresh|2700|default'
-    'broker_max_runtime|4h|default'
-    'broker_revoke_grace|600|default'
-    'gh_apps_client_id|""|default'
-    'gh_apps_installation_id|""|default'
-    "gh_apps_key_file|$HOME/.config/sbxctr/gh-app.pem.age|default"
-    'age_identity|""|default'
-    'broker_key_timeout|120|default'
-    'down_now_timeout|3|default'
-    'proxy_timeout|60|default')
-}
-
-# The broker keys of the key table: name|files|sections|default|help
-BROKER_KEYS=(
-  'broker|user,project|general|off|GitHub token broker: on or off'
-  'git_author|user,project|general,container,container.agent|host|git author in the agent: host (your git identity) or app'
-  'git_app_name|user,project|general,container,container.agent||git author name when git_author is app'
-  'git_app_email|user,project|general,container,container.agent||git author email when git_author is app'
-  "gh_apps_token_repos|user,project|container.broker||repos the broker token may use, separated by ','; default: the repo name of origin"
-  'gh_apps_token_perms|user,project|container.broker|contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read|broker token permissions as name:level pairs'
-  'broker_refresh|user,project|container.broker|2700|seconds before the broker mints a new token, 300 to 3300'
-  'broker_max_runtime|user,project|general,container,container.broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit'
-  'broker_revoke_grace|user,project|general,container,container.broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
-  'gh_apps_client_id|user,project|container.broker||client ID of the GitHub App'
-  'gh_apps_installation_id|user,project|container.broker||installation ID of the GitHub App'
-  'gh_apps_key_file|user,project|container.broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
-  'age_identity|user,project|container.broker||age identity file for the key (empty: passphrase)'
-  'broker_key_timeout|user,project|container.broker|120|seconds the broker waits for the key, 10 to 600'
-  # not broker keys; kept here as the last rows of the key table
-  'down_now_timeout|user,project|general|3|seconds per container for down --now, 1 to 3600'
-  'proxy_timeout|user,project|general,container,container.proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
+# The key table of spec-toml-config S13.2 in table order, a key of several
+# sections once per section: name|env|files|section|default|help (help
+# without the Markdown backticks of the spec)
+GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read
+KEY_TABLE=(
+  'code_dir|SBXCTR_CODE_DIR|user|user|~/code|folder that holds the project folders'
+  "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
+  'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error: on or off'
+  'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
+  'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
+  'base_ref|SBXCTR_BASE_REF|user,project|project|v7|branch, tag, or full commit hash of base_repo'
+  'stale_shadow|SBXCTR_STALE_SHADOW|user,project|project|refuse|up with a stale shadow: refuse or warn'
+  'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
+  'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
+  "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent|/workspaces/<name>|the agent's working directory, inside /workspaces"
+  'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|host|git author in the agent: host (your git identity) or app'
+  'git_app_name|SBXCTR_GIT_APP_NAME|user,project|agent||git author name when git_author is app'
+  'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
+  'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
+  'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)'
+  'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)'
+  'image|SBX_BROKER_IMAGE|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)'
+  'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
+  'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'
+  'build|SBXCTR_BROKER_BUILD|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)'
+  'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
+  'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
+  'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
+  'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
+  'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off (was broker)'
+  "gh_apps_token_repos|SBXCTR_GH_APPS_TOKEN_REPOS|user,project|broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_perms|SBXCTR_GH_APPS_TOKEN_PERMS|user,project|broker|$GH_PERMS|broker token permissions as name:level pairs"
+  'broker_refresh|SBXCTR_BROKER_REFRESH|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300'
+  'broker_max_runtime|SBXCTR_BROKER_MAX_RUNTIME|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit'
+  'broker_revoke_grace|SBXCTR_BROKER_REVOKE_GRACE|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
+  'gh_apps_client_id|SBXCTR_GH_APPS_CLIENT_ID|user,project|broker||client ID of the GitHub App'
+  'gh_apps_installation_id|SBXCTR_GH_APPS_INSTALLATION_ID|user,project|broker||installation ID of the GitHub App'
+  'gh_apps_key_file|SBXCTR_GH_APPS_KEY_FILE|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'age_identity|SBXCTR_AGE_IDENTITY|user,project|broker||age identity file for the key (empty: passphrase)'
+  'broker_key_timeout|SBXCTR_BROKER_KEY_TIMEOUT|user,project|broker|120|seconds the broker waits for the key, 10 to 600'
 )
 
-# Prints the broker keys that belong to section $1 as commented-out lines
-broker_body() {
-  local row name files secs def help
-  for row in "${BROKER_KEYS[@]}"; do
-    IFS='|' read -r name files secs def help <<<"$row"
-    [[ ",$secs," == *",$1,"* ]] || continue
-    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+# ROWS: all keys with their defaults as config show prints them, in table
+# order; ~ is the test home, <name> is $1 (default: demo, the fixture)
+default_rows() {
+  local row name env files sec def help
+  ROWS=()
+  for row in "${KEY_TABLE[@]}"; do
+    IFS='|' read -r name env files sec def help <<<"$row"
+    def=${def/#\~/$HOME}
+    def=${def//<name>/${1-demo}}
+    ROWS+=("$sec.$name|${def:-\"\"}|default")
   done
 }
 
-# The three header lines of the policy files of a project (CF-11)
-policy_head() {
-  printf '%-13s%s\n' 'squid.conf:' "sandbox/local/squid.conf$1" \
-    'mounts file:' "sandbox/local/compose.mounts.yaml$2"
+# Sets the row of key $1 (<section>.<key>, V7-21) in ROWS to value $2 and
+# scope $3
+set_row() {
+  local i
+  for i in "${!ROWS[@]}"; do
+    [[ ${ROWS[i]} != "$1|"* ]] || ROWS[i]="$1|$2|$3"
+  done
+}
+
+# Prints the commented-out keys of section $1 for file scope $2 (user or
+# project), as the body of spec-toml-config S13.5; <name> is demo
+gen_body() {
+  local row name env files sec def help
+  for row in "${KEY_TABLE[@]}"; do
+    IFS='|' read -r name env files sec def help <<<"$row"
+    [[ $sec == "$1" && ",$files," == *",$2,"* ]] || continue
+    printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/demo}"
+  done
+}
+
+# The CM-08 lines of config show for the fixture's base: one per base file,
+# then the base version
+base_lines() {
+  local f
+  for f in acceptance.sh compose.broker.yaml compose.mounts.yaml \
+    compose.podman.yaml compose.yaml squid.conf; do
+    printf '%-21s%s\n' "$f:" "sbx-base/$f"
+  done
+  printf '%-21s%s\n' base: "v7 ($(manifest_value source), ${FIX_COMMIT:0:7})"
+}
+
+# Shadows compose.mounts.yaml (SH-02) unless it is, so a test may write the
+# local file without an untracked override (SH-06)
+shadow_mounts() {
+  [ -f "$MOUNTS_FILE" ] || make_shadow compose.mounts.yaml
 }
 
 # Option line of a command help (H-08): two spaces, spec padded to 26,
@@ -125,33 +160,23 @@ opt_line() {
 }
 
 # Prints the file `config gen` must write for scope $1 (user or project),
-# written out from the header and body text of spec-toml-config S9
+# written out from the headers of spec-toml-config S9 and the bodies of S13.5
 expected_gen() {
   if [ "$1" = user ]; then
     printf '%s\n' \
       '# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
-      '# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default' \
-      '' '[general]' \
-      '# folder that holds the project folders' '# code_dir = "~/code"' \
-      '# sandbox repository that init clones' \
-      '# sandbox_url = "https://github.com/bugrasan/sandbox-container"' \
-      '# extra command names for install and completion, comma-separated' \
-      '# aliases = ""' \
-      "# folder that 'install' copies sbxctr.sh to" '# install_dir = "~/.local/bin"'
+      '# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default'
   else
     printf '%s\n' \
       '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
       "# The folder that holds this file is the project root; its name without a leading '_' is the project name" \
-      '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default' \
-      '' '[general]'
+      '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
-  printf '%s\n' '# container runtime for top-level commands: podman or docker' \
-    '# runtime = "podman"'
-  broker_body general
-  local sec
-  for sec in container container.agent container.proxy container.broker; do
+  local sec secs=(project agent proxy broker)
+  [ "$1" != user ] || secs=(user "${secs[@]}")
+  for sec in "${secs[@]}"; do
     printf '\n[%s]\n' "$sec"
-    broker_body "$sec"
+    gen_body "$sec" "$1"
   done
 }
 
@@ -200,9 +225,9 @@ expected_gen() {
   done
 }
 
-@test "CF-05 keys, policy, and mounts take no scope flag" {
+@test "CF-05 V7-09 keys and mounts take no scope flag" {
   local v f
-  for v in keys policy mounts; do
+  for v in keys mounts; do
     for f in --user --project; do
       run --separate-stderr "$SCRIPT" config "$v" "$f"
       usage_err_is "config $v: unknown option '$f'" config
@@ -250,15 +275,15 @@ expected_gen() {
   usage_err_is "config show: --user given twice" config
   run --separate-stderr "$SCRIPT" config gen --user --force --force
   usage_err_is "config gen: --force given twice" config
-  run --separate-stderr "$SCRIPT" config policy --diff --diff
-  usage_err_is "config policy: --diff given twice" config
+  run --separate-stderr "$SCRIPT" config mounts --diff --diff
+  usage_err_is "config mounts: --diff given twice" config
   run --separate-stderr "$SCRIPT" config mounts --update --update
   usage_err_is "config mounts: --update given twice" config
 }
 
 @test "OP-10 a verb without operands fails on the first one" {
   local v
-  for v in show path keys validate policy mounts; do
+  for v in show path keys validate mounts; do
     run --separate-stderr "$SCRIPT" config "$v" extra
     usage_err_is "config $v: unexpected argument 'extra'" config
   done
@@ -267,10 +292,10 @@ expected_gen() {
 }
 
 @test "OP-06 -h wins over errors and touches neither config nor files" {
-  printf '[general]\nruntime = podman\n' >"$PROJ_CFG"
+  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
   cd "$TMP"
   local v
-  for v in show path gen keys validate policy mounts; do
+  for v in show path gen keys validate mounts; do
     run --separate-stderr "$SCRIPT" config "$v" --bogus -h
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
@@ -283,7 +308,7 @@ expected_gen() {
 
 # --- H-08, H-09, H-10: help of the config verbs ---
 
-@test "H-08 H-09 config verb help: usage, description, layout" {
+@test "H-08 H-09 V7-06 config verb help: usage, description, layout" {
   local row v usage desc
   local -a L
   local -a rows=(
@@ -291,9 +316,8 @@ expected_gen() {
     'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
-    'validate|config validate [--user|--project]|Check the config files; in a project also policy, mounts, and broker.'
-    'policy|config policy [--force|--diff]|Create or compare the local policy files (squid.conf, mounts).'
-    'mounts|config mounts [--update|--force] [--diff]|Generate or merge local/compose.mounts.yaml from ../mounts/.'
+    'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
+    'mounts|config mounts [--update|--force] [--diff]|Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
   )
   for row in "${rows[@]}"; do
     # the usage text of gen holds '|', so split off verb and description
@@ -332,7 +356,7 @@ expected_gen() {
 
 @test "H-03 config help lines have at most 80 columns" {
   local v line
-  for v in "" show path gen keys validate policy mounts; do
+  for v in "" show path gen keys validate mounts; do
     run "$SCRIPT" config $v -h
     while IFS= read -r line; do
       # the two path lines of the group help may be longer
@@ -342,31 +366,31 @@ expected_gen() {
   done
 }
 
-@test "H-07 group help of config lists the real user file path" {
+@test "H-07 V7-04 group help of config lists the real user file path" {
   run "$SCRIPT" config -h
   [ "$status" -eq 0 ]
   output_has_line "  user     $USER_CFG"
   output_has_line '  project  <project>/sbxctr.toml (also marks the project root)'
   [[ "$output" == *"Precedence: option > env SBXCTR_<KEY> > project file > user file > default"* ]]
-  output_has_line "$(printf '  %-10s%s' validate 'check the config files, policy files, mounts, and broker settings')"
+  output_has_line "$(printf '  %-10s%s' validate 'check the config, base, shadows, mounts, and broker settings')"
   [[ "$output" != *"[project]"* && "$output" != *sbxctr.conf* ]]
 }
 
 # --- CF-10 to CF-14: config show ---
 
-@test "CF-10 CF-11 CF-12 CF-15 show prints header, blank line, and table" {
+@test "CF-10 CF-11 CF-12 CF-15 CM-08 show prints header, base lines, blank line, and table" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ninstall_dir = "~/bin"\naliases = "sc,sbx"\n' >"$USER_CFG"
+  printf '[user]\ninstall_dir = "~/bin"\naliases = "sc,sbx"\n' >"$USER_CFG"
   default_rows
-  ROWS[2]='aliases|sc,sbx|user'
-  ROWS[3]="install_dir|$HOME/bin|user"
-  ROWS[4]='runtime|docker|env'
+  set_row user.aliases sc,sbx user
+  set_row user.install_dir "$HOME/bin" user
+  set_row project.runtime docker env
   SBXCTR_RUNTIME=docker run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG" 'project:' "$PROJ_CFG"
-    policy_head '' ''
+    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
@@ -375,7 +399,7 @@ expected_gen() {
 @test "CF-12 show keeps a value that contains a pipe in the VALUE column" {
   SBXCTR_RUNTIME='a|b' run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  grep -Eq '^runtime +a\|b +env$' <<<"$output"
+  grep -Eq '^project\.runtime +a\|b +env$' <<<"$output"
 }
 
 @test "CF-11 show marks a missing user file with three spaces" {
@@ -384,21 +408,21 @@ expected_gen() {
   output_has_line "$(printf '%-13s%s' 'user:' "$USER_CFG   [missing]")"
 }
 
-@test "CF-11 CF-12 show with only defaults lists every key as default" {
+@test "CF-11 CF-12 S13 V7-21 show with only defaults lists every key as default" {
   default_rows
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG   [missing]" 'project:' "$PROJ_CFG"
-    policy_head '' ''
+    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
-@test "CF-11 show outside a project prints project (none), no policy lines" {
+@test "CF-11 CM-08 show outside a project prints project (none), no base lines" {
   cd "$TMP"
-  default_rows
+  default_rows '<name>'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   {
@@ -418,39 +442,25 @@ expected_gen() {
   [[ "$output" != *"squid.conf:"* ]]
 }
 
-@test "CF-11 show marks missing policy files and creates nothing" {
-  rm "$SQUID_FILE" "$MOUNTS_FILE"
+@test "CM-08 show without sbx-base/ omits the base lines and creates nothing" {
+  base_unlock
+  rm -r "$BASE"
+  local before
+  before=$(tree_sum "$DEMO")
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  output_has_line "$(policy_head '   [missing]' '   [missing]' | head -n 1)"
-  output_has_line "$(policy_head '   [missing]' '   [missing]' | tail -n 1)"
-  [ ! -e "$SQUID_FILE" ]
-  [ ! -e "$MOUNTS_FILE" ]
-}
-
-@test "CF-11 show marks outdated policy files" {
-  sed -i 1d "$SQUID_FILE" "$MOUNTS_FILE"
-  run "$SCRIPT" config show
-  [ "$status" -eq 0 ]
-  output_has_line "$(policy_head '   [outdated]' '   [outdated]' | head -n 1)"
-  output_has_line "$(policy_head '   [outdated]' '   [outdated]' | tail -n 1)"
-}
-
-@test "CF-11 show omits the policy lines when sandbox/local is no folder" {
-  rm -r "$LOCAL"
-  run "$SCRIPT" config show
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"squid.conf:"* && "$output" != *"mounts file:"* ]]
+  [[ "$output" != *"squid.conf:"* && "$output" != *"base:"* ]]
+  [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
 @test "CF-12 show: origin is env, project, user, or default, in that order" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ncode_dir = "/u"\ninstall_dir = "/u/bin"\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[general]\nruntime = "podman"\n' >"$PROJ_CFG"
+  printf '[user]\ncode_dir = "/u"\ninstall_dir = "/u/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
+  printf '[project]\nruntime = "podman"\n' >"$PROJ_CFG"
   default_rows
-  ROWS[0]='code_dir|/e|env'
-  ROWS[3]='install_dir|/u/bin|user'
-  ROWS[4]='runtime|podman|project'
+  set_row user.code_dir /e env
+  set_row user.install_dir /u/bin user
+  set_row project.runtime podman project
   SBXCTR_CODE_DIR=/e run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
@@ -459,29 +469,29 @@ expected_gen() {
 
 @test "CF-12 show: an empty value counts as unset at every level" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\naliases = "x,y"\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[general]\nruntime = ""\n' >"$PROJ_CFG"
+  printf '[user]\naliases = "x,y"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
+  printf '[project]\nruntime = ""\n' >"$PROJ_CFG"
   SBXCTR_RUNTIME= run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  grep -Eq '^aliases +x,y +user$' <<<"$output"
-  grep -Eq '^runtime +docker +user$' <<<"$output"
+  grep -Eq '^user\.aliases +x,y +user$' <<<"$output"
+  grep -Eq '^project\.runtime +docker +user$' <<<"$output"
 }
 
 @test "CF-12 show: an empty default prints two double quotes" {
   run "$SCRIPT" config show
-  grep -Eq '^aliases +"" +default$' <<<"$output"
+  grep -Eq '^user\.aliases +"" +default$' <<<"$output"
 }
 
 @test "CF-12 show --user lists the keys set in the user file only" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ninstall_dir = "~/bin"\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[general]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  printf '[user]\ninstall_dir = "~/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
+  printf '[project]\nstale_shadow = "warn"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG"
     echo
-    fmt_table "install_dir|$HOME/bin|user" 'runtime|docker|user'
+    fmt_table "user.install_dir|$HOME/bin|user" 'project.runtime|docker|user'
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -495,60 +505,70 @@ expected_gen() {
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
-@test "CF-11 CF-12 show --project lists the project file keys and policy lines" {
+@test "CF-11 CF-12 CM-08 show --project lists the project file keys and base lines" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[general]\nruntime = "podman"\n' >"$PROJ_CFG"
+  printf '[project]\nruntime = "docker"\n' >"$USER_CFG"
+  printf '[agent]\nworking_dir = "/workspaces/demo"\n[project]\nruntime = "podman"\n' >"$PROJ_CFG"
   SBXCTR_RUNTIME=/e run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'project:' "$PROJ_CFG"
-    policy_head '' ''
+    base_lines
     echo
-    fmt_table 'runtime|podman|project'
+    fmt_table 'project.runtime|podman|project' 'agent.working_dir|/workspaces/demo|project'
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
-@test "CF-16 S3 show: a user-only key in the project file is skipped with a warning" {
+@test "CF-16 S13.1 show: [user] in the project file warns once and its keys are skipped" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ncode_dir = "/u"\n' >"$USER_CFG"
-  printf '[general]\ncode_dir = "/p"\nsandbox_url = "p-url"\n' >"$PROJ_CFG"
+  printf '[user]\ncode_dir = "/u"\n' >"$USER_CFG"
+  printf '[user]\ncode_dir = "/p"\naliases = "a"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG"$'\n'"sbxctr.sh: warning: $PROJ_CFG:3: 'sandbox_url' is a user setting; put it in $USER_CFG" ]
-  grep -Eq '^code_dir +/u +user$' <<<"$output"
-  grep -Eq '^sandbox_url +https://github.com/bugrasan/sandbox-container +default$' <<<"$output"
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] belongs in $USER_CFG" ]
+  grep -Eq '^user\.code_dir +/u +user$' <<<"$output"
+  grep -Eq '^user\.aliases +"" +default$' <<<"$output"
   [[ "$output" != *" project"* ]]
 }
 
-@test "CF-16 show --project lists only keys whose file scope includes the project" {
-  printf '[general]\ncode_dir = "/p"\nruntime = "docker"\naliases = "a"\n' >"$PROJ_CFG"
-  run --separate-stderr "$SCRIPT" config show --project
+@test "CF-16 S13.2 show: a project-only key in the user file is skipped with a warning" {
+  mkdir -p "${USER_CFG%/*}"
+  printf '[agent]\nworking_dir = "/workspaces/x"\n' >"$USER_CFG"
+  run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  fmt_table 'runtime|docker|project' | assert_file_is <(printf '%s\n' "$output" | sed '1,/^$/d')
+  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting; put it in the sbxctr.toml of the project" ]
+  grep -Eq '^agent\.working_dir +/workspaces/demo +default$' <<<"$output"
 }
 
-@test "S3 checks run in order: file scope before section, section in the user file" {
+@test "CF-16 S13 show --project lists only keys whose file scope includes the project" {
+  printf '[project]\nruntime = "docker"\n[agent]\nimage = "x:1"\n[broker]\nenabled = "on"\n' >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config show --project
+  [ "$status" -eq 0 ]
+  fmt_table 'project.runtime|docker|project' 'agent.image|x:1|project' 'broker.enabled|on|project' |
+    assert_file_is <(printf '%s\n' "$output" | sed '1,/^$/d')
+}
+
+@test "S3 S13 checks run in order: file scope before section" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[container]\ncode_dir = "/p"\n' >"$PROJ_CFG"
-  printf '[container]\ncode_dir = "/u"\n' >"$USER_CFG"
+  printf '[project]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  printf '[project]\ncode_dir = "/u"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"$PROJ_CFG:2: 'code_dir' is a user setting"* ]]
-  [[ "$stderr" != *"not allowed"* ]]
+  [[ "$stderr" != *"belongs in"* ]]
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$USER_CFG:2:"*"not allowed in [container]"* ]]
+  [[ "$stderr" == *"$USER_CFG:2: 'code_dir' belongs in [user]"* ]]
   [[ "$stderr" != *"is a user setting"* ]]
 }
 
 @test "S3 complete_names is an unknown key and SBXCTR_COMPLETE_NAMES is not read" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ncomplete_names = "x"\n' >"$USER_CFG"
+  printf '[user]\ncomplete_names = "x"\n' >"$USER_CFG"
   SBXCTR_COMPLETE_NAMES=y run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [[ "$stderr" == "sbxctr.sh: warning: $USER_CFG:2: "* ]]
-  grep -Eq '^aliases +"" +default$' <<<"$output"
+  grep -Eq '^user\.aliases +"" +default$' <<<"$output"
   [[ "$output" != *complete_names* ]]
 }
 
@@ -561,17 +581,17 @@ expected_gen() {
 }
 
 @test "CF-14 show prints no name, repo, worktrees, or mount list" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .claude
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [[ "$output" != *"name:"* && "$output" != *"repo:"* ]]
   [[ "$output" != *"worktrees:"* && "$output" != *"mounts:"* ]]
-  [[ "$output" != *"../mounts/.claude"* ]]
+  [[ "$output" != *"../mnt-home/.claude"* ]]
 }
 
 @test "CF-14 show writes nothing" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
   local before
   before=$(tree_sum "$TMP")
   run "$SCRIPT" config show
@@ -580,7 +600,7 @@ expected_gen() {
 }
 
 @test "CF-07 show prints a TOML warning once, before the output" {
-  printf '[general]\nruntime = podman\n' >"$PROJ_CFG"
+  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted" ]
@@ -588,18 +608,18 @@ expected_gen() {
 
 @test "S1 show reads config.toml, not sbxctr.conf in the XDG folder" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\nruntime = "docker"\n' >"${USER_CFG%/*}/sbxctr.conf"
+  printf '[project]\nruntime = "docker"\n' >"${USER_CFG%/*}/sbxctr.conf"
   run "$SCRIPT" config show
-  grep -Eq '^runtime +podman +default$' <<<"$output"
+  grep -Eq '^project\.runtime +podman +default$' <<<"$output"
 }
 
 @test "S1 show: an empty XDG_CONFIG_HOME counts as unset" {
   mkdir -p "$HOME/.config/sbxctr"
-  printf '[general]\nruntime = "docker"\n' >"$HOME/.config/sbxctr/config.toml"
+  printf '[project]\nruntime = "docker"\n' >"$HOME/.config/sbxctr/config.toml"
   XDG_CONFIG_HOME= run "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
   output_has_line "$(printf '%-13s%s' 'user:' "$HOME/.config/sbxctr/config.toml")"
-  grep -Eq '^runtime +docker +user$' <<<"$output"
+  grep -Eq '^project\.runtime +docker +user$' <<<"$output"
 }
 
 # --- CF-20 to CF-22: config path ---
@@ -630,8 +650,8 @@ expected_gen() {
 }
 
 @test "CF-21 path --project works from a subfolder of the project" {
-  mkdir -p "$DEMO/demo/deep/er"
-  cd "$DEMO/demo/deep/er"
+  mkdir -p "$WS/demo/deep/er"
+  cd "$WS/demo/deep/er"
   run "$SCRIPT" config path --project
   [ "$status" -eq 0 ]
   [ "$output" = "$PROJ_CFG" ]
@@ -659,7 +679,7 @@ expected_gen() {
   mkdir "$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config path --project
   [ "$status" -eq 1 ]
-  [ "$stderr" = "$(no_project_msg "$SBX")" ]
+  [ "$stderr" = "$(no_project_msg "$DEMO")" ]
 }
 
 # --- CF-40 to CF-45: config keys ---
@@ -671,36 +691,34 @@ expected_gen() {
   mapfile -t lines <<<"$output"
   printf '%s\n' "${lines[@]:0:6}" | assert_file_is <(printf '%s\n' \
     code_dir '  env:       SBXCTR_CODE_DIR' '  files:     user' \
-    '  sections:  general' '  default:   ~/code' \
+    '  section:   user' '  default:   ~/code' \
     '  folder that holds the project folders')
   [ -z "${lines[6]}" ]
 }
 
-@test "CF-40 CF-44 keys prints one block per key in table order" {
+@test "CF-40 CF-44 S13 V7-21 keys prints one block per key and section in table order" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
   mapfile -t lines <<<"$output"
-  local -a want=(code_dir sandbox_url aliases install_dir runtime)
-  local -a files=(user user user user 'user, project')
-  local -a secs=(general general general general general)
-  local -a defs=('~/code' 'https://github.com/bugrasan/sandbox-container' '""' '~/.local/bin' podman)
-  local -a helps=('' '' '' '' 'container runtime for top-level commands: podman or docker')
-  local row n f s d h
-  for row in "${BROKER_KEYS[@]}"; do
-    IFS='|' read -r n f s d h <<<"$row"
-    want+=("$n") files+=("${f/,/, }") secs+=("${s//,/, }") defs+=("${d:-\"\"}") helps+=("$h")
+  local -a want=() envs=() files=() secs=() defs=() helps=()
+  local row n v f s d h
+  for row in "${KEY_TABLE[@]}"; do
+    IFS='|' read -r n v f s d h <<<"$row"
+    want+=("$n") envs+=("$v") files+=("${f/,/, }") secs+=("$s") defs+=("${d:-\"\"}") helps+=("$h")
   done
-  local i k up
-  [ "${#lines[@]}" -eq $((${#want[@]} * 7 - 1)) ]
+  local i k
+  [ "${#lines[@]}" -eq $((${#want[@]} * 7 - 1)) ] || { echo "lines: ${#lines[@]}" >&2; return 1; }
   for i in "${!want[@]}"; do
     k=${want[i]}
-    up=${k^^}
-    [ "${lines[i * 7]}" = "$k" ]
-    [ "${lines[i * 7 + 1]}" = "  env:       SBXCTR_$up" ]
+    [ "${lines[i * 7]}" = "$k" ] || { echo "block $i: ${lines[i * 7]}" >&2; return 1; }
+    [ "${lines[i * 7 + 1]}" = "  env:       ${envs[i]}" ] || { echo "$k: ${lines[i * 7 + 1]}" >&2; return 1; }
     [ "${lines[i * 7 + 2]}" = "  files:     ${files[i]}" ]
-    [ "${lines[i * 7 + 3]}" = "  sections:  ${secs[i]}" ]
-    [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]}" ]
-    if [ -n "${helps[i]}" ]; then [ "${lines[i * 7 + 5]}" = "  ${helps[i]}" ]; else [[ "${lines[i * 7 + 5]}" == "  "[a-z]* ]]; fi
+    [ "${lines[i * 7 + 3]}" = "  section:   ${secs[i]}" ] || { echo "$k: ${lines[i * 7 + 3]}" >&2; return 1; }
+    # default, with <name> read as the project name of the fixture
+    [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]}" ] ||
+      [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]//<name>/demo}" ] ||
+      { echo "$k: ${lines[i * 7 + 4]}" >&2; return 1; }
+    [ "${lines[i * 7 + 5]}" = "  ${helps[i]}" ] || { echo "$k: ${lines[i * 7 + 5]}" >&2; return 1; }
     if ((i < ${#want[@]} - 1)); then [ -z "${lines[i * 7 + 6]}" ]; fi
   done
 }
@@ -708,7 +726,7 @@ expected_gen() {
 @test "CF-43 keys no longer prints section.key lines" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
-  [[ "$output" != *general.code_dir* && "$output" != *project.* ]]
+  [[ "$output" != *user.code_dir* && "$output" != *project.base_ref* ]]
 }
 
 @test "CF-40 keys works outside a project and writes nothing" {
@@ -753,41 +771,51 @@ expected_gen() {
   [ -z "$stderr" ]
 }
 
-@test "CF-38 S9 gen --user writes the user header and the body with every key" {
+@test "CF-38 S9 S13.5 gen --user writes the user header and the body with every key" {
   run "$SCRIPT" config gen --user
   [ "$status" -eq 0 ]
   expected_gen user | assert_file_is "$USER_CFG"
   [[ "$(sed -n 1p "$USER_CFG")" == '# sbxctr config file (user); parsed, never sourced;'* ]]
   file_has_line "$USER_CFG" '# code_dir = "~/code"'
+  file_has_line "$USER_CFG" '# base_repo = "bugrasan/sandbox-container"'
   file_has_line "$USER_CFG" '# aliases = ""'
   file_has_line "$USER_CFG" '# install_dir = "~/.local/bin"'
   file_has_line "$USER_CFG" '# runtime = "podman"'
-  file_has_line "$USER_CFG" '[container.broker]'
-  file_lacks "$USER_CFG" '[project]'
+  file_has_line "$USER_CFG" '[broker]'
+  file_has_line "$USER_CFG" '[project]'
+  file_lacks "$USER_CFG" '[general]'
+  file_lacks "$USER_CFG" sandbox_url
 }
 
-@test "CF-38 S9 gen --project --force writes the project header and the body" {
+@test "CF-38 S9 S13.5 gen --project --force writes the project header and the body" {
   run "$SCRIPT" config gen --project --force
   [ "$status" -eq 0 ]
   expected_gen project | assert_file_is "$PROJ_CFG"
   [ "$(sed -n 3p "$PROJ_CFG")" = '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default' ]
-  file_lacks "$PROJ_CFG" '[project]'
+  file_lacks "$PROJ_CFG" '[user]'
 }
 
-@test "CF-38 S9 gen --user and gen --project differ by the user-only keys" {
+@test "CF-38 S13.5 gen --user and gen --project differ by the scope-only keys" {
   run "$SCRIPT" config gen --user
   run "$SCRIPT" config gen --project --force
   local k
-  for k in code_dir sandbox_url aliases install_dir; do
+  for k in code_dir aliases install_dir hints; do
     grep -q "^# $k = " "$USER_CFG"
     file_lacks "$PROJ_CFG" "# $k = "
   done
+  file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/demo"'
+  file_lacks "$USER_CFG" '# working_dir = '
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  # one line per key and allowed section: general 13, container 6,
-  # container.agent 3, container.proxy 1, container.broker 10; the project
-  # file lacks the 4 user-only keys
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq 33 ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq 29 ]
+  file_has_line "$USER_CFG" '# runtime = "podman"'
+  # one line per key and section of the file's scope
+  local row n v f s d h nu=0 np=0
+  for row in "${KEY_TABLE[@]}"; do
+    IFS='|' read -r n v f s d h <<<"$row"
+    [[ ,$f, != *,user,* ]] || nu=$((nu + 1))
+    [[ ,$f, != *,project,* ]] || np=$((np + 1))
+  done
+  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
+  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -820,20 +848,23 @@ expected_gen() {
   echo mine >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $USER_CFG exists; use --force to replace it (a backup is kept)" ]
+  [ "$stderr" = "sbxctr.sh: $USER_CFG exists
+hint: use --force to replace it (a backup is kept)" ]
   [ "$(cat "$USER_CFG")" = mine ]
   rm "$USER_CFG"
   ln -s "$TMP/nowhere" "$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $USER_CFG exists; use --force to replace it (a backup is kept)" ]
+  [ "$stderr" = "sbxctr.sh: $USER_CFG exists
+hint: use --force to replace it (a backup is kept)" ]
   [ -L "$USER_CFG" ]
 }
 
 @test "CF-34 gen --project without a mode flag fails: the project file exists" {
   run --separate-stderr "$SCRIPT" config gen --project
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $PROJ_CFG exists; use --force to replace it (a backup is kept)" ]
+  [ "$stderr" = "sbxctr.sh: $PROJ_CFG exists
+hint: use --force to replace it (a backup is kept)" ]
   [ "$(cat "$PROJ_CFG")" = '# test marker' ]
 }
 
@@ -989,33 +1020,34 @@ expected_gen() {
 
 # --- CF-50 to CF-54: config validate (replaces cf check) ---
 
-@test "CF-52 CF-53 validate in a project: user, project, and local files" {
+@test "CF-52 V7-11 validate in a project: user, project, and local files" {
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   printf '%s\n' "sbxctr.sh: $USER_CFG not found; nothing to check" \
-    "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts)' |
+    "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts, 0 shadows)' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
 @test "CF-52 validate prints OK for an existing clean user file" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\nruntime = "podman"\n' >"$USER_CFG"
+  printf '[project]\nruntime = "podman"\n' >"$USER_CFG"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [ "$output" = "sbxctr.sh: $USER_CFG OK" ]
 }
 
-@test "CF-54 validate --user needs no project and ignores the policy files" {
+@test "CF-54 validate --user needs no project and ignores the base and local files" {
   cd "$TMP"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [ "$output" = "sbxctr.sh: $USER_CFG not found; nothing to check" ]
-  cd "$SBX"
-  rm "$SQUID_FILE" "$MOUNTS_FILE"
+  cd "$DEMO"
+  remove_base squid.conf
+  write_mounts_file .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
-  [[ "$output" != *local* ]]
+  [[ "$output" != *local* && "$output" != *error* ]]
 }
 
 @test "CF-50 validate outside a project checks the user file only" {
@@ -1026,13 +1058,13 @@ expected_gen() {
   [ -z "$stderr" ]
 }
 
-@test "CF-50 validate --project checks the project and its policy files" {
+@test "CF-50 V7-11 validate --project checks the project and its local files" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\nruntime = podman\n' >"$USER_CFG"
+  printf '[project]\nruntime = podman\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  printf '%s\n' "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts)' |
+  printf '%s\n' "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts, 0 shadows)' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1044,7 +1076,7 @@ expected_gen() {
 }
 
 @test "CF-52 validate reports a parser problem once as an error, exit 1" {
-  printf '[general]\nruntime = podman\n' >"$PROJ_CFG"
+  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: value must be quoted" ]
@@ -1053,26 +1085,26 @@ expected_gen() {
 
 @test "CF-51 validate runs every check: a user file error, then the rest" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\nruntime = podman\ncode_dir = [1]\n' >"$USER_CFG"
+  printf '[project]\nruntime = podman\n[user]\ncode_dir = [1]\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"error: $USER_CFG:2: value must be quoted"* ]]
-  [[ "$stderr" == *"error: $USER_CFG:3: arrays are not supported yet"* ]]
+  [[ "$stderr" == *"error: $USER_CFG:4: arrays are not supported yet"* ]]
   [[ "$stderr" != *warning* ]]
   output_has_line "sbxctr.sh: $PROJ_CFG OK"
-  output_has_line "sbxctr.sh: local files OK (0 mounts)"
+  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
 }
 
-@test "CF-52 validate flags the removed [project] section" {
+@test "CF-52 S13.1 validate flags the removed [general] section" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[project]\nruntime = "docker"\n' >"$USER_CFG"
+  printf '[general]\nruntime = "docker"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config validate --user
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"error: $USER_CFG:1:"* ]]
 }
 
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
-  printf '[general]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  printf '[project]\ncode_dir = "/p"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG" ]
@@ -1081,8 +1113,8 @@ expected_gen() {
 
 @test "CF-55 validate --project reports it once; the same key in the user file is fine" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[general]\ncode_dir = "/u"\n' >"$USER_CFG"
-  printf '[general]\naliases = "a"\n' >"$PROJ_CFG"
+  printf '[user]\ncode_dir = "/u"\n' >"$USER_CFG"
+  printf '[project]\naliases = "a"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 1 ]
   [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG" ]
@@ -1092,7 +1124,7 @@ expected_gen() {
 }
 
 @test "CF-53 a TOML error does not stop the mount validation errors" {
-  printf '[general]\nruntime = podman\n' >"$PROJ_CFG"
+  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1100,74 +1132,33 @@ expected_gen() {
   [[ "$output" == *"source missing"*".nope"* ]]
 }
 
-@test "CF-53 validate: the seeded templates are OK with 0 mounts and no warning" {
+@test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, 0 shadows, and no warning" {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (0 mounts)"
+  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
   [[ "$output" != *warning* ]]
 }
 
-@test "CF-53 validate: counts the enabled mounts" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
-  uncommented "$TEMPLATES/compose.mounts.yaml" .claude >"$MOUNTS_FILE.tmp"
+@test "CF-53 CM-09 validate: counts the enabled mounts and the shadows" {
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
+  shadow_mounts
+  uncommented "$BASE/compose.mounts.yaml" .claude >"$MOUNTS_FILE.tmp"
   uncommented "$MOUNTS_FILE.tmp" .copilot >"$MOUNTS_FILE"
   rm "$MOUNTS_FILE.tmp"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (2 mounts)"
+  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
 }
 
-@test "CF-53 validate: a missing local file exits 1 with the config policy hint" {
-  local f
-  for f in squid.conf compose.mounts.yaml; do
-    seed_local
-    rm "$LOCAL/$f"
-    run "$SCRIPT" config validate
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"local/$f missing; create it with './sbxctr.sh config policy'"* ]]
-    [[ "$output" != *"local files OK"* ]]
-    [ ! -e "$LOCAL/$f" ]
-  done
-}
-
-@test "CF-53 validate: a project without sandbox/local dies after the TOML checks" {
-  rm -r "$LOCAL"
-  run "$SCRIPT" config validate
+@test "CF-53 CM-02 validate: a project without sbx-base/ dies after the TOML checks" {
+  base_unlock
+  rm -r "$BASE"
+  run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   output_has_line "sbxctr.sh: $PROJ_CFG OK"
   [[ "$output" != *"local files OK"* ]]
-}
-
-@test "CF-53 validate: a local file without the version line is outdated" {
-  sed -i 1d "$SQUID_FILE"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf; see './sbxctr.sh config policy --diff'"* ]]
-  [[ "$output" != *"compose.mounts.yaml is older"* ]]
-  output_has_line "sbxctr.sh: local files OK (0 mounts)"
-}
-
-@test "CF-53 validate: a local file with a lower version is outdated" {
-  sed -i '1s/.*/# sbxctr-template: 0/' "$MOUNTS_FILE"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"local/compose.mounts.yaml is older than templates/compose.mounts.yaml; see './sbxctr.sh config policy --diff'"* ]]
-  [[ "$output" != *"squid.conf is older"* ]]
-}
-
-@test "CF-53 validate: a local file with a higher version is not outdated" {
-  sed -i '1s/.*/# sbxctr-template: 99/' "$SQUID_FILE" "$MOUNTS_FILE"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"older than"* ]]
-  output_has_line "sbxctr.sh: local files OK (0 mounts)"
-}
-
-@test "CF-53 validate: a malformed version line counts as missing" {
-  sed -i '1s/.*/# sbxctr-template: 1 extra/' "$SQUID_FILE"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf"* ]]
+  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: $BASE missing
+hint: run 'sbxctr.sh update'" ]
 }
 
 @test "CF-02 CF-53 cf check is gone" {
@@ -1178,7 +1169,7 @@ expected_gen() {
 # --- mount entry validation (through config validate) ---
 
 @test "validation: entry with a .. component exits 1" {
-  mkdir "$DEMO/mounts/a" "$DEMO/mounts/b"
+  mkdir "$DEMO/mnt-home/a" "$DEMO/mnt-home/b"
   write_mounts_file a/../b
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1187,11 +1178,11 @@ expected_gen() {
 }
 
 @test "validation: absolute source or target exits 1" {
-  mkdir "$DEMO/mounts/a"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/a"
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - "../mounts/a:/home/vscode//abs"\n'
+    printf '      - "../mnt-home/a:/home/vscode//abs"\n'
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1199,7 +1190,7 @@ expected_gen() {
 }
 
 @test "validation: a backslash in a source exits 1" {
-  mkdir "$DEMO/mounts/a"
+  mkdir "$DEMO/mnt-home/a"
   write_mounts_file 'a\b'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1215,7 +1206,7 @@ expected_gen() {
 
 @test "validation: symlink source exits 1" {
   mkdir "$TMP/elsewhere"
-  ln -s "$TMP/elsewhere" "$DEMO/mounts/link"
+  ln -s "$TMP/elsewhere" "$DEMO/mnt-home/link"
   write_mounts_file link
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1224,15 +1215,15 @@ expected_gen() {
 
 @test "validation: a symlinked parent of a source exits 1" {
   mkdir -p "$TMP/elsewhere/uv"
-  ln -s "$TMP/elsewhere" "$DEMO/mounts/.cache"
+  ln -s "$TMP/elsewhere" "$DEMO/mnt-home/.cache"
   write_mounts_file .cache/uv
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"mounts/.cache"*"symlink"* ]]
+  [[ "$output" == *"sbxctr.sh: error:"*"mnt-home/.cache"*"symlink"* ]]
 }
 
 @test "validation: nested sources exit 1" {
-  mkdir -p "$DEMO/mounts/.cache/uv"
+  mkdir -p "$DEMO/mnt-home/.cache/uv"
   write_mounts_file .cache .cache/uv
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1240,7 +1231,7 @@ expected_gen() {
 }
 
 @test "validation: duplicate source exits 1" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .claude .claude
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1248,18 +1239,18 @@ expected_gen() {
 }
 
 @test "validation: all errors are reported before exit 1" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .nope1 .claude .claude .nope2
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"source missing: mounts/.nope1"* ]]
-  [[ "$output" == *"source missing: mounts/.nope2"* ]]
+  [[ "$output" == *"source missing: mnt-home/.nope1"* ]]
+  [[ "$output" == *"source missing: mnt-home/.nope2"* ]]
   [[ "$output" == *"duplicate source '.claude'"* ]]
 }
 
 @test "validation: commented entries are ignored" {
+  shadow_mounts
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
     commented_entry .nope
     commented_entry .nope
@@ -1267,49 +1258,50 @@ expected_gen() {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* && "$output" != *error* ]]
-  output_has_line "sbxctr.sh: local files OK (0 mounts)"
+  output_has_line "sbxctr.sh: local files OK (0 mounts, 1 shadows)"
 }
 
 @test "validation: unchecked line warns and exits 0" {
-  mkdir "$DEMO/mounts/.claude"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude"
   {
-    template_version_line
     printf 'services:\n  agent:\n    environment:\n    volumes:\n'
     entry .claude
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: warning: "*"compose.mounts.yaml:4: line not checked: "*"environment:"* ]]
-  output_has_line "sbxctr.sh: local files OK (1 mounts)"
+  [[ "$output" == *"sbxctr.sh: warning: "*"compose.mounts.yaml:3: line not checked: "*"environment:"* ]]
+  output_has_line "sbxctr.sh: local files OK (1 mounts, 1 shadows)"
 }
 
 @test "validation: mode :ro,z and a trailing comment are checked entries" {
-  mkdir "$DEMO/mounts/.cache" "$DEMO/mounts/.claude"
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n%s\n' \
-    "$(template_version_line)" \
-    '      - "../mounts/.cache:/home/vscode/.cache"  # build caches' \
-    '      - "../mounts/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.cache" "$DEMO/mnt-home/.claude"
+  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
+    '      - "../mnt-home/.cache:/home/vscode/.cache"  # build caches' \
+    '      - "../mnt-home/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [[ "$output" != *"not checked"* ]]
-  output_has_line "sbxctr.sh: local files OK (2 mounts)"
+  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
 }
 
 @test "validation: mode :xx exits 1" {
-  mkdir "$DEMO/mounts/.claude"
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n' "$(template_version_line)" \
-    '      - "../mounts/.claude:/home/vscode/.claude:xx"' >"$MOUNTS_FILE"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude"
+  printf 'services:\n  agent:\n    volumes:\n%s\n' \
+    '      - "../mnt-home/.claude:/home/vscode/.claude:xx"' >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"sbxctr.sh: error: invalid mode ':xx'"* ]]
 }
 
 @test "validation: unquoted entry with a comment keeps its plain target" {
-  mkdir "$DEMO/mounts/a" "$DEMO/mounts/b"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/a" "$DEMO/mnt-home/b"
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - ../mounts/a:/home/vscode/x  # note\n'
+    printf '      - ../mnt-home/a:/home/vscode/x  # note\n'
     entry b x
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
@@ -1318,11 +1310,11 @@ expected_gen() {
 }
 
 @test "validation: loose line with a duplicate target exits 1" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/other"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/other"
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - type: bind\n        source: ../mounts/other\n'
+    printf '      - type: bind\n        source: ../mnt-home/other\n'
     printf '        target: /home/vscode/.claude\n'
     entry .claude
   } >"$MOUNTS_FILE"
@@ -1333,11 +1325,11 @@ expected_gen() {
 }
 
 @test "validation: loose line with a nested target exits 1" {
-  mkdir -p "$DEMO/mounts/.cache/uv"
+  shadow_mounts
+  mkdir -p "$DEMO/mnt-home/.cache/uv"
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
-    printf '      - "../mounts/.cache/uv:/home/vscode/.cache/uv:bad mode"\n'
+    printf '      - "../mnt-home/.cache/uv:/home/vscode/.cache/uv:bad mode"\n'
     entry .cache
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
@@ -1347,164 +1339,49 @@ expected_gen() {
 
 # --- CF-07: TOML warnings of the other verbs ---
 
-@test "CF-07 policy prints a TOML config warning once" {
-  printf '[general]\nruntime = podman\n' >"$PROJ_CFG"
-  run --separate-stderr "$SCRIPT" config policy
+@test "CF-07 mounts prints a TOML config warning once" {
+  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
   [ "$(grep -c "sbxctr.toml:2: value must be quoted" <<<"$stderr")" -eq 1 ]
   [[ "$stderr" == *"sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted"* ]]
 }
 
-# --- CF-61 to CF-63: config policy (replaces cf local) ---
-
-@test "CF-63 policy creates missing local files from the templates" {
-  rm "$SQUID_FILE" "$MOUNTS_FILE"
-  run "$SCRIPT" config policy
-  [ "$status" -eq 0 ]
-  output_has_line "created local/squid.conf"
-  output_has_line "created local/compose.mounts.yaml"
-  cmp "$TEMPLATES/squid.conf" "$SQUID_FILE"
-  cmp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
-}
-
-@test "CF-63 policy keeps existing files and creates only the missing one" {
-  echo '# mine' >>"$SQUID_FILE"
-  rm "$MOUNTS_FILE"
-  local before
-  before=$(checksum "$SQUID_FILE")
-  run "$SCRIPT" config policy
-  [ "$status" -eq 0 ]
-  output_has_line "kept local/squid.conf"
-  output_has_line "created local/compose.mounts.yaml"
-  [ "$(checksum "$SQUID_FILE")" = "$before" ]
-  [ -z "$(find "$LOCAL" -name '*.bak*')" ]
-}
-
-@test "CF-63 policy warns about an outdated kept file" {
-  sed -i 1d "$SQUID_FILE"
-  run "$SCRIPT" config policy
-  [ "$status" -eq 0 ]
-  output_has_line "kept local/squid.conf"
-  [[ "$output" == *"local/squid.conf is older than templates/squid.conf"* ]]
-  [[ "$output" != *"compose.mounts.yaml is older"* ]]
-}
-
-@test "CF-63 policy --force overwrites and saves the old file with a timestamp" {
-  echo '# mine' >>"$SQUID_FILE"
-  cp "$SQUID_FILE" "$TMP/old.conf"
-  echo older >"$SQUID_FILE.bak"
-  run "$SCRIPT" config policy --force
-  [ "$status" -eq 0 ]
-  local bak
-  bak=$(backup_of "$SQUID_FILE")
-  output_has_line "saved local/${bak##*/}"
-  output_has_line "wrote local/squid.conf"
-  cmp "$TMP/old.conf" "$bak"
-  [ "$(cat "$SQUID_FILE.bak")" = older ]
-  cmp "$TEMPLATES/squid.conf" "$SQUID_FILE"
-  cmp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
-}
-
-@test "CF-63 policy --force: two runs in the same second keep both backups" {
-  stub_date 20260101T000000Z
-  echo '# one' >>"$SQUID_FILE"
-  run "$SCRIPT" config policy --force
-  [ "$status" -eq 0 ]
-  output_has_line "saved local/squid.conf.bak-20260101T000000Z"
-  echo '# two' >>"$SQUID_FILE"
-  run "$SCRIPT" config policy --force
-  [ "$status" -eq 0 ]
-  output_has_line "saved local/squid.conf.bak-20260101T000000Z-1"
-  [ "$(tail -n 1 "$SQUID_FILE.bak-20260101T000000Z")" = '# one' ]
-  [ "$(tail -n 1 "$SQUID_FILE.bak-20260101T000000Z-1")" = '# two' ]
-  cmp "$TEMPLATES/squid.conf" "$SQUID_FILE"
-}
-
-@test "CF-63 CF-08 policy --diff goes local to template and writes nothing" {
-  echo 'acl mine dstdomain -n .mine.example' >>"$SQUID_FILE"
-  rm "$MOUNTS_FILE"
-  local before
-  before=$(tree_sum "$LOCAL")
-  run "$SCRIPT" config policy --diff
-  [ "$status" -eq 0 ]
-  output_has_line "--- a/local/squid.conf"
-  output_has_line "+++ b/templates/squid.conf"
-  output_has_line "-acl mine dstdomain -n .mine.example"
-  output_has_line "--- a/local/compose.mounts.yaml"
-  output_has_line "+++ b/templates/compose.mounts.yaml"
-  output_has_line "+services:"
-  [ "$(tree_sum "$LOCAL")" = "$before" ]
-}
-
-@test "CF-63 policy --diff output applies to local/ with patch -p1" {
-  command -v patch >/dev/null || skip "patch missing"
-  echo 'acl mine dstdomain -n .mine.example' >>"$SQUID_FILE"
-  run "$SCRIPT" config policy --diff
-  [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | patch -p1 -s
-  cmp "$TEMPLATES/squid.conf" "$SQUID_FILE"
-}
-
-@test "CF-61 policy --force --diff: same as --diff, writes nothing" {
-  echo '# mine' >>"$SQUID_FILE"
-  local before
-  before=$(tree_sum "$LOCAL")
-  run "$SCRIPT" config policy --force --diff
-  [ "$status" -eq 0 ]
-  output_has_line "-# mine"
-  [ "$(tree_sum "$LOCAL")" = "$before" ]
-}
-
-@test "CF-63 ER-01 policy: unknown option exits 2 and writes nothing" {
-  rm "$SQUID_FILE"
-  run --separate-stderr "$SCRIPT" config policy --bogus
-  usage_err_is "config policy: unknown option '--bogus'" config
-  [ ! -e "$SQUID_FILE" ]
-}
-
-@test "CF-62 policy outside a project dies with ER-07" {
-  cd "$TMP"
-  run --separate-stderr "$SCRIPT" config policy
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "$(no_project_msg "$TMP")" ]
-}
-
 # --- CF-70 to CF-75: config mounts (default --update) ---
 
-@test "CF-73 mounts --force: uncomments a template line and appends new entries in order" {
-  rm "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.foo" "$DEMO/mounts/.bar"
+@test "CF-73 SH-07 mounts --force: uncomments a base line and appends new entries in order" {
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.foo" "$DEMO/mnt-home/.bar"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
   {
-    uncommented "$TEMPLATES/compose.mounts.yaml" .claude
+    uncommented "$BASE/compose.mounts.yaml" .claude
     entry .bar
     entry .foo
   } | assert_file_is "$MOUNTS_FILE"
+  [ "$(shadow_records | cut -f1)" = compose.mounts.yaml ]
+  cmp "$BASE/compose.mounts.yaml" "$LOCAL/.ancestor/compose.mounts.yaml"
 }
 
 @test "CF-73 mounts --force prints wrote with the mount count" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: wrote local/compose.mounts.yaml (2 mounts)"
+  output_has_line "sbxctr.sh: wrote sbx-local/compose.mounts.yaml (2 mounts)"
 }
 
 @test "CF-73 mounts --force: a matching line needs the same source, not a prefix" {
-  rm "$MOUNTS_FILE"
-  echo '{}' >"$DEMO/mounts/.claude.json"
+  echo '{}' >"$DEMO/mnt-home/.claude.json"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  uncommented "$TEMPLATES/compose.mounts.yaml" .claude.json |
+  uncommented "$BASE/compose.mounts.yaml" .claude.json |
     assert_file_is "$MOUNTS_FILE"
   file_has_line "$MOUNTS_FILE" "$(commented_entry .claude)"
 }
 
-@test "CF-73 mounts --force: without candidates writes the template" {
-  rm "$MOUNTS_FILE"
+@test "CF-73 V7-13 mounts --force: without candidates writes the base file" {
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  cmp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
+  cmp "$BASE/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts without a flag merges like --update" {
@@ -1514,7 +1391,6 @@ expected_gen() {
   [[ "$output" == *"disabled: .gone"* ]]
   [[ "$output" == *"added: .copilot"* ]]
   {
-    template_version_line
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
     commented_entry .gone
@@ -1525,7 +1401,7 @@ expected_gen() {
 }
 
 @test "CF-70 mounts without a flag leaves an up-to-date file as it is" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .claude
   local before
   before=$(checksum "$MOUNTS_FILE")
@@ -1535,40 +1411,36 @@ expected_gen() {
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
-@test "CF-72 mounts without a flag and without the file exits 1" {
-  rm "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.claude"
-  run --separate-stderr "$SCRIPT" config mounts
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: local/compose.mounts.yaml missing; create it with './sbxctr.sh config policy'" ]
-  [ ! -e "$MOUNTS_FILE" ]
-}
-
-@test "CF-72 mounts --update without the file exits 1 with the policy hint" {
-  rm "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.claude"
+@test "CF-72 V7-13 SH-07 mounts --update without the file shadows it first, then merges" {
+  mkdir "$DEMO/mnt-home/.claude"
   run --separate-stderr "$SCRIPT" config mounts --update
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: local/compose.mounts.yaml missing; create it with './sbxctr.sh config policy'" ]
-  [ ! -e "$MOUNTS_FILE" ]
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "sbxctr.sh: shadowed compose.mounts.yaml: edit sbx-local/compose.mounts.yaml
+sbxctr.sh: wrote sbx-local/compose.mounts.yaml (1 mounts)" ]
+  [ "$stderr" = "enabled: .claude" ]
+  uncommented "$BASE/compose.mounts.yaml" .claude | assert_file_is "$MOUNTS_FILE"
+  [ "$(shadow_records | cut -f1)" = compose.mounts.yaml ]
+  cmp "$BASE/compose.mounts.yaml" "$LOCAL/.ancestor/compose.mounts.yaml"
 }
 
 @test "CF-73 mounts --force: rewrites the file and saves the old one with a timestamp" {
-  mkdir "$DEMO/mounts/.claude"
+  mkdir "$DEMO/mnt-home/.claude"
+  shadow_mounts
   printf '# old\nservices:\n  agent:\n    volumes: []\n' >"$MOUNTS_FILE"
   cp "$MOUNTS_FILE" "$TMP/old.yaml"
   stub_date 20260101T000000Z
   touch "$MOUNTS_FILE.bak-20260101T000000Z"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  output_has_line "saved local/compose.mounts.yaml.bak-20260101T000000Z-1"
+  output_has_line "saved sbx-local/compose.mounts.yaml.bak-20260101T000000Z-1"
   [ ! -s "$MOUNTS_FILE.bak-20260101T000000Z" ]
   cmp "$TMP/old.yaml" "$MOUNTS_FILE.bak-20260101T000000Z-1"
-  uncommented "$TEMPLATES/compose.mounts.yaml" .claude |
+  uncommented "$BASE/compose.mounts.yaml" .claude |
     assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-71 mounts: --update and --force exclude each other, in either order" {
+  shadow_mounts
   local before
   before=$(checksum "$MOUNTS_FILE")
   run --separate-stderr "$SCRIPT" config mounts --force --update
@@ -1579,7 +1451,6 @@ expected_gen() {
 }
 
 @test "CF-75 mounts: unknown option exits 2 with two lines" {
-  rm "$MOUNTS_FILE"
   run --separate-stderr "$SCRIPT" config mounts --bogus
   usage_err_is "config mounts: unknown option '--bogus'" config
   [ ! -e "$MOUNTS_FILE" ]
@@ -1593,78 +1464,75 @@ expected_gen() {
 }
 
 @test "CF-73 mounts --force: skips a symlink and a name with ':' with a warning" {
-  rm "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.claude" "$TMP/elsewhere" "$DEMO/mounts/a:b"
-  ln -s "$TMP/elsewhere" "$DEMO/mounts/link"
+  mkdir "$DEMO/mnt-home/.claude" "$TMP/elsewhere" "$DEMO/mnt-home/a:b"
+  ln -s "$TMP/elsewhere" "$DEMO/mnt-home/link"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
   [[ "$output" == *warning*link* ]]
   [[ "$output" == *warning*a:b* ]]
-  uncommented "$TEMPLATES/compose.mounts.yaml" .claude |
+  uncommented "$BASE/compose.mounts.yaml" .claude |
     assert_file_is "$MOUNTS_FILE"
 }
 
-@test "CF-73 mounts --force: a missing mounts/ folder warns and adds nothing" {
-  rm "$MOUNTS_FILE"
-  rmdir "$DEMO/mounts"
-  run "$SCRIPT" config mounts --force
+@test "CF-73 WS-06 mounts --force: a missing mnt-home/ folder warns and adds nothing" {
+  rmdir "$DEMO/mnt-home"
+  run --separate-stderr "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  [[ "$output" == *warning*mounts/* ]]
-  cmp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
+  stderr_has_line "sbxctr.sh: warning: mnt-home/ missing: $DEMO/mnt-home"
+  cmp "$BASE/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
 # --- config mounts: nested template examples ---
 
 # Template with the .cache/uv and .config/gh lines enabled
 nested_enabled() {
-  uncommented "$TEMPLATES/compose.mounts.yaml" .cache/uv >"$TMP/step.yaml"
+  uncommented "$BASE/compose.mounts.yaml" .cache/uv >"$TMP/step.yaml"
   uncommented "$TMP/step.yaml" .config/gh
 }
 
 @test "CF-73 mounts --force: enables the deeper template lines .config/gh and .cache/uv" {
-  rm "$MOUNTS_FILE"
-  mkdir -p "$DEMO/mounts/.config/gh" "$DEMO/mounts/.cache/uv"
+  mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache/uv"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
   output_has_line "enabled: .config/gh"
   output_has_line "enabled: .cache/uv"
   [[ "$output" != *added:* ]]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
-  file_has_line "$MOUNTS_FILE" '      - "../mounts/.config/gh:/home/vscode/.config/gh:ro"'
-  file_lacks "$MOUNTS_FILE" '../mounts/.config:'
-  file_lacks "$MOUNTS_FILE" '../mounts/.cache:'
+  file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.config/gh:/home/vscode/.config/gh:ro"'
+  file_lacks "$MOUNTS_FILE" '../mnt-home/.config:'
+  file_lacks "$MOUNTS_FILE" '../mnt-home/.cache:'
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (2 mounts)"
+  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
 }
 
 @test "CF-73 mounts --force: a folder without the template's deeper path is skipped" {
-  rm "$MOUNTS_FILE"
-  mkdir -p "$DEMO/mounts/.cache/pip"
+  mkdir -p "$DEMO/mnt-home/.cache/pip"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  [[ "$output" == *"warning: skipping .cache: the template lists only deeper paths (.cache/uv)"* ]]
+  [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
   [[ "$output" != *added:* && "$output" != *enabled:* ]]
-  cmp "$TEMPLATES/compose.mounts.yaml" "$MOUNTS_FILE"
+  cmp "$BASE/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
 @test "CF-73 mounts --force over an existing file: enables the deeper lines" {
-  mkdir -p "$DEMO/mounts/.config/gh" "$DEMO/mounts/.cache/uv"
+  shadow_mounts
+  mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache/uv"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts --update: enables the deeper lines, skips .cache without uv" {
-  mkdir -p "$DEMO/mounts/.config/gh" "$DEMO/mounts/.cache"
+  mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   output_has_line "enabled: .config/gh"
-  [[ "$output" == *"warning: skipping .cache: the template lists only deeper paths (.cache/uv)"* ]]
+  [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
   [[ "$output" != *added:* ]]
-  uncommented "$TEMPLATES/compose.mounts.yaml" .config/gh |
+  uncommented "$BASE/compose.mounts.yaml" .config/gh |
     assert_file_is "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.cache/uv"
+  mkdir "$DEMO/mnt-home/.cache/uv"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   output_has_line "enabled: .cache/uv"
@@ -1679,9 +1547,9 @@ nested_enabled() {
 
 # User file: comments, a manual nested entry, and an entry whose source is gone
 update_fixture() {
-  mkdir -p "$DEMO/mounts/.claude" "$DEMO/mounts/.cache/uv" "$DEMO/mounts/.copilot"
+  shadow_mounts
+  mkdir -p "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.cache/uv" "$DEMO/mnt-home/.copilot"
   {
-    template_version_line
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
     entry .gone
@@ -1698,7 +1566,6 @@ update_fixture() {
   [[ "$output" == *"added: .copilot"* ]]
   [[ "$output" != *"added: .cache"* ]]
   {
-    template_version_line
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
     commented_entry .gone
@@ -1713,13 +1580,12 @@ update_fixture() {
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   file_has_line "$MOUNTS_FILE" "$(commented_entry .gone)"
-  mkdir "$DEMO/mounts/.gone"
+  mkdir "$DEMO/mnt-home/.gone"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"enabled: .gone"* ]]
   [[ "$output" != *"added:"* ]]
   {
-    template_version_line
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
     entry .gone
@@ -1730,23 +1596,23 @@ update_fixture() {
 }
 
 @test "CF-70 mounts --update: enables template lines and appends after them" {
-  mkdir "$DEMO/mounts/.copilot" "$DEMO/mounts/.foo"
+  mkdir "$DEMO/mnt-home/.copilot" "$DEMO/mnt-home/.foo"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"enabled: .copilot"* ]]
   [[ "$output" == *"added: .foo"* ]]
   {
-    uncommented "$TEMPLATES/compose.mounts.yaml" .copilot
+    uncommented "$BASE/compose.mounts.yaml" .copilot
     entry .foo
   } | assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts --update: keeps an entry with a comment or a mode" {
-  mkdir "$DEMO/mounts/.cache" "$DEMO/mounts/.claude"
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n%s\n' \
-    "$(template_version_line)" \
-    '      - "../mounts/.cache:/home/vscode/.cache"  # build caches' \
-    '      - "../mounts/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.cache" "$DEMO/mnt-home/.claude"
+  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
+    '      - "../mnt-home/.cache:/home/vscode/.cache"  # build caches' \
+    '      - "../mnt-home/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts --update
@@ -1756,38 +1622,36 @@ update_fixture() {
 }
 
 @test "CF-70 mounts --update: disables an entry with a mode in place" {
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n' \
-    "$(template_version_line)" \
-    '    - "../mounts/.x:/home/vscode/.x:ro"  # keep' >"$MOUNTS_FILE"
+  shadow_mounts
+  printf 'services:\n  agent:\n    volumes:\n%s\n' \
+    '    - "../mnt-home/.x:/home/vscode/.x:ro"  # keep' >"$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"disabled: .x"* ]]
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n' \
-    "$(template_version_line)" \
-    '    # - "../mounts/.x:/home/vscode/.x:ro"  # keep' |
+  printf 'services:\n  agent:\n    volumes:\n%s\n' \
+    '    # - "../mnt-home/.x:/home/vscode/.x:ro"  # keep' |
     assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts --update: new lines use the indentation of entry lines" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.foo"
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n' \
-    "$(template_version_line)" \
-    '        # - "../mounts/.claude:/home/vscode/.claude"' >"$MOUNTS_FILE"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.foo"
+  printf 'services:\n  agent:\n    volumes:\n%s\n' \
+    '        # - "../mnt-home/.claude:/home/vscode/.claude"' >"$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n%s\n' \
-    "$(template_version_line)" \
-    '        - "../mounts/.claude:/home/vscode/.claude"' \
-    '        - "../mounts/.foo:/home/vscode/.foo"' |
+  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
+    '        - "../mnt-home/.claude:/home/vscode/.claude"' \
+    '        - "../mnt-home/.foo:/home/vscode/.foo"' |
     assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts --update: a loose line covers its source and its parent" {
-  mkdir -p "$DEMO/mounts/.claude" "$DEMO/mounts/.cache/uv"
-  printf '%s\nservices:\n  agent:\n    volumes:\n%s\n%s\n' \
-    "$(template_version_line)" \
-    '      - "../mounts/.cache/uv:/home/vscode/.cache/uv:bad mode"' \
-    '      - {type: bind, source: ../mounts/.claude, target: /home/vscode/.claude}' \
+  shadow_mounts
+  mkdir -p "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.cache/uv"
+  printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
+    '      - "../mnt-home/.cache/uv:/home/vscode/.cache/uv:bad mode"' \
+    '      - {type: bind, source: ../mnt-home/.claude, target: /home/vscode/.claude}' \
     >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
@@ -1799,24 +1663,25 @@ update_fixture() {
 }
 
 @test "CF-70 mounts --update: fills an empty volumes: [] list" {
-  mkdir "$DEMO/mounts/.claude"
-  printf '%s\nservices:\n  agent:\n    volumes: []\n' "$(template_version_line)" \
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude"
+  printf 'services:\n  agent:\n    volumes: []\n' \
     >"$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"added: .claude"* ]]
   {
-    template_version_line
     printf 'services:\n  agent:\n    volumes:\n'
     entry .claude
   } | assert_file_is "$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (1 mounts)"
+  output_has_line "sbxctr.sh: local files OK (1 mounts, 1 shadows)"
 }
 
 @test "CF-70 mounts --update: file without volumes: list exits 1" {
-  mkdir "$DEMO/mounts/.claude"
+  shadow_mounts
+  mkdir "$DEMO/mnt-home/.claude"
   printf 'services:\n  agent:\n' >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
@@ -1827,7 +1692,7 @@ update_fixture() {
 }
 
 @test "CF-70 mounts --update: validates the result and exits 1 on errors" {
-  mkdir -p "$DEMO/mounts/.cache/uv"
+  mkdir -p "$DEMO/mnt-home/.cache/uv"
   write_mounts_file .cache .cache/uv
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 1 ]
@@ -1846,8 +1711,8 @@ update_fixture() {
   output_has_line "+$(entry .copilot)"
   output_has_line "-$(entry .gone)"
   output_has_line "+$(commented_entry .gone)"
-  output_has_line "--- a/local/compose.mounts.yaml"
-  output_has_line "+++ b/local/compose.mounts.yaml"
+  output_has_line "--- a/sbx-local/compose.mounts.yaml"
+  output_has_line "+++ b/sbx-local/compose.mounts.yaml"
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1864,7 +1729,7 @@ update_fixture() {
 }
 
 @test "CF-74 mounts --force --diff: shows the --force result and writes nothing" {
-  mkdir "$DEMO/mounts/.claude" "$DEMO/mounts/.copilot"
+  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   write_mounts_file .claude
   local before
   before=$(tree_sum "$LOCAL")
@@ -1875,21 +1740,25 @@ update_fixture() {
   [ "$(tree_sum "$LOCAL")" = "$before" ]
 }
 
-@test "CF-74 mounts --force --diff: does not create a missing file" {
-  rm "$MOUNTS_FILE"
-  mkdir "$DEMO/mounts/.claude"
+@test "CF-74 V7-13 mounts --force --diff: does not create a missing file or a record" {
+  mkdir "$DEMO/mnt-home/.claude"
   run "$SCRIPT" config mounts --force --diff
   [ "$status" -eq 0 ]
   output_has_line "+$(entry .claude)"
   [ ! -e "$MOUNTS_FILE" ]
+  [ -z "$(shadow_records)" ]
 }
 
-@test "CF-72 CF-74 mounts --diff without the file exits 1 (default is --update)" {
-  rm "$MOUNTS_FILE"
+@test "CF-74 V7-13 mounts --diff without the file shows the merge against the base" {
+  mkdir "$DEMO/mnt-home/.claude"
   run "$SCRIPT" config mounts --diff
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"local/compose.mounts.yaml missing; create it with './sbxctr.sh config policy'"* ]]
+  [ "$status" -eq 0 ]
+  output_has_line "--- a/sbx-local/compose.mounts.yaml"
+  output_has_line "+++ b/sbx-local/compose.mounts.yaml"
+  output_has_line "-$(commented_entry .claude)"
+  output_has_line "+$(entry .claude)"
   [ ! -e "$MOUNTS_FILE" ]
+  [ -z "$(shadow_records)" ]
 }
 
 # --- CF-08, CF-09: diff direction and color ---
@@ -1905,53 +1774,34 @@ run_tty_clean() {
   output=${output//'^D'$'\b\b'/}
 }
 
-# Local policy files that differ from the templates: squid.conf has an extra
-# line, compose.mounts.yaml is missing
-diff_fixture() {
-  echo 'acl mine dstdomain -n .mine.example' >>"$SQUID_FILE"
-  rm "$MOUNTS_FILE"
-}
-
 # Stub diff that prints a header and exits 2, as a failing diff would
 stub_failing_diff() {
   printf '#!/usr/bin/env bash\nprintf -- "--- x\\n+++ y\\n"\nexit 2\n' >"$TMP/stubs/diff"
   chmod +x "$TMP/stubs/diff"
 }
 
-@test "CF-08 policy --diff of a missing local file diffs /dev/null under the local label" {
-  rm "$SQUID_FILE"
-  run "$SCRIPT" config policy --diff
-  [ "$status" -eq 0 ]
-  output_has_line "--- a/local/squid.conf"
-  output_has_line "+++ b/templates/squid.conf"
-  grep -Eq '^@@ -0,0 \+1,[0-9]+ @@' <<<"$output"
-  [[ "$output" != *$'\n-'[!-]* ]]
-}
-
-@test "CF-08 gen and mounts keep their diff labels" {
+@test "CF-08 V7-10 gen and mounts keep their diff labels" {
   run "$SCRIPT" config gen --user --diff
   output_has_line "--- $USER_CFG"
   output_has_line "+++ $USER_CFG (template)"
   update_fixture
   run "$SCRIPT" config mounts --diff
-  output_has_line "--- a/local/compose.mounts.yaml"
-  output_has_line "+++ b/local/compose.mounts.yaml"
+  output_has_line "--- a/sbx-local/compose.mounts.yaml"
+  output_has_line "+++ b/sbx-local/compose.mounts.yaml"
   output_has_line "-$(entry .gone)"
   output_has_line "+$(commented_entry .gone)"
 }
 
-@test "CF-09 policy --diff on a terminal without NO_COLOR is colored" {
+@test "CF-09 V7-10 mounts --diff on a terminal colors headers, hunks, and lines" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
-  diff_fixture
-  run_tty_clean "'$SCRIPT' config policy --diff"
+  update_fixture
+  run_tty_clean "'$SCRIPT' config mounts --diff"
   [ "$status" -eq 0 ]
-  output_has_line $'\e[1m--- a/local/squid.conf\e[0m'
-  output_has_line $'\e[1m+++ b/templates/squid.conf\e[0m'
-  output_has_line $'\e[31m-acl mine dstdomain -n .mine.example\e[0m'
-  output_has_line $'\e[1m--- a/local/compose.mounts.yaml\e[0m'
-  output_has_line $'\e[1m+++ b/templates/compose.mounts.yaml\e[0m'
-  output_has_line $'\e[32m+services:\e[0m'
+  output_has_line $'\e[1m--- a/sbx-local/compose.mounts.yaml\e[0m'
+  output_has_line $'\e[1m+++ b/sbx-local/compose.mounts.yaml\e[0m'
+  output_has_line $'\e[31m-'"$(entry .gone)"$'\e[0m'
+  output_has_line $'\e[32m+'"$(entry .copilot)"$'\e[0m'
   grep -q $'^\e\\[36m@@' <<<"$output"
 }
 
@@ -1975,51 +1825,50 @@ stub_failing_diff() {
 @test "CF-09 context lines, no-newline notes, and a removed '-- x' line stay right" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
-  printf '%s\n' "$(cat "$TEMPLATES/squid.conf")" '-- x' >"$SQUID_FILE"
-  printf '%s' "$(cat "$TEMPLATES/compose.mounts.yaml")" >"$MOUNTS_FILE"
-  run_tty_clean "'$SCRIPT' config policy --diff"
+  mkdir -p "${USER_CFG%/*}"
+  printf '%s\n%s' "$("$SCRIPT" config gen --user --dry-run)" '-- x' >"$USER_CFG"
+  run_tty_clean "'$SCRIPT' config gen --user --diff"
   [ "$status" -eq 0 ]
   output_has_line $'\e[31m--- x\e[0m'
-  output_has_line $'\e[1m--- a/local/squid.conf\e[0m'
-  grep -Fq '\ No newline at end of file' <<<"$output"
+  output_has_line $'\e[1m--- '"$USER_CFG"$'\e[0m'
   output_has_line '\ No newline at end of file'
   ! grep -q $'^ .*\e' <<<"$output"
 }
 
 @test "CF-09 no color when NO_COLOR is set, also empty, even on a terminal" {
   command -v script >/dev/null || skip "script missing"
-  diff_fixture
-  NO_COLOR=1 run_tty_clean "'$SCRIPT' config policy --diff"
+  update_fixture
+  NO_COLOR=1 run_tty_clean "'$SCRIPT' config mounts --diff"
   [ "$status" -eq 0 ]
-  output_has_line "-acl mine dstdomain -n .mine.example"
+  output_has_line "-$(entry .gone)"
   [[ "$output" != *$'\e'* ]]
-  NO_COLOR= run_tty_clean "'$SCRIPT' config policy --diff"
-  output_has_line "-acl mine dstdomain -n .mine.example"
+  NO_COLOR= run_tty_clean "'$SCRIPT' config mounts --diff"
+  output_has_line "-$(entry .gone)"
   [[ "$output" != *$'\e'* ]]
 }
 
 @test "CF-09 no color when the output is captured, pipe or harness" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
-  diff_fixture
-  run "$SCRIPT" config policy --diff
+  update_fixture
+  run "$SCRIPT" config mounts --diff
   [ "$status" -eq 0 ]
   [[ "$output" != *$'\e'* ]]
-  run_tty_clean "'$SCRIPT' config policy --diff | cat"
-  output_has_line "-acl mine dstdomain -n .mine.example"
+  run_tty_clean "'$SCRIPT' config mounts --diff | cat"
+  output_has_line "-$(entry .gone)"
   [[ "$output" != *$'\e'* ]]
-  run_tty_clean "x=\$('$SCRIPT' config policy --diff); printf '%s\n' \"\$x\""
+  run_tty_clean "x=\$('$SCRIPT' config mounts --diff); printf '%s\n' \"\$x\""
   [[ "$output" != *$'\e'* ]]
 }
 
 @test "CF-09 the color filter does not hide a diff status above 1" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
-  diff_fixture
+  update_fixture
   stub_failing_diff
-  run "$SCRIPT" config policy --diff
+  run "$SCRIPT" config mounts --diff
   [ "$status" -ne 0 ]
-  run_tty_clean "'$SCRIPT' config policy --diff"
+  run_tty_clean "'$SCRIPT' config mounts --diff"
   [ "$status" -ne 0 ]
 }
 
@@ -2036,52 +1885,46 @@ section_lines() {
 @test "revoke grace: show lists the key after broker_max_runtime with default 600" {
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+  grep -Eq '^broker\.broker_revoke_grace +600 +default$' <<<"$output"
   local keys
-  keys=$(awk '/^broker_(max_runtime|revoke_grace|refresh) / { print $1 }' <<<"$output" | tr '\n' ' ')
-  [ "$keys" = "broker_refresh broker_max_runtime broker_revoke_grace " ]
+  keys=$(awk '/^broker\.broker_(max_runtime|revoke_grace|refresh) / { print $1 }' <<<"$output" | tr '\n' ' ')
+  [ "$keys" = "broker.broker_refresh broker.broker_max_runtime broker.broker_revoke_grace " ]
 }
 
 @test "revoke grace: show reads user and project files and env, project before user" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[container.broker]\nbroker_revoke_grace = "120"\n' >"$USER_CFG"
+  printf '[broker]\nbroker_revoke_grace = "120"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  grep -Eq '^broker_revoke_grace +120 +user$' <<<"$output"
-  printf '[general]\nbroker_revoke_grace = "180"\n' >"$PROJ_CFG"
+  grep -Eq '^broker\.broker_revoke_grace +120 +user$' <<<"$output"
+  printf '[broker]\nbroker_revoke_grace = "180"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config show
-  grep -Eq '^broker_revoke_grace +180 +project$' <<<"$output"
+  grep -Eq '^broker\.broker_revoke_grace +180 +project$' <<<"$output"
   SBXCTR_BROKER_REVOKE_GRACE=240 run --separate-stderr "$SCRIPT" config show
-  grep -Eq '^broker_revoke_grace +240 +env$' <<<"$output"
+  grep -Eq '^broker\.broker_revoke_grace +240 +env$' <<<"$output"
 }
 
-@test "revoke grace: [general], [container], and [container.broker] are accepted" {
-  local sec
+@test "revoke grace: S13.1 only [broker] is accepted" {
   mkdir -p "${USER_CFG%/*}"
-  for sec in general container container.broker; do
-    printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
-    run --separate-stderr "$SCRIPT" config show
-    [ "$status" -eq 0 ]
-    [ -z "$stderr" ] || { echo "[$sec]: $stderr" >&2; return 1; }
-    grep -Eq '^broker_revoke_grace +300 +user$' <<<"$output" || {
-      echo "[$sec]: $output" >&2
-      return 1
-    }
-  done
+  printf '[broker]\nbroker_revoke_grace = "300"\n' >"$USER_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq '^broker\.broker_revoke_grace +300 +user$' <<<"$output"
 }
 
-@test "revoke grace: [container.agent] and [container.proxy] warn and are skipped" {
+@test "revoke grace: S13.1 [project], [agent], and [proxy] warn and are skipped" {
   local sec
   mkdir -p "${USER_CFG%/*}"
-  for sec in container.agent container.proxy; do
+  for sec in project agent proxy; do
     printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
     run "$SCRIPT" config show
     [ "$status" -eq 0 ]
-    [[ $output == *"key 'broker_revoke_grace' is not allowed in [$sec]"* ]] || {
+    [[ $output == *"$USER_CFG:2: 'broker_revoke_grace' belongs in [broker]"* ]] || {
       echo "[$sec]: $output" >&2
       return 1
     }
-    grep -Eq '^broker_revoke_grace +600 +default$' <<<"$output"
+    grep -Eq '^broker\.broker_revoke_grace +600 +default$' <<<"$output"
   done
 }
 
@@ -2094,32 +1937,32 @@ section_lines() {
   [ "${lines[0]}" = broker_revoke_grace ]
   [ "${lines[1]}" = "  env:       SBXCTR_BROKER_REVOKE_GRACE" ]
   [ "${lines[2]}" = "  files:     user, project" ]
-  [ "${lines[3]}" = "  sections:  general, container, container.broker" ]
+  [ "${lines[3]}" = "  section:   broker" ]
   [ "${lines[4]}" = "  default:   600" ]
   [[ ${lines[5]} == "  "*seconds* ]]
   [ "${#lines[@]}" -eq 6 ]
   [ "$(grep -n '^broker_revoke_grace$' <<<"$output" | cut -d: -f1)" -gt "$(grep -n '^broker_max_runtime$' <<<"$output" | cut -d: -f1)" ]
 }
 
-@test "revoke grace: gen lists the key commented out in its three sections only" {
+@test "revoke grace: gen lists the key commented out in [broker] only" {
   local scope tpl sec
   for scope in --user --project; do
     run "$SCRIPT" config gen "$scope" --dry-run
     [ "$status" -eq 0 ]
     tpl=$output
-    for sec in general container container.broker; do
+    for sec in broker; do
       [[ $(section_lines "$tpl" "$sec") == *$'\n# broker_revoke_grace = "600"'* ]] || {
         echo "$scope [$sec]: no commented broker_revoke_grace" >&2
         return 1
       }
     done
-    for sec in container.agent container.proxy; do
+    for sec in project agent proxy; do
       [[ $(section_lines "$tpl" "$sec") != *broker_revoke_grace* ]] || {
         echo "$scope [$sec]: broker_revoke_grace must not be there" >&2
         return 1
       }
     done
-    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 3 ]
+    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
     ! grep -q '^broker_revoke_grace' <<<"$tpl"
   done
 }

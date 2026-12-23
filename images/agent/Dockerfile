@@ -1,6 +1,8 @@
 # Agent image (IMG-03): the published base image plus what ARC-01 and the acceptance tests need.
 # The base image has no socat, dig, ip, or xxd.
-FROM ghcr.io/bugrasan/devcontainer-base-ai/base:latest
+# BASE_IMAGE: another base for local builds (key base_image in [agent])
+ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest
+FROM ${BASE_IMAGE}
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
@@ -27,7 +29,7 @@ RUN changed=0 \
 # Token broker client (AGT-01 to AGT-04): git and gh read the current token
 # from the broker socket; with the broker off, both behave as before (AGT-05).
 # The system git config is a convenience, not a control (AGT-06)
-COPY --chmod=0755 broker/gh-token-client /usr/local/bin/gh-token-client
+COPY --chmod=0755 images/broker/gh-token-client /usr/local/bin/gh-token-client
 RUN real_gh=$(command -v gh || true) \
     && if [ -n "$real_gh" ] && [ "$real_gh" != /usr/local/bin/gh ]; then \
          printf '#!/bin/sh\nGH_REAL=%s exec /usr/local/bin/gh-token-client gh "$@"\n' "$real_gh" > /usr/local/bin/gh \

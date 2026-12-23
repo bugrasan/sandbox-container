@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Acceptance tests of the handover (section 12) that run against a started CFG-01-compose project.
 # Covers AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and the layout checks AT-L1 to AT-L6.
-# With SBXI_BROKER=on (set by `sbxctr.sh pm test`) it also runs AT-B01 to AT-B08.
-# Run through `sbxctr.sh pm test`: it sets COMPOSE_FILE, SBXI_NAME, and SBXI_MOUNT_TARGETS.
-# Set COMPOSE to the compose command if it is not `docker-compose`.
+# With SBXI_BROKER=on (set by `sbxctr test`) it also runs AT-B01 to AT-B08.
+# Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
+# with bash and sets COMPOSE_FILE, SBXI_NAME, SBXI_MOUNT_TARGETS,
+# SBX_WORKING_DIR, and COMPOSE (the compose command).
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ]; then
-  echo "acceptance.sh: run through 'sbxctr.sh pm test'" >&2
+if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ] ||
+  [ -z "${SBX_WORKING_DIR:-}" ]; then
+  echo "acceptance.sh: run through 'sbxctr test'" >&2
   exit 2
 fi
-project=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# The project root is the parent of sbx-base/ or sbx-local/
+project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 read -ra compose <<< "${COMPOSE:-docker-compose}"
 dc() { "${compose[@]}" "$@"; }
 agent() { dc exec -T agent "$@"; }
@@ -52,13 +55,29 @@ check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || ec
 
 # AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
 f=.acceptance-$$
-agent bash -c "id -u; touch /workspaces/$SBXI_NAME/$f"
-echo "AT-20: inspect $project/$SBXI_NAME/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+agent bash -c "id -u; touch $SBX_WORKING_DIR/$f"
+echo "AT-20: inspect $project/mnt-workspaces/${SBX_WORKING_DIR#/workspaces/}/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
 
-# Layout: the agent sees the repo, the worktrees, and the home mounts only
-check AT-L1 yes "$(agent test -d "/workspaces/$SBXI_NAME" && echo yes || echo no)"
-check AT-L2 "$(printf '%s\n' "$SBXI_NAME" worktrees | LC_ALL=C sort | paste -sd' ')" \
+# Layout: the agent sees mnt-workspaces/ at /workspaces and the home mounts
+# only (WS-01, RS-07, LY-05)
+check AT-L1-dir yes "$(agent test -d "$SBX_WORKING_DIR" && echo yes || echo no)"
+check AT-L1-cwd "$SBX_WORKING_DIR" "$(agent pwd)"
+# AT-L2: /workspaces is one bind mount of mnt-workspaces/: same entries
+check AT-L2 "$(find "$project/mnt-workspaces" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | paste -sd' ')" \
   "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
+# mountinfo: field 4 is the source path in its file system, 5 the mount point
+mounts=$(agent cat /proc/self/mountinfo)
+check AT-L2-mount /workspaces "$(awk '$5 == "/workspaces" || index($5, "/workspaces/") == 1 { print $5 }' <<< "$mounts" | paste -sd' ')"
+# The engine's mount source, as field 4 is "/" when mnt-workspaces is its
+# own file system
+engine=${ENGINE:-podman}
+ws_src=$("$engine" inspect --format '{{range .Mounts}}{{if eq .Destination "/workspaces"}}{{.Source}}{{end}}{{end}}' \
+  "$SBXI_NAME.agent" 2>&1) || ws_src="inspect failed: $ws_src"
+[ ! -d "$ws_src" ] || ws_src=$(cd "$ws_src" && pwd -P)
+check AT-L2-source "$(cd "$project/mnt-workspaces" && pwd -P)" "$ws_src"
+# Seeing the base, the shadows, or the config, the agent could rewrite its
+# own policy
+check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-base|sbx-local|sbxctr\.toml)(/|$)')"
 
 # AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
 mapfile -t gitfiles < <(agent find /workspaces/worktrees -maxdepth 4 -name .git -type f)
@@ -111,10 +130,13 @@ if [ "${SBXI_BROKER:-}" = on ]; then
   # and writable once the broker image mounts it; Podman copies the owner of the image
   # directory onto a new volume, so the first mount must use the socket image, which
   # has no /run/broker (the broker image would set the state first and mask the regression)
-  engine=${ENGINE:-podman}
   owner_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.socket" 2>&1) ||
     owner_image="inspect failed: $owner_image"
-  broker_image=${BROKER_IMAGE:-localhost/broker:1}
+  # The image the broker service runs (IM-03); SBX_BROKER_IMAGE wins if set
+  broker_image=${SBX_BROKER_IMAGE:-}
+  [ -n "$broker_image" ] ||
+    broker_image=$("$engine" inspect --format '{{.ImageName}}' "$SBXI_NAME.broker" 2>/dev/null) ||
+    broker_image=ghcr.io/bugrasan/sbx-broker:1
   vol="at-b08-$$-$RANDOM"
   # runs inside the container
   # shellcheck disable=SC2016
