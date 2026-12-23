@@ -527,15 +527,16 @@ ran_without_override() {
   grep -Eq "^SBX_AGENT_IMAGE Locked .* $TIME_RE\$" <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
-@test "IM-06 OUT-03 images lock --progress tty erases each Pulling line" {
+@test "IM-06 OUT-03 images lock --progress tty ends each Pulling line with a newline" {
   sbx images lock --progress tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # each working line is erased when its pull ends; the Locked lines come
-  # after the lock file is written, the first one after the last working line
-  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\r\e'"\\[2K … SBX_PROXY_IMAGE +Pulling "
+  # BUG-15: each working line ends before its pull, since podman writes to
+  # the terminal; the Locked lines come after the lock file is written
+  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'" … SBX_PROXY_IMAGE +Pulling "
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  re=" … SBX_BROKER_IMAGE +Pulling +$(ere "$BROKER_REF") *"$'\r\e'"\\[2K ✔ SBX_AGENT_IMAGE +Locked +"
+  re=" … SBX_BROKER_IMAGE +Pulling +$(ere "$BROKER_REF") *"$'\n'" ✔ SBX_AGENT_IMAGE +Locked +"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  [[ $output != *$'\r\e[2K'* ]] || { printf '%q\n' "$output" >&2; return 1; }
   assert_tty_columns
 }
 
@@ -555,24 +556,37 @@ STUB
   chmod +x "$TMP/stubs/podman"
 }
 
+@test "IM-06 OUT-09 images lock: podman's pull output reaches the command's stderr" {
+  stub_noisy_pull
+  sbx images lock
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # BUG-15: podman's stdout and stderr both go to the user's stderr, unchanged
+  local ref
+  for ref in "$AGENT_REF" "$PROXY_REF" "$BROKER_REF"; do
+    stderr_has_line "stub-pull-out $ref" || return 1
+    stderr_has_line "stub-pull-err $ref" || return 1
+  done
+  lacks_line_re 'stub-pull-'
+}
+
 @test "IM-06 OUT-03 images lock --progress tty: podman's pull output never lands in a working line" {
   stub_noisy_pull
   # stdout and stderr in one stream, as on a terminal
   run "$SCRIPT" images lock --progress tty
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
-  # a good pull's output is hidden (as Git's in init, O54)
-  lacks_line_re 'stub-pull-'
-  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\r\e'"\\[2K"
+  # the working line ends with a newline before podman writes
+  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'"stub-pull-out $(ere "$AGENT_REF")"$'\n'"stub-pull-err $(ere "$AGENT_REF")"$'\n'" … SBX_PROXY_IMAGE +Pulling "
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
-@test "IM-06 OUT-03 images lock --progress tty: a failed pull ends its working line, then podman's last lines" {
+@test "IM-06 OUT-03 images lock --progress tty: a failed pull ends its working line, then podman's output and the error" {
   stub_noisy_pull "$PROXY_REF"
   run "$SCRIPT" images lock --progress tty
   [ "$status" -eq 1 ]
-  # the working line ends with a newline before any other text
-  local re=" … SBX_PROXY_IMAGE +Pulling +$(ere "$PROXY_REF") *"$'\n'"    stub-pull-out $(ere "$PROXY_REF")"$'\n'"    stub-pull-err $(ere "$PROXY_REF")"$'\n'"sbxctr\\.sh: cannot pull $(ere "$PROXY_REF")"
+  # podman's output as it wrote it (not indented), then the error and a hint
+  local re=" … SBX_PROXY_IMAGE +Pulling +$(ere "$PROXY_REF") *"$'\n'"stub-pull-out $(ere "$PROXY_REF")"$'\n'"stub-pull-err $(ere "$PROXY_REF")"$'\n'"sbxctr\\.sh: (error: )?cannot pull $(ere "$PROXY_REF")"$'\n'"hint: "
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  lacks_line_re '^    stub-pull-'
 }
 
 @test "IM-06 OUT-10 images lock: a failed second pull prints no Locked line and writes no lock" {
@@ -598,13 +612,16 @@ STUB
   [ "$(checksum "$LOCAL/IMAGES.lock")" = "$before" ]
 }
 
-@test "IM-06 OUT-03 images lock plain: the working lines, then the Locked lines in variable order" {
-  sbx images lock
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+@test "IM-06 OUT-03 images lock plain: each working line and podman's output, then the Locked lines in variable order" {
+  stub_noisy_pull
+  # stdout and stderr in one stream, as in a log
+  run "$SCRIPT" images lock --progress plain
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local order
-  order=$(grep -Eo '^SBX_[A-Z]+_IMAGE (Pulling|Locked)' <<<"$output" | tr '\n' ',')
-  [ "$order" = "SBX_AGENT_IMAGE Pulling,SBX_PROXY_IMAGE Pulling,SBX_BROKER_IMAGE Pulling,SBX_AGENT_IMAGE Locked,SBX_PROXY_IMAGE Locked,SBX_BROKER_IMAGE Locked," ] ||
-    { echo "$output" >&2; return 1; }
+  order=$(grep -Eo '^(SBX_[A-Z]+_IMAGE (Pulling|Locked)|stub-pull-out [^:]+)' <<<"$output" |
+    sed 's/^stub-pull-out .*sbx-\([a-z]*\)$/pull \1/' | tr '\n' ',')
+  [ "$order" = "SBX_AGENT_IMAGE Pulling,pull agent,SBX_PROXY_IMAGE Pulling,pull proxy,SBX_BROKER_IMAGE Pulling,pull broker,SBX_AGENT_IMAGE Locked,SBX_PROXY_IMAGE Locked,SBX_BROKER_IMAGE Locked," ] ||
+    { echo "$order: $output" >&2; return 1; }
 }
 
 @test "OUT-04 images lock and images update refuse an invalid --progress value" {

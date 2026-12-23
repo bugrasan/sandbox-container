@@ -1021,6 +1021,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
+  - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it
   - plain: the working line is a line of its own, before the status line
   - the status line of a slow step ends with the elapsed time, `<s>.<tenth>s`, for example `2.1s` (O59)
 - OUT-04 Progress mode: option `--progress <mode>` and env `SBXCTR_PROGRESS`, with `auto` (default), `plain`, or `tty`, as in BuildKit
@@ -1048,7 +1049,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | V7-13 | `<PROG>: wrote sbx-local/compose.mounts.yaml (<n> mounts)` | `compose.mounts.yaml  Written  <n> mounts` |
   | ER-05 (`config gen`) | `<PROG>: wrote <file>` | `<file>  Written` |
   | ER-05 (backups) | `saved <backup>` | `<backup>  Saved  backup of <file>` |
-  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>  <time>`; a service that builds: `<var>  Skipped  built locally`; each pull shows a `Pulling` working line (tty: erased when the pull ends), and the status lines print in variable order only after `IMAGES.lock` is written; podman's own output is hidden, and on a failed pull its last 5 lines, indented by 4 spaces, come before the error |
+  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>  <time>`; a service that builds: `<var>  Skipped  built locally`; each pull shows a `Pulling` working line (tty: ended with a newline before the pull, so it stays as in the plain form), and the status lines print in variable order only after `IMAGES.lock` is written; podman's own output (stdout and stderr) goes unchanged to stderr below the working line (OUT-09), so on a failed pull it is already shown before the error and its hint |
   | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>`, printed like IM-06 only after `IMAGES.lock` is written |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
   | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>  <time>`, `sbx-base/  Fetched  <version>  <time>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |

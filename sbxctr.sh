@@ -785,12 +785,11 @@ st_done() {
 }
 
 # OUT-03: ends an open tty working line before any other output, in the
-# script's own shell (a subshell's stdout may be captured): by default with a
-# newline, so it stays as a line of its own as in the plain form; with
-# $1 = erase, \r\e[2K removes it, for a step whose status line comes later
+# script's own shell (a subshell's stdout may be captured), with a newline,
+# so it stays as a line of its own as in the plain form
 st_close() {
   ((ST_WORK)) && [ "$BASHPID" = "$$" ] || return 0
-  if [ "${1-}" = erase ]; then printf '\r\e[2K'; else printf '\n'; fi
+  printf '\n'
   ST_WORK=0
 }
 
@@ -2703,7 +2702,7 @@ short_digest() {
 # through step 3, the lock ignored, and writes the digests to
 # sbx-local/IMAGES.lock; $1 is lock or update
 images_lock_main() {
-  local verb=$1 pair img var ref digest old tmp out i
+  local verb=$1 pair img var ref digest old tmp i
   local -a vars=() lines=()
   local -A new=()
   shift
@@ -2738,16 +2737,13 @@ images_lock_main() {
     [ "${SVC_STEP[$img]}" = published ] || continue
     ref=${SVC_REF[$img]}
     st_work "$var" Pulling "$ref"
-    # podman's output is hidden, so none lands in the working line; on a
-    # failure its last lines come before the error, as Git's in a fetch (O54)
-    if ! out=$(podman pull "$ref" 2>&1); then
-      st_close
-      git_tail <<<"$out" >&2
-      die "cannot pull $ref"
-    fi
-    # the pull's time; its working line goes, the status line comes later
+    # BUG-15: podman writes to the terminal (prompts, warnings; OUT-09), so
+    # the working line ends with a newline first and stays, as in the plain
+    # form (OUT-03); on a failure podman's own output is already shown
+    st_close
+    podman pull "$ref" >&2 || die "cannot pull $ref"
+    # the pull's time; the status line comes after the lock is written
     st_elapsed
-    st_close erase
     digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
     [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
     new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
