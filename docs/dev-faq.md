@@ -98,7 +98,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbx-base/` can be committed with the project; `sbx-local/` holds your changes
 
 **How do I update a shadow after the base changed?**
-- `update` lists the shadows that became stale; `up` refuses to start with a stale shadow unless `[project] stale_shadow = "warn"`
+- `update` prints a `Stale` warning line for each shadow that became stale; `up` refuses to start with a stale shadow unless `[project] stale_shadow = "warn"`
 - `sbxctr diff <f>` prints a 3-way merge of `sbx-local/<f>`, its ancestor in `sbx-local/.ancestor/`, and the new `sbx-base/<f>`, with `git merge-file`; it works offline
 - Merge by hand, then run `sbxctr shadow --ack <f>`, which records the current base file as the new ancestor
 - This replaces the template version lines and `config policy` of version 6 (AD-63)
@@ -106,7 +106,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How is the Git version checked?**
 - Relative worktrees need Git 2.48 or later on the host and in the agent image
-- `init` runs `git --version` on the machine it runs on, which is usually the host, and warns below 2.48
+- `init` runs `git --version` on the machine it runs on, which is usually the host, and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48
 - `up` checks the host Git before it sets `worktree.useRelativePaths`; below 2.48 it sets nothing and warns once
 - `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails, it prints `warning: could not check Git in the agent`
 - Neither check changes the exit code
@@ -196,14 +196,16 @@ Statements marked "unverified" or "untested" have not been run.
 - `diff <f>` is different: it prints a 3-way merge with Git's conflict markers, not a unified diff
 - Scripts and tests that parse the diff direction must follow it
 
-**How does `sbxctr.sh` decide whether to color a diff?**
+**How does `sbxctr.sh` decide whether to color a diff or a status line?**
 - Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
 - The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
 - So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
 - The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
 - One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
 - The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
-- Messages of the script (`no differences`, `changed:`, and so on) never get color
+- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same test: their glyph is colored only in the tty form, with stdout a terminal and `NO_COLOR` unset; `✔` is green, `!` yellow, `✘` red, and `-` plain
+- `--progress tty` in a pipe gives glyphs and columns, but no color
+- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` on stderr is cyan under the same test for stderr
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**

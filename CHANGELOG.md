@@ -42,7 +42,16 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
   - a malformed record is an error in `up`, `images update`, and `config validate`
 - Key `[agent] base_image`: base image for an agent build
 - A `hint: <next step>` line after every error that exits 1; key `[user] hints` (`on` by default) and env `SBXCTR_HINTS` turn it off
-- `init` prints a `Result:` block with `[ok]`, `[keep]`, `[skip]`, or `[fail]` per plan item, colored only on a terminal
+- One output convention for all commands, after Docker Compose (AD-77, OUT-01 to OUT-10 in `docs/spec-cli.md`): each command prints one status line per object when its step ends, with a glyph (`✔`, `-`, `!`, `✘`), the object, a status word such as `Created` or `Updated`, details, and the elapsed time of a clone, a fetch, or a pull
+  - a slow step shows a working line (`Cloning`, `Fetching`, `Pulling`) that its status line replaces
+  - option `--progress auto|plain|tty` and env `SBXCTR_PROGRESS` pick the terminal form (glyphs, columns, color only on a terminal) or the plain form (single spaces, no glyph); `auto` picks by stdout
+  - label lines such as `Project folder:` and `Project name:` align their values after the colon
+  - `init` prints no plan, only a status line per step; a failed folder, `.hidden`, or `sbxctr.toml` step stops it, a failed clone or fetch does not
+  - `init --interactive` shows the `Clone:` and `Base:` lines and asks `Proceed? [y/N]` before any change
+  - the `cd` line of `Next steps:` appears only when the current folder is not the project folder
+  - `doctor` and `config validate` report each check as a status line, for example `OK`, `Missing`, `Stale`, or `Error`; they print no `hint:` lines
+  - `update --dry-run` prefixes every status line with `DRY-RUN MODE - `
+  - output of `docker-compose`, `podman`, and `git diff` passes through unchanged
 - `doctor` requires `sha256sum` and `jq`
 
 ### Changed
@@ -54,7 +63,7 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - `config show` prints each key as `<section>.<key>`; `config keys` prints a `section:` line per key
 - `init` creates the v2 layout, clones the repo into `mnt-workspaces/<name>/`, and fetches `sbx-base/`; it no longer sets `worktree.useRelativePaths` on the host
 - Every block of `init` and of a hint that you may copy holds commands as they are and text as `# ` comments
-- `update` fetches the base snapshot again, lists the changed base files and the stale shadows; it never edits `sbx-local/`
+- `update` fetches the base snapshot again and prints a `Changed` line per changed base file and a `Stale` line per stale shadow; it never edits `sbx-local/`
 - `update --dry-run` fetches and compares, and writes nothing
 - Compose files are the effective files of `sbx-base/` and `sbx-local/` in `COMPOSE_FILE`
 - `config mounts` writes `sbx-local/compose.mounts.yaml`, a shadow; mount sources live in `mnt-home/`; `--force` also refreshes the ancestor, so the result is never stale
@@ -66,6 +75,7 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - The broker repo default and the git author come from the host folder of `[agent] working_dir`
 - `doctor` only warns about Git older than 2.48, and no longer needs `curl` or `tar`
 - Hints name the program as called, never `./sbxctr.sh`, since a project holds no copy of the script
+- Status lines replace the messages `sbxctr: wrote ...`, `installed`, `linked`, `shadowed`, `acknowledged`, `locked`, `set worktree.useRelativePaths`, `would update`, `changed:`, `stale shadows:`, `added:`, `enabled:`, and `disabled:`, and the `ok` and `failed` words of `doctor`; scripts that parse the old lines must change, and should use `--progress plain`
 - The release carries `sbxctr.sh` as its only asset; projects fetch the base files from Git
 - `VERSION` is `7`
 

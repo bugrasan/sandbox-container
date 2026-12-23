@@ -113,31 +113,33 @@ cd ~/code/_<name>
 - Version 7 has no migration: a project of version 6 or older is created again with `init`
 - This repository started as `.agent-policy/` of `bugrasan/devcontainer-base-ai` (see `docs/dev-faq.md`, "Where does this repository come from?")
 
-`init` prints its plan first, then a `Result:` block with one line per item, then the next steps.
-Each item is `[ok]`, `[keep]`, `[skip]`, or `[fail]`; a failed clone or fetch makes `init` exit with code 1.
-For example, a run without `--repo` whose fetch failed:
+`init` prints the project folder and name, then one status line per step when the step ends, then the next steps.
+A status line holds a glyph, the object, a status word, details, and for a clone or a fetch the elapsed time, as in Docker Compose: `✔` done, `-` skipped, `!` warning, `✘` error.
+A failed clone or fetch prints an `Error` line and continues; `init` then exits with code 1.
+For example, `sbxctr init --repo https://github.com/acme/demo.git` in `~/code`:
 
 ```text
-Result:
-  [ok]   created mnt-home/
-  [ok]   created mnt-workspaces/worktrees/
-  [ok]   created sbx-local/SHADOWS
-  [ok]   created .hidden
-  [ok]   created sbxctr.toml
-  [skip] mnt-workspaces/<name>/ (no --repo)
-  [fail] fetch sbx-base/: <short reason>
-```
-
-Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
-After a successful run, the last block reads:
-
-```text
+Project folder: /home/u/code/_demo
+Project name:   demo
+ ✔ mnt-home/                  Created
+ ✔ mnt-workspaces/worktrees/  Created
+ ✔ sbx-local/SHADOWS          Created
+ ✔ .hidden                    Created
+ ✔ sbxctr.toml                Created
+ ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git 2.1s
+ ✔ sbx-base/                  Fetched   v7 1.4s
 Next steps:
-  cd <dir>
+  cd /home/u/code/_demo
   # put home mount sources in mnt-home/, then:
   sbxctr config mounts
   sbxctr up
 ```
+
+Every command that changes or checks files prints such status lines.
+On a terminal they have glyphs and aligned columns; in a pipe or a file they are plain lines such as `sbx-base/ Fetched v7 1.4s`.
+`--progress auto|plain|tty` or `SBXCTR_PROGRESS` picks the form; see `INSTRUCTIONS.md`, "Output".
+Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
+The `cd` line appears only when you are not in the project folder already.
 
 Every error that exits with code 1 prints a second line `hint: <next step>`.
 Set `hints = "off"` in `[user]`, or `SBXCTR_HINTS=off`, to drop these lines.
