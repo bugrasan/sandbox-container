@@ -1,5 +1,7 @@
 # Spec – layout v2: base snapshot, local shadows, workspaces, published images (version `7`)
 
+Message texts quoted here follow the output conventions OUT-01 to OUT-10 of `docs/spec-cli.md` (AD-77); where a rule quotes an older text, the message map OUT-10 holds.
+
 This spec is the single source of truth for the project layout of `sbxctr.sh` version `7`.
 It is a hard break: there is no migration from the v6 layout and no support for it.
 A v6 project is created again with `init`.
@@ -305,7 +307,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
   - `AT-L2-source` compares the source of the agent's `/workspaces` mount, as `ENGINE inspect` (default `podman`) reports it, with the physical path of `<root>/mnt-workspaces`
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`
-- CM-09 `config validate` (F3), project part, in this order; each problem is one `<PROG>: error: <text>` line on stderr, warnings stay warnings, and the exit status is 1 when any error was printed:
+- CM-09 `config validate` (F3), project part, in this order; each check prints one status line on stdout (OUT-01 and OUT-08 of `docs/spec-cli.md`): `OK`, a warning with `!`, or an error with `✘` and the problem text; the exit status is 1 when any error was printed:
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
@@ -344,7 +346,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - HN-01 Every error that exits 1 prints, right after its error line, one line `hint: <next step>` on stderr
   - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
   - warnings get no hint line; a warning that names a step keeps it in its text
-  - `config validate` problem lines (CM-09) get no hint line: each stays one `error:` line and keeps its step in its text, so the report reads as a list
+  - `config validate` (CM-09) and `doctor` report problems as status lines on stdout (OUT-08 of `docs/spec-cli.md`) and print no `hint:` lines; each keeps its step in its text
+  - `init` prints a failed step as a status line, followed by its hint (V7-14 of `docs/spec-cli.md`)
 - HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
   - `off` drops only the `hint:` lines; the error line and the exit status do not change
   - an invalid value prints `warning: hints '<v>' is invalid; use on or off` once and counts as `on`

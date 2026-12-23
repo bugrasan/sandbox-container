@@ -1294,3 +1294,20 @@ Decision:
 Consequences:
 - A change to a boundary, service, mount, or credential path updates `docs/threat-model.md` in the same pull request (TM-07)
 - Reviewers can close a finding with a reference to TM-05 instead of a fix
+
+## AD-77 – one output convention for all commands, after Docker Compose
+
+Context:
+- Version 7 had six output styles: `<PROG>: <what happened>` lines, diagnostics, the `ok`/`failed` words of `doctor`, the plan and `Result:` block of `init`, the `changed:` list of `update`, and passthrough output
+- The plan of `init` listed every step before it ran and the `Result:` block listed it again, so each step appeared twice, and the plan lines said nothing about success
+
+Decision:
+- Each command prints one status line per object when its step ends (OUT-01 to OUT-03 of `docs/spec-cli.md`), in the form of Docker Compose: a glyph (`✔`, `-`, `!`, `✘`), the object, a capitalized status word, details, and the elapsed time of slow steps
+- Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, `--progress` and `SBXCTR_PROGRESS`, as in BuildKit)
+- `init` prints no plan; `--interactive` shows the inputs and asks before any change; a failed step that later steps need stops `init`
+- Diagnostics stay on stderr with the `<PROG>:` prefix; check commands report problems as status lines on stdout
+- Label lines align values after the colon, as `git log` does
+
+Consequences:
+- The message texts of earlier rules are replaced through the message map OUT-10; scripts that parse the old `<PROG>: wrote ...` lines must change
+- Tests that match the old texts change with this rule

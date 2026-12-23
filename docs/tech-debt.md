@@ -183,8 +183,10 @@ TD-10 is a workaround for an upstream defect and links it.
 - The SY-02 check resolves the repo folder, a `.git` symlink, the `gitdir:` of a `.git` file, and its `commondir`, then refuses any of them that the agent can write
 - It does not follow symlinks inside those folders (`refs/`, `packed-refs`, `objects/`), nor `objects/info/alternates`
 - Symlinked `refs/` or `packed-refs` into `mnt-workspaces/` would let the agent move `base_ref` when it is a branch or tag; the legacy `git-new-workdir` script creates such symlinks
+- Impact: the next `update` installs a base the agent wrote; `sbxctr test` then runs its `acceptance.sh` with bash on the host, as you
 - Symlinked `objects/` or alternates only let the agent break the fetch: Git checks object hashes, and a test with a replaced object failed with `fatal: missing blob object`
-- Rating: SSVC (CISA table) none, no, partial, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:L/I:L/A:N` gives 3.9
+- Rating: SSVC (CISA table) none, no, total, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N` gives 7.2
+  - an earlier rating (partial, `C:L/I:L`, 3.9) missed that `acceptance.sh` runs on the host
 - Why accepted: it needs a setup you build by hand on the host, which the threat model puts out of scope ([TM-05](threat-model.md#tm-05--out-of-scope-trusted-by-assumption))
 - Workaround: for a local `base_repo`, use a plain clone or `git worktree`, or set `base_ref` to a full commit hash
 - Fix: also run the check on the real path of `refs/`, `packed-refs`, and `objects/` in each resolved folder, and on each alternates entry

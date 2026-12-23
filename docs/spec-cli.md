@@ -90,7 +90,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
 - ER-03 Runtime errors (exit 1) print one line `<PROG>: <message>` to stderr, with no `see` line
 - ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
-- ER-05 Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
+- ER-05 (superseded by OUT-10 for version 7) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
   `<PROG>: no project root found: no sbxctr.toml in <cwd> or above; run '<RUN> init --here' in the project folder, or create a project with 'init'`
@@ -944,46 +944,34 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - `--base-repo` and `--base-ref` are checked as SY-01 and SY-02 of `docs/spec-layout-v2.md` before any change (exit 2 on an invalid value, with the text of SY-01 or SY-02 after `init: --base-repo` or `init: --base-ref`); without them `init` uses env `SBXCTR_BASE_REPO` and `SBXCTR_BASE_REF`, then the user file, then the defaults of SY-01 (a project file above the current folder is never read for them)
   - `--no-relative-worktrees` writes `relative_worktrees = "off"` under `[project]` (WS-04 of `docs/spec-layout-v2.md`); `init` itself never sets `worktree.useRelativePaths` (AD-69)
   - `--here` keeps existing items; `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` that exists but is not a folder dies `<dir>/<item> exists and is not a folder`, exit 1, before any change; an existing `sbx-base/` with `MANIFEST` is kept; an `sbx-base` without `MANIFEST` dies `<dir>/sbx-base exists without MANIFEST; move it away first`, exit 1, before any change
-  - plan, printed to stdout before any change (unchanged form; it says what `init` will do, not what it did):
+  - output (AD-77, OUT-01 to OUT-10): first the label lines (OUT-05)
 
     ```text
     Project folder: <dir>
-    Project name: <name>
-      create mnt-home/
-      create mnt-workspaces/worktrees/
-      create sbx-local/SHADOWS
-      create .hidden
-      create sbxctr.toml (project root marker and config)
-      clone mnt-workspaces/<name>/ from <repo>
-      fetch sbx-base/ from <base-repo> at <base-ref>
+    Project name:   <name>
     ```
 
-    - an item that exists prints `  keep <item>`; without `--repo` and without the repo folder the line is `  skip mnt-workspaces/<name>/ (no --repo; see "Clone the repo later" at the end)`
-    - the `Project name:` line appears only with `--here` (as in v6)
-    - then `Git on this machine: ...` with the warning for Git older than 2.48 (IN-07); the `relative worktrees: ...` line is gone
-  - steps, in this order; a failing clone or fetch prints its error (with its hint, HN-01) and the run continues, ending with exit 1:
-    1. create the missing folders `mnt-home`, `mnt-workspaces/worktrees`, `sbx-local`, and the file `sbx-local/SHADOWS` with its header line
-    2. write `.hidden` (LY-07) when missing
-    3. write `sbxctr.toml` from the project template; with `--base-repo` or `--base-ref` the line `base_repo = "<v>"` or `base_ref = "<v>"` under `[project]` is not commented out
+    - with `--interactive`, two more label lines follow, then the question of IN-08; nothing changes before the answer:
+
+      ```text
+      Clone:          <repo> into mnt-workspaces/<name>/
+      Base:           <base-repo> at <base-ref>
+      Proceed? [y/N]
+      ```
+
+      - without a repo the `Clone:` line reads `none (no --repo)`; `--interactive` asks for the repo and the name as before (IN-08), never for `base_repo` or `base_ref` (O61)
+    - without `--interactive` there is no plan; each step prints one status line (OUT-01) when it ends
+  - steps, in this order, with their status lines (object, then status word and details):
+    1. create the missing folders: `mnt-home/`, `mnt-workspaces/worktrees/`, and `sbx-local/` with the file `sbx-local/SHADOWS` and its header line; one line per item: `Created`, or `Exists` for an item that exists (O58)
+    2. write `.hidden` (LY-07) when missing: `.hidden  Created` or `Exists`
+    3. write `sbxctr.toml` from the project template: `sbxctr.toml  Created`; with `--base-repo` or `--base-ref` the line `base_repo = "<v>"` or `base_ref = "<v>"` under `[project]` is not commented out
        - the same holds for a valid value from env `SBXCTR_BASE_REPO` or `SBXCTR_BASE_REF` that differs from the default, so later commands use the same base; an invalid value is left to the fetch error of step 5
-    4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`
-    5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`
-  - result block (T4, AD-70), printed to stdout after the steps: `Result:`, then one line per plan item in plan order:
-
-    ```text
-    Result:
-      [ok]   created mnt-home/
-      [ok]   created mnt-workspaces/worktrees/
-      [ok]   created sbx-local/SHADOWS
-      [ok]   created .hidden
-      [ok]   created sbxctr.toml
-      [skip] mnt-workspaces/<name>/ (no --repo)
-      [fail] fetch sbx-base/: <short reason>
-    ```
-
-    - the markers are `[ok]`, `[keep]`, `[skip]`, and `[fail]`, padded to 6 columns; a kept item reads `  [keep] <item>`
-    - color, by the rule of CF-09 (stdout a terminal and `NO_COLOR` unset): `[ok]` green, `[keep]` and `[skip]` plain, `[fail]` red; captured output has no escape codes
-    - the error lines of failed steps stay on stderr, where they appear while the steps run
+    4. with `--repo` and a missing repo folder: `git clone -- <repo> <dir>/mnt-workspaces/<name>`, a slow step (OUT-03): `mnt-workspaces/<name>/  Cloning  <repo>`, then `Cloned  <repo>  <time>`; without `--repo`: `mnt-workspaces/<name>/  Skipped  no --repo`; an existing repo folder: `Exists`
+    5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`, a slow step: `sbx-base/  Fetching  <base-repo> at <base-ref>`, then `Fetched  <version>  <time>`; an existing snapshot: `sbx-base/  Exists  <version>`
+  - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph, after the label lines
+  - failures (O52): a failed step 1 to 3 prints its error line (OUT-01, `Error`) and stops `init` with exit 1, because the later steps need its result; a failed clone or fetch prints its error line and the run continues, ending with exit 1
+    - the error line is the status line `✘ <object>  Error  <short reason>`; its hint follows on stderr (HN-01); no `<PROG>: error:` line repeats it
+    - Git's own output of the clone and the fetch is hidden; on a failure its last 5 lines follow the error line on stderr, indented by 4 spaces (O54)
   - command blocks (T3, AD-70): every block of lines the user may copy has commands without a prefix, so they can be pasted as they are, and text lines as shell comments starting with `# `
     - without `--repo` and without the repo folder:
 
@@ -1002,6 +990,8 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
         sbxctr up
       ```
 
+      - the `cd <dir>` line appears only when the current folder (`pwd -P`) is not `<dir>`; with `--here` it never appears (OUT-06)
+
     - after a failed fetch, the final block starts with the fetch hint as a comment and command, for example `# fix base_repo or base_ref in sbxctr.toml, then:` and `sbxctr update`
     - `<repo-url>` stays the literal text `<repo-url>`; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
 - V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
@@ -1016,6 +1006,54 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - `config gen --user` writes the user body of S13, `config gen --project` and `init` the project body of S13
   - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
   - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
+
+## OUT – output conventions (version 7, AD-77)
+
+These rules hold for every `sbxctr` command; they replace the message texts that the rules listed in OUT-10 quote.
+They follow Docker Compose: a glyph, the object, then a capitalized status word ([compose](https://github.com/docker/compose): `cmd/display/tty_layout.go`, `cmd/display/plain.go`, `pkg/api/event.go`).
+
+- OUT-01 Status line: one line on stdout per object a command changes or checks, printed when its step ends
+  - tty form: ` <glyph> <object>  <Status>  <details>  <time>`; `<details>` and `<time>` are optional
+  - plain form: `<object> <Status> <details> <time>`, with single spaces and no glyph
+  - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
+  - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
+  - color in the tty form, by the rule of CF-09: `✔` green, `!` yellow, `✘` red, `-` plain
+- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Stale`, `Shadowed`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Updated`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Error`
+- OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
+  - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
+  - plain: the working line is a line of its own, before the status line
+  - the status line of a slow step ends with the elapsed time, `<s>.<tenth>s`, for example `2.1s` (O59)
+- OUT-04 Progress mode: option `--progress <mode>` and env `SBXCTR_PROGRESS`, with `auto` (default), `plain`, or `tty`, as in BuildKit
+  - `auto` is `tty` when stdout is a terminal, else `plain`
+  - the option beats the env; an invalid option value is a usage error, `<cmd>: --progress takes auto, plain, or tty`, exit 2; an invalid env value warns `SBXCTR_PROGRESS is '<v>'; using auto` (O60)
+  - help lists `--progress <mode>` with the text `progress output: auto, plain, or tty`; completion offers `--progress` and, after it, `auto plain tty`
+  - commands with status lines take the option: `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `images lock`, `images update`, `install`, `completion` (its install form), and `doctor`; commands whose output comes from `docker-compose` do not
+- OUT-05 Label lines: `<Label>: <value>`, padded after the colon to the longest label of the block plus one space, as `git log` writes `Date:   ` next to `Author: `
+- OUT-06 Command blocks: `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
+- OUT-07 Diagnostics stay on stderr as before: `<PROG>: error: ...`, `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); status lines never carry the `<PROG>:` prefix (O62)
+- OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
+- OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
+- OUT-10 Message map: the new lines replace these texts
+
+  | Rule | Old text | New status line |
+  |---|---|---|
+  | SH-02 | `<PROG>: shadowed <f>: edit sbx-local/<f>` | `<f>  Shadowed  sbx-local/<f>`, then `Next steps:` with `# edit sbx-local/<f>, then:` and `sbxctr up` |
+  | SH-03 | `<PROG>: acknowledged <f> at <version>` | `<f>  Acknowledged  <version>` |
+  | SH-03 | `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file` | `<f>  Extra  no longer in the base` (warning glyph) |
+  | WS-04 | `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<r>` | `mnt-workspaces/<r>/  Set  worktree.useRelativePaths` |
+  | CM-09 | `<PROG>: <file> OK`, `<PROG>: <file> not found; nothing to check` | `<file>  OK`, `<file>  Skipped  not found` |
+  | CM-09 | `<PROG>: local files OK (<n> mounts, <m> shadows)` | `local files  OK  <n> mounts, <m> shadows` |
+  | CM-09 | `<PROG>: broker settings OK` | `broker settings  OK` |
+  | CM-09 | each `<PROG>: error: <text>` problem line | `<subject>  Error  <text>`; a warning: `<subject>  Stale` or the matching word, with `!` |
+  | V7-13 | `<PROG>: wrote sbx-local/compose.mounts.yaml (<n> mounts)` | `compose.mounts.yaml  Written  <n> mounts` |
+  | ER-05 (`config gen`) | `<PROG>: wrote <file>` | `<file>  Written` |
+  | ER-05 (backups) | `saved <backup>` | `<backup>  Saved  backup of <file>` |
+  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>`; a service that builds: `<var>  Skipped  built locally`; a pull is a slow step (`Pulling`) |
+  | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>` |
+  | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
+  | CM-05 | `changed:` and the indented file list | `sbx-base/  Fetched  <version>  <time>`, then one `<f>  Changed` line per changed base file |
+  | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
+  | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
 
 ## Not in scope
 
