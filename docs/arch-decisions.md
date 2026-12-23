@@ -1302,7 +1302,8 @@ Context:
 - The plan of `init` listed every step before it ran and the `Result:` block listed it again, so each step appeared twice, and the plan lines said nothing about success
 
 Decision:
-- Each command prints one status line per object when its step ends (OUT-01 to OUT-03 of `docs/spec-cli.md`), in the form of Docker Compose: a glyph (`✔`, `-`, `!`, `✘`), the object, a capitalized status word, details, and the elapsed time of slow steps
+- Each command prints one status line per object when its step ends (OUT-01 to OUT-03 of `docs/spec-cli.md`), in the form of Docker Compose: a glyph (`✔`, `-`, `!`, `✘`), the object, a capitalized status word, and details
+  - elapsed times were part of the first version and are removed (O77): they differ between runs and rarely help
 - Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, `--progress` and `SBXCTR_PROGRESS`, as in BuildKit)
 - `init` prints no plan; `--interactive` shows the inputs and asks before any change; a failed step that later steps need stops `init`
 - Diagnostics stay on stderr with the `<PROG>:` prefix; check commands report problems as status lines on stdout
@@ -1311,3 +1312,58 @@ Decision:
 Consequences:
 - The message texts of earlier rules are replaced through the message map OUT-10; scripts that parse the old `<PROG>: wrote ...` lines must change
 - Tests that match the old texts change with this rule
+
+## AD-78 – the project name is a setting, and repos are independent of it
+
+Context:
+- The name came from the folder name without a leading `_`; the `_` dates from a layout where the repo lay next to the sandbox folder (AD-01)
+- `init` cloned the repo into `mnt-workspaces/<name>/` and the agent always started there, so project, repo, and working directory had one name
+- Compose tells projects apart only by name: tested with two folders of the same name, `up` in the second replaced the containers of the first, and `down -v` removed them, without a warning
+
+Decision:
+- `[project] name` in `sbxctr.toml` is the only source of the name; `init` always writes it (WS-07)
+- The name follows the Compose rule, with at most 31 characters, so that `<name>.` in a container name has at most 32
+- New project folders have no `_`; nothing is stripped from a folder name
+- `init --repo` clones into `mnt-workspaces/<repo>/` and sets `[agent] working_dir` to it after a successful clone; without `working_dir` the container keeps the working directory of its image (WS-02, V7-14)
+- Before containers are started, stopped, or removed, `sbxctr` compares the folder they were started from with the current one (CM-11)
+
+Consequences:
+- A project can be moved, renamed, or published without losing its name
+- A copied project folder keeps the name of the original; CM-11 stops it until it gets its own name
+- No migration: a project file without `name` is an error with a hint
+- Supersedes the folder-name rule of AD-19 and the `working_dir` default of AD-74
+
+## AD-79 – the Git identity of the agent is a choice, set with `git config --global`
+
+Context:
+- Only `compose.broker.yaml` set a Git identity, through `GIT_AUTHOR_*` and `GIT_COMMITTER_*`; without the broker the agent had none
+- The broker does not need it: a token authenticates pushes, while the identity is needed only to create commits
+- These variables override the identity in every repo, so a repo with its own work email got the wrong one
+
+Decision (WS-08):
+- `host` or `app`: `up` runs `git config --global` in the agent
+- You mount your own Git config: `sbxctr` leaves it alone and prints `Skipped`, because that file is then the place for your identity
+- `none`, the default: `sbxctr` does not touch the agent's Git config; switching from `host` or `app` to `none` takes effect after `down` and `up`
+
+Alternatives, tested in the agent image (Git 2.56.1):
+- Environment variables: override the identity of each repo
+- A file in `GIT_CONFIG_GLOBAL`: Git then ignores a mounted `.gitconfig`, aliases included
+- `git config --system`: needs root in the container
+- `git config --file ~/.config/git/config`: also works next to a mounted `.gitconfig`; rejected, because a mounted Git config is the place for the identity
+
+Consequences:
+- An identity in a repo's own `.git/config` wins
+- With the default `none`, the agent cannot commit until a repo or a mounted Git config has an identity; Git says so itself
+
+## AD-80 – the repos of the broker token are always listed by the user
+
+Context:
+- Without `gh_apps_token_repos`, the token covered the `origin` repo of `working_dir`; that assumed one repo per project
+- A value in the user file applied to every project, so a new project could get a token for unrelated repos without a message
+
+Decision:
+- With the broker on, `gh_apps_token_repos` is required and allowed only in the project file (CFG-10 of `docs/spec-gh-token-broker.md`)
+- The other broker keys stay in both files: the App keys usually belong to one App, and `gh_apps_token_perms` is a policy with a default
+
+Consequences:
+- `up` and `config validate` name the missing key, also when the user file turns the broker on for all projects

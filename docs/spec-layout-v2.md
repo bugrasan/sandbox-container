@@ -8,11 +8,12 @@ A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
 Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-75 in `docs/arch-decisions.md`.
 AD-67 to AD-71 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources and the `init` output of the first draft; AD-71 sets the source keys `base_repo` and `base_ref`; AD-72 to AD-75 (todos T7, T9, T10, and Copilot findings) set the image keys, the config sections, and `working_dir`.
+AD-78 to AD-80 set the project name, the optional `working_dir`, the Git identity of the agent, and the explicit repo list of the broker token.
 Keys are named with their section, as `[agent] working_dir`; the sections are in `docs/spec-toml-config.md`, S13.
 
 ## Conventions
 
-- `<root>` is the project folder, the folder that holds `sbxctr.toml`; `<name>` is its basename without a leading `_`
+- `<root>` is the project folder, the folder that holds `sbxctr.toml`; `<name>` is the value of `[project] name` in that file (WS-07)
 - `sbx-base/<f>`, `sbx-local/<f>`, and so on are paths below `<root>`
 - a "base file" is a regular file directly in `sbx-base/` other than `MANIFEST`
 - `<short>` is the first 7 characters of a commit sha; files store full 40-character shas
@@ -30,7 +31,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   ├── .hidden                    # mnt-home, sbx-base, sbx-local
   ├── mnt-home/                  # entries → /home/vscode/<target>
   ├── mnt-workspaces/            # → /workspaces (one bind mount, read-write)
-  │   ├── <repo>/                # [agent] working_dir points into one of them
+  │   ├── <repo>/                # [agent] working_dir may point into one of them
   │   └── worktrees/<repo>/<branch>/
   ├── sbx-base/                  # read-only snapshot; replaced by update
   │   ├── MANIFEST
@@ -70,22 +71,23 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   2. `compose.podman.yaml`
   3. `compose.broker.yaml`, only when the broker is on
   4. `compose.mounts.yaml`
-  5. the generated image override of BI-03 (always, last)
+  5. the generated override of BI-03 (always, last)
 - RS-05 Paths inside compose files that point at base files come from exported variables (F4); `compose.yaml` uses `${SBX_SQUID_CONF:?run through sbxctr}`
   - `sbxctr` exports `SBX_SQUID_CONF`, the absolute resolved path of `squid.conf`
 - RS-06 Relative paths inside compose files start at the folder of the first compose file, which is `sbx-base/` or `sbx-local/`; `../` is `<root>` in both cases
-- RS-07 `sbxctr` exports `SBX_WORKING_DIR` (WS-02); `compose.yaml` mounts `../mnt-workspaces:/workspaces` and sets `working_dir: ${SBX_WORKING_DIR:?run through sbxctr}` (O48; was `SBX_PRIMARY`)
+- RS-07 `compose.yaml` mounts `../mnt-workspaces:/workspaces` and sets no `working_dir`; the generated override (BI-03) sets it only when `[agent] working_dir` is set (O73, AD-78)
+  - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
 - RS-08 `SBXI_NAME`, `AGENT_UID`, and `AGENT_GID` stay as in v6
 
 ## WS – workspaces and home mounts
 
 - WS-01 `mnt-workspaces/` is mounted read-write at `/workspaces` as one bind mount (D2); a repo added there appears at `/workspaces/<repo>` without a compose change
 - WS-02 The key `[agent] working_dir` is the agent's working directory, a path inside the container (D4, O13, AD-74); it replaces `primary`
-  - the default is `/workspaces/<name>`
+  - it has no default: unset, the container keeps the working directory of its image, `/home/vscode` for the published agent image (O73)
   - the value matches `^/workspaces/[^/]+(/[^/]+)*$` with no `.` or `..` component; else `[agent] working_dir '<v>' is invalid: use /workspaces/<repo>[/<path>]`, exit 1
   - `sbxctr` maps it to the host folder `mnt-workspaces/<path after /workspaces/>`; a worktree such as `/workspaces/worktrees/demo/feat` is allowed
-  - only `up`, `start`, `build`, `test`, `proxy-restart`, `broker-restart`, `broker-check`, and `config validate` check the value; `down`, `stop`, and `ps` export it unchecked as `SBX_WORKING_DIR`, so a broken config never blocks a stop
-  - `up`, `start`, and `config validate` need the mapped host folder; missing: `mnt-workspaces/<path> missing` with the hint `clone the repo there, or set [agent] working_dir in sbxctr.toml`, exit 1 (`validate`: error line, exit 1 at the end)
+  - only `up`, `start`, `build`, `test`, `proxy-restart`, `broker-restart`, `broker-check`, and `config validate` check the value; `down`, `stop`, and `ps` ignore the key, so a broken config never blocks a stop
+  - when the key is set, `up`, `start`, and `config validate` need the mapped host folder; missing: `mnt-workspaces/<path> missing` with the hint `clone the repo there, or set [agent] working_dir in sbxctr.toml`, exit 1 (`validate`: error line, exit 1 at the end)
   - the key is a project setting only (file scope `project`): in `config.toml` it warns and is skipped (S13 of `docs/spec-toml-config.md`)
 - WS-03 Worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/` (D3); `sbxctr` does not create them
 - WS-04 Relative worktrees (O12, AD-69): after the agent has started, `up` sets `worktree.useRelativePaths` to `true` inside the agent for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where the value is not `true` yet
@@ -94,12 +96,36 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the key `[project] relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
   - `config validate` warns for each such repo without the setting: `warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; 'up' sets it` (or, with `relative_worktrees = "off"`, nothing)
   - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error
-- WS-05 Code that used `$PROJECT_DIR/$NAME` as the repo uses the host folder of `[agent] working_dir` (F10, WS-02): the `origin` lookup for the `gh_apps_token_repos` default and the git author lookup of `git_author = "host"`
+- WS-05 No setting is derived from the repo in `[agent] working_dir`: `gh_apps_token_repos` is set by the user (CFG-10 of `docs/spec-gh-token-broker.md`), and the Git identity comes from the global Git config of the host (WS-08) (O75, O79)
 - WS-06 Home mount lines in the effective `compose.mounts.yaml` (F6) read `- "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"`
   - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
   - the source folder for candidates and the source check is `mnt-home/` (was `mounts/`)
   - every other mounts rule of v6 stays (one line per entry, modes, checks, `~/` itself never a mount)
-- WS-07 The only reserved project name is `worktrees`, because it would clash with `mnt-workspaces/worktrees/` as the default `[agent] working_dir`; `sandbox`, `mounts`, and `sandbox-local` are no longer reserved
+- WS-07 The project name is the key `[project] name` in `sbxctr.toml`, and only there (O92, AD-78)
+  - it matches `^[a-z0-9][a-z0-9_-]{0,30}$` (O80): the characters are the Compose rule for project names, and 31 characters plus the dot of `<name>.agent` make a container name prefix of at most 32
+  - `init` always writes it; there is no fallback to the folder name and no env name, so a moved, renamed, or published project keeps its name
+  - missing: `[project] name is not set in <root>/sbxctr.toml` with the hint `add name = "<suggestion>" under [project]`, exit 1; the suggestion is the folder name, turned into a valid name
+  - invalid: `[project] name '<v>' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`, exit 1
+  - `config validate` checks it as an error line; `update`, `config show`, `config path`, `config gen`, and `config keys` work without a valid name
+  - no project name is reserved; the repo folder name `worktrees` is (WS-03, V7-14 of `docs/spec-cli.md`)
+- WS-08 Git identity of the agent (O79, O81 to O84, O88, AD-79): `[agent] git_author` says which `user.name` and `user.email` `up` sets in the agent, with or without the broker
+
+  | `git_author` | `up` does |
+  |---|---|
+  | `none` (default) | nothing; `sbxctr` does not touch the agent's Git config |
+  | `host` | runs `git config --global` in the agent with your global identity on the host |
+  | `app` | runs `git config --global` in the agent with `git_app_name` and `git_app_email` |
+
+  - after the agent has started: `docker-compose exec -T agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
+  - your own Git config wins: with a mount target `.gitconfig`, `.config`, `.config/git`, or a path below `.config/git/`, `up` leaves the agent's Git config alone and prints `git identity  Skipped  mnt-home/<source> is mounted; set user.name and user.email there`
+    - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
+  - an identity in a repo's own `.git/config` wins over the one `up` sets
+  - the identity survives a restart of the container, and a new container gets it from `up`; changing `host` or `app` to `none` takes effect after `down` and `up`
+  - `host` reads `git config --global --includes user.name` and `user.email` in `/` on the host, never the config of a repo in `mnt-workspaces/`; a missing value: `git user.name is not set in your global Git config` (or `user.email`) with the hint `run 'git config --global user.name "<name>"', or set [agent] git_author = "none"`, exit 1 before any Compose call
+  - `app` without `git_app_name` or `git_app_email`: `git_author is app, but git_app_name is not set` with the hint `set it in [agent]`, exit 1 before any Compose call
+  - any other value: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1
+  - `config validate` reports the same three errors; they do not apply to `host` and `app` when your own Git config is mounted
+  - a failing `git config` in the agent is a warning and never changes the exit status
 
 ## MF – MANIFEST
 
@@ -265,8 +291,9 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - examples: `[agent] build = "sbx-base/images/agent"` builds the fetched agent image; `[agent] build = "sbx-local/images/agent"` builds a custom image (D26 as changed by AD-64)
 - BI-02 With `build` set and no `image`, the image is `localhost/sbx-<image>:<name>-<version>` (O31); `<version>` is the first line of `VERSION` in the `build` folder, without that file `custom`
   - so two projects on one machine never share a local image
-- BI-03 `sbxctr` writes a Compose override for the three services and adds it as the last file of `COMPOSE_FILE` (RS-04); every Compose command sees it
+- BI-03 `sbxctr` writes a Compose override and adds it as the last file of `COMPOSE_FILE` (RS-04); every Compose command sees it
   - it sets `image` (IM-04) and `pull_policy` (IM-03) of each service, and `build` (`context`, `dockerfile`, `args`) of each service with a `build` key
+  - it sets `working_dir` of the agent when `[agent] working_dir` is set (RS-07)
   - agent build arguments: `AGENT_UID`, `AGENT_GID`, and `BASE_IMAGE` when `[agent] base_image` is set (O33)
   - the broker service is in the override only when the broker is on
   - the file is generated for every command in a temp folder and removed at exit; its content depends only on the config
@@ -298,7 +325,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
-    - before the lock it checks `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
+    - before the lock it checks that the containers belong to this folder (CM-11), `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
     - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
     - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
     - it builds the services with a `build` key (BI-04) and pulls the others
@@ -306,16 +333,31 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
 - CM-07 `test` runs the effective `acceptance.sh` (RS-02) with `bash`
   - `AT-L2-source` compares the source of the agent's `/workspaces` mount, as `ENGINE inspect` (default `podman`) reports it, with the physical path of `<root>/mnt-workspaces`
+  - `AT-L1` (working directory) prints `SKIP AT-L1: [agent] working_dir is not set` when `SBX_WORKING_DIR` is empty (O76)
+  - `AT-20` (file owner) needs no manual step (O91): the agent creates a file in its working directory below `/workspaces`, or in `/workspaces` when the key is unset; the script compares the owner of the file on the host with your user ID (with `ENGINE=docker`: `AGENT_UID`), prints `PASS` or `FAIL`, and deletes the file through the agent
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`
 - CM-09 `config validate` (F3), project part, in this order; each check prints one status line on stdout (OUT-01 and OUT-08 of `docs/spec-cli.md`): `OK`, a warning with `!`, or an error with `✘` and the problem text; the exit status is 1 when any error was printed:
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
-  4. keys `[project] base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir`, and its host folder (WS-02)
+  4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), `git_author` (WS-08), and, with the broker on, `gh_apps_token_repos`
   5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
   6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
+- CM-11 A project name belongs to one folder at a time (O93, AD-78). Before a command starts, stops, or removes containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
+
+  | The containers were started from | `sbxctr` |
+  |---|---|
+  | this folder, or there are none | continues |
+  | another folder that still exists | stops |
+  | a folder that no longer exists (moved or renamed project) | continues |
+
+  - how: Compose stores the folder of the first compose file on each container, in the label `com.docker.compose.project.working_dir`; that is `<root>/sbx-base` or `<root>/sbx-local`, so its parent is the project folder
+  - lookup: `podman ps -a --filter label=com.docker.compose.project=<name>`, which also finds stopped containers
+  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, and `update --rebuild`; the check runs before any change
+  - refusal: `the name '<name>' is in use by <other folder>` with the hint `set another [project] name in <root>/sbxctr.toml`, exit 1
+  - a failing lookup stops the command: `cannot list the containers of '<name>'`, exit 1; it never counts as "no containers"
 
 ## RL – releases and images in CI
 

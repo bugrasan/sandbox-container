@@ -139,7 +139,7 @@ http_access allow from_broker
 - **BR-63** Broker volumes: `broker-sock:/run/broker`, `egress-broker:/run/egress-broker:ro`; `depends_on: proxy: condition: service_healthy`
 - **BR-64** `proxy` gets `egress-broker:/run/egress-broker`
 - **BR-65** `socket` gets both volumes and the command `["sh", "-c", "chown 13:13 /run/egress /run/egress-broker && chown 10015:10015 /run/broker"]`
-- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: broker: condition: service_healthy`; environment `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` from `${SBXI_GIT_NAME:?…}` and `${SBXI_GIT_EMAIL:?…}`
+- **BR-66** `agent`: `broker-sock:/run/broker:ro`; `depends_on: broker: condition: service_healthy`; no Git identity: that is independent of the broker (WS-08 of `docs/spec-layout-v2.md`)
 - **BR-67** Top-level `volumes: {broker-sock: {}, egress-broker: {}}`
 - **BR-68** Header comments in the style of `sbx-base/compose.yaml`; mark the file untested on a container engine
 - **BR-71** `broker-health` succeeds only if `/run/broker/token.sock` exists and the broker token file is younger than `broker_refresh + broker_revoke_grace + 60` seconds; otherwise it fails
@@ -174,7 +174,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXC
 | Key | Files | Section | Default | Check |
 |---|---|---|---|---|
 | `enabled` | user,project | broker | `off` | `on` or `off` |
-| `gh_apps_token_repos` | user,project | broker | repo name of `origin` (CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
+| `gh_apps_token_repos` | project | broker | – (required, CFG-10) | `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$`; entries `.` and `..` rejected |
 | `gh_apps_token_perms` | user,project | broker | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | CFG-11 |
 | `broker_refresh` | user,project | broker | `2700` | integer 300 to 3300 seconds; also CFG-22 |
 | `broker_max_runtime` | user,project | broker | `4h` | CFG-23 |
@@ -184,15 +184,17 @@ Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXC
 | `gh_apps_key_file` | user,project | broker | `~/.config/sbxctr/gh-app.pem.age` | readable file; `~/` expands; relative path rule above |
 | `age_identity` | user,project | broker | empty (passphrase) | readable file when set; `~/` expands; relative path rule above |
 | `broker_key_timeout` | user,project | broker | `120` | integer 10 to 600 |
-| `git_author` | user,project | agent | `host` | `host` or `app` |
+| `git_author` | user,project | agent | `none` | `none`, `host`, or `app` (WS-08 of `docs/spec-layout-v2.md`); not a broker setting |
 | `git_app_name` | user,project | agent | – | required when `git_author = "app"` |
 | `git_app_email` | user,project | agent | – | required when `git_author = "app"` |
 
 - **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`
-- **CFG-10** Default repo: `git -C "$PROJECT_DIR/$NAME" remote get-url origin`; strip a trailing `/` and `.git`; take the part after the last `/` or `:`; keep its case; die with a hint to set `gh_apps_token_repos` if nothing remains
+- **CFG-10** `gh_apps_token_repos` is required with the broker on and is allowed only in the project file, so a token never covers repos that nobody chose for this project (AD-80)
+  - missing: `[broker] gh_apps_token_repos is not set` with the hint `list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml`; every command that checks the broker settings stops with exit 1, and `config validate` reports it as an error line
+  - in the user file it warns and is skipped, like every project-only key (S13.2 of `docs/spec-toml-config.md`)
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
-- **CFG-12** Git identity: `host` reads `user.name` and `user.email` with `git -C "$PROJECT_DIR/$NAME" config`; `app` uses `git_app_name` and `git_app_email`; empty values die with a hint
-- **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` (internal compose variables, spec-toml-config S7), and adds `sbx-base/compose.broker.yaml` to `COMPOSE_FILE` (BR-60)
+- **CFG-12** Moved to WS-08 of `docs/spec-layout-v2.md`: the Git identity of the agent does not depend on the broker
+- **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, and `SBXI_BROKER_REVOKE_GRACE` (internal compose variables, spec-toml-config S7), and adds `sbx-base/compose.broker.yaml` to `COMPOSE_FILE` (BR-60)
 - **CFG-21** Checks of CFG-10 to CFG-12, CFG-22, CFG-23, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`; `broker-check` loads broker settings without the key preflight
 - **CFG-22** `broker_revoke_grace` is an integer number of seconds from 60 through `3600 - broker_refresh - 60`, inclusive; validate it together with `broker_refresh` and name both keys in the error
 - **CFG-23** `broker_max_runtime` accepts exactly `0` (no time limit) or a nonzero number matching `^[0-9]+[smhd]?$`; `0h`, `00`, `0s`, and `0d` are errors (a typo such as a missing digit of `10h` must not turn the limit off).
@@ -206,7 +208,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXC
 - **CFG-24** Subject prefixes: `broker_` for the broker process, `gh_apps_` for GitHub Apps, `gh_apps_token_` for an installation token, `age_` for host age encryption, and `git_` for agent git; `gh_cli_` is reserved for the `gh` tool.
   Rename the previous broker keys and their `SBXCTR_` and `SBXI_` names to the names in this spec without aliases; the broker scripts' own `GH_APP_*` and `BROKER_*` names stay.
   Apply the names to code, compose, tests, documentation, help, completion, and error messages; retain released changelog history.
-  `git_author`, `git_app_name`, `git_app_email`, `SBXI_GIT_NAME`, and `SBXI_GIT_EMAIL` do not change
+  `git_author`, `git_app_name`, and `git_app_email` do not change
 
 ## 9. Commands (`sbxctr.sh`)
 
