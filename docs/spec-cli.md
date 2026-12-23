@@ -970,8 +970,9 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`, a slow step: `sbx-base/  Fetching  <base-repo> at <base-ref>`, then `Fetched  <version>  <time>`; an existing snapshot: `sbx-base/  Exists  <version>`
   - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph, after the label lines
   - failures (O52): a failed step 1 to 3 prints its error line (OUT-01, `Error`) and stops `init` with exit 1, because the later steps need its result; a failed clone or fetch prints its error line and the run continues, ending with exit 1
-    - the error line is the status line `✘ <object>  Error  <short reason>`; its hint follows on stderr (HN-01); no `<PROG>: error:` line repeats it
-    - Git's own output of the clone and the fetch is hidden; on a failure its last 5 lines follow the error line on stderr, indented by 4 spaces (O54)
+    - the error line is the status line `✘ <object>  Error  <reason>`; no `<PROG>: error:` line repeats it
+      - for a clone, `<reason>` is Git's last output line without a leading `fatal: ` or `error: `
+    - Git's own output of the clone and the fetch is hidden; on a failure its last 5 lines follow the error line on stderr, indented by 4 spaces (O54), and the hint comes after them (HN-01, O68)
   - command blocks (T3, AD-70): every block of lines the user may copy has commands without a prefix, so they can be pasted as they are, and text lines as shell comments starting with `# `
     - without `--repo` and without the repo folder:
 
@@ -1018,7 +1019,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
   - color in the tty form, by the rule of CF-09: `✔` green, `!` yellow, `✘` red, `-` plain
-- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Error`
+- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it
@@ -1033,6 +1034,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-06 Command blocks: `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
 - OUT-07 Diagnostics stay on stderr as before: `<PROG>: error: ...`, `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); status lines never carry the `<PROG>:` prefix (O62)
 - OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
+  - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr
 - OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
 - OUT-10 Message map: the new lines replace these texts
 
