@@ -121,7 +121,8 @@ setup_fixture() {
     SBXCTR_BROKER_BUILD SBXCTR_AGENT_PULL_POLICY SBXCTR_PROXY_PULL_POLICY \
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
-    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT
+    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
+    SBXCTR_PROGRESS
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -355,6 +356,178 @@ entries() {
 # Escapes the ERE special characters of $1
 re_escape() {
   sed 's/[][\.*^$+?(){}|/]/\\&/g' <<<"$1"
+}
+
+# --- status lines (OUT-01 to OUT-10 of docs/spec-cli.md) ---
+
+# The ERE of the elapsed time of a slow step (OUT-03): <s>.<tenth>s
+TIME_RE='[0-9]+\.[0-9]s'
+
+# Escapes the ERE special characters of $1; unlike re_escape it keeps '/',
+# which GNU grep 3.8 and later warn about when escaped
+# shellcheck disable=SC2001 # a bracket class, not a plain substitution
+ere() {
+  sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"
+}
+
+# Fails unless stdout has the plain status line $1 (OUT-01), alone or
+# followed by the elapsed time of a slow step (OUT-03)
+output_has_status() {
+  grep -Eq -- "^$(ere "$1")( $TIME_RE)?\$" <<<"$output" || {
+    printf 'stdout lacks the status line: %s\nstdout:\n%s\n' "$1" "$output" >&2
+    return 1
+  }
+}
+
+# Fails unless stdout has the plain status line $1 of a slow step, followed
+# by one space and the elapsed time (OUT-03)
+output_has_timed() {
+  grep -Eq -- "^$(ere "$1") $TIME_RE\$" <<<"$output" || {
+    printf 'stdout lacks the timed status line: %s <s>.<tenth>s\nstdout:\n%s\n' \
+      "$1" "$output" >&2
+    return 1
+  }
+}
+
+# Fails unless stdout has the status lines $@ (as output_has_status reads
+# them) in this order
+assert_status_order() {
+  local l last=0 n
+  for l in "$@"; do
+    n=$(grep -En -- "^$(ere "$l")( $TIME_RE)?\$" <<<"$output" | head -n 1 | cut -d: -f1)
+    [[ -n $n && $n -gt $last ]] || {
+      printf 'status line missing or out of order: %s\nstdout:\n%s\n' "$l" "$output" >&2
+      return 1
+    }
+    last=$n
+  done
+}
+
+# Fails unless stdout has an error status line (OUT-01, OUT-08, OUT-10)
+# "<subject> Error <details>" for the problem text $1 of the rule: <details>,
+# "<subject> <details>", "<subject>: <details>", or "<subject>:<details>"
+# must be $1, so the rule may put any leading part of the text (such as a
+# file, or a file and its line number) into the subject column
+output_has_error() {
+  error_match "$1" ''
+}
+
+# Like output_has_error, but the text only has to start with $1
+output_has_error_start() {
+  error_match "$1" '*'
+}
+
+# The matcher of output_has_error: text $1, then '' (whole) or '*' (start)
+error_match() {
+  local l s d w=$1 tail=$2
+  while IFS= read -r l; do
+    [[ $l =~ ^(.+)\ Error\ (.+)$ ]] || continue
+    s=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]}
+    if [ -z "$tail" ]; then
+      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && return 0
+    else
+      [[ $d == "$w"* || "$s $d" == "$w"* || "$s: $d" == "$w"* || "$s:$d" == "$w"* ]] &&
+        return 0
+    fi
+  done <<<"$output"
+  printf 'stdout lacks the Error status line for: %s\nstdout:\n%s\n' "$w" "$output" >&2
+  return 1
+}
+
+# Fails if a line of $2 (default stdout) matches the ERE $1; a bare
+# "! grep" does not fail a bats test unless it is the last command
+lacks_line_re() {
+  local text=${2-$output}
+  if grep -Eq -- "$1" <<<"$text"; then
+    printf 'unexpected line matching %s:\n%s\n' "$1" "$(grep -E -- "$1" <<<"$text")" >&2
+    return 1
+  fi
+}
+
+# The number of error status lines on stdout (plain form: " Error ")
+error_count() {
+  grep -c -- ' Error ' <<<"$output" || true
+}
+
+# Fails if a stdout line carries the program prefix (OUT-07)
+no_prog_prefix() {
+  if grep -q '^sbxctr\.sh: ' <<<"$output"; then
+    printf 'status line with the program prefix\nstdout:\n%s\n' "$output" >&2
+    return 1
+  fi
+}
+
+# Fails if $1 holds an escape code
+no_escape() {
+  [[ $1 != *$'\e'* ]] || {
+    printf 'unexpected escape code in: %q\n' "$1" >&2
+    return 1
+  }
+}
+
+# Fails if stdout holds an SGR (color) escape code; the line erase \e[2K of
+# the tty form (OUT-03) is not a color
+no_color_codes() {
+  local re=$'\e''\[[0-9;]*m'
+  [[ ! $output =~ $re ]] || {
+    printf 'unexpected color code in: %q\n' "$output" >&2
+    return 1
+  }
+}
+
+# Prints stdout of the tty form (OUT-01, OUT-03) as the terminal shows it:
+# per line only the part after the last \r (a working line that a status
+# line erased), and without a trailing \r of a pseudo terminal
+tty_lines() {
+  local l
+  while IFS= read -r l; do
+    l=${l%$'\r'}
+    l=${l##*$'\r'}
+    l=${l#$'\e[2K'}
+    printf '%s\n' "$l"
+  done <<<"$output"
+}
+
+# Fails unless the tty status lines of stdout (" <glyph> <object>  <Status>
+# ...") line up (OUT-01): every status word starts in the column after the
+# widest object plus two spaces, and every details text in the column after
+# the widest status word plus two spaces; status words and details are
+# separated by two or more spaces, words inside them by one
+assert_tty_columns() {
+  local l rest obj tail st det n=0 wobj=0 col='' dcol=''
+  local -a objs=() cols=() dcols=()
+  while IFS= read -r l; do
+    [[ $l =~ ^\ (✔|✘|!|-)\ (.+)$ ]] || continue
+    rest=${BASH_REMATCH[2]}
+    [[ $rest =~ ^([^ ]+( [^ ]+)*)(\ \ +)([^ ].*)$ ]] || {
+      echo "no status column: '$l'" >&2
+      return 1
+    }
+    obj=${BASH_REMATCH[1]}
+    objs+=("$obj")
+    cols+=($((${#obj} + ${#BASH_REMATCH[3]})))
+    tail=${BASH_REMATCH[4]}
+    ((${#obj} <= wobj)) || wobj=${#obj}
+    if [[ $tail =~ ^([^ ]+( [^ ]+)*)(\ \ +)([^ ].*)$ ]]; then
+      st=${BASH_REMATCH[1]}
+      dcols+=($((${#st} + ${#BASH_REMATCH[3]})))
+    fi
+    n=$((n + 1))
+  done < <(tty_lines)
+  ((n > 0)) || { echo "no tty status line: $output" >&2; return 1; }
+  for col in "${cols[@]}"; do
+    ((col == wobj + 2)) || {
+      printf 'status column %s, want %s (widest object + 2)\n%s\n' "$col" \
+        $((wobj + 2)) "$(tty_lines)" >&2
+      return 1
+    }
+  done
+  for dcol in ${dcols[@]+"${dcols[@]}"}; do
+    ((dcol == dcols[0])) || {
+      printf 'details columns differ: %s\n%s\n' "${dcols[*]}" "$(tty_lines)" >&2
+      return 1
+    }
+  done
 }
 
 # --- stubs ---

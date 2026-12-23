@@ -146,6 +146,7 @@ completion_help() {
     '--aliases <list>' 'extra command names, comma-separated (key aliases)' \
     '--write' 'install into the user completion folder' \
     '--force' 'allow tagged builds and replace existing targets' \
+    '--progress <mode>' 'progress output: auto, plain, or tty' \
     '-h, --help' 'show this help'
   printf '\n%s\n' 'Exit codes: 0 ok, 1 error, 2 usage'
 }
@@ -496,35 +497,35 @@ bash_names() {
 @test "CO-07 V7-15 init options" {
   gen_completion
   check_line "init " --here --name --dir --code-dir --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --help
+    --no-relative-worktrees --interactive --progress --help
 }
 
 @test "CO-07 V7-15 init --here hides --name, --dir, and --code-dir" {
   gen_completion
   check_line "init --here " --repo --base-repo --base-ref --no-relative-worktrees \
-    --interactive --help
+    --interactive --progress --help
   check_line "init --repo r --here " --base-repo --base-ref --no-relative-worktrees \
-    --interactive --help
+    --interactive --progress --help
 }
 
 @test "CO-07 V7-15 init --name, --dir, and --code-dir hide --here" {
   gen_completion
   check_line "init --name x " --code-dir --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --help
+    --no-relative-worktrees --interactive --progress --help
   check_line "init --code-dir d " --name --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --help
+    --no-relative-worktrees --interactive --progress --help
   check_line "init --dir d " --repo --base-repo --base-ref --no-relative-worktrees \
-    --interactive --help
+    --interactive --progress --help
   check_line "init --dir d --repo r " --base-repo --base-ref --no-relative-worktrees \
-    --interactive --help
+    --interactive --progress --help
 }
 
 @test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --base-repo --base-ref --help
+    --dir --code-dir --repo --base-repo --base-ref --progress --help
   check_line "init --base-ref v7 " --here --name --dir --code-dir \
-    --repo --base-repo --no-relative-worktrees --interactive --help
+    --repo --base-repo --no-relative-worktrees --interactive --progress --help
 }
 
 @test "CO-07 V7-15 init offers nothing after --name, --repo, --base-repo, --base-ref" {
@@ -534,6 +535,14 @@ bash_names() {
   check_line "init --name x --base-repo "
   check_line "init --name x --base-ref "
   check_line "init --here --repo "
+}
+
+@test "OUT-04 CO-07 init offers --progress once, then auto plain tty" {
+  gen_completion
+  check_line "init --progress " auto plain tty
+  check_line "init --progress p" plain
+  check_line "init --progress tty " --here --name --dir --code-dir --repo --base-repo \
+    --base-ref --no-relative-worktrees --interactive --help
 }
 
 @test "CO-07 init --code-dir completes directories" {
@@ -560,13 +569,33 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 update offers --dry-run and --help, never --rebuild" {
+@test "CO-07 OUT-04 update offers --dry-run, --progress, and --help, never --rebuild" {
   gen_completion
-  check_line "update " --dry-run --help
-  check_line "update --dry-run " --help
-  check_line "update --" --dry-run --help
+  check_line "update " --dry-run --progress --help
+  check_line "update --dry-run " --progress --help
+  check_line "update --" --dry-run --progress --help
   check_line "update --re"
-  check_line "update -" --dry-run --help
+  check_line "update -" --dry-run --progress --help
+  check_line "update --progress " auto plain tty
+  check_line "update --progress plain " --dry-run --help
+}
+
+@test "OUT-04 CO-07 doctor, images lock, and images update offer --progress and --help" {
+  gen_completion
+  check_line "doctor " --progress --help
+  check_line "doctor --progress " auto plain tty
+  check_line "doctor --progress auto " --help
+  check_line "images lock " --progress --help
+  check_line "images update " --progress --help
+  check_line "images lock --progress " auto plain tty
+}
+
+@test "OUT-04 CO-07 diff, exec, and the pm commands do not offer --progress" {
+  gen_completion
+  check_line "exec " --service --help
+  check_line "up " --build --unsafe --max-runtime --revoke-grace --help
+  check_line "pm down " --now --help
+  check_line "config show " --user --project --help
 }
 
 @test "CO-07 exec offers --service and --help; --service takes agent|proxy|broker" {
@@ -592,9 +621,11 @@ bash_names() {
 
 @test "CO-12 completion offers --force only after --write" {
   gen_completion
-  check_line "completion bash --write " --aliases --force --help
+  # OUT-04: the install form (--write) takes --progress
+  check_line "completion bash --write " --aliases --force --progress --help
   check_line "completion zsh --write --f" --force
-  check_line "completion --write zsh " --aliases --force --help
+  check_line "completion --write zsh " --aliases --force --progress --help
+  check_line "completion bash --write --progress " auto plain tty
   check_line "completion bash --force " --aliases --write --help
   check_line "completion bash --f"
 }
@@ -604,8 +635,8 @@ bash_names() {
   check_line "completion bash --aliases "
   check_line "completion --aliases s"
   check_line "completion bash --aliases sc " --write --help
-  check_line "completion bash --aliases sc --write " --force --help
-  check_line "completion bash --write --aliases sc " --force --help
+  check_line "completion bash --aliases sc --write " --force --progress --help
+  check_line "completion bash --write --aliases sc " --force --progress --help
 }
 
 @test "CO-07 V7-15 pm and podman commands and up --build" {
@@ -705,23 +736,29 @@ bash_names() {
 @test "CO-07 config show, path, validate: --user and --project hide each other" {
   gen_completion
   local v
-  for v in show path validate; do
+  for v in show path; do
     check_line "config $v " --user --project --help
     check_line "config $v --user " --help
     check_line "cf $v --project " --help
   done
+  # OUT-04: validate also takes --progress
+  check_line "config validate " --user --project --progress --help
+  check_line "config validate --user " --progress --help
+  check_line "cf validate --project " --progress --help
+  check_line "config validate --progress " auto plain tty
 }
 
 @test "CO-07 config gen: scope flags and mode flags" {
   gen_completion
-  check_line "config gen " --user --project --dry-run --diff --force --help
-  check_line "config gen --user " --dry-run --diff --force --help
-  check_line "config gen --project " --dry-run --diff --force --help
-  check_line "config gen --dry-run " --user --project --help
-  check_line "config gen --diff " --user --project --help
-  check_line "config gen --force " --user --project --help
-  check_line "config gen --user --force " --help
-  check_line "cf gen --project --diff " --help
+  check_line "config gen " --user --project --dry-run --diff --force --progress --help
+  check_line "config gen --user " --dry-run --diff --force --progress --help
+  check_line "config gen --project " --dry-run --diff --force --progress --help
+  check_line "config gen --dry-run " --user --project --progress --help
+  check_line "config gen --diff " --user --project --progress --help
+  check_line "config gen --force " --user --project --progress --help
+  check_line "config gen --user --force " --progress --help
+  check_line "cf gen --project --diff " --progress --help
+  check_line "config gen --progress " auto plain tty
 }
 
 @test "V7-15 config policy offers nothing" {
@@ -732,25 +769,27 @@ bash_names() {
 
 @test "CO-07 config mounts: --update and --force hide each other" {
   gen_completion
-  check_line "config mounts " --update --force --diff --help
-  check_line "config mounts --update " --diff --help
-  check_line "config mounts --force " --diff --help
-  check_line "config mounts --diff " --update --force --help
-  check_line "cf mounts --update --diff " --help
+  check_line "config mounts " --update --force --diff --progress --help
+  check_line "config mounts --update " --diff --progress --help
+  check_line "config mounts --force " --diff --progress --help
+  check_line "config mounts --diff " --update --force --progress --help
+  check_line "cf mounts --update --diff " --progress --help
+  check_line "config mounts --progress " auto plain tty
 }
 
 @test "CO-12 install offers its options once; --completion and --no-completion hide each other" {
   gen_completion
   check_line "install " --install-dir --aliases --completion --no-completion \
-    --force --help
+    --force --progress --help
   check_line "install --force " --install-dir --aliases --completion \
-    --no-completion --help
+    --no-completion --progress --help
   check_line "install --install-dir d " --aliases --completion \
-    --no-completion --force --help
+    --no-completion --force --progress --help
   check_line "install --force --install-dir d --aliases sc " --completion \
-    --no-completion --help
-  check_line "install --completion bash " --install-dir --aliases --force --help
-  check_line "install --no-completion " --install-dir --aliases --force --help
+    --no-completion --progress --help
+  check_line "install --completion bash " --install-dir --aliases --force --progress --help
+  check_line "install --no-completion " --install-dir --aliases --force --progress --help
+  check_line "install --progress " auto plain tty
   check_line "install --comp" --completion
   check_line "install --no" --no-completion
 }
@@ -878,12 +917,33 @@ EOF
 
 # --- completion bash --write (CO-10, CO-11) ---
 
+@test "OUT-01 OUT-10 completion bash --write --progress tty: done glyphs and aligned columns" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions
+  run --separate-stderr "$SCRIPT" completion bash --write --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  assert_tty_columns
+}
+
+@test "OUT-04 completion --write: an invalid --progress is a usage error and writes nothing" {
+  run --separate-stderr "$SCRIPT" completion bash --write --progress x
+  assert_usage_error 'completion: --progress takes auto, plain, or tty' completion
+  [ ! -e "$XDG_DATA_HOME/bash-completion" ]
+}
+
+@test "OUT-07 completion --write status lines carry no program prefix" {
+  run --separate-stderr "$SCRIPT" completion bash --write
+  [ "$status" -eq 0 ]
+  no_prog_prefix
+}
+
 @test "CO-10 bash --write: writes to XDG_DATA_HOME and links sbxctr" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
-  output_has_line "sbxctr.sh: linked $dir/sbxctr"
+  output_has_line "$dir/sbxctr.sh Written"
+  output_has_line "$dir/sbxctr Linked"
   [ -f "$dir/sbxctr.sh" ]
   [ ! -L "$dir/sbxctr.sh" ]
   [ -L "$dir/sbxctr" ]
@@ -903,7 +963,7 @@ EOF
   grep -qx 'readonly VERSION=7' "$SCRIPT"
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
+  output_has_line "$dir/sbxctr.sh Written"
   [ -f "$dir/sbxctr.sh" ]
 }
 
@@ -958,10 +1018,10 @@ EOF
   dir=$(bash_dir)
   run "$SCRIPT" completion bash --write --aliases=sx,sbx
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $dir/sbxctr.sh
-sbxctr.sh: linked $dir/sbxctr
-sbxctr.sh: linked $dir/sx
-sbxctr.sh: linked $dir/sbx" ]
+  [ "$output" = "$dir/sbxctr.sh Written
+$dir/sbxctr Linked
+$dir/sx Linked
+$dir/sbx Linked" ]
   [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbx\nsbxctr\nsbxctr.sh\nsx' ]
   [ "$(readlink "$dir/sx")" = sbxctr.sh ]
   [ "$(readlink "$dir/sbx")" = sbxctr.sh ]
@@ -1131,7 +1191,7 @@ sbxctr.sh: linked $dir/sbx" ]
   local dir=$XDG_DATA_HOME/zsh/site-functions
   run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
-  [ "$(sed -n 1p <<<"$output")" = "sbxctr.sh: wrote $dir/_sbxctr" ]
+  [ "$(sed -n 1p <<<"$output")" = "$dir/_sbxctr Written" ]
   [ "$(sed -n 2p <<<"$output")" = \
     "add this line to ~/.zshrc before compinit:" ]
   [ "$(sed -n 3p <<<"$output")" = "  fpath=($dir \$fpath)" ]
@@ -1236,9 +1296,9 @@ sbxctr.sh: linked $dir/sbx" ]
   [ ! -e "$XDG_DATA_HOME" ]
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: wrote $dir/sbxctr.sh"
-  output_has_line "sbxctr.sh: linked $dir/sbxctr"
-  output_has_line "sbxctr.sh: linked $dir/sx"
+  output_has_line "$dir/sbxctr.sh Written"
+  output_has_line "$dir/sbxctr Linked"
+  output_has_line "$dir/sx Linked"
   [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
   [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
   [ "$(readlink "$dir/sx")" = sbxctr.sh ]
@@ -1267,7 +1327,7 @@ sbxctr.sh: linked $dir/sbx" ]
   [ ! -e "$XDG_DATA_HOME" ]
   run --separate-stderr "$SCRIPT" completion zsh --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ "$(sed -n 1p <<<"$output")" = "sbxctr.sh: wrote $dir/_sbxctr" ]
+  [ "$(sed -n 1p <<<"$output")" = "$dir/_sbxctr Written" ]
   # The hint prints the folder with printf %q, which escapes spaces
   printf -v quoted_dir %q "$dir"
   output_has_line "  fpath=($quoted_dir \$fpath)"

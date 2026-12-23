@@ -497,18 +497,50 @@ ran_without_override() {
   [[ $(cat "$LOCAL/IMAGES.lock") != *debian* ]]
 }
 
-@test "IM-06 images lock prints one locked line per record with a short digest" {
+@test "IM-06 OUT-10 images lock prints one Locked line per record with a short digest" {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "${#lines[@]}" -eq 3 ]
+  [ "$(grep -c ' Locked ' <<<"$output")" -eq 3 ]
   local var ref re
   for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
     ref=${var#*:} var=${var%%:*}
-    re="^sbxctr\.sh: locked $var $(re_escape "${ref%:*}")@([^ ]+)$"
+    re="^$var Locked $(ere "${ref%:*}")@([^ ]+)( $TIME_RE)?\$"
     grep -Eq "$re" <<<"$output" || { echo "no line for $var: $output" >&2; return 1; }
     [[ $(grep -E "$re" <<<"$output") =~ $re ]]
     is_short_of "${BASH_REMATCH[1]}" "$(stub_digest "$ref")"
   done
+  no_prog_prefix
+}
+
+@test "IM-06 OUT-03 images lock: each pull is a slow step with a Pulling working line" {
+  sbx images lock
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local var ref
+  for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
+    ref=${var#*:} var=${var%%:*}
+    output_has_line "$var Pulling $ref" || return 1
+    # the working line comes before the status line of the same object
+    [ "$(grep -n "^$var Pulling " <<<"$output" | cut -d: -f1)" -lt \
+      "$(grep -n "^$var Locked " <<<"$output" | cut -d: -f1)" ] || { echo "$output" >&2; return 1; }
+  done
+  # OUT-03: a slow step ends with the elapsed time
+  grep -Eq "^SBX_AGENT_IMAGE Locked .* $TIME_RE\$" <<<"$output" || { echo "$output" >&2; return 1; }
+}
+
+@test "IM-06 OUT-03 images lock --progress tty erases each Pulling line" {
+  sbx images lock --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\r\e'"\\[2K ✔ SBX_AGENT_IMAGE +Locked +"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  assert_tty_columns
+}
+
+@test "OUT-04 images lock and images update refuse an invalid --progress value" {
+  sbx images lock --progress 1
+  assert_usage_error 'images lock: --progress takes auto, plain, or tty' images
+  sbx images update --progress 1
+  assert_usage_error 'images update: --progress takes auto, plain, or tty' images
+  log_lacks 'podman pull'
 }
 
 @test "IM-05 IM-06 images lock records the image key as the reference" {
@@ -530,6 +562,16 @@ ran_without_override() {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
+  # OUT-10 IM-06: a service that builds gets a Skipped line
+  output_has_line "SBX_AGENT_IMAGE Skipped built locally"
+  lacks_line_re '^SBX_AGENT_IMAGE (Pulling|Locked)'
+}
+
+@test "IM-06 OUT-01 the Skipped line of a built service has the skipped glyph in the tty form" {
+  set_key agent build sbx-base/images/agent
+  sbx images lock --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq '^ - SBX_AGENT_IMAGE +Skipped +built locally$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 @test "IM-06 HN-03 images lock refuses an existing lock" {
@@ -548,23 +590,24 @@ ran_without_override() {
   log_lacks 'podman pull'
 }
 
-@test "IM-07 images update prints unchanged for the same digests" {
+@test "IM-07 OUT-10 images update prints Unchanged for the same digests" {
   sbx images lock
   [ "$status" -eq 0 ]
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: SBX_AGENT_IMAGE unchanged"
-  output_has_line "sbxctr.sh: SBX_PROXY_IMAGE unchanged"
-  output_has_line "sbxctr.sh: SBX_BROKER_IMAGE unchanged"
+  output_has_status "SBX_AGENT_IMAGE Unchanged"
+  output_has_status "SBX_PROXY_IMAGE Unchanged"
+  output_has_status "SBX_BROKER_IMAGE Unchanged"
+  no_prog_prefix
 }
 
-@test "IM-07 images update rewrites the lock and prints old -> new" {
+@test "IM-07 OUT-10 images update rewrites the lock and prints Updated old -> new" {
   sbx images lock
   [ "$status" -eq 0 ]
   export STUB_DIGEST_SALT=2
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local re='^sbxctr\.sh: SBX_AGENT_IMAGE ([^ ]+) -> ([^ ]+)$'
+  local re="^SBX_AGENT_IMAGE Updated ([^ ]+) -> ([^ ]+)( $TIME_RE)?\$"
   [[ $(grep -E "$re" <<<"$output") =~ $re ]] || { echo "$output" >&2; return 1; }
   # is_short_of runs =~ itself, which replaces BASH_REMATCH
   local old=${BASH_REMATCH[1]} new=${BASH_REMATCH[2]}
@@ -592,7 +635,7 @@ ran_without_override() {
     assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
     sbx config validate
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: sbx-local/IMAGES.lock:3: malformed record"
+    output_has_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
   done
   log_lacks 'docker-compose up'
 }

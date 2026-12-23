@@ -354,6 +354,86 @@ expected_gen() {
   output_has_line "$(opt_line '--force' 'overwrite an existing target; keep a backup')"
 }
 
+@test "OUT-04 H-10 gen, mounts, and validate list --progress; show, path, and keys do not" {
+  local v
+  for v in gen mounts validate; do
+    run "$SCRIPT" config "$v" -h
+    output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')" ||
+      { echo "config $v: $output" >&2; return 1; }
+  done
+  for v in show path keys; do
+    run "$SCRIPT" config "$v" -h
+    [[ $output != *--progress* ]] || { echo "config $v: $output" >&2; return 1; }
+  done
+}
+
+# --- output conventions of the config commands (OUT-01, OUT-04, OUT-08) ---
+
+@test "OUT-04 config gen, mounts, and validate refuse an invalid --progress value" {
+  local v
+  for v in "gen --user" mounts validate; do
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" config $v --progress always
+    usage_err_is "config ${v%% *}: --progress takes auto, plain, or tty" config ||
+      { echo "config $v" >&2; return 1; }
+  done
+  [ ! -e "$USER_CFG" ]
+  [ ! -e "$MOUNTS_FILE" ]
+}
+
+@test "OUT-01 OUT-10 config gen --progress tty prints the Written line with the done glyph" {
+  run --separate-stderr "$SCRIPT" config gen --user --progress tty
+  [ "$status" -eq 0 ]
+  [[ $output =~ ^\ ✔\ $(ere "$USER_CFG")\ \ +Written\ *$ ]] || { echo "$output" >&2; return 1; }
+  no_color_codes
+}
+
+@test "OUT-01 OUT-10 config mounts --progress tty: Shadowed and Written lines line up" {
+  mkdir "$DEMO/mnt-home/.claude"
+  run --separate-stderr "$SCRIPT" config mounts --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq '^ ✔ compose\.mounts\.yaml +Shadowed +sbx-local/compose\.mounts\.yaml$' <<<"$(tty_lines)" ||
+    { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ compose\.mounts\.yaml +Written +1 mounts$' <<<"$(tty_lines)"
+  assert_tty_columns
+}
+
+@test "OUT-10 config mounts with SBXCTR_PROGRESS=plain prints plain status lines" {
+  export SBXCTR_PROGRESS=plain
+  run --separate-stderr "$SCRIPT" config mounts
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "compose.mounts.yaml Written 0 mounts"
+  no_prog_prefix
+}
+
+@test "OUT-08 CM-09 validate --progress tty: OK lines with the done glyph, aligned" {
+  run --separate-stderr "$SCRIPT" config validate --progress tty
+  [ "$status" -eq 0 ]
+  local t
+  t=$(tty_lines)
+  grep -Eq "^ - $(ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$PROJ_CFG") +OK *\$" <<<"$t"
+  grep -Eq '^ ✔ local files +OK +0 mounts, 0 shadows$' <<<"$t"
+  assert_tty_columns
+}
+
+@test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1, no hint" {
+  write_mounts_file .nope
+  run --separate-stderr "$SCRIPT" config validate --progress tty
+  [ "$status" -eq 1 ]
+  grep -Eq '^ ✘ .+ +Error +.*source missing' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  no_hint
+  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+}
+
+@test "OUT-08 OUT-07 validate status lines carry no program prefix" {
+  write_mounts_file .nope
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  no_prog_prefix
+  output_has_error "source missing: mnt-home/.nope"
+}
+
 @test "H-03 config help lines have at most 80 columns" {
   local v line
   for v in "" show path gen keys validate mounts; do
@@ -763,11 +843,11 @@ expected_gen() {
   usage_err_is "config gen: --dry-run and --force exclude each other" config
 }
 
-@test "CF-34 gen --user writes the user file and prints wrote" {
+@test "CF-34 OUT-10 gen --user writes the user file and prints the Written line" {
   [ ! -e "${USER_CFG%/*}" ]
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $USER_CFG" ]
+  [ "$output" = "$USER_CFG Written" ]
   [ -z "$stderr" ]
 }
 
@@ -970,8 +1050,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   local bak
   bak=$(backup_of "$USER_CFG")
-  output_has_line "saved $bak"
-  output_has_line "sbxctr.sh: wrote $USER_CFG"
+  assert_status_order "$bak Saved backup of $USER_CFG" "$USER_CFG Written"
   [ "$(cat "$bak")" = mine ]
   [ "$(cat "$USER_CFG.bak")" = older ]
   expected_gen user | assert_file_is "$USER_CFG"
@@ -982,11 +1061,11 @@ hint: use --force to replace it (a backup is kept)" ]
   mkdir -p "${USER_CFG%/*}"
   echo one >"$USER_CFG"
   run "$SCRIPT" config gen --user --force
-  output_has_line "saved $USER_CFG.bak-20260101T000000Z"
+  output_has_line "$USER_CFG.bak-20260101T000000Z Saved backup of $USER_CFG"
   echo two >"$USER_CFG"
   run "$SCRIPT" config gen --user --force
   [ "$status" -eq 0 ]
-  output_has_line "saved $USER_CFG.bak-20260101T000000Z-1"
+  output_has_line "$USER_CFG.bak-20260101T000000Z-1 Saved backup of $USER_CFG"
   [ "$(cat "$USER_CFG.bak-20260101T000000Z")" = one ]
   [ "$(cat "$USER_CFG.bak-20260101T000000Z-1")" = two ]
 }
@@ -994,7 +1073,7 @@ hint: use --force to replace it (a backup is kept)" ]
 @test "CF-37 gen --force without a target writes it and makes no backup" {
   run "$SCRIPT" config gen --user --force
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $USER_CFG" ]
+  [ "$output" = "$USER_CFG Written" ]
   [ -z "$(find "${USER_CFG%/*}" -name '*.bak*')" ]
 }
 
@@ -1003,7 +1082,7 @@ hint: use --force to replace it (a backup is kept)" ]
   ln -s "$TMP/nowhere" "$USER_CFG"
   run "$SCRIPT" config gen --user --force
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $USER_CFG" ]
+  [ "$output" = "$USER_CFG Written" ]
   [ -f "$USER_CFG" ] && [ ! -L "$USER_CFG" ]
   [ -z "$(find "${USER_CFG%/*}" -name '*.bak*')" ]
 }
@@ -1014,8 +1093,7 @@ hint: use --force to replace it (a backup is kept)" ]
   local bak
   bak=$(backup_of "$PROJ_CFG")
   [ "$(cat "$bak")" = '# test marker' ]
-  output_has_line "saved $bak"
-  output_has_line "sbxctr.sh: wrote $PROJ_CFG"
+  assert_status_order "$bak Saved backup of $PROJ_CFG" "$PROJ_CFG Written"
 }
 
 # --- CF-50 to CF-54: config validate (replaces cf check) ---
@@ -1024,8 +1102,8 @@ hint: use --force to replace it (a backup is kept)" ]
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  printf '%s\n' "sbxctr.sh: $USER_CFG not found; nothing to check" \
-    "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts, 0 shadows)' |
+  printf '%s\n' "$USER_CFG Skipped not found" \
+    "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1034,27 +1112,27 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[project]\nruntime = "podman"\n' >"$USER_CFG"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: $USER_CFG OK" ]
+  [ "$output" = "$USER_CFG OK" ]
 }
 
 @test "CF-54 validate --user needs no project and ignores the base and local files" {
   cd "$TMP"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: $USER_CFG not found; nothing to check" ]
+  [ "$output" = "$USER_CFG Skipped not found" ]
   cd "$DEMO"
   remove_base squid.conf
   write_mounts_file .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
-  [[ "$output" != *local* && "$output" != *error* ]]
+  [[ "$output" != *local* && "$output" != *error* && "$output" != *Error* ]]
 }
 
 @test "CF-50 validate outside a project checks the user file only" {
   cd "$TMP"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: $USER_CFG not found; nothing to check" ]
+  [ "$output" = "$USER_CFG Skipped not found" ]
   [ -z "$stderr" ]
 }
 
@@ -1064,7 +1142,7 @@ hint: use --force to replace it (a backup is kept)" ]
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  printf '%s\n' "sbxctr.sh: $PROJ_CFG OK" 'sbxctr.sh: local files OK (0 mounts, 0 shadows)' |
+  printf '%s\n' "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1079,7 +1157,10 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: value must be quoted" ]
+  output_has_error "$PROJ_CFG:2: value must be quoted"
+  [ "$(error_count)" -eq 1 ]
+  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  no_hint
   [[ "$output" != *"$PROJ_CFG OK"* ]]
 }
 
@@ -1088,11 +1169,11 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[project]\nruntime = podman\n[user]\ncode_dir = [1]\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"error: $USER_CFG:2: value must be quoted"* ]]
-  [[ "$stderr" == *"error: $USER_CFG:4: arrays are not supported yet"* ]]
+  output_has_error "$USER_CFG:2: value must be quoted"
+  output_has_error "$USER_CFG:4: arrays are not supported yet"
   [[ "$stderr" != *warning* ]]
-  output_has_line "sbxctr.sh: $PROJ_CFG OK"
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
+  output_has_status "$PROJ_CFG OK"
+  output_has_status "local files OK 0 mounts, 0 shadows"
 }
 
 @test "CF-52 S13.1 validate flags the removed [general] section" {
@@ -1100,14 +1181,15 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[general]\nruntime = "docker"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config validate --user
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"error: $USER_CFG:1:"* ]]
+  output_has_error_start "$USER_CFG:1:"
 }
 
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
   printf '[project]\ncode_dir = "/p"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG" ]
+  output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG"
+  [ "$(error_count)" -eq 1 ]
   [[ "$output" != *"$PROJ_CFG OK"* ]]
 }
 
@@ -1117,7 +1199,8 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[project]\naliases = "a"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG" ]
+  output_has_error "$PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG"
+  [ "$(error_count)" -eq 1 ]
   run --separate-stderr "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
@@ -1128,14 +1211,14 @@ hint: use --force to replace it (a backup is kept)" ]
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: $PROJ_CFG:2: value must be quoted"* ]]
+  output_has_error "$PROJ_CFG:2: value must be quoted"
   [[ "$output" == *"source missing"*".nope"* ]]
 }
 
 @test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, 0 shadows, and no warning" {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
+  output_has_status "local files OK 0 mounts, 0 shadows"
   [[ "$output" != *warning* ]]
 }
 
@@ -1147,7 +1230,7 @@ hint: use --force to replace it (a backup is kept)" ]
   rm "$MOUNTS_FILE.tmp"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
+  output_has_status "local files OK 2 mounts, 1 shadows"
 }
 
 @test "CF-53 CM-02 validate: a project without sbx-base/ dies after the TOML checks" {
@@ -1155,7 +1238,7 @@ hint: use --force to replace it (a backup is kept)" ]
   rm -r "$BASE"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_line "sbxctr.sh: $PROJ_CFG OK"
+  output_has_status "$PROJ_CFG OK"
   [[ "$output" != *"local files OK"* ]]
   [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: $BASE missing
 hint: run 'sbxctr.sh update'" ]
@@ -1173,7 +1256,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file a/../b
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"a/../b"* ]]
+  [[ "$output" == *" Error "*"a/../b"* ]]
   [[ "$output" != *"local files OK"* ]]
 }
 
@@ -1186,7 +1269,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"/abs"* ]]
+  [[ "$output" == *" Error "*"/abs"* ]]
 }
 
 @test "validation: a backslash in a source exits 1" {
@@ -1194,14 +1277,14 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file 'a\b'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*'a\b'* ]]
+  [[ "$output" == *" Error "*'a\b'* ]]
 }
 
 @test "validation: missing source exits 1" {
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"source missing"*".nope"* ]]
+  output_has_error "source missing: mnt-home/.nope"
 }
 
 @test "validation: symlink source exits 1" {
@@ -1210,7 +1293,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file link
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"symlink"* ]]
+  [[ "$output" == *" Error "*"symlink"* ]]
 }
 
 @test "validation: a symlinked parent of a source exits 1" {
@@ -1219,7 +1302,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .cache/uv
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*"mnt-home/.cache"*"symlink"* ]]
+  [[ "$output" == *" Error "*"mnt-home/.cache"*"symlink"* || "$output" == *"mnt-home/.cache"*" Error "*"symlink"* ]]
 }
 
 @test "validation: nested sources exit 1" {
@@ -1227,7 +1310,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .cache .cache/uv
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error:"*nested* ]]
+  [[ "$output" == *" Error "*nested* ]]
 }
 
 @test "validation: duplicate source exits 1" {
@@ -1235,7 +1318,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .claude .claude
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: duplicate source '.claude'"* ]]
+  output_has_error "duplicate source '.claude'"
 }
 
 @test "validation: all errors are reported before exit 1" {
@@ -1243,9 +1326,9 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope1 .claude .claude .nope2
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"source missing: mnt-home/.nope1"* ]]
-  [[ "$output" == *"source missing: mnt-home/.nope2"* ]]
-  [[ "$output" == *"duplicate source '.claude'"* ]]
+  output_has_error "source missing: mnt-home/.nope1"
+  output_has_error "source missing: mnt-home/.nope2"
+  output_has_error "duplicate source '.claude'"
 }
 
 @test "validation: commented entries are ignored" {
@@ -1258,7 +1341,7 @@ hint: run 'sbxctr.sh update'" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* && "$output" != *error* ]]
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 1 shadows)"
+  output_has_status "local files OK 0 mounts, 1 shadows"
 }
 
 @test "validation: unchecked line warns and exits 0" {
@@ -1270,8 +1353,10 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: warning: "*"compose.mounts.yaml:3: line not checked: "*"environment:"* ]]
-  output_has_line "sbxctr.sh: local files OK (1 mounts, 1 shadows)"
+  # a warning: the old warning line or a status line that is not an error (OUT-08)
+  [[ "$output" == *"compose.mounts.yaml:3: line not checked: "*"environment:"* ]]
+  [ "$(error_count)" -eq 0 ]
+  output_has_status "local files OK 1 mounts, 1 shadows"
 }
 
 @test "validation: mode :ro,z and a trailing comment are checked entries" {
@@ -1283,7 +1368,7 @@ hint: run 'sbxctr.sh update'" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [[ "$output" != *"not checked"* ]]
-  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
+  output_has_status "local files OK 2 mounts, 1 shadows"
 }
 
 @test "validation: mode :xx exits 1" {
@@ -1293,7 +1378,7 @@ hint: run 'sbxctr.sh update'" ]
     '      - "../mnt-home/.claude:/home/vscode/.claude:xx"' >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: invalid mode ':xx'"* ]]
+  output_has_error_start "invalid mode ':xx'"
 }
 
 @test "validation: unquoted entry with a comment keeps its plain target" {
@@ -1306,7 +1391,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: duplicate target 'x'"* ]]
+  output_has_error_start "duplicate target 'x'"
 }
 
 @test "validation: loose line with a duplicate target exits 1" {
@@ -1321,7 +1406,7 @@ hint: run 'sbxctr.sh update'" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"line not checked: "*"target: /home/vscode/.claude"* ]]
-  [[ "$output" == *"sbxctr.sh: error: duplicate target '.claude'"* ]]
+  output_has_error_start "duplicate target '.claude'"
 }
 
 @test "validation: loose line with a nested target exits 1" {
@@ -1334,7 +1419,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: nested targets"* ]]
+  output_has_error_start "nested targets"
 }
 
 # --- CF-07: TOML warnings of the other verbs ---
@@ -1362,11 +1447,12 @@ hint: run 'sbxctr.sh update'" ]
   cmp "$BASE/compose.mounts.yaml" "$LOCAL/.ancestor/compose.mounts.yaml"
 }
 
-@test "CF-73 mounts --force prints wrote with the mount count" {
+@test "CF-73 OUT-10 mounts --force prints the Written line with the mount count" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: wrote sbx-local/compose.mounts.yaml (2 mounts)"
+  output_has_line "compose.mounts.yaml Written 2 mounts"
+  [[ $output != *"sbxctr.sh: wrote"* ]]
 }
 
 @test "CF-73 mounts --force: a matching line needs the same source, not a prefix" {
@@ -1415,8 +1501,9 @@ hint: run 'sbxctr.sh update'" ]
   mkdir "$DEMO/mnt-home/.claude"
   run --separate-stderr "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: shadowed compose.mounts.yaml: edit sbx-local/compose.mounts.yaml
-sbxctr.sh: wrote sbx-local/compose.mounts.yaml (1 mounts)" ]
+  assert_status_order "compose.mounts.yaml Shadowed sbx-local/compose.mounts.yaml" \
+    "compose.mounts.yaml Written 1 mounts"
+  no_prog_prefix
   [ "$stderr" = "enabled: .claude" ]
   uncommented "$BASE/compose.mounts.yaml" .claude | assert_file_is "$MOUNTS_FILE"
   [ "$(shadow_records | cut -f1)" = compose.mounts.yaml ]
@@ -1432,7 +1519,7 @@ sbxctr.sh: wrote sbx-local/compose.mounts.yaml (1 mounts)" ]
   touch "$MOUNTS_FILE.bak-20260101T000000Z"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  output_has_line "saved sbx-local/compose.mounts.yaml.bak-20260101T000000Z-1"
+  output_has_line "sbx-local/compose.mounts.yaml.bak-20260101T000000Z-1 Saved backup of sbx-local/compose.mounts.yaml"
   [ ! -s "$MOUNTS_FILE.bak-20260101T000000Z" ]
   cmp "$TMP/old.yaml" "$MOUNTS_FILE.bak-20260101T000000Z-1"
   uncommented "$BASE/compose.mounts.yaml" .claude |
@@ -1503,7 +1590,7 @@ nested_enabled() {
   file_lacks "$MOUNTS_FILE" '../mnt-home/.cache:'
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (2 mounts, 1 shadows)"
+  output_has_status "local files OK 2 mounts, 1 shadows"
 }
 
 @test "CF-73 mounts --force: a folder without the template's deeper path is skipped" {
@@ -1676,7 +1763,7 @@ update_fixture() {
   } | assert_file_is "$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: local files OK (1 mounts, 1 shadows)"
+  output_has_status "local files OK 1 mounts, 1 shadows"
 }
 
 @test "CF-70 mounts --update: file without volumes: list exits 1" {

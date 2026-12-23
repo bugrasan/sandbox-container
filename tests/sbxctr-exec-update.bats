@@ -369,11 +369,47 @@ Fetch the base snapshot again and list the shadows that became stale.
 
 Options:
 $(opt_line '--dry-run' 'update: change nothing; gen: print to stdout')
+$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')
 $(opt_line '-h, --help' 'show this help')
 
 Exit codes: 0 ok, 1 error, 2 usage"
   [ "$output" = "$want" ]
   [[ "$output" != *--rebuild* ]]
+}
+
+@test "OUT-03 OUT-10 update: the fetch is a slow step; the up-to-date line ends with the time" {
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "sbx-base/ Fetching $BASE_REPO at v7" ]
+  output_has_timed "sbx-base/ Up to date v7"
+}
+
+@test "OUT-01 OUT-04 update --progress tty: the done glyph, and the working line erased" {
+  run --separate-stderr "$SCRIPT" update --progress tty
+  [ "$status" -eq 0 ]
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v7 +$TIME_RE"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  no_color_codes
+}
+
+@test "OUT-10 CM-05 update: the Fetched line, then one Changed line per changed base file" {
+  release_v8_squid
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_timed "sbx-base/ Fetched v8"
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8" "squid.conf Changed"
+  [[ $output != *"changed:"* ]]
+}
+
+@test "OUT-04 update: an invalid --progress is a usage error; an invalid env warns" {
+  run "$SCRIPT" update --progress maybe
+  [ "$status" -eq 2 ]
+  assert_usage_output 'update: --progress takes auto, plain, or tty' update
+  export SBXCTR_PROGRESS=maybe
+  run --separate-stderr "$SCRIPT" update
+  [ "$status" -eq 0 ]
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'maybe'; using auto"
+  output_has_status "sbx-base/ Up to date v7"
 }
 
 @test "OP-06 UP-11 update --help wins over unknown options and a missing project" {
@@ -424,7 +460,8 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: sbx-base is up to date (v7)" ]
+  output_has_status "sbx-base/ Up to date v7"
+  no_prog_prefix
   [ -z "$stderr" ]
 }
 
@@ -433,7 +470,8 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   before=$(tree_sum "$DEMO")
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: sbx-base is up to date (v7)" ]
+  output_has_status "sbx-base/ Up to date v7"
+  no_prog_prefix
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
@@ -542,7 +580,7 @@ first_line() {
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # pm up prints its own lines after the update message
-  [ "$(head -n 1 <<<"$output")" = "sbxctr.sh: sbx-base is up to date (v7)" ]
+  output_has_status "sbx-base/ Up to date v7"
   [ "$stderr" = "$WARNING" ]
   local d p u
   d=$(first_line 'docker-compose down -v ')

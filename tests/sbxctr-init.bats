@@ -58,14 +58,14 @@ opt_line() {
   file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
   [ "$(git -C "$PROJ/mnt-workspaces/demo" log --format=%s)" = init ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
-  output_has_line "Result:"
+  output_has_status "sbxctr.toml Created"
 }
 
-@test "V7-14 the plan creates sbxctr.toml and never names the old files" {
+@test "V7-14 AD-77 the status lines name sbxctr.toml and never the old files" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  output_has_line "  create sbxctr.toml (project root marker and config)"
-  output_has_line "  create sbx-local/SHADOWS"
+  output_has_status "sbxctr.toml Created"
+  output_has_status "sbx-local/SHADOWS Created"
   [[ "$output" != *".sbxctr"* ]]
   [[ "$output" != *"sbxctr.conf"* ]]
   [[ "$output" != *sandbox/* ]]
@@ -120,19 +120,22 @@ opt_line() {
   cd "$PROJ"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
+  output_has_status "local files OK 0 mounts, 0 shadows"
 }
 
-@test "V7-14 prints the plan without asking" {
+@test "V7-14 AD-77 prints no plan, no result block, and does not ask" {
   fake_git_version 2.56.1
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [[ "$output" == *"$PROJ"* ]]
   [[ "$output" == *"$REPO"* ]]
-  output_has_line "  fetch sbx-base/ from $BASE_REPO at v7"
-  local v
-  v=$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)
-  grep -Eq "Git on this machine: .*$v" <<<"$output"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
+  [[ "$output" != *"Git on this machine"* ]]
+  [[ "$output" != *"Result:"* ]]
+  [[ "$output" != *"[ok]"* ]]
+  lacks_line_re '^  (create|keep|clone|fetch|skip) '
+  # a current Git gets no git line (V7-14: only an old one is reported)
+  lacks_line_re '^git '
   [[ "$output" != *"absolute paths"* ]]
   [[ "$stderr" != *aborted* ]]
   [[ "$stderr" != *"Proceed?"* ]]
@@ -158,6 +161,7 @@ opt_line() {
   grep -q -- '^  --no-relative-worktrees ' <<<"$output"
   [[ $output != *--base-source* ]]
   output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the plan')"
+  output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')"
   output_has_line "$(opt_line '-h, --help' 'show this help')"
   [ -z "$(tail -n 2 <<<"$output" | head -n 1)" ]
   [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
@@ -181,12 +185,30 @@ opt_line() {
   [[ "$output" != *--rebuild* ]]
 }
 
-@test "V7-14 warns about Git older than 2.48 on this machine" {
+@test "V7-14 OUT-08 Git older than 2.48 is an Outdated line right after the label lines" {
   fake_git_version 2.47.3
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Git on this machine: "*"2.47.3"* ]]
-  [[ "$output$stderr" == *"2.48"* ]]
+  [ "${lines[2]}" = "git Outdated 2.47.3 is older than 2.48; 'up' cannot set worktree.useRelativePaths" ] ||
+    { echo "$output" >&2; return 1; }
+  [ "${lines[3]}" = "mnt-home/ Created" ]
+  [[ "$output" != *"Git on this machine"* ]]
+  [[ "$output$stderr" != *"warning: Git is older"* ]]
+}
+
+@test "V7-14 OUT-01 the Outdated line has the warning glyph in the tty form" {
+  fake_git_version 2.47.3
+  run_init --name demo --repo "$REPO" --progress tty
+  [ "$status" -eq 0 ]
+  grep -Eq "^ ! git +Outdated +2\.47\.3 is older than 2\.48; 'up' cannot set worktree\.useRelativePaths\$" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+}
+
+@test "V7-14 a Git of 2.48 or later prints no git line" {
+  fake_git_version 2.48.0
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  lacks_line_re '^git '
 }
 
 @test "V7-14 V7-20 AD-70 prints the next steps as a command block with PROG" {
@@ -432,7 +454,8 @@ see 'sbxctr.sh help init'" ]
   [ "$status" -eq 0 ]
   [ -d "$PROJ/mnt-workspaces/demo/.git" ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
-  [[ "$output" == *"Git on this machine: "* ]]
+  output_has_line "Clone:          $REPO into mnt-workspaces/demo/"
+  output_has_line "Base:           $BASE_REPO at v7"
 }
 
 @test "V7-14 IN-08 --interactive prompts only for what is missing" {
@@ -455,7 +478,8 @@ see 'sbxctr.sh help init'" ]
   run_init_input n --interactive --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
   [[ "$output" == *aborted* ]]
-  [[ "$output" == *"Git on this machine: "* ]]
+  output_has_line "Clone:          $REPO into mnt-workspaces/demo/"
+  [[ "$output" != *Created* ]]
   [ ! -e "$PROJ" ]
   log_lacks curl
 }
@@ -468,12 +492,13 @@ see 'sbxctr.sh help init'" ]
   [ ! -e "$PROJ" ]
 }
 
-@test "V7-14 IN-08 --interactive an existing folder exits 1 before the plan" {
+@test "V7-14 IN-08 --interactive an existing folder exits 1 before the label lines" {
   mkdir -p "$PROJ"
   run_init_input "$REPO"$'\ndemo\ny' --interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
-  [[ "$output" != *"Git on this machine"* ]]
+  [[ "$output" != *"Clone:"* ]]
+  [[ "$output" != *"Proceed?"* ]]
   [ -z "$(ls -A "$PROJ")" ]
 }
 
@@ -496,16 +521,20 @@ see 'sbxctr.sh help init'" ]
   [[ "$output" != *"Sandbox name"* ]]
 }
 
-# --- init: failures continue ---
+# --- init: failures (V7-14, O52, O54) ---
 
-@test "V7-14 a failed repo clone reports an error and continues" {
+@test "V7-14 a failed repo clone is an Error status line; init continues and exits 1" {
   local bad=$TMP/repos/nope.git
   run_init --name demo --repo "$bad"
   [ "$status" -eq 1 ]
-  stderr_has_line "error: cloning $bad failed; clone it manually: git clone -- $bad $PROJ/mnt-workspaces/demo"
-  # HN-01: the error line is followed by its hint line
-  [ "$(grep -A1 '^error: cloning ' <<<"$stderr" | sed -n 2p | cut -c1-6)" = 'hint: ' ]
-  [[ $(grep -E '^  \[fail\] ' <<<"$output") == *mnt-workspaces/demo/* ]] || { echo "$output" >&2; return 1; }
+  grep -Eq '^mnt-workspaces/demo/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
+  # the run continues: the fetch runs after the failed clone
+  output_has_timed "sbx-base/ Fetched v7"
+  assert_status_order "mnt-workspaces/demo/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v7"
+  # HN-01: the hint follows on stderr; no error line repeats the status line
+  grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
+  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^error: ' "$stderr"
   [ ! -e "$PROJ/mnt-workspaces/demo" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
@@ -513,38 +542,107 @@ see 'sbxctr.sh help init'" ]
   output_has_line "Next steps:"
 }
 
-@test "V7-14 a failed clone and a failed fetch each print an error line" {
+@test "V7-14 O54 Git's output of a failed clone follows on stderr, last 5 lines, indented by 4 spaces" {
+  run_init --name demo --repo "$TMP/repos/nope.git"
+  [ "$status" -eq 1 ]
+  local n
+  n=$(grep -c '^    [^ ]' <<<"$stderr" || true)
+  ((n >= 1 && n <= 5)) || { echo "$stderr" >&2; return 1; }
+  grep -q '^    .*nope\.git' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
+  # Git's lines appear only indented, never as they are
+  lacks_line_re '^(fatal|error|Cloning into)' "$stderr"
+  [[ "$output" != *fatal:* ]]
+}
+
+@test "V7-14 O54 Git's output of a good clone and fetch is hidden" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"Cloning into"* ]]
+  [[ "$output" != *"Cloning into"* ]]
+  lacks_line_re '^    ' "$stderr"
+}
+
+@test "V7-14 a failed clone and a failed fetch each print an Error status line" {
   run_init --name demo --repo "$TMP/repos/nope.git" --base-ref v99
   [ "$status" -eq 1 ]
-  [ "$(grep -c '^error: ' <<<"$stderr")" -eq 2 ]
-  grep -q '^error: cloning ' <<<"$stderr"
-  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
-  [ "$(grep -c '^  \[fail\] ' <<<"$output")" -eq 2 ]
+  [ "$(grep -c ' Error ' <<<"$output")" -eq 2 ] || { echo "$output" >&2; return 1; }
+  grep -Eq '^mnt-workspaces/demo/ Error ' <<<"$output"
+  grep -Eq "^sbx-base/ Error ref 'v99' not found in $(ere "$BASE_REPO")( |\$)" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+  lacks_line_re 'error: ' "$stderr"
+  [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 2 ]
   [ ! -e "$PROJ/sbx-base" ]
   output_has_line "Next steps:"
+}
+
+@test "V7-14 O54 a fetch from a repo that does not exist shows Git's last lines indented" {
+  export SBXCTR_BASE_REPO=$TMP/repos/nobase.git
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  grep -q '^sbx-base/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
+  local n
+  n=$(grep -c '^    [^ ]' <<<"$stderr" || true)
+  ((n >= 1 && n <= 5)) || { echo "$stderr" >&2; return 1; }
+  lacks_line_re '^(fatal|error):' "$stderr"
+}
+
+@test "V7-14 O52 a failed step 1 stops init with exit 1; no later step runs" {
+  chmod 0555 "$HERE"
+  [ ! -w "$HERE" ] || skip "running as root: every folder is writable"
+  run_here --repo "$REPO"
+  [ "$status" -eq 1 ]
+  grep -Eq '^mnt-home/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -q '^hint: ' <<<"$stderr"
+  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/SHADOWS|\.hidden|sbxctr\.toml|mnt-workspaces/proj/|sbx-base/) '
+  [ -z "$(ls -A "$HERE")" ]
+}
+
+@test "V7-14 O52 a failed step 2 stops init before sbxctr.toml" {
+  mkdir -p "$HERE/mnt-home" "$HERE/mnt-workspaces/worktrees" "$HERE/sbx-local"
+  printf '# sbxctr shadows\n' >"$HERE/sbx-local/SHADOWS"
+  chmod 0555 "$HERE"
+  [ ! -w "$HERE" ] || skip "running as root: every folder is writable"
+  run_here --repo "$REPO"
+  [ "$status" -eq 1 ]
+  output_has_status "mnt-home/ Exists"
+  output_has_status "mnt-workspaces/worktrees/ Exists"
+  output_has_status "sbx-local/SHADOWS Exists"
+  grep -Eq '^\.hidden Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
+  lacks_line_re '^(sbxctr\.toml|mnt-workspaces/proj/|sbx-base/) '
+  [ ! -e "$HERE/sbxctr.toml" ]
+  [ ! -e "$HERE/mnt-workspaces/proj" ]
+}
+
+@test "V7-14 OUT-01 the error line has the glyph in the tty form" {
+  run_init --name demo --repo "$TMP/repos/nope.git" --progress tty
+  [ "$status" -eq 1 ]
+  grep -Eq '^ ✘ mnt-workspaces/demo/ +Error +[^ ]' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 @test "V7-14 errors are plain with NO_COLOR or without a terminal" {
   run_init --name demo --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *error* ]]
-  [[ "$stderr" != *$'\e['* ]]
+  [[ "$output" == *" Error "* ]]
+  no_escape "$output"
+  no_escape "$stderr"
   unset NO_COLOR
   chmod -R u+w "$PROJ"
   rm -rf "$PROJ"
   run_init --name demo --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *error* ]]
-  [[ "$stderr" != *$'\e['* ]]
+  [[ "$output" == *" Error "* ]]
+  no_escape "$output"
+  no_escape "$stderr"
 }
 
-@test "V7-14 errors are red on a terminal without NO_COLOR" {
+@test "V7-14 OUT-01 the error glyph is red on a terminal without NO_COLOR" {
   command -v script >/dev/null || skip "script not installed"
   unset NO_COLOR
   cd "$TMP"
   run run_in_tty "'$SCRIPT' init --name demo --repo '$TMP/repos/nope.git' </dev/null"
   [ "$status" -eq 1 ]
-  [[ "$output" == *$'\e[31m'*nope.git* ]]
+  [[ $output =~ $'\e'\[31m\ ?✘ ]] || { echo "$output" >&2; return 1; }
 }
 
 # --- config file ---
@@ -578,7 +676,7 @@ see 'sbxctr.sh help init'" ]
   export SBXCTR_BASE_REF=dev
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "  fetch sbx-base/ from $BASE_REPO at dev"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at dev"
   [ "$(manifest_value ref "$PROJ/sbx-base")" = dev ]
   # a value other than the default is written uncommented (V7-14 step 3)
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
@@ -605,7 +703,7 @@ see 'sbxctr.sh help init'" ]
   export SBXCTR_BASE_REF=v99
   run_init --name demo --repo "$REPO" --base-ref v7
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "  fetch sbx-base/ from $BASE_REPO at v7"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
   [ "$(manifest_value version "$PROJ/sbx-base")" = v7 ]
   [[ "$output$stderr" != *v99* ]]
 }
@@ -716,7 +814,9 @@ see 'sbxctr.sh help init'" ]
   set_user_key project base_repo noslash
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
-  stderr_has_line "error: base_repo 'noslash' is invalid"
+  grep -q "^sbx-base/ Error base_repo 'noslash' is invalid" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+  [[ $stderr != *"error: "* ]]
   [ ! -e "$PROJ/sbx-base" ]
 }
 
@@ -724,7 +824,8 @@ see 'sbxctr.sh help init'" ]
   export SBXCTR_BASE_REF=v99
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
-  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
+  output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
+  [[ $stderr != *"error: "* ]]
   stderr_has_line "hint: check base_repo and base_ref in $PROJ/sbxctr.toml (or --base-repo and --base-ref of init), then run 'sbxctr.sh update'"
   stderr_has_line '  # a local checkout works as well:'
 }
@@ -857,24 +958,220 @@ see 'sbxctr.sh help init'" ]
   file_has_line "$HERE/sbxctr.toml" '# runtime = "podman"'
 }
 
-@test "V7-14 --here with --repo prints the plan before any change" {
+@test "V7-14 AD-77 --here prints the label lines, then one status line per step in order" {
+  fake_git_version 2.56.1
   run_here --repo "$REPO"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local want
   want="Project folder: $HERE
-Project name: proj
-  create mnt-home/
-  create mnt-workspaces/worktrees/
-  create sbx-local/SHADOWS
-  create .hidden
-  create sbxctr.toml (project root marker and config)
-  clone mnt-workspaces/proj/ from $REPO
-  fetch sbx-base/ from $BASE_REPO at v7"
-  [ "$(head -n 9 <<<"$output")" = "$want" ]
-  [ "$(sed -n 10p <<<"$output" | cut -c1-21)" = 'Git on this machine: ' ]
+Project name:   proj
+mnt-home/ Created
+mnt-workspaces/worktrees/ Created
+sbx-local/SHADOWS Created
+.hidden Created
+sbxctr.toml Created
+mnt-workspaces/proj/ Cloning $REPO
+mnt-workspaces/proj/ Cloned $REPO <time>
+sbx-base/ Fetching $BASE_REPO at v7
+sbx-base/ Fetched v7 <time>
+Next steps:
+  # put home mount sources in mnt-home/, then:
+  sbxctr.sh config mounts
+  sbxctr.sh up"
+  # blank lines between blocks are not part of the rule
+  [ "$(grep -v '^$' <<<"$output" | sed -E 's/ [0-9]+\.[0-9]s$/ <time>/')" = "$want" ] ||
+    { diff -u <(echo "$want") <(grep -v '^$' <<<"$output") >&2; return 1; }
 }
 
-@test "V7-14 --no-relative-worktrees writes relative_worktrees = off; the plan has no relative worktrees line" {
+@test "V7-14 OUT-01 the plain form: single spaces, no glyph, no escape code" {
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  no_escape "$output"
+  local l
+  while IFS= read -r l; do
+    case $l in '' | 'Project '* | 'Next steps:' | '  '*) continue ;; esac
+    [[ $l != *'  '* && $l != ' '* ]] || { echo "not plain: '$l'" >&2; return 1; }
+    [[ ! $l =~ ^(✔|✘|!|-|…)\  ]] || { echo "glyph: '$l'" >&2; return 1; }
+  done <<<"$output"
+}
+
+@test "V7-14 OUT-01 --progress tty: glyphs and aligned object and status columns" {
+  run_here --repo "$REPO" --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local t
+  t=$(tty_lines)
+  grep -Eq '^ ✔ mnt-home/ +Created *$' <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq '^ ✔ sbxctr\.toml +Created *$' <<<"$t"
+  grep -Eq "^ ✔ sbx-base/ +Fetched +v7 +[0-9]+\.[0-9]s\$" <<<"$t"
+  assert_tty_columns
+  # captured with NO_COLOR set: glyphs, but no color
+  no_color_codes
+}
+
+@test "V7-14 OUT-01 OUT-04 SBXCTR_PROGRESS=tty selects the tty form" {
+  export SBXCTR_PROGRESS=tty
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  grep -Eq '^ ✔ mnt-home/ +Created *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  assert_tty_columns
+}
+
+@test "V7-14 OUT-01 an existing item gets the skipped glyph or done glyph and Exists in the tty form" {
+  mkdir -p "$HERE/mnt-home"
+  run_here --progress tty
+  [ "$status" -eq 0 ]
+  grep -Eq '^ (✔|-) mnt-home/ +Exists *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ - mnt-workspaces/proj/ +Skipped +no --repo *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+}
+
+@test "V7-14 OUT-01 captured tty output has no color even without NO_COLOR" {
+  unset NO_COLOR
+  run_here --repo "$REPO" --progress tty
+  [ "$status" -eq 0 ]
+  [[ $output == *"✔"* ]]
+  no_color_codes
+}
+
+@test "V7-14 OUT-01 the done glyph is green on a terminal without NO_COLOR; NO_COLOR keeps the glyphs plain" {
+  command -v script >/dev/null || skip "script not installed"
+  local cmd
+  printf -v cmd 'cd %q && env -u NO_COLOR %q init --here --repo %q </dev/null 2>/dev/null' \
+    "$HERE" "$SCRIPT" "$REPO"
+  run run_in_tty "$cmd"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ $output =~ $'\e'\[32m\ ?✔ ]] || { echo "$output" >&2; return 1; }
+  # auto on a terminal is tty
+  [[ $output == *$'\r\e[2K'* ]]
+  chmod -R u+w "$HERE"
+  rm -rf "$HERE"
+  mkdir -p "$HERE"
+  printf -v cmd 'cd %q && NO_COLOR=1 %q init --here --repo %q </dev/null 2>/dev/null' \
+    "$HERE" "$SCRIPT" "$REPO"
+  run run_in_tty "$cmd"
+  [ "$status" -eq 0 ]
+  [[ $output == *"✔"* ]]
+  no_color_codes
+}
+
+@test "V7-14 OUT-03 plain: a slow step prints its working line first, then the status line with the time" {
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  assert_status_order "mnt-workspaces/proj/ Cloning $REPO" "mnt-workspaces/proj/ Cloned $REPO"
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
+  output_has_timed "mnt-workspaces/proj/ Cloned $REPO"
+  output_has_timed "sbx-base/ Fetched v7"
+  # the working lines carry no time
+  output_has_line "mnt-workspaces/proj/ Cloning $REPO"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
+  [[ $output != *$'\r'* ]]
+}
+
+@test "V7-14 OUT-03 tty: the working line has no newline and is erased by the status line" {
+  run_here --repo "$REPO" --progress tty
+  [ "$status" -eq 0 ]
+  local re
+  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7 +[0-9]+\\.[0-9]s"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  re=" … mnt-workspaces/proj/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/proj/ +Cloned +$(ere "$REPO") +[0-9]+\\.[0-9]s"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+}
+
+@test "OUT-04 --progress beats SBXCTR_PROGRESS" {
+  export SBXCTR_PROGRESS=tty
+  run_here --repo "$REPO" --progress plain
+  [ "$status" -eq 0 ]
+  output_has_line "mnt-home/ Created"
+  [[ $output != *"✔"* ]]
+  [[ $output != *$'\r'* ]]
+}
+
+@test "OUT-04 --progress auto with captured stdout is plain; --progress=value works" {
+  run_here --repo "$REPO" --progress=auto
+  [ "$status" -eq 0 ]
+  output_has_line "mnt-home/ Created"
+  [[ $output != *"✔"* ]]
+}
+
+@test "OUT-04 ER-01 an invalid --progress value is a usage error and changes nothing" {
+  run_here --repo "$REPO" --progress fancy
+  assert_usage_error 'init: --progress takes auto, plain, or tty' init
+  [ -z "$(ls -A "$HERE")" ]
+  run_init --name demo --repo "$REPO" --progress ''
+  [ "$status" -eq 2 ]
+  [ ! -e "$PROJ" ]
+}
+
+@test "OUT-04 an invalid SBXCTR_PROGRESS warns and uses auto" {
+  export SBXCTR_PROGRESS=fancy
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'fancy'; using auto"
+  [ "$(grep -c "SBXCTR_PROGRESS is 'fancy'" <<<"$stderr")" -eq 1 ]
+  output_has_line "mnt-home/ Created"
+}
+
+@test "OP-08 --progress given twice exits 2" {
+  run_here --progress plain --progress tty
+  assert_usage_error 'init: --progress given twice' init
+}
+
+@test "OUT-05 the label lines align their values after the colon" {
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "Project folder: $HERE" ]
+  [ "${lines[1]}" = "Project name:   proj" ]
+  run_init --name demo --repo "$REPO"
+  [ "${lines[0]}" = "Project folder: $PROJ" ]
+  [ "${lines[1]}" = "Project name:   demo" ]
+}
+
+@test "OUT-06 V7-14 --here never prints a cd line" {
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  lacks_line_re '^  cd '
+  output_has_line "Next steps:"
+}
+
+@test "OUT-06 V7-14 the cd line appears when the current folder is not the project folder" {
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ "$(grep -A1 -x 'Next steps:' <<<"$output" | sed -n 2p)" = "  cd $PROJ" ]
+}
+
+@test "OUT-07 init status lines carry no program prefix" {
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ]
+  no_prog_prefix
+}
+
+@test "V7-14 IN-08 --interactive prints the Clone and Base label lines before the question" {
+  run_here_input y --interactive --repo "$REPO"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "Project folder: $HERE" ]
+  [ "${lines[1]}" = "Project name:   proj" ]
+  [ "${lines[2]}" = "Clone:          $REPO into mnt-workspaces/proj/" ]
+  [ "${lines[3]}" = "Base:           $BASE_REPO at v7" ]
+  [[ "$stderr" == *"Proceed? [y/N] "* ]]
+  output_has_status "mnt-home/ Created"
+}
+
+@test "V7-14 O61 --interactive without a repo reads none (no --repo); the base comes from the options" {
+  run_here_input n --interactive --base-ref dev
+  [ "$status" -eq 1 ]
+  output_has_line "Clone:          none (no --repo)"
+  output_has_line "Base:           $BASE_REPO at dev"
+  [[ "$stderr" != *base_repo* && "$stderr" != *base_ref* ]]
+  [ -z "$(ls -A "$HERE")" ]
+}
+
+@test "V7-14 IN-08 --interactive n prints no status line and changes nothing" {
+  run_here_input n --interactive --repo "$REPO"
+  [ "$status" -eq 1 ]
+  lacks_line_re ' (Created|Exists|Skipped|Cloning|Cloned|Fetching|Fetched)( |$)'
+  [ -z "$(ls -A "$HERE")" ]
+}
+
+@test "V7-14 --no-relative-worktrees writes relative_worktrees = off; no relative worktrees line" {
   run_here --repo "$REPO" --no-relative-worktrees
   [ "$status" -eq 0 ]
   [[ $output != *"relative worktrees"* ]]
@@ -888,7 +1185,7 @@ Project name: proj
   HERE=$TMP/here/plain
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  output_has_line "Project name: plain"
+  output_has_line "Project name:   plain"
   [ -d "$HERE/mnt-workspaces/plain/.git" ]
 }
 
@@ -899,7 +1196,8 @@ Project name: proj
   run --separate-stderr "$SCRIPT" init --here --repo "$REPO" </dev/null
   [ "$status" -eq 0 ]
   output_has_line "Project folder: $TMP/here/real-proj"
-  output_has_line "Project name: real-proj"
+  output_has_line "Project name:   real-proj"
+  lacks_line_re '^  cd '
   [ -f "$TMP/here/real-proj/sbxctr.toml" ]
 }
 
@@ -943,7 +1241,7 @@ Project name: proj
   rm "$HERE/sbxctr.toml"
   run_here
   [ "$status" -eq 0 ]
-  output_has_line "  keep mnt-workspaces/proj/"
+  output_has_status "mnt-workspaces/proj/ Exists"
   [[ "$output" != *"Clone the repo later"* ]]
 }
 
@@ -1000,13 +1298,13 @@ Project name: proj
   git clone -q "$REPO" "$HERE/mnt-workspaces/proj"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  output_has_line "  keep mnt-home/"
-  output_has_line "  keep mnt-workspaces/worktrees/"
-  output_has_line "  keep sbx-local/SHADOWS"
-  output_has_line "  keep .hidden"
-  output_has_line "  keep mnt-workspaces/proj/"
-  output_has_line "  create sbxctr.toml (project root marker and config)"
-  [[ "$stderr" != *Cloning* ]]
+  output_has_status "mnt-home/ Exists"
+  output_has_status "mnt-workspaces/worktrees/ Exists"
+  output_has_status "sbx-local/SHADOWS Exists"
+  output_has_status ".hidden Exists"
+  output_has_status "mnt-workspaces/proj/ Exists"
+  output_has_status "sbxctr.toml Created"
+  [[ "$output$stderr" != *Cloning* ]]
   [ "$(cat "$HERE/.hidden")" = custom ]
   [ -f "$HERE/mnt-home/data.txt" ]
   [ "$(cat "$HERE/sbx-local/SHADOWS")" = $'# sbxctr shadows\n# mine' ]
@@ -1020,7 +1318,7 @@ Project name: proj
   printf 'my squid\n' >"$HERE/sbx-local/squid.conf"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  output_has_line "  create sbx-local/SHADOWS"
+  output_has_status "sbx-local/SHADOWS Created"
   [ "$(cat "$HERE/sbx-local/SHADOWS")" = '# sbxctr shadows' ]
   [ "$(cat "$HERE/sbx-local/squid.conf")" = 'my squid' ]
 }
@@ -1033,7 +1331,7 @@ Project name: proj
   [ -f "$HERE/sbxctr.toml" ]
 }
 
-@test "V7-14 IN-08 --here --interactive asks Proceed after the plan; y proceeds" {
+@test "V7-14 IN-08 --here --interactive asks Proceed after the label lines; y proceeds" {
   run_here_input y --interactive --repo "$REPO"
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"Proceed? [y/N] "* ]]
@@ -1041,10 +1339,11 @@ Project name: proj
   [ -d "$HERE/mnt-workspaces/proj/.git" ]
 }
 
-@test "V7-14 IN-08 --here --interactive n aborts after printing the plan" {
+@test "V7-14 IN-08 --here --interactive n aborts after printing the label lines" {
   run_here_input n --interactive --repo "$REPO"
   [ "$status" -eq 1 ]
   output_has_line "Project folder: $HERE"
+  output_has_line "Clone:          $REPO into mnt-workspaces/proj/"
   [[ "$stderr" == *"sbxctr.sh: aborted"* ]]
   [ -z "$(ls -A "$HERE")" ]
 }
@@ -1060,7 +1359,8 @@ Project name: proj
 @test "V7-14 --here with a failing repo clone reports it and continues" {
   run_here --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *error*"nope.git"* ]]
+  grep -q '^mnt-workspaces/proj/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -q '^    .*nope\.git' <<<"$stderr"
   [ ! -e "$HERE/mnt-workspaces/proj" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]
@@ -1069,7 +1369,8 @@ Project name: proj
 @test "V7-14 --here with a failing fetch reports it, keeps the clone, and exits 1" {
   run_here --repo "$REPO" --base-ref v99
   [ "$status" -eq 1 ]
-  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
+  output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
+  output_has_timed "mnt-workspaces/proj/ Cloned $REPO"
   [ -d "$HERE/mnt-workspaces/proj/.git" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbx-base" ]
@@ -1087,5 +1388,5 @@ Project name: proj
   [ "$output" = "$HERE/sbxctr.toml" ]
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 0 shadows)"
+  output_has_status "local files OK 0 mounts, 0 shadows"
 }

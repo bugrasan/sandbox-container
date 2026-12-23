@@ -246,7 +246,8 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: $CONF:2: unknown key"*bogus* ]]
+  output_has_error_start "$CONF:2: unknown key"
+  [[ "$output" == *" Error "*bogus* ]]
 }
 
 @test "CF-07 context: a config warning prints once for the dispatch and for config show" {
@@ -926,7 +927,7 @@ tag_version() {
   plain_version
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: installed $HOME/.local/bin/sbxctr.sh"* ]]
+  [[ "$output" == *"$HOME/.local/bin/sbxctr.sh Installed"* ]]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
   [ ! -L "$HOME/.local/bin/sbxctr.sh" ]
   [ "$(stat -c %a "$HOME/.local/bin/sbxctr.sh")" = 755 ]
@@ -939,8 +940,32 @@ tag_version() {
   [ "$status" -eq 0 ]
   [ -L "$TMP/ibin/sbxctr" ]
   [ "$(readlink "$TMP/ibin/sbxctr")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
-sbxctr.sh: linked $TMP/ibin/sbxctr" ]
+  [ "$output" = "$TMP/ibin/sbxctr.sh Installed
+$TMP/ibin/sbxctr Linked" ]
+}
+
+@test "OUT-01 OUT-10 install --progress tty: done glyphs and aligned columns" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr.sh") +Installed *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  assert_tty_columns
+  no_color_codes
+}
+
+@test "OUT-04 install: an invalid --progress is a usage error and installs nothing" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress x
+  assert_usage_error 'install: --progress takes auto, plain, or tty' install
+  [ ! -e "$TMP/ibin" ]
+}
+
+@test "OUT-07 install status lines carry no program prefix" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
+  [ "$status" -eq 0 ]
+  no_prog_prefix
 }
 
 @test "IM-08 install: the sbxctr link makes the installed copy report PROG sbxctr" {
@@ -958,10 +983,10 @@ sbxctr.sh: linked $TMP/ibin/sbxctr" ]
   [ "$status" -eq 0 ]
   [ "$(readlink "$TMP/ibin/sc")" = sbxctr.sh ]
   [ "$(readlink "$TMP/ibin/sbx")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
-sbxctr.sh: linked $TMP/ibin/sbxctr
-sbxctr.sh: linked $TMP/ibin/sc
-sbxctr.sh: linked $TMP/ibin/sbx" ]
+  [ "$output" = "$TMP/ibin/sbxctr.sh Installed
+$TMP/ibin/sbxctr Linked
+$TMP/ibin/sc Linked
+$TMP/ibin/sbx Linked" ]
 }
 
 @test "IM-08 install: --aliases takes a separate value and trims items (OP-12)" {
@@ -1141,13 +1166,13 @@ sbxctr.sh: linked $TMP/ibin/sbx" ]
     --install-dir "$TMP/home2/bin" --aliases=sc --completion=bash,zsh
   [ "$status" -eq 0 ]
   local h=$TMP/home2
-  [ "$output" = "sbxctr.sh: installed $h/bin/sbxctr.sh
-sbxctr.sh: linked $h/bin/sbxctr
-sbxctr.sh: linked $h/bin/sc
-sbxctr.sh: wrote $h/.local/share/bash-completion/completions/sbxctr.sh
-sbxctr.sh: linked $h/.local/share/bash-completion/completions/sbxctr
-sbxctr.sh: linked $h/.local/share/bash-completion/completions/sc
-sbxctr.sh: wrote $h/.local/share/zsh/site-functions/_sbxctr
+  [ "$output" = "$h/bin/sbxctr.sh Installed
+$h/bin/sbxctr Linked
+$h/bin/sc Linked
+$h/.local/share/bash-completion/completions/sbxctr.sh Written
+$h/.local/share/bash-completion/completions/sbxctr Linked
+$h/.local/share/bash-completion/completions/sc Linked
+$h/.local/share/zsh/site-functions/_sbxctr Written
 add this line to ~/.zshrc before compinit:
   fpath=($h/.local/share/zsh/site-functions \$fpath)" ]
   [[ "$stderr" == *"sbxctr.sh: warning: $h/bin is not on PATH"* ]]
@@ -1336,11 +1361,11 @@ add this line to ~/.zshrc before compinit:
   local zd=$XDG_DATA_HOME/zsh/site-functions
   run --separate-stderr "$SCRIPT" install --aliases=sc --completion=bash,zsh --force
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: installed $bin/sbxctr.sh"
-  output_has_line "sbxctr.sh: linked $bin/sbxctr"
-  output_has_line "sbxctr.sh: linked $bin/sc"
-  output_has_line "sbxctr.sh: wrote $bd/sbxctr.sh"
-  output_has_line "sbxctr.sh: wrote $zd/_sbxctr"
+  output_has_line "$bin/sbxctr.sh Installed"
+  output_has_line "$bin/sbxctr Linked"
+  output_has_line "$bin/sc Linked"
+  output_has_line "$bd/sbxctr.sh Written"
+  output_has_line "$zd/_sbxctr Written"
   [ -x "$bin/sbxctr.sh" ]
   [ ! -L "$bin/sbxctr.sh" ]
   cmp "$SCRIPT" "$bin/sbxctr.sh"
@@ -1560,7 +1585,7 @@ compose_config() {
   export XDG_CONFIG_HOME=
   run "$SCRIPT" config gen --user
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $HOME/.config/sbxctr/config.toml" ]
+  [ "$output" = "$HOME/.config/sbxctr/config.toml Written" ]
   [ -f "$HOME/.config/sbxctr/config.toml" ]
   [ ! -e "$HOME/.config/sbxctr/sbxctr.conf" ]
 }

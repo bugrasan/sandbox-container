@@ -1018,7 +1018,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
   - color in the tty form, by the rule of CF-09: `✔` green, `!` yellow, `✘` red, `-` plain
-- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Stale`, `Shadowed`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Updated`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Error`
+- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - plain: the working line is a line of its own, before the status line
@@ -1051,6 +1051,10 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>`; a service that builds: `<var>  Skipped  built locally`; a pull is a slow step (`Pulling`) |
   | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>` |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
+  | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>  <time>`, `sbx-base/  Fetched  <version>  <time>` |
+  | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  see '<PROG> diff <f>'`, with the warning glyph |
+  | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line starts with `DRY-RUN MODE - `, as in Docker Compose (`cmd/display/dryrun.go`) |
+  | V7-13 | `added: <source>`, `enabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled` on stdout |
   | CM-05 | `changed:` and the indented file list | `sbx-base/  Fetched  <version>  <time>`, then one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |

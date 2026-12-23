@@ -80,12 +80,51 @@ agent_cap_add() {
 @test "SH-02 shadow copies the base file and writes the record" {
   sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: shadowed squid.conf: edit sbx-local/squid.conf" ]
+  [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
   cmp "$LOCAL/squid.conf" "$BASE/squid.conf"
   cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
   [ "$(stat -c %a "$LOCAL/squid.conf")" = 644 ]
   [ "$(shadow_records)" = "$(record_of squid.conf)" ]
   [ "$(head -n 1 "$LOCAL/SHADOWS")" = '# sbxctr shadows' ]
+}
+
+@test "SH-02 OUT-10 OUT-06 shadow prints the status line, then the next steps as a command block" {
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
+  local want
+  want="Next steps:
+  # edit sbx-local/squid.conf, then:
+  $RUN_HINT up"
+  [ "$(tail -n 3 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
+  [[ $output != *"edit sbx-local/squid.conf:"* ]]
+  no_prog_prefix
+}
+
+@test "SH-02 OUT-01 shadow --progress tty prints the done glyph" {
+  sbx shadow --progress tty squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ ${lines[0]} =~ ^\ ✔\ squid\.conf\ \ +Shadowed\ \ +sbx-local/squid\.conf$ ]] ||
+    { echo "$output" >&2; return 1; }
+  no_color_codes
+}
+
+@test "OUT-04 shadow takes --progress plain; an invalid value is a usage error" {
+  export SBXCTR_PROGRESS=tty
+  sbx shadow --progress plain squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
+  sbx shadow --progress bogus compose.yaml
+  assert_usage_error 'shadow: --progress takes auto, plain, or tty' shadow
+  [ ! -e "$LOCAL/compose.yaml" ]
+}
+
+@test "OUT-04 an invalid SBXCTR_PROGRESS warns once on shadow and uses auto" {
+  export SBXCTR_PROGRESS=yes
+  sbx shadow squid.conf
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'yes'; using auto"
+  [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
 }
 
 @test "SH-01 SH-02 the record holds source, commit, and the ancestor sha256" {
@@ -178,7 +217,7 @@ agent_cap_add() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   sbx shadow --ack squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: acknowledged squid.conf at v8" ]
+  [ "$output" = "squid.conf Acknowledged v8" ]
   cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
   [ "$(shadow_records)" = "squid.conf	$(manifest_value source)	$NEW_SHA	$(sha_of "$BASE/squid.conf")" ]
   cmp "$LOCAL/squid.conf" "$TMP/mine"
@@ -190,10 +229,19 @@ agent_cap_add() {
   remove_base acceptance.sh
   sbx shadow --ack acceptance.sh
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: acceptance.sh is no longer in the base; sbx-local/acceptance.sh is now an extra file" ]
+  [ "$output" = "acceptance.sh Extra no longer in the base" ]
   [ "$(shadow_records | cut -f1)" = squid.conf ]
   [ ! -e "$LOCAL/.ancestor/acceptance.sh" ]
   [ -f "$LOCAL/acceptance.sh" ]
+}
+
+@test "SH-03 OUT-01 the extra-file line has the warning glyph in the tty form" {
+  make_shadow acceptance.sh
+  remove_base acceptance.sh
+  sbx shadow --ack --progress tty acceptance.sh
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $output =~ ^\ !\ acceptance\.sh\ \ +Extra\ \ +no\ longer\ in\ the\ base$ ]] ||
+    { echo "$output" >&2; return 1; }
 }
 
 @test "SH-03 --ack needs a record" {
@@ -289,7 +337,9 @@ agent_cap_add() {
   rm "$LOCAL/squid.conf"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: SHADOWS lists squid.conf, but sbx-local/squid.conf is missing; the base file applies"
+  # OUT-08: a warning status line with the matching word, not an error
+  grep -Eq '^(sbx-local/)?squid\.conf Missing( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
+  [ "$(error_count)" -eq 0 ]
 }
 
 # --- untracked files in sbx-local/ (SH-06) ---
@@ -298,7 +348,8 @@ agent_cap_add() {
   cp "$BASE/squid.conf" "$LOCAL/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  output_has_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  no_hint
 }
 
 @test "SH-06 up refuses an untracked override" {
@@ -394,21 +445,21 @@ agent_cap_add() {
   make_shadow squid.conf
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: local files OK (0 mounts, 1 shadows)"
+  output_has_status "local files OK 0 mounts, 1 shadows"
 }
 
 @test "CM-09 an edited base file is an error" {
   edit_base squid.conf '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/squid.conf was edited (hash differs from MANIFEST)"
+  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST)"
 }
 
 @test "CM-09 a missing base file is an error" {
   remove_base acceptance.sh
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/acceptance.sh missing"
+  output_has_error "sbx-base/acceptance.sh missing"
 }
 
 @test "CM-09 a base file without a record in MANIFEST is an error" {
@@ -417,7 +468,7 @@ agent_cap_add() {
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/extra.conf is not in MANIFEST"
+  output_has_error "sbx-base/extra.conf is not in MANIFEST"
 }
 
 @test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
@@ -426,7 +477,7 @@ agent_cap_add() {
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+  output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1; install a newer sbxctr.sh"
 }
 
 @test "CM-09 a record whose ancestor is missing is an error" {
@@ -434,7 +485,7 @@ agent_cap_add() {
   rm "$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing"
+  output_has_error "SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing"
 }
 
 @test "CM-09 an ancestor that does not match its record is an error" {
@@ -442,14 +493,14 @@ agent_cap_add() {
   printf 'x\n' >>"$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-local/.ancestor/squid.conf does not match its SHADOWS hash"
+  output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash"
 }
 
 @test "CM-09 MF-01 an edited file below sbx-base/images/ is an error" {
   edit_base images/agent/Dockerfile '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)"
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)"
 }
 
 @test "CM-09 MF-01 a file below sbx-base/images/ without a record is an error" {
@@ -458,7 +509,7 @@ agent_cap_add() {
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: sbx-base/images/agent/extra.sh is not in MANIFEST"
+  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST"
 }
 
 @test "CM-09 a stale shadow is a warning" {
@@ -466,7 +517,9 @@ agent_cap_add() {
   change_base squid.conf '# changed'
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
+  # CM-09, OUT-10: the warning is the status line "<f> Stale"
+  grep -Eq '^squid\.conf Stale( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
+  [ "$(error_count)" -eq 0 ]
 }
 
 @test "CM-09 SY-01 SY-02 WS-02 ST-01 IM-03 invalid keys are errors" {
@@ -484,7 +537,7 @@ agent_cap_add() {
     "stale_shadow 'maybe' is invalid" \
     "[agent] working_dir 'Bad' is invalid: use /workspaces/<repo>[/<path>]" \
     "[proxy] pull_policy 'sometimes' is invalid"; do
-    grep -Fq "sbxctr.sh: error: $l" <<<"$stderr" || { echo "missing: $l" >&2; echo "$stderr" >&2; return 1; }
+    output_has_error_start "$l" || return 1
   done
 }
 
@@ -494,7 +547,7 @@ agent_cap_add() {
   set_key project base_repo "$WS/sbx.git"
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Fq "sbxctr.sh: error: base_repo $WS/sbx.git is writable by the agent" <<<"$stderr"
+  output_has_error_start "base_repo $WS/sbx.git is writable by the agent"
 }
 
 @test "CM-09 errors of several steps are all reported" {
@@ -504,7 +557,8 @@ agent_cap_add() {
   set_key project stale_shadow maybe
   sbx config validate
   [ "$status" -eq 1 ]
-  [ "$(grep -c '^sbxctr\.sh: error: ' <<<"$stderr")" -ge 3 ]
+  [ "$(error_count)" -ge 3 ]
+  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   [[ $output != *"local files OK"* ]]
 }
 
@@ -546,8 +600,8 @@ agent_cap_add() {
   agent_cap_add '[NET_ADMIN, SYS_PTRACE]'
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Eq "^sbxctr\.sh: error: (invariant: )?agent cap_add adds NET_ADMIN, ?SYS_PTRACE$" <<<"$stderr" ||
-    { echo "$stderr" >&2; return 1; }
+  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE\$" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
 }
 
 @test "IV-01 an empty agent cap_add passes" {
@@ -650,7 +704,8 @@ agent_cap_add() {
   agent_network_host
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Eq "^sbxctr\.sh: error: (invariant: )?agent network_mode is 'host', not none$" <<<"$stderr"
+  output_has_error "agent network_mode is 'host', not none" 2>/dev/null ||
+    output_has_error "invariant: agent network_mode is 'host', not none"
 }
 
 @test "IV-05 a failing docker-compose config stops up" {
@@ -666,7 +721,8 @@ hint: run it with COMPOSE_FILE set to see why" ]
   export STUB_CONFIG_RC=1
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -q '^sbxctr\.sh: error: docker-compose config failed' <<<"$stderr"
+  grep -Eq 'docker-compose.* Error .*failed| Error .*docker-compose config failed' <<<"$output" ||
+    { echo "$output" >&2; return 1; }
 }
 
 @test "IV-06 with the broker off the check gets the broker placeholders" {

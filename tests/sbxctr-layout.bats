@@ -238,57 +238,51 @@ log_git() {
   [ "$status" -eq 1 ]
 }
 
-@test "V7-14 init --here: plan, result block, clone block, and next steps" {
+@test "V7-14 AD-77 init --here: label lines, status lines, clone block, and next steps" {
   local d=$TMP/w/_proj n
   mkdir -p "$d"
   cd "$d"
+  # a current Git, so no Outdated line comes between labels and steps
+  fake_git_version 2.56.1
   run --separate-stderr "$SCRIPT" init --here </dev/null
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${lines[0]}" = "Project folder: $d" ]
-  [ "${lines[1]}" = "Project name: proj" ]
-  [ "${lines[2]}" = "  create mnt-home/" ]
-  [ "${lines[3]}" = "  create mnt-workspaces/worktrees/" ]
-  [ "${lines[4]}" = "  create sbx-local/SHADOWS" ]
-  [ "${lines[5]}" = "  create .hidden" ]
-  [ "${lines[6]}" = "  create sbxctr.toml (project root marker and config)" ]
-  [ "${lines[7]}" = '  skip mnt-workspaces/proj/ (no --repo; see "Clone the repo later" at the end)' ]
-  [ "${lines[8]}" = "  fetch sbx-base/ from $BASE_REPO at v7" ]
-  [ "${lines[9]}" = "Git on this machine: $(git --version)" ]
+  [ "${lines[1]}" = "Project name:   proj" ]
   [[ $output != *"relative worktrees:"* ]]
   [[ $output != *useRelativePaths* ]]
-  # The result block (AD-70): one line per plan item, in plan order
-  n=$(grep -nx 'Result:' <<<"$output" | cut -d: -f1)
-  [ -n "$n" ] || { echo "no Result: line: $output" >&2; return 1; }
-  [ "${lines[n]}" = "  [ok]   created mnt-home/" ]
-  [ "${lines[n + 1]}" = "  [ok]   created mnt-workspaces/worktrees/" ]
-  [ "${lines[n + 2]}" = "  [ok]   created sbx-local/SHADOWS" ]
-  [ "${lines[n + 3]}" = "  [ok]   created .hidden" ]
-  [ "${lines[n + 4]}" = "  [ok]   created sbxctr.toml" ]
-  [ "${lines[n + 5]}" = "  [skip] mnt-workspaces/proj/ (no --repo)" ]
-  [[ ${lines[n + 6]} == "  [ok]   "*sbx-base/* ]]
+  [[ $output != *"Result:"* ]]
+  [[ $output != *"Git on this machine"* ]]
+  # one status line per step, in step order (V7-14)
+  assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
+    "sbx-local/SHADOWS Created" ".hidden Created" "sbxctr.toml Created" \
+    "mnt-workspaces/proj/ Skipped no --repo" "sbx-base/ Fetching $BASE_REPO at v7"
+  output_has_timed "sbx-base/ Fetched v7"
+  [ "${lines[2]}" = "mnt-home/ Created" ]
   output_has_line "Clone the repo later:"
   output_has_line "  git clone -- <repo-url> $d/mnt-workspaces/proj"
+  # OUT-06: the current folder is the project folder, so no cd line
   n=${#lines[@]}
-  [ "${lines[n - 5]}" = "Next steps:" ]
-  [ "${lines[n - 4]}" = "  cd $d" ]
+  [ "${lines[n - 4]}" = "Next steps:" ]
   [ "${lines[n - 3]}" = "  # put home mount sources in mnt-home/, then:" ]
   [ "${lines[n - 2]}" = "  $RUN_HINT config mounts" ]
   [ "${lines[n - 1]}" = "  $RUN_HINT up" ]
+  lacks_line_re '^  cd '
   assert_layout "$d"
 }
 
-@test "V7-14 AD-70 the result block keeps the plan order and is plain without a terminal" {
+@test "V7-14 AD-77 the status lines keep the step order and are plain without a terminal" {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output != *$'\e'* ]]
-  sed -n '/^Result:$/,/^$/p' <<<"$output" | grep -E '^  \[' >"$TMP/result"
-  [ "$(wc -l <"$TMP/result")" -eq 7 ] || { cat "$TMP/result" >&2; return 1; }
-  grep -Evq '^  \[(ok|keep|skip|fail)\] {1,3}[^ ]' "$TMP/result" && return 1
-  [[ $(sed -n 6p "$TMP/result") == "  [ok]   "*mnt-workspaces/demo/* ]]
+  assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
+    "sbx-local/SHADOWS Created" ".hidden Created" "sbxctr.toml Created" \
+    "mnt-workspaces/demo/ Cloning $REPO" "mnt-workspaces/demo/ Cloned $REPO" \
+    "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
+  lacks_line_re '^ ?(✔|✘|!|-|…) '
 }
 
-@test "V7-14 AD-70 [ok] is green and [fail] red on a terminal without NO_COLOR" {
+@test "V7-14 OUT-01 the done glyph is green and the error glyph red on a terminal without NO_COLOR" {
   command -v script >/dev/null || skip "script not installed"
   init_fixture
   local cmd
@@ -296,23 +290,27 @@ log_git() {
     "$TMP" "$SCRIPT" "$REPO"
   run run_in_tty "$cmd"
   [ "$status" -eq 1 ]
-  [[ $output == *$'\e[32m[ok]'* ]] || { echo "$output" >&2; return 1; }
-  [[ $output == *$'\e[31m[fail]'* ]]
+  [[ $output =~ $'\e'\[32m\ ?✔ ]] || { echo "$output" >&2; return 1; }
+  [[ $output =~ $'\e'\[31m\ ?✘ ]]
+  [[ $output != *"[ok]"* && $output != *"[fail]"* ]]
 }
 
-@test "V7-14 init plan without --here names the clone, the repo, and the ref" {
+@test "V7-14 init without --here names the clone, the repo, and the ref in its working lines" {
   init_fixture
+  fake_git_version 2.56.1
   run_init --name demo --repo "$REPO" --base-ref dev
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "Project folder: $PROJ" ]
-  [ "${lines[1]}" = "  create mnt-home/" ]
-  output_has_line "  clone mnt-workspaces/demo/ from $REPO"
-  output_has_line "  fetch sbx-base/ from $BASE_REPO at dev"
-  run grep -c '^Project name:' <<<"$output"
-  [ "$output" = 0 ]
+  [ "${lines[1]}" = "Project name:   demo" ]
+  [ "${lines[2]}" = "mnt-home/ Created" ]
+  output_has_line "mnt-workspaces/demo/ Cloning $REPO"
+  output_has_timed "mnt-workspaces/demo/ Cloned $REPO"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at dev"
+  grep -Eq "^sbx-base/ Fetched dev\+${FIX_COMMIT:0:7} $TIME_RE\$" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
 }
 
-@test "V7-14 init --here keeps existing items and an sbx-base/ with MANIFEST" {
+@test "V7-14 O58 init --here reports existing items and an sbx-base/ with MANIFEST as Exists" {
   local d=$TMP/w/_keep
   mkdir -p "$d/mnt-home" "$d/mnt-workspaces/worktrees" "$d/sbx-local"
   printf '# sbxctr shadows\n' >"$d/sbx-local/SHADOWS"
@@ -323,12 +321,12 @@ log_git() {
   log_git
   run --separate-stderr "$SCRIPT" init --here </dev/null
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "  keep mnt-home/"
-  output_has_line "  keep mnt-workspaces/worktrees/"
-  output_has_line "  keep sbx-local/SHADOWS"
-  output_has_line "  keep sbx-base/"
-  output_has_line "  [keep] mnt-home/"
-  output_has_line "  [keep] sbx-base/"
+  output_has_status "mnt-home/ Exists"
+  output_has_status "mnt-workspaces/worktrees/ Exists"
+  output_has_status "sbx-local/SHADOWS Exists"
+  output_has_status "sbx-base/ Exists v7"
+  output_has_status ".hidden Created"
+  [[ $output != *Fetching* ]]
   file_has_line "$d/sbx-base/MANIFEST" '# kept'
   run grep -E '(^| )(ls-remote|fetch)( |$)' "$TMP/git.log"
   [ -z "$output" ]
@@ -371,17 +369,16 @@ log_git() {
   [ "$(entries "$d")" = "" ]
 }
 
-@test "V7-14 SY-05 HN-05 init: a failing fetch prints the error, creates the rest, exits 1" {
+@test "V7-14 SY-05 HN-05 init: a failing fetch prints its Error line, creates the rest, exits 1" {
   init_fixture
   run_init --name demo --repo "$REPO" --base-ref v99
   [ "$status" -eq 1 ]
-  stderr_has_line "error: ref 'v99' not found in $BASE_REPO"
+  output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
+  lacks_line_re 'error: ' "$stderr"
   fetch_hint "$PROJ" >"$TMP/hint"
   grep -Fxq -f "$TMP/hint" <<<"$stderr"
   [ "$(entries "$PROJ")" = ".hidden mnt-home mnt-workspaces sbx-local sbxctr.toml " ]
   [ -d "$PROJ/mnt-workspaces/demo/.git" ]
-  [[ $(grep -E '^  \[fail\] ' <<<"$output") == "  [fail] fetch sbx-base/: "* ]] ||
-    { echo "$output" >&2; return 1; }
 }
 
 @test "V7-14 HN-03 after a failed fetch the next steps start with the fetch hint as comment and command" {
@@ -416,7 +413,7 @@ log_git() {
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "  fetch sbx-base/ from $BASE_REPO at v7"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
   [ "$(manifest_value ref "$PROJ/sbx-base")" = v7 ]
   file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v7"'
 }
@@ -756,7 +753,7 @@ refused_writable() {
   set_key project base_ref nope
   SBXCTR_BASE_REF=v7 sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: sbx-base is up to date (v7)"
+  output_has_status "sbx-base/ Up to date v7"
 }
 
 @test "S13 SY-01 env SBXCTR_BASE_REPO beats the project file" {
@@ -859,7 +856,10 @@ refused_writable() {
 @test "CM-05 update with the same commit and files is up to date" {
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: sbx-base is up to date (v7)" ]
+  # OUT-03: the fetch is a slow step; OUT-10 CM-05: the up-to-date line
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Up to date v7"
+  [[ $output != *"is up to date"* ]]
+  no_prog_prefix
   [ "$(manifest_value version)" = v7 ]
 }
 
@@ -869,11 +869,14 @@ refused_writable() {
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: updated sbx-base: v7 -> v8
-changed:
-  acceptance.sh   [removed]
-  extra.conf   [added]
-  squid.conf" ]
+  # OUT-10 CM-05: the Fetched line, then one Changed line per changed file
+  output_has_timed "sbx-base/ Fetched v8"
+  assert_status_order "sbx-base/ Fetched v8" "squid.conf Changed"
+  grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -Eq '^extra\.conf Changed( |$)' <<<"$output"
+  output_has_line "squid.conf Changed"
+  [[ $output != *"changed:"* ]]
+  lacks_line_re '^  (acceptance\.sh|extra\.conf|squid\.conf)'
   [ "$(manifest_value version)" = v8 ]
   [ -f "$BASE/extra.conf" ]
   [ ! -e "$BASE/acceptance.sh" ]
@@ -896,10 +899,10 @@ changed:
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: updated sbx-base: v7 -> v8
-changed:
-  squid.conf
-stale shadows:
+  output_has_timed "sbx-base/ Fetched v8"
+  output_has_line "squid.conf Changed"
+  [[ $output != *"changed:"* ]]
+  [ "$(tail -n 2 <<<"$output")" = "stale shadows:
   squid.conf   (run '$RUN_HINT diff squid.conf')" ]
 }
 
@@ -910,10 +913,10 @@ stale shadows:
   tree_sum "$DEMO" >"$TMP/before"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "sbxctr.sh: would update sbx-base: v7 -> v8
-changed:
-  squid.conf
-stale shadows:
+  output_has_line "sbxctr.sh: would update sbx-base: v7 -> v8"
+  output_has_line "squid.conf Changed"
+  [[ $output != *"changed:"* ]]
+  [ "$(tail -n 2 <<<"$output")" = "stale shadows:
   squid.conf   (run '$RUN_HINT diff squid.conf')" ]
   tree_sum "$DEMO" | diff "$TMP/before" -
 }
@@ -1101,7 +1104,8 @@ stale shadows:
   rm -rf "$WS/demo"
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: mnt-workspaces/demo missing"
+  output_has_error "mnt-workspaces/demo missing"
+  no_hint
 }
 
 @test "WS-02 S13 working_dir in config.toml warns as a project setting and is skipped" {
@@ -1150,8 +1154,10 @@ relpath_calls() {
 docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativePaths true" ] ||
     { stub_log >&2; return 1; }
   assert_order '^docker-compose up ' '^docker-compose exec -T agent git -C /workspaces/demo config'
-  grep -Fxq "sbxctr.sh: set worktree.useRelativePaths in mnt-workspaces/demo" <<<"$output"$'\n'"$stderr"
-  grep -Fxq "sbxctr.sh: set worktree.useRelativePaths in mnt-workspaces/later" <<<"$output"$'\n'"$stderr"
+  # OUT-10 WS-04: one status line per repo on stdout
+  output_has_line "mnt-workspaces/demo/ Set worktree.useRelativePaths"
+  output_has_line "mnt-workspaces/later/ Set worktree.useRelativePaths"
+  [[ $output$stderr != *"sbxctr.sh: set worktree"* ]]
   [[ $output$stderr != *mnt-workspaces/fine* ]]
 }
 
@@ -1201,7 +1207,10 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   git -C "$WS/demo" config worktree.useRelativePaths false
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: mnt-workspaces/demo: worktree.useRelativePaths is not true; 'up' sets it"
+  # CM-09, OUT-08: a warning status line (not Error) for the repo
+  grep -Eq "^mnt-workspaces/demo/? [A-Z][a-z]+( [a-z]+)*( .*)?worktree\.useRelativePaths is not true; 'up' sets it\$" <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+  [ "$(error_count)" -eq 0 ]
 }
 
 @test "WS-04 config validate is silent about it with relative_worktrees = off" {
@@ -1218,7 +1227,7 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
     set_key project relative_worktrees "$v"
     sbx config validate
     [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
-    stderr_has_line "sbxctr.sh: error: [project] relative_worktrees is '$v'; use \"on\" or \"off\""
+    output_has_error "[project] relative_worktrees is '$v'; use \"on\" or \"off\"" || return 1
   done
 }
 
@@ -1309,7 +1318,9 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.claude:/home/vscode/.claude"'
   cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
   [ "$(shadow_records)" = "compose.mounts.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.mounts.yaml")" ]
-  output_has_line "sbxctr.sh: wrote sbx-local/compose.mounts.yaml (1 mounts)"
+  assert_status_order "compose.mounts.yaml Shadowed sbx-local/compose.mounts.yaml" \
+    "compose.mounts.yaml Written 1 mounts"
+  no_prog_prefix
 }
 
 @test "WS-06 config mounts adds an entry for a new mnt-home folder" {
@@ -1374,7 +1385,7 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   write_mounts_file .gone
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: source missing: mnt-home/.gone"
+  output_has_error "source missing: mnt-home/.gone"
 }
 
 @test "WS-06 a mount entry maps mnt-home/<source> to /home/vscode/<target>" {
@@ -1451,17 +1462,17 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   for t in sha256sum jq; do
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
-    grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+    grep -Eq "^$t Missing( |\$)" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
   done
 }
 
-@test "CM-10 doctor lists sha256sum and jq as ok" {
+@test "CM-10 OUT-10 doctor lists sha256sum and jq as OK" {
   stub_tool git 'git version 2.53.0'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   for t in sha256sum jq; do
-    grep -q "^ok .*$t" <<<"$output" || { echo "$t: $output" >&2; return 1; }
+    grep -Eq "^$t OK( |\$)" <<<"$output" || { echo "$t: $output" >&2; return 1; }
   done
 }
 
@@ -1469,7 +1480,7 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   stub_tool git 'git version 2.47.3'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [[ $output == *"git 2.47.3"*"2.48"* ]]
+  grep -Eq '^git Outdated 2\.47\.3 .*2\.48' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
 # --- help, usage, completion, version (V7) ---
@@ -1661,10 +1672,11 @@ EOF
     { echo "$got" >&2; return 1; }
 }
 
-@test "V7-15 completion: shadow offers --ack, --help, and the base file names" {
+@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --progress, and the base file names" {
   gen_completion
   # shellcheck disable=SC2086
-  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help $BASE_FILES)" ]
+  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --progress $BASE_FILES)" ]
+  [ "$(bash_complete sbxctr shadow --progress '')" = "$(words auto plain tty)" ]
 }
 
 @test "V7-15 completion: diff offers --help and the shadowed file names" {
@@ -1902,11 +1914,12 @@ EOF2
   cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
   sbx config validate
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: source missing: mnt-home/.gone"
-  stderr_has_line "sbxctr.sh: error: duplicate source '.dup'"
-  stderr_has_line "sbxctr.sh: error: mnt-workspaces/nowhere missing"
-  grep -q "^sbxctr.sh: error: stale_shadow 'maybe' is invalid" <<<"$stderr"
-  grep -q "^sbxctr.sh: error: \[project\] relative_worktrees is 'no'" <<<"$stderr"
+  output_has_error "source missing: mnt-home/.gone"
+  output_has_error "duplicate source '.dup'"
+  output_has_error "mnt-workspaces/nowhere missing"
+  output_has_error_start "stale_shadow 'maybe' is invalid"
+  output_has_error_start "[project] relative_worktrees is 'no'"
+  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   no_hint
 }
 

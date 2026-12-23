@@ -669,7 +669,9 @@ expect_config_error() {
   write_mounts_file .config/gh
   run "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
-  [[ "$output" == *"warning"*".config/gh"*"broker"* ]]
+  # OUT-08: a warning (the old line or a status line), never an error
+  [[ "$output" == *".config/gh"*"broker"* ]]
+  [ "$(error_count)" -eq 0 ]
 }
 
 @test "config validate --project does not count or print user file problems (F3)" {
@@ -691,8 +693,10 @@ expect_config_error() {
     write_mounts_file "$t"
     run "$SCRIPT" config validate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"warning"*"$t"*"broker"* ]] || { echo "$t: $output" >&2; return 1; }
-    [ "$(grep -c "warning" <<<"$output")" -eq 1 ] || { echo "$t: $output" >&2; return 1; }
+    [[ "$output" == *"$t"*"broker"* ]] || { echo "$t: $output" >&2; return 1; }
+    [ "$(grep -cE -- "$(ere "$t")[ :].*gh credentials" <<<"$output")" -eq 1 ] ||
+      { echo "$t: $output" >&2; return 1; }
+    [ "$(error_count)" -eq 0 ] || { echo "$t: $output" >&2; return 1; }
   done
 }
 
@@ -705,7 +709,7 @@ expect_config_error() {
   write_mounts_file .claude .config/other
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  [[ "$output" != *"warning"* ]]
+  [[ "$output" != *"warning"* && "$output" != *"gh credentials"* ]]
 }
 
 # --- config validate broker check (CF-56 to CF-58) ---
@@ -715,7 +719,7 @@ expect_config_error() {
   write_conf '[broker]' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: gh_apps_client_id is not set"* ]]
+  output_has_error_start "gh_apps_client_id is not set"
   [[ "$output" != *"broker settings OK"* ]]
 }
 
@@ -724,7 +728,7 @@ expect_config_error() {
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  output_has_error_start "key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"
 }
 
 @test "config validate: an invalid broker_refresh exits 1 (CF-56)" {
@@ -733,7 +737,7 @@ expect_config_error() {
     'gh_apps_installation_id = "12345"' 'broker_refresh = "5"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: broker_refresh '5' is invalid"* ]]
+  output_has_error_start "broker_refresh '5' is invalid"
 }
 
 @test "config validate: no origin reports exactly one error with the hint (CF-56)" {
@@ -742,7 +746,7 @@ expect_config_error() {
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
-  [ "$(grep -c 'error:' <<<"$output")" -eq 1 ]
+  [ "$(error_count)" -eq 1 ]
 }
 
 @test "config validate: every broker problem is its own error line (D3)" {
@@ -752,9 +756,9 @@ expect_config_error() {
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: gh_apps_client_id is not set"* ]]
-  [[ "$output" == *"error: broker_refresh '5' is invalid"* ]]
-  [[ "$output" == *"error: key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
+  output_has_error_start "gh_apps_client_id is not set"
+  output_has_error_start "broker_refresh '5' is invalid"
+  output_has_error_start "key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"
   [[ "$output" != *"broker_revoke_grace"* ]]
   [[ "$output" != *"broker settings OK"* ]]
 }
@@ -766,7 +770,7 @@ expect_config_error() {
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *bogus_key* ]]
-  [[ "$output" == *"error: key file"* ]]
+  output_has_error_start "key file"
 }
 
 @test "broker on: up and start report all broker problems in one run (D4)" {
@@ -797,7 +801,7 @@ expect_config_error() {
   broker_fixture
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: broker settings OK"
+  output_has_line "broker settings OK"
 }
 
 @test "config validate: the broker off prints no broker line (CF-57)" {
@@ -1223,7 +1227,7 @@ assert_broker_wait_failed() {
   write_proj '[proxy]' 'proxy_timeout = "700"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbxctr.sh: error: proxy_timeout '700' is invalid"* ]]
+  output_has_error_start "proxy_timeout '700' is invalid"
 }
 
 @test "config validate: proxy_timeout and broker problems are reported in one run" {
@@ -1232,8 +1236,8 @@ assert_broker_wait_failed() {
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: proxy_timeout '1' is invalid"* ]]
-  [[ "$output" == *"error: key file"* ]]
+  output_has_error_start "proxy_timeout '1' is invalid"
+  output_has_error_start "key file"
   [[ "$output" != *"broker settings OK"* ]]
 }
 
@@ -1241,8 +1245,8 @@ assert_broker_wait_failed() {
   write_proj '[broker]' 'enabled = "maybe"' '[proxy]' 'proxy_timeout = "x"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: "*"'maybe'"* ]]
-  [[ "$output" == *"error: proxy_timeout 'x' is invalid"* ]]
+  [[ "$output" == *" Error "*"'maybe'"* ]]
+  output_has_error_start "proxy_timeout 'x' is invalid"
 }
 
 # --- key-load failure and interrupts (CMD-32) ---

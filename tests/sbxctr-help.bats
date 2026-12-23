@@ -723,6 +723,9 @@ check_cmd_help() {
   done
 }
 
+# Option line of --progress (OUT-04)
+PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
+
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
     'init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' \
@@ -735,10 +738,10 @@ check_cmd_help() {
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
     '--base-ref <ref>|base branch, tag, or commit (default v7)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
-    '--interactive|ask for missing values and confirm the plan'
+    '--interactive|ask for missing values and confirm the plan' "$PROGRESS_OPT"
   check_cmd_help update 'update [--dry-run]' \
     'Fetch the base snapshot again and list the shadows that became stale.' \
-    '--dry-run|update: change nothing; gen: print to stdout'
+    '--dry-run|update: change nothing; gen: print to stdout' "$PROGRESS_OPT"
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
     '--service <name>|service: agent (default), proxy, or broker' \
@@ -780,6 +783,7 @@ Options:
   --aliases <list>          extra command names, comma-separated (key aliases)
   --write                   install into the user completion folder
   --force                   allow tagged builds and replace existing targets
+  --progress <mode>         progress output: auto, plain, or tty
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -802,6 +806,7 @@ Options:
   --completion <list>       shells for completion, comma-separated: bash, zsh
   --no-completion           install no shell completion
   --force                   allow tagged builds and replace existing targets
+  --progress <mode>         progress output: auto, plain, or tty
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -844,17 +849,36 @@ EOF
     'Write a commented config template.' "$user" "$project" \
     '--dry-run|update: change nothing; gen: print to stdout' \
     '--diff|print a diff; write nothing' \
-    '--force|overwrite an existing target; keep a backup'
+    '--force|overwrite an existing target; keep a backup' "$PROGRESS_OPT"
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.'
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
     'Check the config files; in a project also base, shadows, and mounts.' \
-    "$user" "$project"
+    "$user" "$project" "$PROGRESS_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
     '--update|merge new mount folders into the file (default)' \
     '--force|overwrite an existing target; keep a backup' \
-    '--diff|print a diff; write nothing'
+    '--diff|print a diff; write nothing' "$PROGRESS_OPT"
+}
+
+@test "OUT-04 H-10 every command with status lines lists --progress; the others do not" {
+  local want words
+  want=$(printf '  %-26s%s' '--progress <mode>' 'progress output: auto, plain, or tty')
+  for words in init update shadow "config mounts" "config gen" "config validate" \
+    "images lock" "images update" install completion doctor; do
+    # shellcheck disable=SC2086
+    run_help help $words
+    output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
+    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | tail -n 2 | head -n 1)" = \
+      "$(printf '  %-26s%s' '-h, --help' 'show this help')" ] || { echo "help $words: -h not last" >&2; return 1; }
+  done
+  for words in diff exec "config show" "config path" "config keys" "pm up" up build \
+    ps "pm down" "pm test" help; do
+    # shellcheck disable=SC2086
+    run_help help $words
+    [[ $output != *--progress* ]] || { echo "help $words lists --progress" >&2; return 1; }
+  done
 }
 
 # Option lines of H-10 for the broker run options
