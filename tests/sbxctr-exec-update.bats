@@ -392,12 +392,13 @@ Exit codes: 0 ok, 1 error, 2 usage"
   no_color_codes
 }
 
-@test "OUT-10 CM-05 update: the Fetched line, then one Changed line per changed base file" {
+@test "OUT-10 CM-05 update: the Updated line, then one Changed line per changed base file" {
   release_v8_squid
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "sbx-base/ Fetched v8"
-  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8" "squid.conf Changed"
+  output_has_timed "sbx-base/ Updated v7 -> v8"
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Updated v7 -> v8" "squid.conf Changed"
+  no_prog_prefix
   [[ $output != *"changed:"* ]]
 }
 
@@ -484,7 +485,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   release_v8_squid
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: updated sbx-base: v7 -> v8"
+  output_has_timed "sbx-base/ Updated v7 -> v8"
   [ "$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )" = "$before" ]
 }
 
@@ -540,7 +541,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   # --dry-run writes nothing and needs no lock
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: would update sbx-base: v7 -> v8"
+  output_has_timed "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
   release_held
   wait_held
   [ "$HELD_STATUS" -eq 0 ]
@@ -641,7 +642,7 @@ first_line() {
   release_v8_squid
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: updated sbx-base: v7 -> v8"* ]]
+  output_has_timed "sbx-base/ Updated v7 -> v8"
   [[ "$stderr" == *"$WARNING"* ]]
   grep -q '^docker-compose down -v ' "$STUB_LOG"
   grep -q '^docker-compose up -d ' "$STUB_LOG"
@@ -710,7 +711,7 @@ STUB
   release_v8_squid
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
-  output_has_line "sbxctr.sh: updated sbx-base: v7 -> v8"
+  output_has_timed "sbx-base/ Updated v7 -> v8"
   stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
   [ "$(manifest_value version)" = v8 ]
   no_compose_call

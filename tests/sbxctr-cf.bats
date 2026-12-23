@@ -1475,7 +1475,7 @@ hint: run 'sbxctr.sh update'" ]
   run "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
   [[ "$output" == *"disabled: .gone"* ]]
-  [[ "$output" == *"added: .copilot"* ]]
+  output_has_line ".copilot Added"
   {
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
@@ -1493,7 +1493,7 @@ hint: run 'sbxctr.sh update'" ]
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
-  [[ "$output" != *added:* && "$output" != *disabled:* && "$output" != *enabled:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1504,7 +1504,9 @@ hint: run 'sbxctr.sh update'" ]
   assert_status_order "compose.mounts.yaml Shadowed sbx-local/compose.mounts.yaml" \
     "compose.mounts.yaml Written 1 mounts"
   no_prog_prefix
-  [ "$stderr" = "enabled: .claude" ]
+  # OUT-10 V7-13: the Enabled line is on stdout; stderr stays empty
+  output_has_line ".claude Enabled"
+  [ -z "$stderr" ]
   uncommented "$BASE/compose.mounts.yaml" .claude | assert_file_is "$MOUNTS_FILE"
   [ "$(shadow_records | cut -f1)" = compose.mounts.yaml ]
   cmp "$BASE/compose.mounts.yaml" "$LOCAL/.ancestor/compose.mounts.yaml"
@@ -1581,9 +1583,9 @@ nested_enabled() {
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache/uv"
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
-  output_has_line "enabled: .config/gh"
-  output_has_line "enabled: .cache/uv"
-  [[ "$output" != *added:* ]]
+  output_has_line ".config/gh Enabled"
+  output_has_line ".cache/uv Enabled"
+  [[ "$output" != *added:* && "$output" != *" Added"* ]]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
   file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.config/gh:/home/vscode/.config/gh:ro"'
   file_lacks "$MOUNTS_FILE" '../mnt-home/.config:'
@@ -1598,7 +1600,7 @@ nested_enabled() {
   run "$SCRIPT" config mounts --force
   [ "$status" -eq 0 ]
   [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
-  [[ "$output" != *added:* && "$output" != *enabled:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
   cmp "$BASE/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
@@ -1614,19 +1616,19 @@ nested_enabled() {
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  output_has_line "enabled: .config/gh"
+  output_has_line ".config/gh Enabled"
   [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
-  [[ "$output" != *added:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* ]]
   uncommented "$BASE/compose.mounts.yaml" .config/gh |
     assert_file_is "$MOUNTS_FILE"
   mkdir "$DEMO/mnt-home/.cache/uv"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  output_has_line "enabled: .cache/uv"
+  output_has_line ".cache/uv Enabled"
   nested_enabled | assert_file_is "$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" != *enabled:* && "$output" != *added:* ]]
+  [[ "$output" != *enabled:* && "$output" != *" Enabled"* && "$output" != *added:* && "$output" != *" Added"* ]]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
 }
 
@@ -1650,8 +1652,9 @@ update_fixture() {
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"disabled: .gone"* ]]
-  [[ "$output" == *"added: .copilot"* ]]
-  [[ "$output" != *"added: .cache"* ]]
+  output_has_line ".copilot Added"
+  lacks_line_re '^\.cache[^ ]* Added'
+  [[ "$output" != *"added:"* ]]
   {
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
@@ -1670,8 +1673,8 @@ update_fixture() {
   mkdir "$DEMO/mnt-home/.gone"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"enabled: .gone"* ]]
-  [[ "$output" != *"added:"* ]]
+  output_has_line ".gone Enabled"
+  [[ "$output" != *"added:"* && "$output" != *" Added"* ]]
   {
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
     entry .claude
@@ -1686,8 +1689,8 @@ update_fixture() {
   mkdir "$DEMO/mnt-home/.copilot" "$DEMO/mnt-home/.foo"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"enabled: .copilot"* ]]
-  [[ "$output" == *"added: .foo"* ]]
+  output_has_line ".copilot Enabled"
+  output_has_line ".foo Added"
   {
     uncommented "$BASE/compose.mounts.yaml" .copilot
     entry .foo
@@ -1704,7 +1707,7 @@ update_fixture() {
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" != *added:* && "$output" != *disabled:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1745,7 +1748,7 @@ update_fixture() {
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
   [[ "$output" == *"line not checked"* ]]
-  [[ "$output" != *added:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1756,7 +1759,7 @@ update_fixture() {
     >"$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"added: .claude"* ]]
+  output_has_line ".claude Added"
   {
     printf 'services:\n  agent:\n    volumes:\n'
     entry .claude

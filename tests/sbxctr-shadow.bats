@@ -300,8 +300,8 @@ agent_cap_add() {
   release_v8_squid
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "stale shadows:"
-  output_has_line "  squid.conf   (run '$RUN_HINT diff squid.conf')"
+  output_has_line "squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  [[ $output != *"stale shadows:"* ]]
 }
 
 @test "ST-04 up --unsafe does not skip the stale check" {

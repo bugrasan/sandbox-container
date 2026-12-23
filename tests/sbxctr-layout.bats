@@ -497,7 +497,7 @@ log_git() {
   base_change dev 'printf "# two\n" >>sbx-base/squid.conf'
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: updated sbx-base: dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
+  output_has_timed "sbx-base/ Updated dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
   [ "$(manifest_value commit)" = "$NEW_SHA" ]
 }
 
@@ -869,9 +869,10 @@ refused_writable() {
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # OUT-10 CM-05: the Fetched line, then one Changed line per changed file
-  output_has_timed "sbx-base/ Fetched v8"
-  assert_status_order "sbx-base/ Fetched v8" "squid.conf Changed"
+  # OUT-10 CM-05: the Updated line, then one Changed line per changed file
+  output_has_timed "sbx-base/ Updated v7 -> v8"
+  assert_status_order "sbx-base/ Updated v7 -> v8" "squid.conf Changed"
+  [[ $output != *"updated sbx-base"* ]]
   grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Eq '^extra\.conf Changed( |$)' <<<"$output"
   output_has_line "squid.conf Changed"
@@ -899,26 +900,50 @@ refused_writable() {
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "sbx-base/ Fetched v8"
+  output_has_timed "sbx-base/ Updated v7 -> v8"
   output_has_line "squid.conf Changed"
   [[ $output != *"changed:"* ]]
-  [ "$(tail -n 2 <<<"$output")" = "stale shadows:
-  squid.conf   (run '$RUN_HINT diff squid.conf')" ]
+  # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
+  output_has_line "squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  lacks_line_re '^compose\.yaml Stale'
+  [[ $output != *"stale shadows:"* ]]
 }
 
-@test "CM-05 update --dry-run prints would update and writes nothing" {
+@test "CM-05 OUT-01 the Stale line of update has the warning glyph in the tty form" {
+  make_shadow squid.conf
+  release_v8_squid
+  set_key project base_ref v8
+  sbx update --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq "^ ! squid\.conf +Stale +see '$RUN_HINT diff squid\.conf'\$" <<<"$(tty_lines)" ||
+    { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ sbx-base/ +Updated +v7 -> v8 +[0-9]+\.[0-9]s$' <<<"$(tty_lines)"
+}
+
+@test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
   make_shadow squid.conf
   release_v8_squid
   set_key project base_ref v8
   tree_sum "$DEMO" >"$TMP/before"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: would update sbx-base: v7 -> v8"
-  output_has_line "squid.conf Changed"
-  [[ $output != *"changed:"* ]]
-  [ "$(tail -n 2 <<<"$output")" = "stale shadows:
-  squid.conf   (run '$RUN_HINT diff squid.conf')" ]
+  output_has_timed "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
+  output_has_line "DRY-RUN MODE - squid.conf Changed"
+  output_has_line "DRY-RUN MODE - squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  # no status line without the prefix, and no old words
+  lacks_line_re '^(sbx-base/ (Updated|Fetched|Up to date)|squid\.conf (Changed|Stale))'
+  [[ $output != *"would update"* && $output != *"changed:"* && $output != *"stale shadows:"* ]]
   tree_sum "$DEMO" | diff "$TMP/before" -
+}
+
+@test "CM-05 OUT-10 update --dry-run of a missing sbx-base/ prints a DRY-RUN MODE Fetched line" {
+  chmod -R u+w "$BASE"
+  rm -rf "$BASE"
+  sbx update --dry-run
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_timed "DRY-RUN MODE - sbx-base/ Fetched v7"
+  [[ $output != *"would fetch"* ]]
+  [ ! -e "$BASE" ]
 }
 
 @test "CM-05 CM-02 update fetches sbx-base/ when it is missing" {
@@ -928,6 +953,9 @@ refused_writable() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(manifest_value version)" = v7 ]
   [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
+  # OUT-10 CM-05: without an old base the status line is Fetched
+  output_has_timed "sbx-base/ Fetched v7"
+  [[ $output != *"fetched sbx-base"* ]]
 }
 
 @test "LY-06 SY-06 update leaves the new base read-only and no temp folder" {
@@ -1329,7 +1357,9 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   sbx config mounts --update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.foo:/home/vscode/.foo"'
-  [[ $stderr == *"added: .foo"* ]]
+  # OUT-10 V7-13: a status line on stdout, no longer on stderr
+  output_has_line ".foo Added"
+  [[ $stderr != *"added: .foo"* ]]
 }
 
 @test "SH-07 config mounts --force regenerates from sbx-base/ and keeps a backup" {
