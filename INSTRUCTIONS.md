@@ -338,6 +338,11 @@ base_repo = "git@github.com:<owner>/sandbox-container.git"
 base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"
 ```
 
+A local `base_repo` must be a folder the agent cannot write.
+`sbxctr` refuses one whose repo folder, `.git`, gitdir, or commondir lies in `mnt-workspaces/` or `mnt-home/`.
+Use a plain clone or `git worktree` outside the project; avoid `git-new-workdir` copies and symlinks inside `.git`.
+A full commit hash as `base_ref` keeps the agent from changing what the fetch installs (`docs/threat-model.md`, TD-21 in `docs/tech-debt.md`).
+
 - Both keys are allowed in the user file and in `sbxctr.toml`; `init --base-repo` and `--base-ref` write them into `sbxctr.toml`
 - A partial commit hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`
 - `http://`, `git://`, and `file://` URLs are refused

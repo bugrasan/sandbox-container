@@ -1279,3 +1279,18 @@ Decision:
 
 Consequences:
 - The invariant check guards against mistakes in self-written shadows only as far as listed; the agent itself can never write them (LY-05)
+
+## AD-76 – a threat model as the yardstick for review findings
+
+Context:
+- Automated reviewers (Copilot, `/code-review`) report every theoretical path as a security finding
+- Without a written threat model, each finding needed a new discussion; BUG-02 and BUG-08 of PR #52 differ only in how likely their setup is
+
+Decision:
+- `docs/threat-model.md` defines the system, assets, attacker, threats, and the out-of-scope assumptions, in the four questions of the Threat Modeling Manifesto, with STRIDE categories
+- Security findings are triaged with its TM-06: out of scope when they need a TM-05 precondition; else SSVC (CISA decision table) decides between a fix now and a tech-debt entry
+- BUG-08 (symlinked refs or objects inside a `.git` folder outside the project) needs a hand-made setup, so it is accepted as TD-21
+
+Consequences:
+- A change to a boundary, service, mount, or credential path updates `docs/threat-model.md` in the same pull request (TM-07)
+- Reviewers can close a finding with a reference to TM-05 instead of a fix

@@ -507,6 +507,13 @@ Statements marked "unverified" or "untested" have not been run.
 - As a base file it comes with every snapshot, and the `MANIFEST` hash covers it
 - A project can shadow it like every base file, for example to add a check for its own hosts
 
+## Security reviews
+
+**How are security findings from reviews triaged?**
+- Against `docs/threat-model.md`: a finding that needs a setup from TM-05 (out of scope) is closed with a reference to it
+- Other findings get an SSVC rating (TM-06): act or attend means a fix in the same pull request, track means a `docs/tech-debt.md` entry
+- AD-76 in `docs/arch-decisions.md` records this rule
+
 ## Origin
 
 **Where does this repository come from?**

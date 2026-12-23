@@ -1,8 +1,9 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
-TD-01 to TD-09 and TD-11 to TD-20 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-21 are not workarounds for upstream defects, so no upstream issue exists.
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
+TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
 TD-03 is resolved and stays here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
@@ -176,3 +177,15 @@ TD-10 is a workaround for an upstream defect and links it.
 - Unverified: no test forces the write error
 - Fix: write `MANIFEST` to a temporary file, check every write, then rename it
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+
+## TD-21 – local `base_repo` with symlinked refs or objects inside `.git`
+
+- The SY-02 check resolves the repo folder, a `.git` symlink, the `gitdir:` of a `.git` file, and its `commondir`, then refuses any of them that the agent can write
+- It does not follow symlinks inside those folders (`refs/`, `packed-refs`, `objects/`), nor `objects/info/alternates`
+- Symlinked `refs/` or `packed-refs` into `mnt-workspaces/` would let the agent move `base_ref` when it is a branch or tag; the legacy `git-new-workdir` script creates such symlinks
+- Symlinked `objects/` or alternates only let the agent break the fetch: Git checks object hashes, and a test with a replaced object failed with `fatal: missing blob object`
+- Rating: SSVC (CISA table) none, no, partial, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:L/I:L/A:N` gives 3.9
+- Why accepted: it needs a setup you build by hand on the host, which the threat model puts out of scope ([TM-05](threat-model.md#tm-05--out-of-scope-trusted-by-assumption))
+- Workaround: for a local `base_repo`, use a plain clone or `git worktree`, or set `base_ref` to a full commit hash
+- Fix: also run the check on the real path of `refs/`, `packed-refs`, and `objects/` in each resolved folder, and on each alternates entry
+- Decision: [AD-76](arch-decisions.md#ad-76--a-threat-model-as-the-yardstick-for-review-findings)
