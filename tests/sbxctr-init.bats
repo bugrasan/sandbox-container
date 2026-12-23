@@ -1151,7 +1151,7 @@ Next steps:
   [ "${lines[1]}" = "Project name:   proj" ]
   [ "${lines[2]}" = "Clone:          $REPO into mnt-workspaces/proj/" ]
   [ "${lines[3]}" = "Base:           $BASE_REPO at v7" ]
-  [[ "$stderr" == *"Proceed? [y/N] "* ]]
+  [[ "$stderr" == *"Proceed? [y/N]"* ]]
   output_has_status "mnt-home/ Created"
 }
 
@@ -1334,7 +1334,7 @@ Next steps:
 @test "V7-14 IN-08 --here --interactive asks Proceed after the label lines; y proceeds" {
   run_here_input y --interactive --repo "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"Proceed? [y/N] "* ]]
+  [[ "$stderr" == *"Proceed? [y/N]"* ]]
   [ -f "$HERE/sbxctr.toml" ]
   [ -d "$HERE/mnt-workspaces/proj/.git" ]
 }

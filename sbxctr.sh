@@ -1257,11 +1257,19 @@ fetch_hint() {
     '  # base_ref = "<branch>"'
 }
 
+# O54: prints the last 5 non-blank lines of Git's output on stdin, indented
+# by 4 spaces; init shows them below the error line of a clone or fetch
+git_tail() {
+  sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^/    /'
+}
+
 # Dies with the SY-05 message for ref $1 and the fetch hint; the Git error
-# is in FETCH_WORK
+# is in FETCH_WORK. With FETCH_TAIL=1 (init) Git's last lines come before it
+FETCH_TAIL=0
 fetch_failed() {
   local line=''
   IFS= read -r line <"$FETCH_WORK/git.err" || true
+  ((!FETCH_TAIL)) || git_tail <"$FETCH_WORK/git.err" >&2
   die "cannot fetch $1 from $BASE_URL: ${line:-git failed}" "$(fetch_hint)"
 }
 
@@ -3868,21 +3876,39 @@ project_template() {
 
 ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
 
-# Prints the init error line "error: <message>" for message $1 (red on a
-# terminal) and its hint as die does (HN-01, HN-03); a given $2 keeps $1
-# whole and is the hint (empty: the default hint), else the step split off
-# $1, else the default hint; init goes on, but exits 1
-red_error() {
-  ERR_MSG=$1 ERR_HINT=''
-  (($# >= 2)) || split_message "$1"
-  hints_on || true
-  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[31m%s\e[0m\n' "error: $ERR_MSG" >&2
-  else
-    printf '%s\n' "error: $ERR_MSG" >&2
-  fi
-  print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
+# V7-14 O52: a failed clone or fetch (a slow step) ends with the error status
+# line of object $1 and reason $2, then hint $3 (HN-01) and Git's last lines
+# (text $4, from git_tail, O54) on stderr; init goes on, but exits 1
+init_fail() {
+  st_done err "$1" Error "$2"
+  print_hint "$3"
+  [ -z "${4-}" ] || printf '%s\n' "$4" >&2
   INIT_FAILED=1
+}
+
+# V7-14 O52: a failed step 1 to 3 prints the error status line of object $1
+# and reason $2, and its hint, then stops init: the later steps need it
+init_stop() {
+  st_line err "$1" Error "$2"
+  print_hint "check that you can write to $INIT_DIR, then run '$RUN init --here' in it"
+  exit 1
+}
+
+# Runs command $2... of step 1 to 3 for object $1; on a failure its stderr,
+# after the last ': ' (such as "Permission denied"), is the reason of init_stop
+init_try() {
+  local obj=$1 err
+  shift
+  err=$("$@" 2>&1 >/dev/null) && return 0
+  err=${err##*: }
+  init_stop "$obj" "${err:-failed}"
+}
+
+# Runs command $2... with stdout to file $1 (a file that init writes)
+init_put() {
+  local f=$1
+  shift
+  "$@" >"$f"
 }
 
 # Prints a name derived from repo URL or path $1; prints nothing if none fits
@@ -3911,13 +3937,10 @@ check_name() {
   reject_reserved "$1"
 }
 
-# Prints the plan line of folder $2 ("<item>/"), or dies when item $1 of the
-# project folder exists and is not a folder (V7-14)
-plan_dir() {
-  if [ -d "$INIT_DIR/$1" ]; then echo "  keep $2"
-  elif [ -e "$INIT_DIR/$1" ] || [ -L "$INIT_DIR/$1" ]; then
+# Dies when item $1 of the project folder exists and is not a folder (V7-14)
+init_check_dir() {
+  if [ ! -d "$INIT_DIR/$1" ] && { [ -e "$INIT_DIR/$1" ] || [ -L "$INIT_DIR/$1" ]; }; then
     die "$INIT_DIR/$1 exists and is not a folder"
-  else echo "  create $2"
   fi
 }
 
@@ -3974,69 +3997,49 @@ init_toml() {
   done < <(project_template "$1")
 }
 
-# Result lines of init (AD-70), "<marker><TAB><text>" in plan order; the
-# fetch sets INIT_FETCH_FAILED for the next steps (HN-03)
-INIT_RES=() INIT_FETCH_FAILED=0
+# The fetch of init sets INIT_FETCH_FAILED for the next steps (HN-03)
+INIT_FETCH_FAILED=0
 
-# Adds the result line with marker $1 (ok, keep, skip, fail) and text $2
-init_result() {
-  INIT_RES+=("$1"$'\t'"$2")
-}
-
-# Prints the result block (V7-14, T4): markers padded to 6 columns, [ok]
-# green and [fail] red when stdout is a terminal and NO_COLOR is unset (CF-09)
-init_results() {
-  local row mark text on='' off='' pad
-  echo "Result:"
-  for row in ${INIT_RES[@]+"${INIT_RES[@]}"}; do
-    mark=${row%%$'\t'*} text=${row#*$'\t'} on='' off=''
-    if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then
-      case $mark in
-        ok) on=$'\e[32m' off=$'\e[0m' ;;
-        fail) on=$'\e[31m' off=$'\e[0m' ;;
-      esac
-    fi
-    printf -v pad '%*s' $((4 - ${#mark})) ''
-    printf '  %s[%s]%s%s %s\n' "$on" "$mark" "$off" "$pad" "$text"
-  done
-}
-
-# Fetches sbx-base/ for init (SY-06); a failure is an error line, and init
-# goes on (V7-14 step 5). An invalid value from env or the user file fails
-# here, as the options were checked before any change. The outcome is a
-# result line; other output of a good fetch goes to stderr, off the plan
+# Fetches sbx-base/ for init (SY-06), a slow step (OUT-03); a failure is an
+# error status line, and init goes on (V7-14 step 5). An invalid value from
+# env or the user file fails here, as the options were checked before any
+# change. Other output of a good fetch goes to stderr
 init_fetch() {
-  local out err hint
+  local out err hint pre
   PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
+  st_work sbx-base/ Fetching "$INIT_BASE_REPO at $INIT_BASE_REF"
   if out=$({
+    FETCH_TAIL=1
     check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
     fetch_base
     swap_base
-    echo "$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})"
+    echo "$M_VERSION"
   } 2>&1); then
     [[ $out != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}" >&2
-    init_result ok "fetched sbx-base/: ${out##*$'\n'}"
+    st_done ok sbx-base/ Fetched "${out##*$'\n'}"
   else
     # the error of die is the last line with the program name, already split;
-    # its hint lines follow it, and red_error prints both again. Output that
-    # does not end so (no die) gives its last line as the error
+    # its hint lines follow it, Git's last lines (FETCH_TAIL) come before it.
+    # Output that does not end so (no die) gives its last line as the error
     out=$'\n'$out hint=''
-    err=${out##*$'\n'"$PROG: "}
+    err=${out##*$'\n'"$PROG: "} pre=${out%$'\n'"$PROG: "*}
     if [[ $err == *$'\n'* ]]; then hint=${err#*$'\n'} err=${err%%$'\n'*}; fi
     if [[ $out != *$'\n'"$PROG: "* || ( -n $hint && $hint != "hint: "* ) ]]; then
-      err=${out##*$'\n'} hint=''
+      err=${out##*$'\n'} hint='' pre=${out%$'\n'*}
     fi
-    red_error "$err" "${hint#hint: }"
-    init_result fail "fetch sbx-base/: $err"
+    hint=${hint#hint: }
+    init_fail sbx-base/ "$err" "${hint:-$(default_hint)}" "${pre#$'\n'}"
     INIT_FETCH_FAILED=1
   fi
 }
 
 init_main() {
   local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version p
-  local ws item
+  local ws item clone out
   parse_opts init init "$@"
   excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
+  # OUT-04: an invalid --progress is a usage error before any change
+  progress_mode
   name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
   cdir=${OPTS[--code-dir]-}
   ! opt_set --no-relative-worktrees || norel=1
@@ -4102,83 +4105,87 @@ init_main() {
   INIT_DIR=$dir
   ws=mnt-workspaces/$name
 
-  # The plan; every check that can fail runs before the first line
-  plan_dir mnt-home mnt-home/ >/dev/null
-  plan_dir mnt-workspaces mnt-workspaces/ >/dev/null
-  plan_dir mnt-workspaces/worktrees mnt-workspaces/worktrees/ >/dev/null
-  plan_dir sbx-local sbx-local/ >/dev/null
+  # Every check that can fail runs before the first line (V7-14)
+  for item in mnt-home mnt-workspaces mnt-workspaces/worktrees sbx-local; do
+    init_check_dir "$item"
+  done
   [ ! -d "$dir/.hidden" ] || die "$dir/.hidden exists and is a folder"
   # the swap of the fetch would remove an sbx-base/ without MANIFEST
   if [[ -e $dir/sbx-base || -L $dir/sbx-base ]] && [ ! -f "$dir/sbx-base/MANIFEST" ]; then
     die "$dir/sbx-base exists without MANIFEST" "move it away first"
   fi
-  echo "Project folder: $dir"
-  ((!here)) || echo "Project name: $name"
-  plan_dir mnt-home mnt-home/
-  plan_dir mnt-workspaces/worktrees mnt-workspaces/worktrees/
-  if [ -e "$dir/sbx-local/SHADOWS" ]; then echo "  keep sbx-local/SHADOWS"
-  else echo "  create sbx-local/SHADOWS"
+  # OUT-01: the objects and status words are known up front, so the tty
+  # columns are set before the first status line
+  st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml \
+    "$ws/" sbx-base/ git -- Created Exists Skipped Cloning Cloned Fetching Fetched \
+    Outdated Error
+  # OUT-05: the label lines; --interactive adds what it will clone and fetch
+  local -a labels=('Project folder' "$dir" 'Project name' "$name")
+  if ((inter)); then
+    if [ -n "$repo" ]; then clone="$repo into $ws/"; else clone='none (no --repo)'; fi
+    labels+=(Clone "$clone" Base "$INIT_BASE_REPO at $INIT_BASE_REF")
   fi
-  if [ -e "$dir/.hidden" ]; then echo "  keep .hidden"; else echo "  create .hidden"; fi
-  echo "  create sbxctr.toml (project root marker and config)"
-  if [ -d "$dir/$ws" ]; then echo "  keep $ws/"
-  elif [ -n "$repo" ]; then echo "  clone $ws/ from $repo"
-  else echo "  skip $ws/ (no --repo; see \"Clone the repo later\" at the end)"
-  fi
-  if [ -f "$dir/sbx-base/MANIFEST" ]; then echo "  keep sbx-base/"
-  else echo "  fetch sbx-base/ from $INIT_BASE_REPO at $INIT_BASE_REF"
-  fi
+  st_labels "${labels[@]}"
   # AD-69: up sets relative worktrees in the agent, which needs a host Git
-  # of 2.48 or later (WS-04); init only warns
-  version=$(git --version)
-  echo "Git on this machine: $version"
-  if [[ $version =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
-    echo "warning: Git is older than 2.48; 'up' will not set worktree.useRelativePaths, so worktrees will not resolve in the container"
+  # of 2.48 or later (WS-04); init only warns, with a status line
+  version=$(git --version 2>/dev/null) || version=''
+  if [[ $version =~ ([0-9]+)\.([0-9]+)[.0-9]* ]] &&
+    ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
+    st_line warn git Outdated "${BASH_REMATCH[0]} is older than 2.48; 'up' cannot set worktree.useRelativePaths"
   fi
   if ((inter)); then
     ask answer 'Proceed? [y/N] '
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
 
-  # Steps 1 to 5 of V7-14; each plan item gets its result line (AD-70)
-  ((here)) || [ -n "${base-}" ] || mkdir -p "$code_dir"
+  # Steps 1 to 3 of V7-14: one status line per item; a failure stops init
   for item in mnt-home mnt-workspaces/worktrees; do
-    if [ -d "$dir/$item" ]; then init_result keep "$item/"
-    else mkdir -p "$dir/$item"; init_result ok "created $item/"
+    if [ -d "$dir/$item" ]; then st_line ok "$item/" Exists
+    else
+      init_try "$item/" mkdir -p -- "$dir/$item"
+      st_line ok "$item/" Created
     fi
   done
-  [ -d "$dir/sbx-local" ] || mkdir -p "$dir/sbx-local"
-  if [ -e "$dir/sbx-local/SHADOWS" ]; then init_result keep sbx-local/SHADOWS
+  if [ -e "$dir/sbx-local/SHADOWS" ]; then st_line ok sbx-local/SHADOWS Exists
   else
-    echo '# sbxctr shadows' >"$dir/sbx-local/SHADOWS"
-    init_result ok "created sbx-local/SHADOWS"
+    init_try sbx-local/SHADOWS mkdir -p -- "$dir/sbx-local"
+    init_try sbx-local/SHADOWS init_put "$dir/sbx-local/SHADOWS" echo '# sbxctr shadows'
+    st_line ok sbx-local/SHADOWS Created
   fi
-  if [ -e "$dir/.hidden" ]; then init_result keep .hidden
+  if [ -e "$dir/.hidden" ]; then st_line ok .hidden Exists
   else
-    printf 'mnt-home\nsbx-base\nsbx-local\n' >"$dir/.hidden"
-    init_result ok "created .hidden"
+    init_try .hidden init_put "$dir/.hidden" printf 'mnt-home\nsbx-base\nsbx-local\n'
+    st_line ok .hidden Created
   fi
-  init_toml "$name" "$norel" >"$dir/sbxctr.toml"
-  init_result ok "created sbxctr.toml"
-  # AD-69: init sets no worktree.useRelativePaths; up does it in the agent
-  if [ -d "$dir/$ws" ]; then init_result keep "$ws/"
-  elif [ -z "$repo" ]; then init_result skip "$ws/ (no --repo)"
-  elif git clone -- "$repo" "$dir/$ws"; then init_result ok "cloned $ws/"
+  init_try sbxctr.toml init_put "$dir/sbxctr.toml" init_toml "$name" "$norel"
+  st_line ok sbxctr.toml Created
+  # Step 4, a slow step: Git's output is hidden, on a failure its last lines
+  # follow the error line (O54). AD-69: init sets no worktree.useRelativePaths
+  if [ -d "$dir/$ws" ]; then st_line ok "$ws/" Exists
+  elif [ -z "$repo" ]; then st_line skip "$ws/" Skipped 'no --repo'
   else
-    red_error "cloning $repo failed; clone it manually: git clone -- $repo $dir/$ws"
-    init_result fail "clone $ws/: git clone failed"
+    st_work "$ws/" Cloning "$repo"
+    if out=$(git clone -- "$repo" "$dir/$ws" 2>&1); then st_done ok "$ws/" Cloned "$repo"
+    else
+      init_fail "$ws/" 'git clone failed' \
+        "check the repo and your access to it, then clone it:"$'\n'"  git clone -- $repo $dir/$ws" \
+        "$(git_tail <<<"$out")"
+    fi
   fi
-  if [ -f "$dir/sbx-base/MANIFEST" ]; then init_result keep sbx-base/
-  else init_fetch
+  # Step 5: the fetch, or the version of the snapshot that is kept
+  if [ -f "$dir/sbx-base/MANIFEST" ]; then
+    read_manifest "$dir/sbx-base/MANIFEST" sbx-base/MANIFEST || true
+    st_line ok sbx-base/ Exists "$M_VERSION"
+  else
+    init_fetch
   fi
-  init_results
-  # Command blocks (T3): commands unprefixed, text as '# ' comments; a blank
-  # line ends the clone block
+  # Command blocks (T3, OUT-06): commands unprefixed, text as '# ' comments;
+  # a blank line ends the clone block
   if [ -z "$repo" ] && [ ! -d "$dir/$ws" ]; then
     printf 'Clone the repo later:\n  git clone -- <repo-url> %s\n\n' "$dir/$ws"
   fi
   echo "Next steps:"
-  echo "  cd $dir"
+  [ "$(pwd -P)" = "$(realpath -m -- "$dir")" ] || echo "  cd $dir"
   # HN-03, HN-05: a failed fetch puts its next step first
   if ((INIT_FETCH_FAILED)); then
     echo "  # fix base_repo or base_ref in sbxctr.toml, then:"
