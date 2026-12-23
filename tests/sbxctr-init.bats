@@ -521,7 +521,7 @@ see 'sbxctr.sh help init'" ]
   [[ "$output" != *"Sandbox name"* ]]
 }
 
-# --- init: failures (V7-14, O52, O54) ---
+# --- init: failures (V7-14, O52, O54, O68) ---
 
 @test "V7-14 a failed repo clone is an Error status line; init continues and exits 1" {
   local bad=$TMP/repos/nope.git
@@ -542,16 +542,34 @@ see 'sbxctr.sh help init'" ]
   output_has_line "Next steps:"
 }
 
-@test "V7-14 O54 Git's output of a failed clone follows on stderr, last 5 lines, indented by 4 spaces" {
-  run_init --name demo --repo "$TMP/repos/nope.git"
+@test "V7-14 O54 O68 Git's output of a failed clone follows on stderr, last 5 lines, indented by 4 spaces, then the hint" {
+  run_init_errfile --name demo --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  local n
-  n=$(grep -c '^    [^ ]' <<<"$stderr" || true)
-  ((n >= 1 && n <= 5)) || { echo "$stderr" >&2; return 1; }
-  grep -q '^    .*nope\.git' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
+  errfile_tail_then_hint 'check the repo and your access to it, then clone it:'
+  grep -q '^    .*nope\.git' "$ERR_FILE" || { cat "$ERR_FILE" >&2; return 1; }
   # Git's lines appear only indented, never as they are
-  lacks_line_re '^(fatal|error|Cloning into)' "$stderr"
+  lacks_line_re '^(fatal|error|Cloning into)' "$(cat "$ERR_FILE")"
   [[ "$output" != *fatal:* ]]
+}
+
+@test "V7-14 O68 a failed clone prints its error line, then Git's last lines, then the hint" {
+  local bad=$TMP/repos/nope.git
+  cd "$TMP"
+  # one stream keeps the order of stdout and stderr
+  run bash -c '"$1" init "${@:2}" 2>&1 </dev/null' _ "$SCRIPT" --name demo --repo "$bad"
+  [ "$status" -eq 1 ]
+  local e g h
+  e=$(grep -n '^mnt-workspaces/demo/ Error ' <<<"$output" | head -n 1 | cut -d: -f1)
+  g=$(grep -n "^    .*nope\.git" <<<"$output" | head -n 1 | cut -d: -f1)
+  h=$(grep -n '^hint: check the repo' <<<"$output" | head -n 1 | cut -d: -f1)
+  [[ -n $e && -n $g && -n $h && $e -lt $g && $g -lt $h ]] || { echo "$output" >&2; return 1; }
+}
+
+@test "V7-14 O68 the reason of a failed clone is Git's last line without 'fatal: '" {
+  local bad=$TMP/repos/nope.git
+  run_init --name demo --repo "$bad"
+  [ "$status" -eq 1 ]
+  output_has_timed "mnt-workspaces/demo/ Error repository '$bad' does not exist"
 }
 
 @test "V7-14 O54 Git's output of a good clone and fetch is hidden" {
@@ -575,15 +593,13 @@ see 'sbxctr.sh help init'" ]
   output_has_line "Next steps:"
 }
 
-@test "V7-14 O54 a fetch from a repo that does not exist shows Git's last lines indented" {
+@test "V7-14 O54 O68 a fetch from a repo that does not exist shows Git's last lines indented, then the hint" {
   export SBXCTR_BASE_REPO=$TMP/repos/nobase.git
-  run_init --name demo --repo "$REPO"
+  run_init_errfile --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
   grep -q '^sbx-base/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
-  local n
-  n=$(grep -c '^    [^ ]' <<<"$stderr" || true)
-  ((n >= 1 && n <= 5)) || { echo "$stderr" >&2; return 1; }
-  lacks_line_re '^(fatal|error):' "$stderr"
+  errfile_tail_then_hint 'check base_repo and base_ref in '
+  lacks_line_re '^(fatal|error):' "$(cat "$ERR_FILE")"
 }
 
 @test "V7-14 O52 a failed step 1 stops init with exit 1; no later step runs" {
@@ -1373,11 +1389,14 @@ STUB
   [ -f "$HERE/sbxctr.toml" ]
 }
 
-@test "V7-14 --here with a failing repo clone reports it and continues" {
-  run_here --repo "$TMP/repos/nope.git"
+@test "V7-14 O68 --here with a failing repo clone reports it and continues" {
+  local err=$TMP/here.err
+  cd "$HERE"
+  # stderr in a file: Git's indented lines come first on it (O68)
+  run bash -c '"$1" init --here "${@:3}" 2>"$2" </dev/null' _ "$SCRIPT" "$err" --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
   grep -q '^mnt-workspaces/proj/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
-  grep -q '^    .*nope\.git' <<<"$stderr"
+  grep -q '^    .*nope\.git' "$err" || { cat "$err" >&2; return 1; }
   [ ! -e "$HERE/mnt-workspaces/proj" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]

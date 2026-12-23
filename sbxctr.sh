@@ -1523,7 +1523,8 @@ parse_mounts_file() {
       if [[ $line =~ $LOOSE_TGT_RE ]]; then
         LOOSE_TGT+=("${BASH_REMATCH[1]}")
       fi
-      warn "$file:$lineno: line not checked: $line"
+      check_warn "$file:$lineno" "line not checked: $line" \
+        "$file:$lineno: line not checked: $line"
     fi
   done <"$file"
 }
@@ -1642,7 +1643,8 @@ warn_broker_mounts() {
     t=${ENTRY_TGT[i]%%+(/)}
     case $t in
       .config | .config/gh | .config/gh/*)
-        warn "mount target $t can expose personal gh credentials, which bypass the broker" ;;
+        check_warn "$t" 'mount can expose personal gh credentials, which bypass the broker' \
+          "mount target $t can expose personal gh credentials, which bypass the broker" ;;
     esac
   done
 }
@@ -1656,6 +1658,13 @@ problem() {
   [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
   st_line err "$CHECK_SUBJ" Error "$1"
   VRC=1
+}
+
+# OUT-08 O69: a warning of a check; config validate (report) prints the
+# status line '! <subject $1>  Warning  <text $2>', other commands warn on
+# stderr with text $3. A warning does not change the exit status
+check_warn() {
+  if [ "$CHECK_MODE" = report ]; then st_line warn "$1" Warning "$2"; else warn "$3"; fi
 }
 
 # WS-02: sets WORKING_DIR from [agent] working_dir (default:
@@ -2550,7 +2559,7 @@ build_folder() {
 # a missing Dockerfile below sbx-base/ is no problem; else an invalid key
 # counts as unset and a malformed record is skipped (the other commands)
 resolve_images() {
-  local mode=${1-} keys=0 pair img var v b on=0 strict base abs
+  local mode=${1-} keys=0 pair img var v b on=0 strict base abs msg
   [[ $mode != check && $mode != build && $mode != prefetch ]] || keys=1
   [ "$(setting enabled off broker)" != on ] || on=1
   read_lock "$mode"
@@ -2602,7 +2611,8 @@ resolve_images() {
     if [ "${LOCK_REF[$var]}" = "${SVC_REF[$img]}" ]; then
       SVC_IMAGE[$img]=${LOCK_PIN[$var]}
     elif [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then
-      warn "IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}; run '$RUN images update'"
+      msg="IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}; run '$RUN images update'"
+      check_warn "$var" "$msg" "$msg"
     fi
   done
   IMAGES_RESOLVED=1
@@ -3931,12 +3941,12 @@ project_template() {
 ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
 
 # V7-14 O52: a failed clone or fetch (a slow step) ends with the error status
-# line of object $1 and reason $2, then hint $3 (HN-01) and Git's last lines
-# (text $4, from git_tail, O54) on stderr; init goes on, but exits 1
+# line of object $1 and reason $2, then Git's last lines (text $4, from
+# git_tail, O54) and hint $3 (HN-01, O68) on stderr; init goes on, exits 1
 init_fail() {
   st_done err "$1" Error "$2"
-  print_hint "$3"
   [ -z "${4-}" ] || printf '%s\n' "$4" >&2
+  print_hint "$3"
   INIT_FAILED=1
 }
 
@@ -4094,7 +4104,7 @@ init_fetch() {
 
 init_main() {
   local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version p
-  local ws item clone out
+  local ws item clone out reason
   parse_opts init init "$@"
   excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
   # OUT-04: an invalid --progress is a usage error before any change
@@ -4226,7 +4236,10 @@ init_main() {
     st_work "$ws/" Cloning "$repo"
     if out=$(git clone -- "$repo" "$dir/$ws" 2>&1); then st_done ok "$ws/" Cloned "$repo"
     else
-      init_fail "$ws/" 'git clone failed' \
+      # O68: the reason is Git's last line without its 'fatal: ' or 'error: '
+      reason=$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)
+      reason=${reason#fatal: } reason=${reason#error: }
+      init_fail "$ws/" "${reason:-git clone failed}" \
         "check the repo and your access to it, then clone it:"$'\n'"  git clone -- $repo $dir/$ws" \
         "$(git_tail <<<"$out")"
     fi

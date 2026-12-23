@@ -256,13 +256,23 @@ ran_without_override() {
   [[ $first == *" SBX_AGENT_IMAGE=$LOCKED_AGENT "* ]] || { echo "$first" >&2; return 1; }
 }
 
-@test "IM-05 a lock record for another reference warns and is not used" {
+@test "IM-05 O69 a lock record for another reference warns and is not used" {
   write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
   set_key agent image ghcr.io/me/agent:5
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # O69: up keeps the stderr warning; only config validate prints Warning
   stderr_has_line "sbxctr.sh: warning: IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  lacks_line_re ' Warning '
   [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+}
+
+@test "IM-05 OUT-08 O69 config validate reports a lock record for another reference as a Warning line" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  set_key agent image ghcr.io/me/agent:5
+  sbx config validate
+  output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  lacks_line_re 'warning: ' "$stderr"
 }
 
 @test "IM-04 step 1: a variable in the environment beats the lock" {

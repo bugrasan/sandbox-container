@@ -1376,7 +1376,7 @@ hint: run 'sbxctr.sh update'" ]
   output_has_status "local files OK 0 mounts, 1 shadows"
 }
 
-@test "validation: unchecked line warns and exits 0" {
+@test "validation: unchecked line warns and exits 0 (OUT-08 O69)" {
   shadow_mounts
   mkdir "$DEMO/mnt-home/.claude"
   {
@@ -1385,8 +1385,10 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  # a warning: the old warning line or a status line that is not an error (OUT-08)
-  [[ "$output" == *"compose.mounts.yaml:3: line not checked: "*"environment:"* ]]
+  # O69: a Warning status line with the old text as details, not on stderr
+  grep -Eq '^[^ ]*compose\.mounts\.yaml:3 Warning line not checked: +environment:$' <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+  lacks_line_re 'warning: '
   [ "$(error_count)" -eq 0 ]
   output_has_status "local files OK 1 mounts, 1 shadows"
 }
@@ -1426,7 +1428,7 @@ hint: run 'sbxctr.sh update'" ]
   output_has_error_start "duplicate target 'x'"
 }
 
-@test "validation: loose line with a duplicate target exits 1" {
+@test "validation: loose line with a duplicate target exits 1 (O69)" {
   shadow_mounts
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/other"
   {
@@ -1437,7 +1439,8 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"line not checked: "*"target: /home/vscode/.claude"* ]]
+  grep -Eq '^[^ ]*compose\.mounts\.yaml:[0-9]+ Warning line not checked: +target: /home/vscode/\.claude$' <<<"$output" ||
+    { echo "$output" >&2; return 1; }
   output_has_error_start "duplicate target '.claude'"
 }
 
@@ -1768,7 +1771,7 @@ update_fixture() {
     assert_file_is "$MOUNTS_FILE"
 }
 
-@test "CF-70 mounts --update: a loose line covers its source and its parent" {
+@test "CF-70 O69 mounts --update: a loose line covers its source and its parent" {
   shadow_mounts
   mkdir -p "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.cache/uv"
   printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
@@ -1779,7 +1782,10 @@ update_fixture() {
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"line not checked"* ]]
+  # O69: commands other than config validate keep the stderr warning
+  grep -Eq '^sbxctr\.sh: warning: [^ ]*compose\.mounts\.yaml:[0-9]+: line not checked: ' <<<"$output" ||
+    { echo "$output" >&2; return 1; }
+  lacks_line_re ' Warning '
   [[ "$output" != *added:* && "$output" != *" Added"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }

@@ -1214,6 +1214,32 @@ run_init_input() {
   run bash -c 'printf "%s\n" "$1" | "$2" init "${@:3}"' _ "$input" "$SCRIPT" "$@"
 }
 
+# Runs `sbxctr.sh init <args>` like run_init, with stderr in file $ERR_FILE:
+# bats strips the leading spaces of $stderr, which hides the indentation of
+# Git's lines when they come first (O54, O68)
+run_init_errfile() {
+  ERR_FILE=$TMP/init.err
+  cd "$TMP" || return 1
+  run bash -c '"$1" init "${@:3}" 2>"$2" </dev/null' _ "$SCRIPT" "$ERR_FILE" "$@"
+}
+
+# Fails unless file $ERR_FILE holds 1 to 5 lines indented by 4 spaces (Git's
+# last lines), then the hint: the first line is 'hint: ' + $1, and the lines
+# after it are not Git's (O68)
+errfile_tail_then_hint() {
+  local n
+  n=$(grep -n '^hint: ' "$ERR_FILE" | head -n 1 | cut -d: -f1)
+  if [[ -n $n && $n -ge 2 && $n -le 6 ]] &&
+    ! sed -n "1,$((n - 1))p" "$ERR_FILE" | grep -qv '^    [^ ]' &&
+    [[ $(sed -n "${n}p" "$ERR_FILE") == "hint: $1"* ]] &&
+    ! sed -n "$((n + 1)),\$p" "$ERR_FILE" | grep -q '^    '; then
+    return 0
+  fi
+  printf "stderr lacks Git's indented lines, then 'hint: %s':\n" "$1" >&2
+  cat "$ERR_FILE" >&2
+  return 1
+}
+
 # Writes the config file from the lines given as arguments
 write_conf() {
   mkdir -p "$(dirname "$CONF")"

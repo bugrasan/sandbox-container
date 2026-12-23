@@ -685,7 +685,7 @@ expect_config_error() {
 
 # --- config validate warning (CMD-20) ---
 
-@test "config validate: the broker on warns about a .config/gh mount" {
+@test "config validate: the broker on warns about a .config/gh mount (OUT-08 O69)" {
   broker_fixture
   local t
   for t in .config .config/gh .config/gh/hosts.yml; do
@@ -693,9 +693,10 @@ expect_config_error() {
     write_mounts_file "$t"
     run "$SCRIPT" config validate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"$t"*"broker"* ]] || { echo "$t: $output" >&2; return 1; }
-    [ "$(grep -cE -- "$(ere "$t")[ :].*gh credentials" <<<"$output")" -eq 1 ] ||
+    # O69: one Warning status line with the old text as details
+    [ "$(grep -cx -- "$t Warning mount can expose personal gh credentials, which bypass the broker" <<<"$output")" -eq 1 ] ||
       { echo "$t: $output" >&2; return 1; }
+    lacks_line_re 'warning: ' || { echo "$t" >&2; return 1; }
     [ "$(error_count)" -eq 0 ] || { echo "$t: $output" >&2; return 1; }
   done
 }
