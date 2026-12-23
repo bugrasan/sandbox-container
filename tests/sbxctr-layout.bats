@@ -833,7 +833,8 @@ refused_writable() {
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  [[ $stderr == *MANIFEST* ]]
+  # OUT-08: the MANIFEST problem is a status line on stdout
+  [[ $output == *MANIFEST* ]]
 }
 
 @test "CM-02 HN-03 a project command needs sbx-base/" {

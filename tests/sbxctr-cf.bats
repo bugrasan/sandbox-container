@@ -1474,7 +1474,7 @@ hint: run 'sbxctr.sh update'" ]
   update_fixture
   run "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
-  [[ "$output" == *"disabled: .gone"* ]]
+  output_has_line ".gone Disabled"
   output_has_line ".copilot Added"
   {
     printf '# my comment\nservices:\n  agent:\n    volumes:\n      # keep me\n'
@@ -1493,7 +1493,7 @@ hint: run 'sbxctr.sh update'" ]
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
-  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *" Disabled"* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1651,7 +1651,7 @@ update_fixture() {
   update_fixture
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"disabled: .gone"* ]]
+  output_has_line ".gone Disabled"
   output_has_line ".copilot Added"
   lacks_line_re '^\.cache[^ ]* Added'
   [[ "$output" != *"added:"* ]]
@@ -1707,7 +1707,7 @@ update_fixture() {
   before=$(checksum "$MOUNTS_FILE")
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* ]]
+  [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *" Disabled"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
 }
 
@@ -1717,7 +1717,7 @@ update_fixture() {
     '    - "../mnt-home/.x:/home/vscode/.x:ro"  # keep' >"$MOUNTS_FILE"
   run "$SCRIPT" config mounts --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"disabled: .x"* ]]
+  output_has_line ".x Disabled"
   printf 'services:\n  agent:\n    volumes:\n%s\n' \
     '    # - "../mnt-home/.x:/home/vscode/.x:ro"  # keep' |
     assert_file_is "$MOUNTS_FILE"

@@ -875,7 +875,7 @@ EOF
   run zsh_interactive "$SBX/sbxctr.sh pm up "
   [ "$output" = $'--build\n--help\n--max-runtime\n--revoke-grace\n--unsafe' ]
   run zsh_interactive 'sbxctr cf mounts --force '
-  [ "$output" = $'--diff\n--help' ]
+  [ "$output" = $'--diff\n--help\n--progress' ]
 }
 
 # Types $1 and two Tabs into an interactive bash (python3 pty) with the

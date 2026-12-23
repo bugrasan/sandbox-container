@@ -218,6 +218,8 @@ cmd_info() {
   local diff='--diff|print a diff; write nothing'
   local rt='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
   local grace='--revoke-grace <sec>|seconds to keep the old token, this run only'
+  # OUT-04: the commands with status lines
+  local prog='--progress <mode>|progress output: auto, plain, or tty'
   CI_OPTS=()
   case $1 in
     init)
@@ -231,24 +233,26 @@ cmd_info() {
         '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
         "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
-        '--interactive|ask for missing values and confirm the plan') ;;
+        '--interactive|ask for missing values and confirm the plan' "$prog") ;;
     update)
       CI_USAGE='update [--dry-run]'
       CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
-      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout') ;;
+      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout' "$prog") ;;
     shadow)
       CI_USAGE='shadow [--ack] <file>'
       CI_DESC='Copy a base file to sbx-local/ to edit it, or accept a changed base.'
-      CI_OPTS=('--ack|accept the current base file as the new ancestor') ;;
+      CI_OPTS=('--ack|accept the current base file as the new ancestor' "$prog") ;;
     diff)
       CI_USAGE='diff <file>'
       CI_DESC='Show a 3-way merge of the shadow, its ancestor, and the base file.' ;;
     'images lock')
       CI_USAGE='images lock'
-      CI_DESC='Pull the published images and write their digests to the lock.' ;;
+      CI_DESC='Pull the published images and write their digests to the lock.'
+      CI_OPTS=("$prog") ;;
     'images update')
       CI_USAGE='images update'
-      CI_DESC='Pull the images again and rewrite the lock.' ;;
+      CI_DESC='Pull the images again and rewrite the lock.'
+      CI_OPTS=("$prog") ;;
     exec)
       CI_USAGE='exec [--service agent|proxy|broker] [--] [<command>...]'
       CI_DESC='Run a command in a running container of this project (default: bash).'
@@ -259,7 +263,7 @@ cmd_info() {
       CI_DESC='Print the shell completion script, or install it with --write.'
       CI_OPTS=('--aliases <list>|extra command names, comma-separated (key aliases)'
         '--write|install into the user completion folder'
-        '--force|allow tagged builds and replace existing targets') ;;
+        '--force|allow tagged builds and replace existing targets' "$prog") ;;
     install)
       CI_USAGE='install [--install-dir <dir>] [--aliases <list>] [options]'
       CI_DESC='Install sbxctr.sh, the sbxctr and alias links, and shell completion.'
@@ -267,14 +271,15 @@ cmd_info() {
         '--aliases <list>|extra command names, comma-separated (key aliases)'
         '--completion <list>|shells for completion, comma-separated: bash, zsh'
         '--no-completion|install no shell completion'
-        '--force|allow tagged builds and replace existing targets') ;;
+        '--force|allow tagged builds and replace existing targets' "$prog") ;;
     help)
       CI_USAGE='help [<group> | <command>]'
       CI_DESC='Show the short help, or help for a group or command.' ;;
     doctor)
       CI_USAGE=doctor
       CI_DESC='Check the tools and settings on this host; starts nothing.
-Exit 1 if a required check fails.' ;;
+Exit 1 if a required check fails.'
+      CI_OPTS=("$prog") ;;
     dk)
       CI_USAGE=dk
       CI_DESC='Docker runtime; not implemented yet.' ;;
@@ -291,19 +296,19 @@ Exit 1 if a required check fails.' ;;
       CI_DESC='Write a commented config template.'
       CI_OPTS=("$user" "$project"
         '--dry-run|update: change nothing; gen: print to stdout' "$diff"
-        "--force|$force") ;;
+        "--force|$force" "$prog") ;;
     'config keys')
       CI_USAGE='config keys'
       CI_DESC='List every key with sections, default, and explanation.' ;;
     'config validate')
       CI_USAGE='config validate [--user|--project]'
       CI_DESC='Check the config files; in a project also base, shadows, and mounts.'
-      CI_OPTS=("$user" "$project") ;;
+      CI_OPTS=("$user" "$project" "$prog") ;;
     'config mounts')
       CI_USAGE='config mounts [--update|--force] [--diff]'
       CI_DESC='Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
       CI_OPTS=('--update|merge new mount folders into the file (default)'
-        "--force|$force" "$diff") ;;
+        "--force|$force" "$diff" "$prog") ;;
     build | 'pm build')
       CI_USAGE="$1 [--pull]"
       CI_DESC='Build the local images.'
@@ -559,6 +564,7 @@ split_message() {
 DIE_WHOLE=''
 die() {
   if [ -n "$DIE_WHOLE" ]; then echo "$PROG: $1" >&2; exit 1; fi
+  st_abort
   ERR_MSG=$1 ERR_HINT=''
   [ -n "${2-}" ] || split_message "$1"
   # the switch is read first, so its warning comes before the error line
@@ -568,16 +574,198 @@ die() {
   exit 1
 }
 
-# config validate sets WARN_AS=error to report TOML problems as errors
+# config validate sets WARN_AS=status to report TOML problems as error status
+# lines (OUT-08): "<file>:<line>: <text>" has the subject <file>:<line>
 WARN_AS=warning WARN_COUNT=0
 warn() {
   local line="$PROG: $WARN_AS: $*"
   WARN_COUNT=$((WARN_COUNT + 1))
+  if [ "$WARN_AS" = status ]; then
+    line=$*
+    if [[ $line =~ ^(.*:[0-9]+):\ (.*)$ ]]; then
+      st_line err "${BASH_REMATCH[1]}" Error "${BASH_REMATCH[2]}"
+    else
+      st_line err settings Error "$line"
+    fi
+    return
+  fi
   if [ "$WARN_AS" = warning ] && [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
     printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
   else
     printf '%s\n' "$line" >&2
   fi
+}
+
+# --- status lines (OUT-01 to OUT-05 of docs/spec-cli.md, AD-77) ---
+
+# Progress mode (OUT-04): plain or tty, empty until progress_mode sets it;
+# ST_COLOR is 1 when the tty glyphs get colors (CF-09)
+ST_MODE='' ST_COLOR=0
+# Widths of the object and status columns of the tty form (OUT-01); they only
+# grow: st_cols declares the objects and words a command knows up front
+ST_OW=0 ST_SW=0
+# Hold mode buffers tty lines until st_flush, so a command whose objects are
+# known only at its end still lines up its columns; plain lines never wait
+ST_HOLD=0 ST_BUF=()
+# The DRY-RUN MODE prefix (OUT-10, CM-05); an open tty working line (OUT-03),
+# its start time, and the clock in microseconds that st_clock sets. ST_MUTE=1
+# drops status lines (a --diff run changes nothing)
+ST_DRY='' ST_WORK=0 ST_T0=0 ST_NOW=0 ST_MUTE=0
+
+# OUT-04: sets ST_MODE from the option --progress of OPTS, else env
+# SBXCTR_PROGRESS; auto is tty when stdout is a terminal. An invalid option is
+# a usage error; an invalid env value warns and counts as auto
+progress_mode() {
+  local v
+  if opt_set --progress; then
+    v=${OPTS[--progress]}
+    [[ $v == @(auto|plain|tty) ]] || uerr "--progress takes auto, plain, or tty"
+  else
+    v=${SBXCTR_PROGRESS:-auto}
+    if [[ $v != @(auto|plain|tty) ]]; then
+      warn "SBXCTR_PROGRESS is '$v'; using auto"
+      v=auto
+    fi
+  fi
+  if [ "$v" = auto ]; then
+    if [ -t 1 ]; then v='tty'; else v='plain'; fi
+  fi
+  ST_MODE=$v ST_COLOR=0
+  if [ "$v" = tty ] && [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then ST_COLOR=1; fi
+}
+
+# Widens the tty columns for objects $@; the words after '--' are status words
+st_cols() {
+  local a words=0
+  for a; do
+    if [ "$a" = -- ]; then words=1; continue; fi
+    if ((words)); then
+      ((${#a} <= ST_SW)) || ST_SW=${#a}
+    else
+      a=$ST_DRY$a
+      ((${#a} <= ST_OW)) || ST_OW=${#a}
+    fi
+  done
+}
+
+# Prints the tty status line of kind $1 (ok, skip, warn, err), object $2
+# (with its prefix), word $3, and details $4; it erases an open working line
+st_tty() {
+  local g c o=$2 line
+  case $1 in
+    ok) g=✔ c=32 ;;
+    warn) g=! c=33 ;;
+    err) g=✘ c=31 ;;
+    *) g=- c='' ;;
+  esac
+  if ((ST_COLOR)) && [ -n "$c" ]; then g=$'\e['$c'm'$g$'\e[0m'; fi
+  ((${#o} <= ST_OW)) || ST_OW=${#o}
+  ((${#3} <= ST_SW)) || ST_SW=${#3}
+  printf -v line ' %s %s%*s  %s' "$g" "$o" $((ST_OW - ${#o})) '' "$3"
+  [ -z "$4" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#3})) '' "$4"
+  if ((ST_WORK)); then line=$'\r\e[2K'$line ST_WORK=0; fi
+  printf '%s\n' "$line"
+}
+
+# OUT-01: one status line of kind $1 (ok, skip, warn, err) for object $2 with
+# status word $3 and optional details $4; buffered in tty hold mode
+st_line() {
+  local o=$ST_DRY$2
+  ((!ST_MUTE)) || return 0
+  [ -n "$ST_MODE" ] || progress_mode
+  if [ "$ST_MODE" = plain ]; then
+    printf '%s %s%s\n' "$o" "$3" "${4:+ ${4}}"
+  elif ((ST_HOLD)); then
+    ST_BUF+=("$1"$'\x1f'"$o"$'\x1f'"$3"$'\x1f'"${4-}")
+  else
+    st_tty "$1" "$o" "$3" "${4-}"
+  fi
+}
+
+# A line of other text among status lines (a title), in order in hold mode
+st_text() {
+  [ -n "$ST_MODE" ] || progress_mode
+  if [ "$ST_MODE" = tty ] && ((ST_HOLD)); then
+    ST_BUF+=(text$'\x1f'"$1")
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Starts hold mode (tty only)
+st_hold() { ST_HOLD=1; }
+
+# Ends hold mode: prints the held lines with the widths of all of them
+st_flush() {
+  local e k o w d
+  ST_HOLD=0
+  ((${#ST_BUF[@]})) || return 0
+  for e in "${ST_BUF[@]}"; do
+    IFS=$'\x1f' read -r k o w _ <<<"$e"
+    [ "$k" = text ] || st_cols "${o#"$ST_DRY"}" -- "$w"
+  done
+  for e in "${ST_BUF[@]}"; do
+    IFS=$'\x1f' read -r k o w d <<<"$e"
+    if [ "$k" = text ]; then printf '%s\n' "$o"; else st_tty "$k" "$o" "$w" "$d"; fi
+  done
+  ST_BUF=()
+}
+
+# Sets ST_NOW to the clock in microseconds (bash 5 EPOCHREALTIME, else date)
+st_clock() {
+  if [ -n "${EPOCHREALTIME-}" ]; then
+    ST_NOW=${EPOCHREALTIME//[.,]/}
+  else
+    ST_NOW=$(date +%s%6N)
+  fi
+}
+
+# OUT-03: the working line of a slow step, object $1, -ing word $2, details
+# $3; plain prints a line, tty leaves it open for the status line to erase
+st_work() {
+  local o=$ST_DRY$1 line
+  [ -n "$ST_MODE" ] || progress_mode
+  st_clock
+  ST_T0=$ST_NOW
+  if [ "$ST_MODE" = plain ]; then
+    printf '%s %s%s\n' "$o" "$2" "${3:+ $3}"
+    return
+  fi
+  # held lines come first, then hold mode goes on
+  ((${#ST_BUF[@]} == 0)) || { st_flush; ST_HOLD=1; }
+  st_cols "$1" -- "$2"
+  printf -v line ' … %s%*s  %s' "$o" $((ST_OW - ${#o})) '' "$2"
+  [ -z "${3-}" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#2})) '' "$3"
+  printf '%s' "$line"
+  ST_WORK=1
+}
+
+# OUT-03: the status line of the slow step that st_work began, as st_line,
+# with the elapsed time <s>.<tenth>s at the end of the details
+st_done() {
+  local d
+  st_clock
+  d=$(((ST_NOW - ST_T0) / 100000))
+  st_line "$1" "$2" "$3" "${4:+$4 }$((d / 10)).$((d % 10))s"
+}
+
+# Before an error exit in the script's own shell: ends an open working line
+# and prints the held lines, so that they come before the error
+st_abort() {
+  [ "$BASHPID" = "$$" ] || return 0
+  if ((ST_WORK)); then printf '\n'; ST_WORK=0; fi
+  st_flush
+}
+
+# OUT-05: label lines "<Label>: <value>" for the pairs $1 $2 ...; the values
+# start one space after the colon of the longest label
+st_labels() {
+  local i w=0
+  local -a a=("$@")
+  for ((i = 0; i < ${#a[@]}; i += 2)); do ((${#a[i]} <= w)) || w=${#a[i]}; done
+  for ((i = 0; i < ${#a[@]}; i += 2)); do
+    printf '%s:%*s%s\n' "${a[i]}" $((w - ${#a[i]} + 1)) '' "${a[i + 1]}"
+  done
 }
 
 # A project name may not be a folder name of mnt-workspaces/ that sbxctr uses
@@ -859,7 +1047,7 @@ make_shadow() {
   set_ancestor "$f"
   cp -- "$BASE_DIR/$f" "$LOCAL_DIR/$f"
   chmod 0644 "$LOCAL_DIR/$f"
-  echo "$PROG: shadowed $f: edit sbx-local/$f"
+  st_line ok "$f" Shadowed "sbx-local/$f"
 }
 
 # Dies unless $1 names a base file (SH-02)
@@ -877,6 +1065,7 @@ one_file_operand() {
 shadow_main() {
   local f
   parse_opts shadow shadow "$@"
+  progress_mode
   one_file_operand
   f=${ARGS[0]}
   load_config
@@ -885,17 +1074,19 @@ shadow_main() {
   if ! opt_set --ack; then
     require_base_file "$f"
     make_shadow "$f"
+    # OUT-06, OUT-10 SH-02: the next step as a command block
+    printf 'Next steps:\n  # edit sbx-local/%s, then:\n  %s up\n' "$f" "$RUN"
     return
   fi
   { plain_name "$f" && [ -n "${SH_REC[$f]+x}" ]; } || die "$f is not shadowed"
   if [ -f "$BASE_DIR/$f" ]; then
     set_ancestor "$f"
-    echo "$PROG: acknowledged $f at $M_VERSION"
+    st_line ok "$f" Acknowledged "$M_VERSION"
   else
     unset "SH_REC[$f]"
     write_shadows
     rm -f -- "$LOCAL_DIR/.ancestor/$f"
-    echo "$PROG: $f is no longer in the base; sbx-local/$f is now an extra file"
+    st_line warn "$f" Extra 'no longer in the base'
   fi
 }
 
@@ -1354,7 +1545,7 @@ validate_entries() {
 # after the default hint (HN-04)
 report_problems() {
   local level=$1 msg
-  [ "$level" != error ] || ((${#PROBLEMS[@]} == 0)) || hints_on || true
+  [ "$level" != error ] || ((${#PROBLEMS[@]} == 0)) || { st_abort; hints_on || true; }
   for msg in "${PROBLEMS[@]}"; do
     echo "$PROG: $level: $msg" >&2
   done
@@ -1386,7 +1577,7 @@ backup_file() {
     n=$((n + 1))
   done
   cp -- "$1" "$bak"
-  echo "saved $bak"
+  st_line ok "$bak" Saved "backup of $1"
 }
 
 # With the broker on, a mount of the user's gh settings would give the agent
@@ -1407,10 +1598,11 @@ warn_broker_mounts() {
 # How a failed check reports: die (up, start) or report (config validate,
 # which prints every problem as an error line and sets VRC); $2 is the hint
 # of die, which a report line does not print
-CHECK_MODE=die VRC=0
+# CHECK_SUBJ is the subject of the error status line (OUT-08) of a report
+CHECK_MODE=die VRC=0 CHECK_SUBJ=settings
 problem() {
   [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
-  echo "$PROG: error: $1" >&2
+  st_line err "$CHECK_SUBJ" Error "$1"
   VRC=1
 }
 
@@ -1487,7 +1679,7 @@ check_shadow_files() {
         problem "sbx-local/.ancestor/$n does not match its SHADOWS hash"
       fi
       [ -f "$LOCAL_DIR/$n" ] ||
-        warn "SHADOWS lists $n, but sbx-local/$n is missing; the base file applies"
+        st_line warn "sbx-local/$n" Missing 'listed in SHADOWS; the base file applies'
     done
   fi
   while IFS= read -r n; do
@@ -1503,6 +1695,11 @@ check_stale() {
     ! is_stale "$n" || stale+=("$n")
   done < <(live_shadows)
   ((${#stale[@]})) || return 0
+  # CM-09, OUT-10: config validate reports a status line per stale shadow
+  if [ "$CHECK_MODE" = report ]; then
+    for n in "${stale[@]}"; do st_line warn "$n" Stale "see '$RUN diff $n'"; done
+    return 0
+  fi
   if [ "$mode" = warn ]; then
     for n in "${stale[@]}"; do warn "stale shadow: $n; see '$RUN diff $n'"; done
     return 0
@@ -1535,7 +1732,7 @@ warn_relative_worktrees() {
   local r
   [ "$(setting relative_worktrees on)" = on ] || return 0
   while IFS= read -r r; do
-    warn "mnt-workspaces/$r: worktree.useRelativePaths is not true; 'up' sets it"
+    st_line warn "mnt-workspaces/$r/" Missing "worktree.useRelativePaths is not true; 'up' sets it"
   done < <(repos_without_relpaths)
 }
 
@@ -1555,10 +1752,12 @@ set_relative_worktrees() {
     print_hint "install Git 2.48 or later on the host"
     return 0
   fi
+  # OUT-10 WS-04: a status line per repo, in columns set up front
+  for r in "${repos[@]}"; do st_cols "mnt-workspaces/$r/"; done
   for r in "${repos[@]}"; do
     if docker-compose exec -T agent git -C "/workspaces/$r" \
       config worktree.useRelativePaths true </dev/null >/dev/null; then
-      echo "$PROG: set worktree.useRelativePaths in mnt-workspaces/$r"
+      st_line ok "mnt-workspaces/$r/" Set worktree.useRelativePaths
     else
       warn "could not set worktree.useRelativePaths in mnt-workspaces/$r; worktrees will not resolve in the container; run: git -C $WS_DIR/$r config worktree.useRelativePaths true"
     fi
@@ -1645,7 +1844,9 @@ up_invariants() {
 validate_project() {
   local f t
   CHECK_MODE=report VRC=0
-  # step 1: MANIFEST against sbx-base/
+  # step 1: MANIFEST against sbx-base/; each step names the subject of its
+  # error lines (OUT-08)
+  CHECK_SUBJ=sbx-base/
   if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
@@ -1663,18 +1864,23 @@ validate_project() {
     problem "$M_ERR"
   fi
   # steps 2 and 3: shadows
+  CHECK_SUBJ=sbx-local/
   read_shadows
   check_shadow_files
   check_stale warn
   # steps 4 and 5: keys, mounts, and relative worktrees
+  CHECK_SUBJ=settings
   check_keys
+  CHECK_SUBJ=compose.mounts.yaml
   check_mounts
   # WS-04: validate only warns; up sets the value in the agent
   warn_relative_worktrees
   ((VRC)) ||
-    echo "$PROG: local files OK (${#ENTRY_SRC[@]} mounts, ${#SH_NAMES[@]} shadows)"
+    st_line ok 'local files' OK "${#ENTRY_SRC[@]} mounts, ${#SH_NAMES[@]} shadows"
   # step 6: the start check, then the invariants
+  CHECK_SUBJ=settings
   check_start_config || VRC=1
+  CHECK_SUBJ=invariants
   BROKER=off
   [ "$(setting enabled off broker)" != on ] || BROKER=on
   if ! command -v docker-compose >/dev/null; then
@@ -1684,12 +1890,12 @@ validate_project() {
   else
     compose_env
     if check_invariants placeholders; then
-      for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do problem "invariant: $t"; done
+      for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do problem "$t"; done
     else
       problem "$CONFIG_FAILED"
     fi
   fi
-  CHECK_MODE=die
+  CHECK_MODE=die CHECK_SUBJ=settings
   return "$VRC"
 }
 
@@ -1741,7 +1947,7 @@ merge_mounts() {
       [ -n "$indent" ] || indent=$ind
       if [ "$mode" = update ] && [ ! -e "$MOUNTS_DIR/$src" ]; then
         line="$ind# ${line#"$ind"}"
-        echo "disabled: $src" >&2
+        st_line ok "$src" Disabled
         commented[$src]=${#RESULT[@]}
       else
         covered+=("$src")
@@ -1782,7 +1988,7 @@ merge_mounts() {
           for src in "${!commented[@]}"; do
             ((commented[$src] < anchor)) || commented[$src]=$((commented[$src] + 1))
           done
-          echo "added: $name" >&2 ;;
+          st_line ok "$name" Added ;;
       esac
     fi
     covered+=("$name")
@@ -1793,7 +1999,7 @@ merge_mounts() {
 enable_line() {
   [[ ${RESULT[$1]} =~ $COMMENTED_RE ]]
   RESULT[$1]=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
-  echo "enabled: $2" >&2
+  st_line ok "$2" Enabled
 }
 
 # Commented lines of merge_mounts may list only deeper paths of candidate $1,
@@ -1833,8 +2039,13 @@ cf_mounts() {
   local force=0 update=0 diff=0 f=compose.mounts.yaml
   parse_opts 'config mounts' config "$@"
   excl '--update --force'
+  progress_mode
+  # the sources are known only after the merge, so tty lines wait (st_hold)
+  st_hold
   ! opt_set --force || force=1
   ! opt_set --diff || diff=1
+  # --diff writes nothing, so it prints no Added, Enabled, or Disabled lines
+  ST_MUTE=$diff
   if opt_set --update || ((!force)); then update=1; fi
   load_config
   load_context
@@ -1861,7 +2072,8 @@ cf_mounts() {
   ((update)) || set_ancestor "$f"
   printf '%s\n' "${RESULT[@]}" >"$MOUNTS_YAML"
   check_mounts_file "$MOUNTS_YAML"
-  echo "$PROG: wrote $MOUNTS_YAML (${#ENTRY_SRC[@]} mounts)"
+  st_line ok "$f" Written "${#ENTRY_SRC[@]} mounts"
+  st_flush
 }
 
 cf_path() {
@@ -2007,6 +2219,7 @@ cf_gen() {
   parse_opts 'config gen' config "$@"
   excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
   opt_set --user || opt_set --project || uerr "--user or --project required"
+  progress_mode
   if opt_set --user; then
     tpl=user_template target=$(user_config_path)
   else
@@ -2034,13 +2247,16 @@ cf_gen() {
     fi
     return
   fi
+  # the Saved and Written lines share one set of columns
+  st_hold
   if [ -e "$target" ] || [ -L "$target" ]; then
     opt_set --force || die "$target exists; use --force to replace it (a backup is kept)"
     if [ -e "$target" ]; then backup_file "$target"; else rm -f -- "$target"; fi
   fi
   mkdir -p "$(dirname "$target")"
   "$tpl" >"$target"
-  echo "$PROG: wrote $target"
+  st_line ok "$target" Written
+  st_flush
 }
 
 # Reports every problem of the settings that up and start check (proxy, and
@@ -2054,11 +2270,11 @@ check_start_config() {
   case $rc in
     0) parts+=(broker preflight) ;;
     2) ;;
-    *) echo "$PROG: error: ${out#"$PROG": }" >&2; bad=1 ;;
+    *) st_line err settings Error "${out#"$PROG": }"; bad=1 ;;
   esac
-  check_settings 'error: ' "${parts[@]}" || bad=1
+  check_settings status "${parts[@]}" || bad=1
   ((bad == 0)) || return 1
-  [ "$rc" -ne 0 ] || echo "$PROG: broker settings OK"
+  [ "$rc" -ne 0 ] || st_line ok 'broker settings' OK
 }
 
 cf_validate() {
@@ -2066,6 +2282,10 @@ cf_validate() {
   local -a files=() scopes=()
   parse_opts 'config validate' config "$@"
   excl '--user --project'
+  progress_mode
+  # OUT-08: every check is a status line; the subjects of the error lines are
+  # known only when they fail, so tty lines wait for st_flush (or die)
+  st_hold
   if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
   [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
   if [ "$scope" = project ]; then
@@ -2078,15 +2298,15 @@ cf_validate() {
     files+=("$PROJECT_DIR/sbxctr.toml")
     scopes+=(project)
   fi
-  WARN_AS=error
+  WARN_AS=status
   for i in "${!files[@]}"; do
     f=${files[i]}
-    if [ ! -f "$f" ]; then echo "$PROG: $f not found; nothing to check"; continue; fi
+    if [ ! -f "$f" ]; then st_line skip "$f" Skipped 'not found'; continue; fi
     before=$WARN_COUNT
     # The values stay loaded, so the checks below see settings such as broker
     if [ "${scopes[i]}" = user ]; then map=CONF CONF_LOADED=1; else map=PCONF PCONF_LOADED=1; fi
     parse_config_file "$f" "$map" "${scopes[i]}"
-    if ((WARN_COUNT == before)); then echo "$PROG: $f OK"; else rc=1; fi
+    if ((WARN_COUNT == before)); then st_line ok "$f" OK; else rc=1; fi
   done
   WARN_AS=warning
   if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
@@ -2095,6 +2315,7 @@ cf_validate() {
     load_context lax
     validate_project || rc=1
   fi
+  st_flush
   exit "$rc"
 }
 
@@ -2430,9 +2651,11 @@ short_digest() {
 # sbx-local/IMAGES.lock; $1 is lock or update
 images_lock_main() {
   local verb=$1 pair img var ref digest old tmp
+  local -a vars=()
   local -A new=()
   shift
   parse_opts "images $verb" images "$@"
+  progress_mode
   load_config
   load_context
   if [ "$verb" = lock ]; then
@@ -2444,14 +2667,36 @@ images_lock_main() {
   # the old records stay in LOCK_PIN; step 3 references are SVC_REF
   resolve_images build
   read_lock check
+  # OUT-01, OUT-03: each pull is a slow step, so the columns are set up front
+  for pair in "${IMAGE_VARS[@]}"; do vars+=("${pair#*:}"); done
+  if [ "$verb" = lock ]; then
+    st_cols "${vars[@]}" -- Pulling Locked Skipped
+  else
+    st_cols "${vars[@]}" -- Pulling Unchanged Updated Skipped
+  fi
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
+    if [ "${SVC_STEP[$img]}" = build ]; then
+      st_line skip "$var" Skipped 'built locally'
+      continue
+    fi
     [ "${SVC_STEP[$img]}" = published ] || continue
     ref=${SVC_REF[$img]}
+    st_work "$var" Pulling "$ref"
     podman pull "$ref" >&2 || die "cannot pull $ref"
     digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
     [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
     new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
+    ref=$(image_repo "$ref")@$digest
+    if [ "$verb" = lock ]; then
+      st_done ok "$var" Locked "${ref%@*}@$(short_digest "$ref")"
+    elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
+      st_done ok "$var" Unchanged
+    else
+      old=none
+      [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
+      st_done ok "$var" Updated "$old -> $(short_digest "$ref")"
+    fi
   done
   tmp=$LOCK_FILE.new
   {
@@ -2462,20 +2707,6 @@ images_lock_main() {
     done
   } >"$tmp"
   mv -f "$tmp" "$LOCK_FILE"
-  for pair in "${IMAGE_VARS[@]}"; do
-    var=${pair#*:}
-    [ -n "${new[$var]-}" ] || continue
-    ref=${new[$var]#*$'\t'}
-    if [ "$verb" = lock ]; then
-      echo "$PROG: locked $var ${ref%@*}@$(short_digest "$ref")"
-    elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
-      echo "$PROG: $var unchanged"
-    else
-      old=none
-      [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
-      echo "$PROG: $var $old -> $(short_digest "$ref")"
-    fi
-  done
 }
 
 # The repository of image reference $1: without its tag or digest
@@ -2714,6 +2945,8 @@ check_settings() {
   # goes to a hint line, and the last line gets the default hint if it has none
   [ -n "$label" ] || hints_on || true
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
+    # config validate (OUT-08): an error status line
+    if [ "$label" = status ]; then st_line err settings Error "$p"; continue; fi
     if [ -n "$label" ]; then echo "$PROG: $label$p" >&2; continue; fi
     split_message "$p"
     echo "$PROG: $ERR_MSG" >&2
@@ -4073,6 +4306,15 @@ _sbxctr_pick() {
     esac
     prev=$1; shift
   done
+  # OUT-04: the value of --progress; only the commands that take it offer it
+  if [[ $prev == --progress ]]; then
+    case "$sub $verb" in
+      'init '*|'update '*|'shadow '*|'completion '*|'install '*|'doctor '*|\
+        'images lock'|'images update'|'cf gen'|'cf validate'|'cf mounts'|\
+        'config gen'|'config validate'|'config mounts')
+        _sbxctr_K=words; _sbxctr_R='auto plain tty'; return 0 ;;
+    esac
+  fi
   case $sub in
     init)
       case $prev in
@@ -4084,17 +4326,18 @@ _sbxctr_pick() {
       _sbxctr_opt --name --here --dir
       _sbxctr_opt --dir --here --name --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --help; do
+      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --progress --help; do
         _sbxctr_opt $f
       done ;;
-    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --help ;;
+    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --progress; _sbxctr_opt --help ;;
     shadow)
-      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --help; _sbxctr_base_files ;;
+      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --progress; _sbxctr_opt --help
+      _sbxctr_base_files ;;
     diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
     images)
       _sbxctr_K=words
       case $verb in
-        lock|update) _sbxctr_opt --help ;;
+        lock|update) _sbxctr_opt --progress; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then _sbxctr_R='lock update --help'; else _sbxctr_K=none; fi ;;
       esac ;;
     exec)
@@ -4110,7 +4353,7 @@ _sbxctr_pick() {
       fi
       _sbxctr_opt --aliases
       _sbxctr_opt --write
-      [[ $_sbxctr_used == *" --write "* ]] && _sbxctr_opt --force
+      if [[ $_sbxctr_used == *" --write "* ]]; then _sbxctr_opt --force; _sbxctr_opt --progress; fi
       _sbxctr_opt --help ;;
     install)
       [[ $prev == --install-dir ]] && { _sbxctr_K=dirs; return 0; }
@@ -4122,13 +4365,14 @@ _sbxctr_pick() {
       _sbxctr_opt --completion --no-completion
       _sbxctr_opt --no-completion --completion
       _sbxctr_opt --force
+      _sbxctr_opt --progress
       _sbxctr_opt --help ;;
     up|start|broker-restart)
       case $prev in --max-runtime|--revoke-grace) return 0 ;; esac
       _sbxctr_K=words
       if [[ $sub == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
       _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
-    doctor) _sbxctr_K=words; _sbxctr_opt --help ;;
+    doctor) _sbxctr_K=words; _sbxctr_opt --progress; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --help ;;
     build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --help ;;
     ps|stop|proxy-restart|broker-check|test)
@@ -4152,17 +4396,19 @@ _sbxctr_pick() {
       case $verb in
         show|path|validate)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
+          [[ $verb != validate ]] || _sbxctr_opt --progress
           _sbxctr_opt --help ;;
         gen)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
           _sbxctr_opt --dry-run --diff --force
           _sbxctr_opt --diff --dry-run --force
           _sbxctr_opt --force --dry-run --diff
+          _sbxctr_opt --progress
           _sbxctr_opt --help ;;
         keys) _sbxctr_opt --help ;;
         mounts)
           _sbxctr_opt --update --force; _sbxctr_opt --force --update
-          _sbxctr_opt --diff; _sbxctr_opt --help ;;
+          _sbxctr_opt --diff; _sbxctr_opt --progress; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='show path gen keys validate mounts --help'
            else _sbxctr_K=none; fi ;;
@@ -4326,6 +4572,11 @@ run_plan() {
     done
   fi
   trap '[ -z "$PLAN_TMP" ] || rm -f "$PLAN_TMP"' EXIT
+  # OUT-01: the targets are known, so the columns are set up front
+  st_cols "${PLAN_PATH[@]}" --
+  for t in "${PLAN_KIND[@]}"; do
+    case $t in copy) st_cols -- Installed ;; link) st_cols -- Linked ;; *) st_cols -- Written ;; esac
+  done
   for i in "${!PLAN_PATH[@]}"; do
     t=${PLAN_PATH[i]} dir=${t%/*}
     mkdir -p "$dir"
@@ -4338,9 +4589,9 @@ run_plan() {
     mv -f "$PLAN_TMP" "$t"
     PLAN_TMP=''
     case ${PLAN_KIND[i]} in
-      copy) echo "$PROG: installed $t" ;;
-      link) echo "$PROG: linked $t" ;;
-      *) echo "$PROG: wrote $t" ;;
+      copy) st_line ok "$t" Installed ;;
+      link) st_line ok "$t" Linked ;;
+      *) st_line ok "$t" Written ;;
     esac
     if [ "${PLAN_KIND[i]}" = zsh ]; then
       printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
@@ -4351,16 +4602,10 @@ run_plan() {
 
 # --- doctor ---
 
-# One doctor line: ok when $1 is 0, else failed, then text $2; color only on a
-# terminal without NO_COLOR; returns $1
+# One doctor status line (OUT-08): object $2, details $4; with $1 = 0 the
+# word is OK, else word $3 with the error glyph; returns $1
 doctor_check() {
-  local word=ok color=32
-  (($1 == 0)) || { word=failed color=31; }
-  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
-    printf '\e[%sm%-6s\e[0m %s\n' "$color" "$word" "$2"
-  else
-    printf '%-6s %s\n' "$word" "$2"
-  fi
+  if (($1 == 0)); then st_line ok "$2" OK "${4-}"; else st_line err "$2" "$3" "${4-}"; fi
   return "$1"
 }
 
@@ -4389,55 +4634,54 @@ tool_version() {
   } < <("$1" --version 2>/dev/null) || true
 }
 
-# A doctor line that warns and never fails (yellow on a terminal)
-doctor_warn() {
-  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
-    printf '\e[33m%-6s\e[0m %s\n' warn "$1"
-  else
-    printf '%-6s %s\n' warn "$1"
-  fi
-}
-
-# CM-10: git must exist; older than 2.48 only warns, since only relative
-# worktrees (worktree.useRelativePaths) need it
+# CM-10: git must exist; older than 2.48 only warns (Outdated), since only
+# relative worktrees (worktree.useRelativePaths) need it
 doctor_git() {
   local v
-  command -v git >/dev/null 2>&1 || { doctor_check 1 'git not found'; return; }
+  command -v git >/dev/null 2>&1 || { doctor_check 1 git Missing; return; }
   v=$(tool_version git)
   if version_ge "$v" 2.48; then
-    doctor_check 0 "git $v (2.48 or later for relative worktrees)"
+    doctor_check 0 git '' "$v (2.48 or later for relative worktrees)"
   else
-    doctor_warn "git ${v:-of unknown version}: relative worktrees need 2.48 or later"
+    st_line warn git Outdated "${v:-of unknown version} (relative worktrees need 2.48 or later)"
   fi
 }
 
-# Checks that tool $1 exists; with floor $2, also its version
+# Checks that tool $1 exists; with floor $2, also its version. With $3 =
+# optional a missing tool is Skipped and the check never fails
 doctor_tool() {
   local name=$1 floor=${2:-} v rc=0
   if ! command -v "$name" >/dev/null 2>&1; then
-    doctor_check 1 "$name not found${floor:+ (needs $floor or later)}"
+    if [ "${3-}" = optional ]; then
+      st_line skip "$name" Skipped 'optional, not found'
+      return 0
+    fi
+    doctor_check 1 "$name" Missing "${floor:+needs $floor or later}"
     return
   fi
   v=$(tool_version "$name")
   if [ -n "$floor" ]; then
     version_ge "$v" "$floor" || rc=1
-    doctor_check "$rc" "$name ${v:-of unknown version} (needs $floor or later)"
+    doctor_check "$rc" "$name" Outdated "${v:-of unknown version} (needs $floor or later)"
   else
-    doctor_check 0 "$name ${v:-of unknown version}"
+    doctor_check 0 "$name" '' "${v:-of unknown version}"
   fi
 }
 
-# Checks that timeout is GNU coreutils 9; the tests need it, as uutils 0.10
-# timeout 0 does not forward TERM (docs/tech-debt.md, TD-10)
+# Checks that timeout is GNU coreutils 9, an optional check: another timeout
+# warns; the tests need it, as uutils 0.10 timeout 0 does not forward TERM
+# (docs/tech-debt.md, TD-10)
 doctor_gnu_timeout() {
   local v=''
-  if command -v timeout >/dev/null 2>&1; then
-    IFS= read -r v < <(timeout --version 2>/dev/null) || true
+  if ! command -v timeout >/dev/null 2>&1; then
+    st_line skip timeout Skipped 'optional, not found'
+    return
   fi
+  IFS= read -r v < <(timeout --version 2>/dev/null) || true
   if [[ $v == 'timeout (GNU coreutils) 9'* ]]; then
-    doctor_check 0 "$v"
+    st_line ok timeout OK "${v#timeout }"
   else
-    doctor_check 1 "timeout is not GNU coreutils 9${v:+ ($v)}"
+    st_line warn timeout Missing "not GNU coreutils 9${v:+ ($v)}"
   fi
 }
 
@@ -4495,11 +4739,14 @@ swap_info() {
 doctor_main() {
   local rc=0 have
   parse_opts doctor doctor "$@"
+  progress_mode
   echo "$PROG version $VERSION"
-  echo required
+  # one column layout for the status lines of all sections (OUT-01)
+  st_hold
+  st_text required
   have=${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}
   version_ge "$have" "$BASH_MIN" || rc=1
-  doctor_check "$rc" "bash $have (needs $BASH_MIN or later)" || true
+  doctor_check "$rc" bash Outdated "$have (needs $BASH_MIN or later)" || true
   doctor_tool podman || rc=1
   doctor_tool docker-compose || rc=1
   doctor_git || rc=1
@@ -4509,29 +4756,30 @@ doctor_main() {
   if [ "$OS" = Darwin ]; then
     if realpath -m / >/dev/null 2>&1 && readlink -f / >/dev/null 2>&1 &&
       find / -maxdepth 0 -printf '' >/dev/null 2>&1; then
-      doctor_check 0 'GNU tools on PATH (realpath -m, readlink -f, find -printf)'
+      doctor_check 0 'GNU tools' '' 'on PATH (realpath -m, readlink -f, find -printf)'
     else
-      doctor_check 1 'GNU tools on PATH (realpath -m, readlink -f, find -printf); install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
+      doctor_check 1 'GNU tools' Missing 'realpath -m, readlink -f, find -printf; install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
     fi
     if command -v podman >/dev/null 2>&1 &&
       [ "$(podman machine inspect --format '{{.State}}' 2>/dev/null)" = running ]; then
-      doctor_check 0 'podman machine running'
+      doctor_check 0 'podman machine' '' running
     else
-      doctor_check 1 'podman machine not running; run: podman machine start' || rc=1
+      doctor_check 1 'podman machine' Error 'not running; run: podman machine start' || rc=1
     fi
   else
-    if command -v systemctl >/dev/null 2>&1; then doctor_check 0 'systemctl found'
-    else doctor_check 1 'systemctl not found' || rc=1; fi
-    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then doctor_check 0 'XDG_RUNTIME_DIR set'
-    else doctor_check 1 'XDG_RUNTIME_DIR not set' || rc=1; fi
+    if command -v systemctl >/dev/null 2>&1; then doctor_check 0 systemctl
+    else doctor_check 1 systemctl Missing || rc=1; fi
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then doctor_check 0 XDG_RUNTIME_DIR
+    else doctor_check 1 XDG_RUNTIME_DIR Missing 'not set' || rc=1; fi
   fi
-  echo optional
-  doctor_tool age-plugin-yubikey || true
-  doctor_tool shellcheck || true
-  doctor_tool bats || true
-  doctor_gnu_timeout || true
-  echo info
-  printf '%-6s %s\n' info "swap: $(swap_info)"
+  st_text optional
+  doctor_tool age-plugin-yubikey '' optional
+  doctor_tool shellcheck '' optional
+  doctor_tool bats '' optional
+  doctor_gnu_timeout
+  st_text info
+  st_text "swap: $(swap_info)"
+  st_flush
   return "$rc"
 }
 
@@ -4568,6 +4816,7 @@ install_main() {
   local -a path_dirs shells=()
   parse_opts install install "$@"
   excl '--completion --no-completion'
+  progress_mode
   ! opt_set --force || force=1
   if opt_set --completion; then
     split_list "${OPTS[--completion]}"
@@ -4676,7 +4925,10 @@ update_main() {
   local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
   excl '--rebuild --dry-run'
+  progress_mode
   ! opt_set --dry-run || dry=1
+  # OUT-10 CM-05: every line of a dry run starts with the prefix
+  ((!dry)) || ST_DRY='DRY-RUN MODE - '
   ! opt_set --rebuild || rebuild=1
   self=$(realpath -- "$0")
   load_config
@@ -4733,22 +4985,25 @@ update_main() {
       find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
     } | LC_ALL=C sort -u)
   fi
+  # OUT-03: the fetch is a slow step; update_report prints its status line
+  st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
   fetch_base
-  # CM-05: added, removed, and changed base files in name order; a changed
-  # file below images/ is not listed, but the base is not up to date
+  # CM-05: added, removed, and changed base files in name order ("<f>" and
+  # its details, tab-separated); a changed file below images/ is not listed,
+  # but the base is not up to date
   for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
     if [ -z "${old_files[$f]+x}" ]; then
       diff=1
-      [[ $f == images/* ]] || changed+=("$f   [added]")
+      [[ $f == images/* ]] || changed+=("$f"$'\tadded')
     elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then
       diff=1
-      [[ $f == images/* ]] || changed+=("$f")
+      [[ $f == images/* ]] || changed+=("$f"$'\t')
     fi
   done
   for f in "${!old_files[@]}"; do
     [ -z "${M_FILES[$f]+x}" ] || continue
     diff=1
-    [[ $f == images/* ]] || changed+=("$f   [removed]")
+    [[ $f == images/* ]] || changed+=("$f"$'\tremoved')
   done
   if ((${#changed[@]})); then
     mapfile -t changed < <(printf '%s\n' "${changed[@]}" | LC_ALL=C sort)
@@ -4771,7 +5026,10 @@ update_main() {
     if ((rebuild == 1)); then
       rebuild_warning
       # CM-05: down with the old compose files, so that a service the new
-      # base removes or renames goes too; pm down takes the lock itself
+      # base removes or renames goes too; pm down takes the lock itself.
+      # The status lines come first, so pm down does not write into the
+      # working line
+      update_report
       release_lock
       "$self" pm down || exit 1
       acquire_lock
@@ -4781,23 +5039,7 @@ update_main() {
     # pm up of --rebuild takes the lock itself
     release_lock
   fi
-  if ((same)); then
-    echo "$PROG: sbx-base is up to date ($M_VERSION)"
-  elif ((have_old)); then
-    if ((dry)); then f='would update'; else f=updated; fi
-    echo "$PROG: $f sbx-base: $old_version -> $M_VERSION"
-  else
-    if ((dry)); then f='would fetch'; else f=fetched; fi
-    echo "$PROG: $f sbx-base: $M_VERSION"
-  fi
-  if ((${#changed[@]})) && ((have_old)); then
-    echo "changed:"
-    printf '  %s\n' "${changed[@]}"
-  fi
-  if ((${#stale[@]})); then
-    echo "stale shadows:"
-    for f in "${stale[@]}"; do echo "  $f   (run '$RUN diff $f')"; done
-  fi
+  ((rebuild == 1)) || update_report
   # the messages of ST-02, against the new snapshot
   ((rebuild != 2)) || check_stale refuse
   ((rebuild)) || return 0
@@ -4823,6 +5065,28 @@ update_main() {
   "$self" pm up
 }
 
+# OUT-10 CM-05: the status lines of update, with the locals of update_main:
+# the base (Up to date, Updated, or Fetched, with the time of the fetch),
+# then a Changed line per changed base file and a Stale line per stale shadow
+update_report() {
+  local f
+  st_hold
+  if ((same)); then
+    st_done ok sbx-base/ 'Up to date' "$M_VERSION"
+  elif ((have_old)); then
+    st_done ok sbx-base/ Updated "$old_version -> $M_VERSION"
+  else
+    st_done ok sbx-base/ Fetched "$M_VERSION"
+  fi
+  if ((have_old)); then
+    for f in ${changed[@]+"${changed[@]}"}; do
+      st_line ok "${f%%$'\t'*}" Changed "${f#*$'\t'}"
+    done
+  fi
+  for f in ${stale[@]+"${stale[@]}"}; do st_line warn "$f" Stale "see '$RUN diff $f'"; done
+  st_flush
+}
+
 completion_main() {
   local shell write=0 force=0
   parse_opts completion completion "$@"
@@ -4834,6 +5098,9 @@ completion_main() {
   ! opt_set --write || write=1
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"
+  # OUT-04: only the install form prints status lines
+  ((write)) || ! opt_set --progress || uerr "--progress needs --write"
+  ((!write)) || progress_mode
   aliases_from_opt
   ((!write || force)) || check_tagged completion
   load_config

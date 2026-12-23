@@ -471,7 +471,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   before=$(tree_sum "$DEMO")
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ]
-  output_has_status "sbx-base/ Up to date v7"
+  output_has_status "DRY-RUN MODE - sbx-base/ Up to date v7"
   no_prog_prefix
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
@@ -872,7 +872,8 @@ rebuild_no_change() {
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
   [[ "$output" == *"$WARNING"* ]]
-  [[ "$output" != *$'\e['* ]]
+  # NO_COLOR drops colors only; the tty erase code of OUT-03 may stay
+  no_color_codes
 }
 
 @test "UP-09 --rebuild is in no help text or completion script" {

@@ -1118,7 +1118,7 @@ $TMP/ibin/sbx Linked" ]
   [ -f "$XDG_DATA_HOME/zsh/site-functions/_sbxctr" ]
   [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
   [[ "$stderr" != *"SHELL is"* ]]
-  [[ "$output" == *"wrote $XDG_DATA_HOME/zsh/site-functions/_sbxctr"*"wrote $XDG_DATA_HOME/bash-completion/completions/sbxctr.sh"* ]]
+  [[ "$output" == *"$XDG_DATA_HOME/zsh/site-functions/_sbxctr Written"*"$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh Written"* ]]
 }
 
 @test "IM-07 install: --no-completion installs no completion and does not warn" {
@@ -1185,7 +1185,7 @@ add this line to ~/.zshrc before compinit:
   [ "$status" -eq 0 ]
   [ -f "$TMP/opt/bin/sbxctr.sh" ]
   [ ! -e "$TMP/env-bin" ] && [ ! -e "$TMP/conf-bin" ]
-  [[ "$output" == *"installed $TMP/opt/bin/sbxctr.sh"* ]]
+  [[ "$output" == *"$TMP/opt/bin/sbxctr.sh Installed"* ]]
 }
 
 @test "IM-05 install: the env var wins over the config file, which wins over the default" {
