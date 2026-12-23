@@ -666,6 +666,33 @@ first_line() {
   run ! grep -q '^docker-compose pull ' "$STUB_LOG"
 }
 
+@test "CM-05 OUT-01 a failing pm down of --rebuild prints no Updated line and keeps the old base" {
+  release_v8_squid
+  stub_failing_down
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 1 ]
+  grep -q '^docker-compose down ' "$STUB_LOG"
+  # the output claims no update that did not happen
+  lacks_line_re '^sbx-base/ (Updated|Fetched|Up to date)( |$)'
+  lacks_line_re ' Changed( |$)'
+  [ "$(manifest_value version)" = v7 ]
+  # the working line of the fetch is a line of its own (plain form)
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
+}
+
+@test "CM-05 OUT-03 --rebuild --progress tty: the warning never lands in the working line" {
+  release_v8_squid
+  # stdout and stderr in one stream, as on a terminal
+  run "$SCRIPT" update --rebuild --progress tty
+  [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
+  # the working line ends with a newline, then the warning; the Updated line
+  # comes after pm down and the swap
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\n'"$WARNING"$'\n'
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  grep -Eq "^ ✔ sbx-base/ +Updated +v7 -> v8 +$TIME_RE\$" <<<"$(tty_lines)" ||
+    { printf '%q\n' "$output" >&2; return 1; }
+}
+
 # Wraps the docker-compose stub: a down call also logs the base version it
 # sees, "down sees <version>"
 stub_down_version() {

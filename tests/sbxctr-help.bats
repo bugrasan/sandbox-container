@@ -738,7 +738,7 @@ PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
     '--base-ref <ref>|base branch, tag, or commit (default v7)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
-    '--interactive|ask for missing values and confirm the plan' "$PROGRESS_OPT"
+    '--interactive|ask for missing values and confirm the inputs' "$PROGRESS_OPT"
   check_cmd_help update 'update [--dry-run]' \
     'Fetch the base snapshot again and list the shadows that became stale.' \
     '--dry-run|update: change nothing; gen: print to stdout' "$PROGRESS_OPT"

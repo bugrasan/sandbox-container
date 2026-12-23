@@ -434,6 +434,38 @@ expected_gen() {
   output_has_error "source missing: mnt-home/.nope"
 }
 
+# Sets up a validate run whose error has a two-line detail: a repo list with
+# a newline ("one", "two")
+multiline_detail() {
+  export SBXCTR_BROKER_ENABLED=on SBXCTR_GH_APPS_TOKEN_REPOS=$'one\ntwo'
+}
+
+@test "OUT-01 OUT-08 validate --progress tty: a multi-line detail keeps its later lines, under the details column" {
+  multiline_detail
+  run --separate-stderr "$SCRIPT" config validate --progress tty
+  [ "$status" -eq 1 ]
+  local first next pre pad
+  first=$(grep -E "^ ✘ settings +Error +gh_apps_token_repos 'one\$" <<<"$output") ||
+    { printf '%q\n' "$output" >&2; return 1; }
+  next=$(grep -A1 -F -- "$first" <<<"$output" | tail -n 1)
+  pre=${first%%gh_apps_token_repos*}
+  printf -v pad '%*s' "${#pre}" ''
+  [ "$next" = "${pad}two' is invalid; use repo names separated by ','" ] ||
+    { printf '%q\n' "$output" >&2; return 1; }
+  # the line after the detail is the next status line
+  grep -A2 -F -- "$first" <<<"$output" | tail -n 1 | grep -Eq '^ ✘ settings +Error +key file '
+}
+
+@test "OUT-01 OUT-08 validate plain: a multi-line detail indents its later lines under the details" {
+  multiline_detail
+  run --separate-stderr "$SCRIPT" config validate --progress plain
+  [ "$status" -eq 1 ]
+  local want
+  printf -v want '%s\n%15s%s' "settings Error gh_apps_token_repos 'one" '' \
+    "two' is invalid; use repo names separated by ','"
+  [[ $output == *"$want"* ]] || { printf '%q\n' "$output" >&2; return 1; }
+}
+
 @test "H-03 config help lines have at most 80 columns" {
   local v line
   for v in "" show path gen keys validate mounts; do

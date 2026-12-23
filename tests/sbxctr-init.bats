@@ -160,7 +160,7 @@ opt_line() {
     -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')" <<<"$output"
   grep -q -- '^  --no-relative-worktrees ' <<<"$output"
   [[ $output != *--base-source* ]]
-  output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the plan')"
+  output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the inputs')"
   output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')"
   output_has_line "$(opt_line '-h, --help' 'show this help')"
   [ -z "$(tail -n 2 <<<"$output" | head -n 1)" ]
@@ -1073,6 +1073,23 @@ Next steps:
   re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7 +[0-9]+\\.[0-9]s"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   re=" … mnt-workspaces/proj/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/proj/ +Cloned +$(ere "$REPO") +[0-9]+\\.[0-9]s"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+}
+
+@test "V7-14 OUT-03 tty: stderr output of a good fetch never lands in the working line" {
+  # mktemp of the fetch's work folder writes a line to stderr, inside the fetch
+  cat >"$TMP/stubs/mktemp" <<'STUB'
+#!/usr/bin/env bash
+[[ $* != *.sbx-fetch.* ]] || echo 'stub-fetch-note' >&2
+exec /usr/bin/mktemp "$@"
+STUB
+  chmod +x "$TMP/stubs/mktemp"
+  cd "$HERE" || return 1
+  # stdout and stderr in one stream, as on a terminal
+  run "$SCRIPT" init --here --progress tty </dev/null
+  [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
+  # the working line ends with a newline before the note; the status line follows
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v7 +[0-9]+\\.[0-9]s"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 

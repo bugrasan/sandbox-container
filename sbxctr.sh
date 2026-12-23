@@ -233,7 +233,7 @@ cmd_info() {
         '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
         "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
-        '--interactive|ask for missing values and confirm the plan' "$prog") ;;
+        '--interactive|ask for missing values and confirm the inputs' "$prog") ;;
     update)
       CI_USAGE='update [--dry-run]'
       CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
@@ -589,6 +589,8 @@ warn() {
     fi
     return
   fi
+  # OUT-03: a warning never lands in an open tty working line
+  st_close
   if [ "$WARN_AS" = warning ] && [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
     printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
   else
@@ -611,6 +613,9 @@ ST_HOLD=0 ST_BUF=()
 # its start time, and the clock in microseconds that st_clock sets. ST_MUTE=1
 # drops status lines (a --diff run changes nothing)
 ST_DRY='' ST_WORK=0 ST_T0=0 ST_NOW=0 ST_MUTE=0
+# The elapsed time of a slow step, <s>.<tenth>s, that st_elapsed sets; the
+# details with indented later lines, that st_det sets
+ST_EL='' ST_DET=''
 
 # OUT-04: sets ST_MODE from the option --progress of OPTS, else env
 # SBXCTR_PROGRESS; auto is tty when stdout is a terminal. An invalid option is
@@ -662,7 +667,9 @@ st_tty() {
   ((${#o} <= ST_OW)) || ST_OW=${#o}
   ((${#3} <= ST_SW)) || ST_SW=${#3}
   printf -v line ' %s %s%*s  %s' "$g" "$o" $((ST_OW - ${#o})) '' "$3"
-  [ -z "$4" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#3})) '' "$4"
+  # the details column starts after ' <glyph> ', the object, 2, the word, 2
+  st_det "${4-}" $((ST_OW + ST_SW + 7))
+  [ -z "$4" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#3})) '' "$ST_DET"
   if ((ST_WORK)); then line=$'\r\e[2K'$line ST_WORK=0; fi
   printf '%s\n' "$line"
 }
@@ -674,12 +681,22 @@ st_line() {
   ((!ST_MUTE)) || return 0
   [ -n "$ST_MODE" ] || progress_mode
   if [ "$ST_MODE" = plain ]; then
-    printf '%s %s%s\n' "$o" "$3" "${4:+ ${4}}"
+    # later lines of the details start under the details, as in the tty form
+    st_det "${4-}" $((${#o} + ${#3} + 2))
+    printf '%s %s%s\n' "$o" "$3" "${4:+ $ST_DET}"
   elif ((ST_HOLD)); then
     ST_BUF+=("$1"$'\x1f'"$o"$'\x1f'"$3"$'\x1f'"${4-}")
   else
     st_tty "$1" "$o" "$3" "${4-}"
   fi
+}
+
+# OUT-01: sets ST_DET to details $1 with each line after the first indented
+# by $2 spaces, so that a multi-line detail goes on under the details column
+st_det() {
+  local pad
+  printf -v pad '%*s' "$2" ''
+  ST_DET=${1//$'\n'/$'\n'$pad}
 }
 
 # A line of other text among status lines (a title), in order in hold mode
@@ -695,17 +712,29 @@ st_text() {
 # Starts hold mode (tty only)
 st_hold() { ST_HOLD=1; }
 
+# Splits held entry $1 into k, o, w, and d of the caller at its \x1f marks;
+# parameter expansion, unlike read, keeps the newlines of the details
+st_split() {
+  local e=$1
+  k=${e%%$'\x1f'*}
+  e=${e#*$'\x1f'}
+  o=${e%%$'\x1f'*}
+  e=${e#*$'\x1f'}
+  w=${e%%$'\x1f'*}
+  d=${e#*$'\x1f'}
+}
+
 # Ends hold mode: prints the held lines with the widths of all of them
 st_flush() {
   local e k o w d
   ST_HOLD=0
   ((${#ST_BUF[@]})) || return 0
   for e in "${ST_BUF[@]}"; do
-    IFS=$'\x1f' read -r k o w _ <<<"$e"
+    st_split "$e"
     [ "$k" = text ] || st_cols "${o#"$ST_DRY"}" -- "$w"
   done
   for e in "${ST_BUF[@]}"; do
-    IFS=$'\x1f' read -r k o w d <<<"$e"
+    st_split "$e"
     if [ "$k" = text ]; then printf '%s\n' "$o"; else st_tty "$k" "$o" "$w" "$d"; fi
   done
   ST_BUF=()
@@ -740,20 +769,36 @@ st_work() {
   ST_WORK=1
 }
 
-# OUT-03: the status line of the slow step that st_work began, as st_line,
-# with the elapsed time <s>.<tenth>s at the end of the details
-st_done() {
+# OUT-03: sets ST_EL to the time since st_work began, <s>.<tenth>s
+st_elapsed() {
   local d
   st_clock
   d=$(((ST_NOW - ST_T0) / 100000))
-  st_line "$1" "$2" "$3" "${4:+$4 }$((d / 10)).$((d % 10))s"
+  ST_EL=$((d / 10)).$((d % 10))s
+}
+
+# OUT-03: the status line of the slow step that st_work began, as st_line,
+# with the elapsed time <s>.<tenth>s at the end of the details
+st_done() {
+  st_elapsed
+  st_line "$1" "$2" "$3" "${4:+$4 }$ST_EL"
+}
+
+# OUT-03: ends an open tty working line before any other output, in the
+# script's own shell (a subshell's stdout may be captured): by default with a
+# newline, so it stays as a line of its own as in the plain form; with
+# $1 = erase, \r\e[2K removes it, for a step whose status line comes later
+st_close() {
+  ((ST_WORK)) && [ "$BASHPID" = "$$" ] || return 0
+  if [ "${1-}" = erase ]; then printf '\r\e[2K'; else printf '\n'; fi
+  ST_WORK=0
 }
 
 # Before an error exit in the script's own shell: ends an open working line
 # and prints the held lines, so that they come before the error
 st_abort() {
   [ "$BASHPID" = "$$" ] || return 0
-  if ((ST_WORK)); then printf '\n'; ST_WORK=0; fi
+  st_close
   st_flush
 }
 
@@ -2658,8 +2703,8 @@ short_digest() {
 # through step 3, the lock ignored, and writes the digests to
 # sbx-local/IMAGES.lock; $1 is lock or update
 images_lock_main() {
-  local verb=$1 pair img var ref digest old tmp
-  local -a vars=()
+  local verb=$1 pair img var ref digest old tmp out i
+  local -a vars=() lines=()
   local -A new=()
   shift
   parse_opts "images $verb" images "$@"
@@ -2682,28 +2727,39 @@ images_lock_main() {
   else
     st_cols "${vars[@]}" -- Pulling Unchanged Updated Skipped
   fi
+  # the status lines (kind, object, word, details; 4 entries each) wait for
+  # the lock file, so that no line claims a lock that a later failure undoes
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
     if [ "${SVC_STEP[$img]}" = build ]; then
-      st_line skip "$var" Skipped 'built locally'
+      lines+=(skip "$var" Skipped 'built locally')
       continue
     fi
     [ "${SVC_STEP[$img]}" = published ] || continue
     ref=${SVC_REF[$img]}
     st_work "$var" Pulling "$ref"
-    podman pull "$ref" >&2 || die "cannot pull $ref"
+    # podman's output is hidden, so none lands in the working line; on a
+    # failure its last lines come before the error, as Git's in a fetch (O54)
+    if ! out=$(podman pull "$ref" 2>&1); then
+      st_close
+      git_tail <<<"$out" >&2
+      die "cannot pull $ref"
+    fi
+    # the pull's time; its working line goes, the status line comes later
+    st_elapsed
+    st_close erase
     digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
     [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
     new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
     ref=$(image_repo "$ref")@$digest
     if [ "$verb" = lock ]; then
-      st_done ok "$var" Locked "${ref%@*}@$(short_digest "$ref")"
+      lines+=(ok "$var" Locked "${ref%@*}@$(short_digest "$ref") $ST_EL")
     elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
-      st_done ok "$var" Unchanged
+      lines+=(ok "$var" Unchanged "$ST_EL")
     else
       old=none
       [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
-      st_done ok "$var" Updated "$old -> $(short_digest "$ref")"
+      lines+=(ok "$var" Updated "$old -> $(short_digest "$ref") $ST_EL")
     fi
   done
   tmp=$LOCK_FILE.new
@@ -2715,6 +2771,8 @@ images_lock_main() {
     done
   } >"$tmp"
   mv -f "$tmp" "$LOCK_FILE"
+  # OUT-01: the lock is written; now the status lines are true
+  for ((i = 0; i < ${#lines[@]}; i += 4)); do st_line "${lines[@]:i:4}"; done
 }
 
 # The repository of image reference $1: without its tag or digest
@@ -4015,7 +4073,12 @@ init_fetch() {
     swap_base
     echo "$M_VERSION"
   } 2>&1); then
-    [[ $out != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}" >&2
+    # other output ends the working line first (OUT-03); the status line
+    # then is a line of its own
+    if [[ $out == *$'\n'* ]]; then
+      st_close
+      printf '%s\n' "${out%$'\n'*}" >&2
+    fi
     st_done ok sbx-base/ Fetched "${out##*$'\n'}"
   else
     # the error of die is the last line with the program name, already split;
@@ -4918,6 +4981,8 @@ check_new_build_folders() {
 # UP-10: the warning of update --rebuild, orange on a terminal
 rebuild_warning() {
   local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+  # OUT-03: the open working line of the fetch ends first, as a line of its own
+  st_close
   if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
     printf '\e[38;5;208m%s\e[0m\n' "$w" >&2
   else
@@ -4927,7 +4992,7 @@ rebuild_warning() {
 
 update_main() {
   local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
-  local h diff=0
+  local h diff=0 fetch_time
   local -A old_files=()
   local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
@@ -4995,6 +5060,10 @@ update_main() {
   # OUT-03: the fetch is a slow step; update_report prints its status line
   st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
   fetch_base
+  # the time of the slow step is the fetch's, also when --rebuild runs pm down
+  # before the status line
+  st_elapsed
+  fetch_time=$ST_EL
   # CM-05: added, removed, and changed base files in name order ("<f>" and
   # its details, tab-separated); a changed file below images/ is not listed,
   # but the base is not up to date
@@ -5031,12 +5100,11 @@ update_main() {
     trap - EXIT INT TERM
   else
     if ((rebuild == 1)); then
+      # OUT-03: rebuild_warning ends the working line neutrally; the status
+      # lines wait for swap_base, so a failing pm down claims no update
       rebuild_warning
       # CM-05: down with the old compose files, so that a service the new
-      # base removes or renames goes too; pm down takes the lock itself.
-      # The status lines come first, so pm down does not write into the
-      # working line
-      update_report
+      # base removes or renames goes too; pm down takes the lock itself
       release_lock
       "$self" pm down || exit 1
       acquire_lock
@@ -5046,7 +5114,7 @@ update_main() {
     # pm up of --rebuild takes the lock itself
     release_lock
   fi
-  ((rebuild == 1)) || update_report
+  update_report
   # the messages of ST-02, against the new snapshot
   ((rebuild != 2)) || check_stale refuse
   ((rebuild)) || return 0
@@ -5078,12 +5146,13 @@ update_main() {
 update_report() {
   local f
   st_hold
+  # the time of the fetch (fetch_time of update_main)
   if ((same)); then
-    st_done ok sbx-base/ 'Up to date' "$M_VERSION"
+    st_line ok sbx-base/ 'Up to date' "$M_VERSION $fetch_time"
   elif ((have_old)); then
-    st_done ok sbx-base/ Updated "$old_version -> $M_VERSION"
+    st_line ok sbx-base/ Updated "$old_version -> $M_VERSION $fetch_time"
   else
-    st_done ok sbx-base/ Fetched "$M_VERSION"
+    st_line ok sbx-base/ Fetched "$M_VERSION $fetch_time"
   fi
   if ((have_old)); then
     for f in ${changed[@]+"${changed[@]}"}; do

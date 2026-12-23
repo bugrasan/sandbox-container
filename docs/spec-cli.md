@@ -244,7 +244,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   | `--code-dir <path>` | init | `folder that holds projects; excludes --dir` |
   | `--sandbox-url <url>` | init | `sandbox repo to clone` |
   | `--no-relative-worktrees` | init | `skip git worktree.useRelativePaths` |
-  | `--interactive` | init | `ask for missing values and confirm the plan` |
+  | `--interactive` | init | `ask for missing values and confirm the inputs` |
   | `--dry-run` | update, config gen | `update: change nothing; gen: print to stdout` |
   | `--service <name>` | exec | `service: agent (default), proxy, or broker` |
   | `--` | exec | `end of options; the rest is the command` |
@@ -1048,10 +1048,10 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | V7-13 | `<PROG>: wrote sbx-local/compose.mounts.yaml (<n> mounts)` | `compose.mounts.yaml  Written  <n> mounts` |
   | ER-05 (`config gen`) | `<PROG>: wrote <file>` | `<file>  Written` |
   | ER-05 (backups) | `saved <backup>` | `<backup>  Saved  backup of <file>` |
-  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>`; a service that builds: `<var>  Skipped  built locally`; a pull is a slow step (`Pulling`) |
-  | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>` |
+  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>  <time>`; a service that builds: `<var>  Skipped  built locally`; each pull shows a `Pulling` working line (tty: erased when the pull ends), and the status lines print in variable order only after `IMAGES.lock` is written; podman's own output is hidden, and on a failed pull its last 5 lines, indented by 4 spaces, come before the error |
+  | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>`, printed like IM-06 only after `IMAGES.lock` is written |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
-  | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>  <time>`, `sbx-base/  Fetched  <version>  <time>` |
+  | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>  <time>`, `sbx-base/  Fetched  <version>  <time>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |
   | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  see '<PROG> diff <f>'`, with the warning glyph |
   | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line and working line starts with `DRY-RUN MODE - `, in the tty form after the glyph, as in Docker Compose (`cmd/display/dryrun.go`) |
   | V7-13 | `added: <source>`, `enabled: <source>`, `disabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled`, `<source>  Disabled` on stdout |
