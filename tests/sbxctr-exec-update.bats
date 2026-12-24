@@ -33,10 +33,11 @@ teardown() {
 
 # --- helpers ---
 
-# Creates project folder $1 with only the sbxctr.toml marker (no sbx-base/)
+# Creates project folder $1 with only sbxctr.toml (no sbx-base/) and the
+# project name $2 (default: proj)
 make_project() {
   mkdir -p "$1"
-  printf '# test marker\n' >"$1/sbxctr.toml"
+  printf '# test marker\n' | with_name "${2-proj}" >"$1/sbxctr.toml"
 }
 
 # Fails unless the stub log holds exactly one podman call, equal to $1
@@ -153,12 +154,12 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   [ ! -e "$TMP/p/_proj/sbx-base" ]
 }
 
-@test "EX-05 the name is the folder name without a leading underscore, if any" {
-  make_project "$TMP/p/plainproj"
-  cd "$TMP/p/plainproj"
+@test "EX-05 WS-07 the name is [project] name, not the folder name" {
+  make_project "$TMP/p/_proj" plain_1
+  cd "$TMP/p/_proj"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
-  assert_podman_call 'podman|exec|-i|plainproj.agent|bash'
+  assert_podman_call 'podman|exec|-i|plain_1.agent|bash'
 }
 
 @test "EX-05 exec works inside the fixture project (sbx-base/ present)" {
@@ -188,22 +189,15 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   no_podman_call
 }
 
-@test "EX-05 an invalid project name dies with the load_context message" {
-  make_project "$TMP/p/_Bad"
-  cd "$TMP/p/_Bad"
-  run "$SCRIPT" exec </dev/null
-  [ "$status" -eq 1 ]
-  [[ "$output" == "sbxctr.sh: invalid project name 'Bad' from $TMP/p/_Bad: "* ]]
-  no_podman_call
-}
-
-@test "EX-05 a reserved project name dies" {
-  make_project "$TMP/p/_worktrees"
-  cd "$TMP/p/_worktrees"
-  run "$SCRIPT" exec </dev/null
-  [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "sbxctr.sh: 'worktrees' is reserved" ]
-  [[ ${lines[1]} == "hint: "* ]]
+@test "EX-05 WS-07 a missing or invalid project name dies" {
+  make_project "$TMP/p/_proj" Bad
+  cd "$TMP/p/_proj"
+  run --separate-stderr "$SCRIPT" exec </dev/null
+  assert_runtime_error "[project] name 'Bad' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  : >sbxctr.toml
+  run --separate-stderr "$SCRIPT" exec </dev/null
+  assert_error_hint "[project] name is not set in $TMP/p/_proj/sbxctr.toml" \
+    'add name = "proj" under [project]'
   no_podman_call
 }
 
@@ -239,7 +233,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
   : >"$STUB_LOG"
-  printf '[project]\nruntime = "docker"\n' >"$TMP/p/_proj/sbxctr.toml"
+  printf '[project]\nruntime = "docker"\n' | with_name proj >sbxctr.toml
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
@@ -284,7 +278,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 @test "EX-02 --service broker selects <name>.broker" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
-  printf '[broker]\nenabled = "on"\n' >sbxctr.toml
+  printf '[broker]\nenabled = "on"\n' | with_name proj >sbxctr.toml
   run "$SCRIPT" exec --service broker </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.broker|bash'
@@ -357,6 +351,26 @@ Exit codes: 0 ok, 1 error, 2 usage"
 
 # ===== update =====
 
+@test "WS-07 update works without a valid project name" {
+  local toml
+  for toml in '# none' '[project]\nname = "Bad Name"'; do
+    printf "$toml\n" >"$PROJFILE"
+    run --separate-stderr "$SCRIPT" update
+    [ "$status" -eq 0 ] || { echo "$toml: $stderr" >&2; return 1; }
+    output_has_status "sbx-base/ Up to date v7"
+  done
+}
+
+@test "WS-07 CM-05 update --rebuild without a project name stops before any change" {
+  : >"$PROJFILE"
+  local before
+  before=$(tree_sum "$DEMO")
+  run --separate-stderr "$SCRIPT" update --rebuild
+  assert_error_hint "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
+  [ "$(tree_sum "$DEMO")" = "$before" ]
+  no_compose_call
+}
+
 @test "H-08 V7-06 update -h prints the command help without --rebuild" {
   cd "$PLAIN"
   run --separate-stderr "$SCRIPT" update -h
@@ -377,17 +391,17 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [[ "$output" != *--rebuild* ]]
 }
 
-@test "OUT-03 OUT-10 update: the fetch is a slow step; the up-to-date line ends with the time" {
+@test "OUT-03 OUT-10 update: the fetch is a slow step; no line shows a time, so two runs print the same" {
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "sbx-base/ Fetching $BASE_REPO at v7" ]
-  output_has_timed "sbx-base/ Up to date v7"
+  [ "$output" = "sbx-base/ Fetching $BASE_REPO at v7
+sbx-base/ Up to date v7" ]
 }
 
 @test "OUT-01 OUT-04 update --progress tty: the done glyph, and the working line erased" {
   run --separate-stderr "$SCRIPT" update --progress tty
   [ "$status" -eq 0 ]
-  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v7 +$TIME_RE"
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v7\$"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   no_color_codes
 }
@@ -396,7 +410,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   release_v8_squid
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Updated v7 -> v8" "squid.conf Changed"
   no_prog_prefix
   [[ $output != *"changed:"* ]]
@@ -485,7 +499,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   release_v8_squid
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   [ "$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )" = "$before" ]
 }
 
@@ -541,7 +555,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   # --dry-run writes nothing and needs no lock
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
+  output_has_status "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
   release_held
   wait_held
   [ "$HELD_STATUS" -eq 0 ]
@@ -642,7 +656,7 @@ first_line() {
   release_v8_squid
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 0 ]
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   [[ "$stderr" == *"$WARNING"* ]]
   grep -q '^docker-compose down -v ' "$STUB_LOG"
   grep -q '^docker-compose up -d ' "$STUB_LOG"
@@ -689,7 +703,7 @@ first_line() {
   # comes after pm down and the swap
   local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\n'"$WARNING"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  grep -Eq "^ ✔ sbx-base/ +Updated +v7 -> v8 +$TIME_RE\$" <<<"$(tty_lines)" ||
+  grep -Eq "^ ✔ sbx-base/ +Updated +v7 -> v8\$" <<<"$(tty_lines)" ||
     { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -738,7 +752,7 @@ STUB
   release_v8_squid
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
   [ "$(manifest_value version)" = v8 ]
   no_compose_call

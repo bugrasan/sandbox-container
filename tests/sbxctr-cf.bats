@@ -69,6 +69,7 @@ KEY_TABLE=(
   "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
   'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error: on or off'
+  'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
   'base_ref|SBXCTR_BASE_REF|user,project|project|v7|branch, tag, or full commit hash of base_repo'
@@ -104,7 +105,8 @@ KEY_TABLE=(
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table
-# order; ~ is the test home, <name> is $1 (default: demo, the fixture)
+# order; ~ is the test home, <name> is $1 (default: demo, the fixture, whose
+# project file sets project.name); a required key without a value is ""
 default_rows() {
   local row name env files sec def help
   ROWS=()
@@ -112,8 +114,10 @@ default_rows() {
     IFS='|' read -r name env files sec def help <<<"$row"
     def=${def/#\~/$HOME}
     def=${def//<name>/${1-demo}}
+    [ "$def" != 'none, required' ] || def=''
     ROWS+=("$sec.$name|${def:-\"\"}|default")
   done
+  [ -n "${1-}" ] || set_row project.name demo project
 }
 
 # Sets the row of key $1 (<section>.<key>, V7-21) in ROWS to value $2 and
@@ -126,12 +130,17 @@ set_row() {
 }
 
 # Prints the commented-out keys of section $1 for file scope $2 (user or
-# project), as the body of spec-toml-config S13.5; <name> is demo
+# project), as the body of spec-toml-config S13.5; <name> is demo, and the
+# line of the key name is active
 gen_body() {
   local row name env files sec def help
   for row in "${KEY_TABLE[@]}"; do
     IFS='|' read -r name env files sec def help <<<"$row"
     [[ $sec == "$1" && ",$files," == *",$2,"* ]] || continue
+    if [ "$name" = name ]; then
+      printf '# %s\nname = "demo"\n' "$help"
+      continue
+    fi
     printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/demo}"
   done
 }
@@ -169,7 +178,7 @@ expected_gen() {
   else
     printf '%s\n' \
       '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
-      "# The folder that holds this file is the project root; its name without a leading '_' is the project name" \
+      "# The folder that holds this file is the project root; the key name in [project] is the project name" \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
   local sec secs=(project agent proxy broker)
@@ -292,7 +301,7 @@ expected_gen() {
 }
 
 @test "OP-06 -h wins over errors and touches neither config nor files" {
-  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = podman'
   cd "$TMP"
   local v
   for v in show path gen keys validate mounts; do
@@ -568,7 +577,7 @@ multiline_detail() {
 @test "CF-12 show: origin is env, project, user, or default, in that order" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ncode_dir = "/u"\ninstall_dir = "/u/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[project]\nruntime = "podman"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = "podman"'
   default_rows
   set_row user.code_dir /e env
   set_row user.install_dir /u/bin user
@@ -582,7 +591,7 @@ multiline_detail() {
 @test "CF-12 show: an empty value counts as unset at every level" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\naliases = "x,y"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[project]\nruntime = ""\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = ""'
   SBXCTR_RUNTIME= run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   grep -Eq '^user\.aliases +x,y +user$' <<<"$output"
@@ -597,7 +606,7 @@ multiline_detail() {
 @test "CF-12 show --user lists the keys set in the user file only" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ninstall_dir = "~/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[project]\nstale_shadow = "warn"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'stale_shadow = "warn"'
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
   {
@@ -620,27 +629,28 @@ multiline_detail() {
 @test "CF-11 CF-12 CM-08 show --project lists the project file keys and base lines" {
   mkdir -p "${USER_CFG%/*}"
   printf '[project]\nruntime = "docker"\n' >"$USER_CFG"
-  printf '[agent]\nworking_dir = "/workspaces/demo"\n[project]\nruntime = "podman"\n' >"$PROJ_CFG"
+  write_proj '[agent]' 'working_dir = "/workspaces/demo"' '[project]' 'runtime = "podman"'
   SBXCTR_RUNTIME=/e run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'project:' "$PROJ_CFG"
     base_lines
     echo
-    fmt_table 'project.runtime|podman|project' 'agent.working_dir|/workspaces/demo|project'
+    fmt_table 'project.name|demo|project' 'project.runtime|podman|project' 'agent.working_dir|/workspaces/demo|project'
   } | assert_file_is <(printf '%s\n' "$output")
 }
 
 @test "CF-16 S13.1 show: [user] in the project file warns once and its keys are skipped" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ncode_dir = "/u"\n' >"$USER_CFG"
-  printf '[user]\ncode_dir = "/p"\naliases = "a"\n' >"$PROJ_CFG"
+  write_proj '[user]' 'code_dir = "/p"' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] belongs in $USER_CFG" ]
   grep -Eq '^user\.code_dir +/u +user$' <<<"$output"
   grep -Eq '^user\.aliases +"" +default$' <<<"$output"
-  [[ "$output" != *" project"* ]]
+  [ "$(grep -c ' project$' <<<"$output")" -eq 1 ]
+  grep -Eq '^project\.name +demo +project$' <<<"$output"
 }
 
 @test "CF-16 S13.2 show: a project-only key in the user file is skipped with a warning" {
@@ -653,16 +663,16 @@ multiline_detail() {
 }
 
 @test "CF-16 S13 show --project lists only keys whose file scope includes the project" {
-  printf '[project]\nruntime = "docker"\n[agent]\nimage = "x:1"\n[broker]\nenabled = "on"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = "docker"' '[agent]' 'image = "x:1"' '[broker]' 'enabled = "on"'
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
-  fmt_table 'project.runtime|docker|project' 'agent.image|x:1|project' 'broker.enabled|on|project' |
+  fmt_table 'project.name|demo|project' 'project.runtime|docker|project' 'agent.image|x:1|project' 'broker.enabled|on|project' |
     assert_file_is <(printf '%s\n' "$output" | sed '1,/^$/d')
 }
 
 @test "S3 S13 checks run in order: file scope before section" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[project]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'code_dir = "/p"'
   printf '[project]\ncode_dir = "/u"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
@@ -712,7 +722,7 @@ multiline_detail() {
 }
 
 @test "CF-07 show prints a TOML warning once, before the output" {
-  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = podman'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted" ]
@@ -835,6 +845,24 @@ multiline_detail() {
   done
 }
 
+@test "WS-07 S13.3 the key name has no env name: keys prints none, and no variable sets it" {
+  run "$SCRIPT" config keys
+  [[ $output == *$'\n\nname\n  env:       none\n  files:     project\n  section:   project\n  default:   none, required\n'* ]] ||
+    { echo "$output" >&2; return 1; }
+  name=x NAME=x none=x SBXCTR_NAME=x SBXCTR_PROJECT_NAME=x run "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  grep -Eq '^project\.name +demo +project$' <<<"$output"
+}
+
+@test "WS-07 config show without a name prints an empty value and keeps <name>" {
+  : >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  grep -Eq '^project\.name +"" +default$' <<<"$output"
+  grep -Eq '^agent\.working_dir +/workspaces/<name> +default$' <<<"$output"
+}
+
 @test "CF-43 keys no longer prints section.key lines" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
@@ -927,7 +955,7 @@ multiline_detail() {
     [[ ,$f, != *,project,* ]] || np=$((np + 1))
   done
   [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
-  [ "$(grep -c '^# [a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
+  [ "$(grep -Ec '^(# )?[a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -939,14 +967,49 @@ multiline_detail() {
   expected_gen user | assert_file_is <(printf '%s\n' "$output")
 }
 
-@test "S9 a generated file has no active key and validates clean" {
+@test "S9 S13.5 a generated file has no active key except name and validates clean" {
   run "$SCRIPT" config gen --user
   run "$SCRIPT" config gen --project --force
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$USER_CFG")" ]
-  [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$PROJ_CFG")" ]
+  [ "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$PROJ_CFG")" = 'name = "demo"' ]
+}
+
+@test "WS-07 S13.5 gen --project --force keeps the current valid name" {
+  mv "$DEMO" "$TMP/_other"
+  cd "$TMP/_other"
+  printf '[project]\nname = "0my_app"\n' >sbxctr.toml
+  run "$SCRIPT" config gen --project --force
+  [ "$status" -eq 0 ]
+  file_has_line sbxctr.toml 'name = "0my_app"'
+  file_has_line sbxctr.toml '# working_dir = "/workspaces/0my_app"'
+}
+
+@test "WS-07 S13.5 gen --project without a valid name writes the suggestion" {
+  mv "$DEMO" "$TMP/My.App"
+  cd "$TMP/My.App"
+  local toml
+  for toml in '# none' '[project]\nname = ""' '[project]\nname = "Bad Name"' '[project]\nname = Bad'; do
+    printf "$toml\n" >sbxctr.toml
+    run --separate-stderr "$SCRIPT" config gen --project --dry-run
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ] || { echo "$toml: $stderr" >&2; return 1; }
+    output_has_line 'name = "my-app"' || { echo "$toml: $output" >&2; return 1; }
+  done
+}
+
+@test "WS-07 S13.5 gen --project without a name and a suggestion leaves name commented out" {
+  mv "$DEMO" "$TMP/___"
+  cd "$TMP/___"
+  : >sbxctr.toml
+  run --separate-stderr "$SCRIPT" config gen --project --dry-run
+  [ "$status" -eq 0 ]
+  output_has_line '# project name, used for the containers'
+  output_has_line '# name = ""'
+  output_has_line '# working_dir = "/workspaces/<name>"'
+  lacks_line_re '^name'
 }
 
 @test "CF-34 gen --user creates the missing config folder" {
@@ -977,7 +1040,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 1 ]
   [ "$stderr" = "sbxctr.sh: $PROJ_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
-  [ "$(cat "$PROJ_CFG")" = '# test marker' ]
+  cmp "$PROJ_CFG" "$FIXTURE/project/sbxctr.toml"
 }
 
 @test "CF-32 gen --project outside a project dies with ER-07 in every mode" {
@@ -1012,7 +1075,7 @@ hint: use --force to replace it (a backup is kept)" ]
   run "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
   expected_gen project | assert_file_is <(printf '%s\n' "$output")
-  [ "$(cat "$PROJ_CFG")" = '# test marker' ]
+  cmp "$PROJ_CFG" "$FIXTURE/project/sbxctr.toml"
 }
 
 @test "CF-35 gen --dry-run does not touch a dangling symlink" {
@@ -1061,7 +1124,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "${lines[0]}" = "--- $PROJ_CFG" ]
   [ "${lines[1]}" = "+++ $PROJ_CFG (template)" ]
   output_has_line "-# test marker"
-  [ "$(cat "$PROJ_CFG")" = '# test marker' ]
+  cmp "$PROJ_CFG" "$FIXTURE/project/sbxctr.toml"
 }
 
 @test "CF-36 gen --project --diff stays quiet when cmp exits before it reads the template" {
@@ -1124,7 +1187,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   local bak
   bak=$(backup_of "$PROJ_CFG")
-  [ "$(cat "$bak")" = '# test marker' ]
+  cmp "$bak" "$FIXTURE/project/sbxctr.toml"
   assert_status_order "$bak Saved backup of $PROJ_CFG" "$PROJ_CFG Written"
 }
 
@@ -1186,7 +1249,7 @@ hint: use --force to replace it (a backup is kept)" ]
 }
 
 @test "CF-52 validate reports a parser problem once as an error, exit 1" {
-  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = podman'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   output_has_error "$PROJ_CFG:2: value must be quoted"
@@ -1194,6 +1257,35 @@ hint: use --force to replace it (a backup is kept)" ]
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   no_hint
   [[ "$output" != *"$PROJ_CFG OK"* ]]
+}
+
+@test "WS-07 O99 validate reports a missing name as an error with the fix" {
+  mv "$DEMO" "$TMP/My.App"
+  cd "$TMP/My.App"
+  : >sbxctr.toml
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  output_has_status "sbxctr.toml Error [project] name is not set in $TMP/My.App/sbxctr.toml; add name = \"my-app\" under [project]"
+  # no other check fails because of the missing name
+  [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
+  [ -z "$stderr" ]
+}
+
+@test "WS-07 validate reports an invalid name once, without follow-up errors" {
+  write_proj '[project]' 'name = "Bad Name"'
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
+  [ -z "$stderr" ]
+}
+
+@test "WS-07 CM-09 validate without a name still checks a working_dir that is set" {
+  printf '[agent]\nworking_dir = "/workspaces/nowhere"\n' >"$PROJ_CFG"
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  output_has_error "mnt-workspaces/nowhere missing"
+  [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
 }
 
 @test "CF-51 validate runs every check: a user file error, then the rest" {
@@ -1217,7 +1309,7 @@ hint: use --force to replace it (a backup is kept)" ]
 }
 
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
-  printf '[project]\ncode_dir = "/p"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'code_dir = "/p"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG"
@@ -1228,7 +1320,7 @@ hint: use --force to replace it (a backup is kept)" ]
 @test "CF-55 validate --project reports it once; the same key in the user file is fine" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ncode_dir = "/u"\n' >"$USER_CFG"
-  printf '[project]\naliases = "a"\n' >"$PROJ_CFG"
+  write_proj '[project]' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 1 ]
   output_has_error "$PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG"
@@ -1239,7 +1331,7 @@ hint: use --force to replace it (a backup is kept)" ]
 }
 
 @test "CF-53 a TOML error does not stop the mount validation errors" {
-  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = podman'
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1460,7 +1552,7 @@ hint: run 'sbxctr.sh update'" ]
 # --- CF-07: TOML warnings of the other verbs ---
 
 @test "CF-07 mounts prints a TOML config warning once" {
-  printf '[project]\nruntime = podman\n' >"$PROJ_CFG"
+  write_proj '[project]' 'runtime = podman'
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 0 ]
   [ "$(grep -c "sbxctr.toml:2: value must be quoted" <<<"$stderr")" -eq 1 ]
@@ -2025,7 +2117,7 @@ section_lines() {
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   grep -Eq '^broker\.broker_revoke_grace +120 +user$' <<<"$output"
-  printf '[broker]\nbroker_revoke_grace = "180"\n' >"$PROJ_CFG"
+  write_proj '[broker]' 'broker_revoke_grace = "180"'
   run --separate-stderr "$SCRIPT" config show
   grep -Eq '^broker\.broker_revoke_grace +180 +project$' <<<"$output"
   SBXCTR_BROKER_REVOKE_GRACE=240 run --separate-stderr "$SCRIPT" config show

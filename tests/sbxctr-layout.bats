@@ -256,7 +256,7 @@ log_git() {
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
     "sbx-local/SHADOWS Created" ".hidden Created" "sbxctr.toml Created" \
     "mnt-workspaces/proj/ Skipped no --repo" "sbx-base/ Fetching $BASE_REPO at v7"
-  output_has_timed "sbx-base/ Fetched v7"
+  output_has_status "sbx-base/ Fetched v7"
   [ "${lines[2]}" = "mnt-home/ Created" ]
   output_has_line "Clone the repo later:"
   output_has_line "  git clone -- <repo-url> $d/mnt-workspaces/proj"
@@ -304,10 +304,9 @@ log_git() {
   [ "${lines[1]}" = "Project name:   demo" ]
   [ "${lines[2]}" = "mnt-home/ Created" ]
   output_has_line "mnt-workspaces/demo/ Cloning $REPO"
-  output_has_timed "mnt-workspaces/demo/ Cloned $REPO"
+  output_has_status "mnt-workspaces/demo/ Cloned $REPO"
   output_has_line "sbx-base/ Fetching $BASE_REPO at dev"
-  grep -Eq "^sbx-base/ Fetched dev\+${FIX_COMMIT:0:7} $TIME_RE\$" <<<"$output" ||
-    { echo "$output" >&2; return 1; }
+  output_has_status "sbx-base/ Fetched dev+${FIX_COMMIT:0:7}"
 }
 
 @test "V7-14 O58 init --here reports existing items and an sbx-base/ with MANIFEST as Exists" {
@@ -497,7 +496,7 @@ log_git() {
   base_change dev 'printf "# two\n" >>sbx-base/squid.conf'
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "sbx-base/ Updated dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
+  output_has_status "sbx-base/ Updated dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
   [ "$(manifest_value commit)" = "$NEW_SHA" ]
 }
 
@@ -871,7 +870,7 @@ refused_writable() {
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # OUT-10 CM-05: the Updated line, then one Changed line per changed file
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   assert_status_order "sbx-base/ Updated v7 -> v8" "squid.conf Changed"
   [[ $output != *"updated sbx-base"* ]]
   grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
@@ -901,7 +900,7 @@ refused_writable() {
   set_key project base_ref v8
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v7 -> v8"
   output_has_line "squid.conf Changed"
   [[ $output != *"changed:"* ]]
   # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
@@ -918,7 +917,7 @@ refused_writable() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^ ! squid\.conf +Stale +see '$RUN_HINT diff squid\.conf'\$" <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
-  grep -Eq '^ ✔ sbx-base/ +Updated +v7 -> v8 +[0-9]+\.[0-9]s$' <<<"$(tty_lines)"
+  grep -Eq '^ ✔ sbx-base/ +Updated +v7 -> v8$' <<<"$(tty_lines)"
 }
 
 @test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
@@ -928,7 +927,7 @@ refused_writable() {
   tree_sum "$DEMO" >"$TMP/before"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
+  output_has_status "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
   output_has_line "DRY-RUN MODE - squid.conf Changed"
   output_has_line "DRY-RUN MODE - squid.conf Stale see '$RUN_HINT diff squid.conf'"
   # no status line without the prefix, and no old words
@@ -942,7 +941,7 @@ refused_writable() {
   rm -rf "$BASE"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_timed "DRY-RUN MODE - sbx-base/ Fetched v7"
+  output_has_status "DRY-RUN MODE - sbx-base/ Fetched v7"
   [[ $output != *"would fetch"* ]]
   [ ! -e "$BASE" ]
 }
@@ -955,7 +954,7 @@ refused_writable() {
   [ "$(manifest_value version)" = v7 ]
   [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
   # OUT-10 CM-05: without an old base the status line is Fetched
-  output_has_timed "sbx-base/ Fetched v7"
+  output_has_status "sbx-base/ Fetched v7"
   [[ $output != *"fetched sbx-base"* ]]
 }
 

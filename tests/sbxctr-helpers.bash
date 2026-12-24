@@ -43,7 +43,7 @@ build_template() {
   # The LY-01 project; base modes (LY-06) are set per test in setup_fixture
   p=$wip/project
   mkdir -p "$p/mnt-home" "$p/mnt-workspaces/worktrees" "$p/sbx-local"
-  printf '# test marker\n' >"$p/sbxctr.toml"
+  printf '# test marker\n' | with_name demo >"$p/sbxctr.toml"
   printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
   printf '# sbxctr shadows\n' >"$p/sbx-local/SHADOWS"
   copy_base "$wip/checkout" "$p/sbx-base"
@@ -269,6 +269,21 @@ set_key_in() {
   mv "$file.new" "$file"
 }
 
+# Copies the TOML text on stdin with the line name = "$1" (WS-07) at the end
+# of its last [project] section, or of a new one at the end of the file, so
+# the lines before it keep their numbers; text that sets a name is unchanged
+with_name() {
+  awk -v line="name = \"$1\"" '
+    /^\[/ { insec = ($0 ~ /^\[ *project *\]/) }
+    insec { at = NR }
+    insec && /^name *=/ { set = 1 }
+    { l[NR] = $0 }
+    END {
+      if (!at && !set) { l[++NR] = "[project]"; at = NR }
+      for (i = 1; i <= NR; i++) { print l[i]; if (i == at && !set) print line }
+    }'
+}
+
 # set_key <section> <key> <value>: in the project file sbxctr.toml
 set_key() {
   set_key_in "$PROJFILE" "$@"
@@ -341,7 +356,6 @@ fake_sha() {
 }
 
 # --- running the script ---
-# --- running the script ---
 
 # Runs the script with stdout in $output and stderr in $stderr
 sbx() {
@@ -360,9 +374,6 @@ re_escape() {
 
 # --- status lines (OUT-01 to OUT-10 of docs/spec-cli.md) ---
 
-# The ERE of the elapsed time of a slow step (OUT-03): <s>.<tenth>s
-TIME_RE='[0-9]+\.[0-9]s'
-
 # Escapes the ERE special characters of $1; unlike re_escape it keeps '/',
 # which GNU grep 3.8 and later warn about when escaped
 # shellcheck disable=SC2001 # a bracket class, not a plain substitution
@@ -370,21 +381,11 @@ ere() {
   sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"
 }
 
-# Fails unless stdout has the plain status line $1 (OUT-01), alone or
-# followed by the elapsed time of a slow step (OUT-03)
+# Fails unless stdout has the plain status line $1 (OUT-01); no line shows an
+# elapsed time (OUT-03, O77)
 output_has_status() {
-  grep -Eq -- "^$(ere "$1")( $TIME_RE)?\$" <<<"$output" || {
+  grep -Fxq -- "$1" <<<"$output" || {
     printf 'stdout lacks the status line: %s\nstdout:\n%s\n' "$1" "$output" >&2
-    return 1
-  }
-}
-
-# Fails unless stdout has the plain status line $1 of a slow step, followed
-# by one space and the elapsed time (OUT-03)
-output_has_timed() {
-  grep -Eq -- "^$(ere "$1") $TIME_RE\$" <<<"$output" || {
-    printf 'stdout lacks the timed status line: %s <s>.<tenth>s\nstdout:\n%s\n' \
-      "$1" "$output" >&2
     return 1
   }
 }
@@ -394,7 +395,7 @@ output_has_timed() {
 assert_status_order() {
   local l last=0 n
   for l in "$@"; do
-    n=$(grep -En -- "^$(ere "$l")( $TIME_RE)?\$" <<<"$output" | head -n 1 | cut -d: -f1)
+    n=$(grep -Fxn -- "$l" <<<"$output" | head -n 1 | cut -d: -f1)
     [[ -n $n && $n -gt $last ]] || {
       printf 'status line missing or out of order: %s\nstdout:\n%s\n' "$l" "$output" >&2
       return 1
@@ -1246,9 +1247,10 @@ write_conf() {
   printf '%s\n' "$@" >"$CONF"
 }
 
-# Writes the project file from the lines given as arguments
+# Writes the project file from the lines given as arguments, with the name
+# demo unless they set one
 write_proj() {
-  printf '%s\n' "$@" >"$PROJFILE"
+  printf '%s\n' "$@" | with_name demo >"$PROJFILE"
 }
 
 # Fails if the stub log has a line starting with $1

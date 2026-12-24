@@ -76,7 +76,8 @@ opt_line() {
   [ "$status" -eq 0 ]
   [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] [broker] " ]
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
-  file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
+  file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
+  file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
   file_lacks "$PROJ/sbxctr.toml" '# code_dir = '
@@ -265,7 +266,7 @@ opt_line() {
 @test "V7-14 --dir with an invalid name exits 1" {
   run_init --dir "$TMP/Bad_Name" --repo "$REPO"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"invalid name 'Bad_Name'"* ]]
+  [[ "$stderr" == *"invalid project name 'Bad_Name'"* ]]
   [ ! -e "$TMP/Bad_Name" ]
 }
 
@@ -278,10 +279,10 @@ opt_line() {
   [ "$output" = "$PROJ/sbxctr.toml" ]
 }
 
-@test "V7-14 --dir with a reserved name exits 1" {
+@test "WS-07 init --dir accepts worktrees as a project name" {
   run_init --dir "$TMP/_worktrees" --repo "$REPO"
-  assert_runtime_error "'worktrees' is reserved"
-  [ ! -e "$TMP/_worktrees" ]
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  file_has_line "$TMP/_worktrees/sbxctr.toml" 'name = "worktrees"'
 }
 
 # --- init: usage errors ---
@@ -304,8 +305,8 @@ opt_line() {
 
 @test "V7-14 ER-01 no --name, no --dir, and no derivable name exits 2" {
   cd "$TMP"
-  run --separate-stderr "$SCRIPT" init --repo "$TMP/9" <&-
-  assert_usage_error "init: no name can be derived from '$TMP/9'; give --name" init
+  run --separate-stderr "$SCRIPT" init --repo "$TMP/_" <&-
+  assert_usage_error "init: no name can be derived from '$TMP/_'; give --name" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -315,7 +316,7 @@ opt_line() {
   [ "$output" = "sbxctr.sh: init: --repo required, not empty
 see 'sbxctr.sh help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
-  run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/9"
+  run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/_"
   [ "$status" -eq 2 ]
   [[ "$output" == *"--name"* ]]
   [[ "$output" != *"Sandbox name"* ]]
@@ -418,18 +419,21 @@ see 'sbxctr.sh help init'" ]
 
 @test "V7-14 an invalid name exits 1 and creates nothing" {
   local n
-  for n in Bad 1abc a_b "$(printf 'a%.0s' {1..41})"; do
+  for n in Bad _x a.b "$(printf 'a%.0s' {1..32})"; do
     run_init --name "$n" --repo "$REPO"
-    assert_runtime_error "invalid name '$n': use lowercase letters, digits, and '-'; start with a letter; max 40" ||
+    assert_runtime_error "invalid project name '$n': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" ||
       return 1
   done
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
-@test "V7-14 worktrees is a reserved name and creates nothing" {
-  run_init --name worktrees --repo "$REPO"
-  assert_runtime_error "'worktrees' is reserved"
-  [ ! -e "$SBXCTR_CODE_DIR" ]
+@test "WS-07 init writes [project] name for every valid --name, none is reserved" {
+  local n
+  for n in worktrees 1abc a_b; do
+    run_init --name "$n" --repo "$REPO"
+    [ "$status" -eq 0 ] || { echo "$n: $stderr" >&2; return 1; }
+    file_has_line "$SBXCTR_CODE_DIR/_$n/sbxctr.toml" "name = \"$n\"" || return 1
+  done
 }
 
 @test "V7-14 an existing project folder exits 1" {
@@ -529,7 +533,7 @@ see 'sbxctr.sh help init'" ]
   [ "$status" -eq 1 ]
   grep -Eq '^mnt-workspaces/demo/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   # the run continues: the fetch runs after the failed clone
-  output_has_timed "sbx-base/ Fetched v7"
+  output_has_status "sbx-base/ Fetched v7"
   assert_status_order "mnt-workspaces/demo/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v7"
   # HN-01: the hint follows on stderr; no error line repeats the status line
   grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
@@ -569,7 +573,7 @@ see 'sbxctr.sh help init'" ]
   local bad=$TMP/repos/nope.git
   run_init --name demo --repo "$bad"
   [ "$status" -eq 1 ]
-  output_has_timed "mnt-workspaces/demo/ Error repository '$bad' does not exist"
+  output_has_status "mnt-workspaces/demo/ Error repository '$bad' does not exist"
 }
 
 @test "V7-14 O54 Git's output of a good clone and fetch is hidden" {
@@ -907,9 +911,11 @@ see 'sbxctr.sh help init'" ]
   local -A cases=(
     ["https://github.com/o/Some.Repo.git"]=some-repo
     ["https://github.com/o/tool/"]=tool
-    ["git@github.com:o/My_Repo.git"]=my-repo
+    ["git@github.com:o/My_Repo.git"]=my_repo
     ["/srv/git/local-repo"]=local-repo
-    ["/srv/git/9lives"]=lives
+    ["/srv/git/9lives"]=9lives
+    ["/srv/git/-_My..App-.git"]=my-app
+    ["/srv/git/worktrees"]=worktrees
   )
   for r in "${!cases[@]}"; do
     run_init --repo "$r" --code-dir "$TMP/c"
@@ -920,16 +926,16 @@ see 'sbxctr.sh help init'" ]
 
 @test "V7-14 an underivable name exits 2 asking for --name" {
   local r
-  for r in /srv/9 /srv/worktrees "https://h/o/_.git"; do
+  for r in /srv/_- "https://h/o/_.git"; do
     run_init --repo "$r"
     assert_usage_error "init: no name can be derived from '$r'; give --name" init
   done
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
-@test "V7-14 a long derived name is cut to 40 characters" {
-  run_init --repo "/srv/$(printf 'a%.0s' {1..39})-bbbbbb" --code-dir "$TMP/c"
-  [[ "$output" == "Project folder: $TMP/c/_$(printf 'a%.0s' {1..39})"$'\n'* ]]
+@test "V7-14 RV-15 a long derived name is cut to 31 characters without a trailing -" {
+  run_init --repo "/srv/$(printf 'a%.0s' {1..30})-bbbbbb" --code-dir "$TMP/c"
+  [[ "$output" == "Project folder: $TMP/c/_$(printf 'a%.0s' {1..30})"$'\n'* ]]
 }
 
 # --- removed names ---
@@ -987,15 +993,15 @@ sbx-local/SHADOWS Created
 .hidden Created
 sbxctr.toml Created
 mnt-workspaces/proj/ Cloning $REPO
-mnt-workspaces/proj/ Cloned $REPO <time>
+mnt-workspaces/proj/ Cloned $REPO
 sbx-base/ Fetching $BASE_REPO at v7
-sbx-base/ Fetched v7 <time>
+sbx-base/ Fetched v7
 Next steps:
   # put home mount sources in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
   # blank lines between blocks are not part of the rule
-  [ "$(grep -v '^$' <<<"$output" | sed -E 's/ [0-9]+\.[0-9]s$/ <time>/')" = "$want" ] ||
+  [ "$(grep -v '^$' <<<"$output")" = "$want" ] ||
     { diff -u <(echo "$want") <(grep -v '^$' <<<"$output") >&2; return 1; }
 }
 
@@ -1018,7 +1024,7 @@ Next steps:
   t=$(tty_lines)
   grep -Eq '^ ✔ mnt-home/ +Created *$' <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ✔ sbxctr\.toml +Created *$' <<<"$t"
-  grep -Eq "^ ✔ sbx-base/ +Fetched +v7 +[0-9]+\.[0-9]s\$" <<<"$t"
+  grep -Eq "^ ✔ sbx-base/ +Fetched +v7\$" <<<"$t"
   assert_tty_columns
   # captured with NO_COLOR set: glyphs, but no color
   no_color_codes
@@ -1069,16 +1075,11 @@ Next steps:
   no_color_codes
 }
 
-@test "V7-14 OUT-03 plain: a slow step prints its working line first, then the status line with the time" {
+@test "V7-14 OUT-03 plain: a slow step prints its working line first, then the status line; no time on either" {
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   assert_status_order "mnt-workspaces/proj/ Cloning $REPO" "mnt-workspaces/proj/ Cloned $REPO"
   assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
-  output_has_timed "mnt-workspaces/proj/ Cloned $REPO"
-  output_has_timed "sbx-base/ Fetched v7"
-  # the working lines carry no time
-  output_has_line "mnt-workspaces/proj/ Cloning $REPO"
-  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
   [[ $output != *$'\r'* ]]
 }
 
@@ -1086,9 +1087,9 @@ Next steps:
   run_here --repo "$REPO" --progress tty
   [ "$status" -eq 0 ]
   local re
-  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7 +[0-9]+\\.[0-9]s"
+  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  re=" … mnt-workspaces/proj/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/proj/ +Cloned +$(ere "$REPO") +[0-9]+\\.[0-9]s"
+  re=" … mnt-workspaces/proj/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/proj/ +Cloned +$(ere "$REPO")"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1105,7 +1106,7 @@ STUB
   run "$SCRIPT" init --here --progress tty </dev/null
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline before the note; the status line follows
-  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v7 +[0-9]+\\.[0-9]s"
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v7"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1234,16 +1235,12 @@ STUB
   [ -f "$TMP/here/real-proj/sbxctr.toml" ]
 }
 
-@test "V7-14 IN-03 --here with an invalid or reserved name exits 1 and creates nothing" {
-  mkdir -p "$TMP/here/Bad" "$TMP/here/_worktrees"
+@test "V7-14 IN-03 --here with an invalid name exits 1 and creates nothing" {
+  mkdir -p "$TMP/here/Bad"
   cd "$TMP/here/Bad"
   sbx init --here --repo "$REPO" </dev/null
-  assert_runtime_error "invalid name 'Bad': use lowercase letters, digits, and '-'; start with a letter; max 40"
+  assert_runtime_error "invalid project name 'Bad': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
   [ -z "$(ls -A "$TMP/here/Bad")" ]
-  cd "$TMP/here/_worktrees"
-  sbx init --here --repo "$REPO" </dev/null
-  assert_runtime_error "'worktrees' is reserved"
-  [ -z "$(ls -A "$TMP/here/_worktrees")" ]
 }
 
 @test "V7-14 IN-02 OP-11 --here excludes --name, --dir, and --code-dir" {
@@ -1406,7 +1403,7 @@ STUB
   run_here --repo "$REPO" --base-ref v99
   [ "$status" -eq 1 ]
   output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
-  output_has_timed "mnt-workspaces/proj/ Cloned $REPO"
+  output_has_status "mnt-workspaces/proj/ Cloned $REPO"
   [ -d "$HERE/mnt-workspaces/proj/.git" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbx-base" ]

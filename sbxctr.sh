@@ -49,8 +49,9 @@ fi
 unset getopt_rc
 
 readonly DEFAULT_BASE_REPO=bugrasan/sandbox-container
-readonly NAME_RE='^[a-z][a-z0-9-]{0,39}$'
-readonly NAME_HINT="use lowercase letters, digits, and '-'; start with a letter; max 40"
+# The project name (WS-07): the characters of a Compose project name
+readonly NAME_RE='^[a-z0-9][a-z0-9_-]{0,30}$'
+readonly NAME_HINT="use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
 # The local mounts file that 'config mounts' writes (SH-07)
 readonly MOUNTS_YAML=sbx-local/compose.mounts.yaml
 readonly ENTRY_RE='^[[:space:]]*-[[:space:]]+"?\.\./mnt-home/([^":]+):/home/vscode/([^":]+)(:[a-zA-Z,]+)?"?[[:space:]]*(#.*)?$'
@@ -609,13 +610,11 @@ ST_OW=0 ST_SW=0
 # Hold mode buffers tty lines until st_flush, so a command whose objects are
 # known only at its end still lines up its columns; plain lines never wait
 ST_HOLD=0 ST_BUF=()
-# The DRY-RUN MODE prefix (OUT-10, CM-05); an open tty working line (OUT-03),
-# its start time, and the clock in microseconds that st_clock sets. ST_MUTE=1
-# drops status lines (a --diff run changes nothing)
-ST_DRY='' ST_WORK=0 ST_T0=0 ST_NOW=0 ST_MUTE=0
-# The elapsed time of a slow step, <s>.<tenth>s, that st_elapsed sets; the
-# details with indented later lines, that st_det sets
-ST_EL='' ST_DET=''
+# The DRY-RUN MODE prefix (OUT-10, CM-05); an open tty working line (OUT-03);
+# ST_MUTE=1 drops status lines (a --diff run changes nothing)
+ST_DRY='' ST_WORK=0 ST_MUTE=0
+# The details with indented later lines, that st_det sets
+ST_DET=''
 
 # OUT-04: sets ST_MODE from the option --progress of OPTS, else env
 # SBXCTR_PROGRESS; auto is tty when stdout is a terminal. An invalid option is
@@ -740,22 +739,12 @@ st_flush() {
   ST_BUF=()
 }
 
-# Sets ST_NOW to the clock in microseconds (bash 5 EPOCHREALTIME, else date)
-st_clock() {
-  if [ -n "${EPOCHREALTIME-}" ]; then
-    ST_NOW=${EPOCHREALTIME//[.,]/}
-  else
-    ST_NOW=$(date +%s%6N)
-  fi
-}
-
 # OUT-03: the working line of a slow step, object $1, -ing word $2, details
 # $3; plain prints a line, tty leaves it open for the status line to erase
+# TODO: a later --verbose or --debug could show the elapsed time (O77)
 st_work() {
   local o=$ST_DRY$1 line
   [ -n "$ST_MODE" ] || progress_mode
-  st_clock
-  ST_T0=$ST_NOW
   if [ "$ST_MODE" = plain ]; then
     printf '%s %s%s\n' "$o" "$2" "${3:+ $3}"
     return
@@ -767,21 +756,6 @@ st_work() {
   [ -z "${3-}" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#2})) '' "$3"
   printf '%s' "$line"
   ST_WORK=1
-}
-
-# OUT-03: sets ST_EL to the time since st_work began, <s>.<tenth>s
-st_elapsed() {
-  local d
-  st_clock
-  d=$(((ST_NOW - ST_T0) / 100000))
-  ST_EL=$((d / 10)).$((d % 10))s
-}
-
-# OUT-03: the status line of the slow step that st_work began, as st_line,
-# with the elapsed time <s>.<tenth>s at the end of the details
-st_done() {
-  st_elapsed
-  st_line "$1" "$2" "$3" "${4:+$4 }$ST_EL"
 }
 
 # OUT-03: ends an open tty working line before any other output, in the
@@ -812,18 +786,6 @@ st_labels() {
   done
 }
 
-# A project name may not be a folder name of mnt-workspaces/ that sbxctr uses
-is_reserved() {
-  case $1 in
-    worktrees) return 0 ;;
-  esac
-  return 1
-}
-
-reject_reserved() {
-  ! is_reserved "$1" || die "'$1' is reserved"
-}
-
 # Sets PROJECT_DIR to the first folder at or above $PWD that holds a file sbxctr.toml
 find_root_quiet() {
   local dir
@@ -850,20 +812,42 @@ load_project_config() {
   parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF
 }
 
-# Sets NAME from the folder name of PROJECT_DIR and rejects bad names
+# WS-07: sets NAME from [project] name of the loaded project file, its only
+# source (no env name, no folder name). A missing or invalid name fails with
+# the problem in NAME_ERR and the hint, if any, in NAME_FIX
+read_name() {
+  NAME=${PCONF[project.name]-} NAME_ERR='' NAME_FIX=''
+  if [ -z "$NAME" ]; then
+    NAME_ERR="[project] name is not set in $PROJECT_DIR/sbxctr.toml"
+    NAME_FIX=$(suggest_name "${PROJECT_DIR##*/}")
+    NAME_FIX="add name = \"${NAME_FIX:-<name>}\" under [project]"
+  elif [[ ! $NAME =~ $NAME_RE ]]; then
+    NAME_ERR="[project] name '$NAME' is invalid: $NAME_HINT"
+  fi
+  [ -z "$NAME_ERR" ]
+}
+
+# Like read_name, but dies: for commands that need the name
 project_name() {
-  local base=${PROJECT_DIR##*/}
-  NAME=${base#_}
-  [[ $NAME =~ $NAME_RE ]] ||
-    die "invalid project name '$NAME' from $PROJECT_DIR: $NAME_HINT"
-  reject_reserved "$NAME"
+  read_name || die "$NAME_ERR" "$NAME_FIX"
+}
+
+# RV-15: prints a valid project name made from $1 (a folder name or the last
+# part of a repo URL); prints nothing when no character is left
+suggest_name() {
+  local n=${1,,}
+  n=${n//[^a-z0-9_-]/-}
+  n=${n//+(-)/-}
+  n=${n##+([^a-z0-9])}
+  n=${n:0:31}
+  echo "${n%-}"
 }
 
 # Sets the folder variables of the layout (LY-01) and runs from the root
-# (CM-01); needs no sbx-base/, so update can fetch a missing one
+# (CM-01); needs no sbx-base/, so update can fetch a missing one, and no
+# valid name (WS-07)
 project_paths() {
   load_project_config
-  project_name
   BASE_DIR=$PROJECT_DIR/sbx-base
   LOCAL_DIR=$PROJECT_DIR/sbx-local
   MOUNTS_DIR=$PROJECT_DIR/mnt-home
@@ -871,10 +855,12 @@ project_paths() {
   cd "$PROJECT_DIR"
 }
 
-# Every project command needs the base snapshot (CM-02); with $1 = lax, a
-# MANIFEST it cannot read is left to the caller (config validate)
+# Every project command needs the project name (WS-07) and the base snapshot
+# (CM-02); with $1 = lax, an invalid name and a MANIFEST it cannot read are
+# left to the caller (config validate)
 load_context() {
   project_paths
+  [ "${1-}" = lax ] || project_name
   [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update'"
   [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update'"
   [ "${1-}" = lax ] || load_manifest
@@ -1707,9 +1693,20 @@ relative_worktrees_mode() {
   esac
 }
 
+# WS-07: config validate reports a missing or invalid name with its fix
+# (O99); a valid stand-in keeps the later checks free of follow-up errors
+check_name_key() {
+  local CHECK_SUBJ=sbxctr.toml
+  read_name && return 0
+  problem "$NAME_ERR${NAME_FIX:+; $NAME_FIX}"
+  NAME=unnamed
+  return 1
+}
+
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
 check_keys() {
-  local p repo
+  local p repo named=1
+  check_name_key || named=0
   # SY-01, SY-02, AD-75: values the next update would refuse; each key is
   # checked on its own, so validate reports both
   repo=$(setting base_repo "$DEFAULT_BASE_REPO")
@@ -1718,7 +1715,10 @@ check_keys() {
   [ -z "$p" ] || problem "$p"
   p=$(base_ref_problem "$(setting base_ref "v$VERSION")")
   [ -z "$p" ] || problem "$p"
-  if check_working_dir; then check_working_dir_host; fi
+  # without a name the default /workspaces/<name> is unknown: nothing to check
+  if ((!named)) && [ -z "$(setting working_dir '' agent)" ]; then check_working_dir lax
+  elif check_working_dir; then check_working_dir_host
+  fi
   stale_mode
   relative_worktrees_mode
   # IM-03, IM-05: the image keys and IMAGES.lock
@@ -2172,12 +2172,6 @@ expand_home() {
   fi
 }
 
-# The project name of PROJECT_DIR, unchecked (for templates and show)
-name_of_root() {
-  local base=${PROJECT_DIR##*/}
-  echo "${base#_}"
-}
-
 # CM-08: one line per base file with the file that applies and its state,
 # then the base version; reads only, so a broken snapshot shows less
 show_base_files() {
@@ -2205,7 +2199,7 @@ show_base_files() {
 }
 
 cf_show() {
-  local scope=both row key sec def help val origin w1=3 w2=5 mark
+  local scope=both row key sec def help val origin w1=3 w2=5 mark name
   local -a rows=()
   parse_opts 'config show' config "$@"
   excl '--user --project'
@@ -2229,6 +2223,8 @@ cf_show() {
       show_line project: '(none)'
     fi
   fi
+  # without a name (WS-07) a default shows the placeholder <name>
+  name=${PCONF[project.name]:-<name>}
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
   # one row per key and section, named <section>.<key> (V7-21)
   for row in "${CONF_KEYS[@]}"; do
@@ -2242,8 +2238,9 @@ cf_show() {
         elif [ -n "${PCONF[$sec.$key]:-}" ]; then val=${PCONF[$sec.$key]} origin=project
         elif [ -n "${CONF[$sec.$key]:-}" ]; then val=${CONF[$sec.$key]} origin=user
         else val=$def origin=default
+          [ "$val" != "$REQUIRED" ] || val=''
           [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
-          [ -z "${PROJECT_DIR-}" ] || val=${val//<name>/$(name_of_root)}
+          val=${val//<name>/"$name"}
         fi ;;
     esac
     [ -n "$val" ] || val='""'
@@ -2275,21 +2272,29 @@ cf_keys() {
   done
 }
 
+# S13.5: prints the name that config gen --project writes: the current valid
+# one, else the suggestion of WS-07, which can be empty
+gen_name() {
+  parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF 2>/dev/null || true
+  if read_name; then echo "$NAME"; else suggest_name "${PROJECT_DIR##*/}"; fi
+}
+
 cf_gen() {
-  local target tpl
+  local target
+  local -a tpl
   parse_opts 'config gen' config "$@"
   excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
   opt_set --user || opt_set --project || uerr "--user or --project required"
   progress_mode
   if opt_set --user; then
-    tpl=user_template target=$(user_config_path)
+    tpl=(user_template) target=$(user_config_path)
   else
-    tpl=project_template
     find_root
+    tpl=(project_template "$(gen_name)")
     target=$PROJECT_DIR/sbxctr.toml
   fi
   if opt_set --dry-run; then
-    "$tpl"
+    "${tpl[@]}"
     return
   fi
   if opt_set --diff; then
@@ -2298,7 +2303,7 @@ cf_gen() {
     # Capture the template once: no writer is left when cmp exits early.
     # $(...) drops the final newline, the here-string adds exactly one back
     local content
-    content=$("$tpl")
+    content=$("${tpl[@]}")
     if cmp -s "$cur" - <<<"$content"; then
       echo "no differences"
     else
@@ -2315,7 +2320,7 @@ cf_gen() {
     if [ -e "$target" ]; then backup_file "$target"; else rm -f -- "$target"; fi
   fi
   mkdir -p "$(dirname "$target")"
-  "$tpl" >"$target"
+  "${tpl[@]}" >"$target"
   st_line ok "$target" Written
   st_flush
 }
@@ -2752,20 +2757,18 @@ images_lock_main() {
     # form (OUT-03); on a failure podman's own output is already shown
     st_close
     podman pull "$ref" >&2 || die "cannot pull $ref"
-    # the pull's time; the status line comes after the lock is written
-    st_elapsed
     digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
     [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
     new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
     ref=$(image_repo "$ref")@$digest
     if [ "$verb" = lock ]; then
-      lines+=(ok "$var" Locked "${ref%@*}@$(short_digest "$ref") $ST_EL")
+      lines+=(ok "$var" Locked "${ref%@*}@$(short_digest "$ref")")
     elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
-      lines+=(ok "$var" Unchanged "$ST_EL")
+      lines+=(ok "$var" Unchanged '')
     else
       old=none
       [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
-      lines+=(ok "$var" Updated "$old -> $(short_digest "$ref") $ST_EL")
+      lines+=(ok "$var" Updated "$old -> $(short_digest "$ref")")
     fi
   done
   tmp=$LOCK_FILE.new
@@ -3637,6 +3640,9 @@ pm_main() {
 # both files; the socket service has no section
 readonly SECTIONS=(user project agent proxy broker)
 
+# The default column of a key without a default that must be set
+readonly REQUIRED='none, required'
+
 # The key table (S13.2) in table order: name|files (user, project, or
 # user,project)|section|default|explanation; a key of several sections has
 # one row per section; <name> in a default is the project name
@@ -3645,6 +3651,7 @@ CONF_KEYS=(
   "install_dir|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   "aliases|user|user||extra command names for install and completion, comma-separated"
   "hints|user|user|on|print a hint line after each error: on or off"
+  "name|project|project|$REQUIRED|project name, used for the containers"
   "runtime|user,project|project|podman|container runtime for top-level commands: podman or docker"
   "base_repo|user,project|project|$DEFAULT_BASE_REPO|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
   "base_ref|user,project|project|v$VERSION|branch, tag, or full commit hash of base_repo"
@@ -3681,6 +3688,8 @@ CONF_KEYS=(
 # Keys whose env name carries the section (S13.3): in several sections, or
 # a name that is not specific; image uses SBX_<SECTION>_IMAGE instead
 readonly SECTION_ENV_KEYS=" build pull_policy enabled working_dir "
+# Keys without an env name (S13.3): they belong to exactly one project
+readonly NO_ENV_KEYS=" name "
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
 # Keys whose relative value resolves against ~ (user file) or the project root
@@ -3711,9 +3720,10 @@ key_sections() {
   [ -n "$KEY_SECTIONS" ]
 }
 
-# Prints the env name of key $1 in section $2 (S13.3)
+# Prints the env name of key $1 in section $2 (S13.3), or none
 key_env() {
-  if [ "$1" = image ]; then echo "SBX_${2^^}_IMAGE"
+  if [[ $NO_ENV_KEYS == *" $1 "* ]]; then echo none
+  elif [ "$1" = image ]; then echo "SBX_${2^^}_IMAGE"
   elif [[ $SECTION_ENV_KEYS == *" $1 "* ]]; then echo "SBXCTR_${2^^}_${1^^}"
   else echo "SBXCTR_${1^^}"
   fi
@@ -3725,6 +3735,7 @@ key_env() {
 env_value() {
   local env v
   env=$(key_env "$1" "$2")
+  [ "$env" != none ] || return 1
   if [ "$1" = image ]; then v=${USER_IMAGES[$env]-}; else v=${!env:-}; fi
   [ -n "$v" ] && echo "$v"
 }
@@ -3906,7 +3917,8 @@ setting() {
 
 # Prints the commented-out keys of every section for file scope $1 (user
 # or project); the key table is the source, and a section without a key of
-# the scope is left out (S13.5). $2 is the project name
+# the scope is left out (S13.5). $2 is the project name: its line is active,
+# but without a name it stays commented out too
 conf_body() {
   local sec row name files ksec def help
   for sec in "${SECTIONS[@]}"; do
@@ -3915,7 +3927,11 @@ conf_body() {
     for row in "${CONF_KEYS[@]}"; do
       IFS='|' read -r name files ksec def help <<<"$row"
       [[ $ksec == "$sec" && ",$files," == *",$1,"* ]] || continue
-      printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/${2-}}"
+      if [ "$name" != name ]; then
+        printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/${2:-<name>}}"
+      elif [ -n "${2-}" ]; then printf '# %s\nname = "%s"\n' "$help" "$2"
+      else printf '# %s\n# name = ""\n' "$help"
+      fi
     done
   done
 }
@@ -3928,12 +3944,12 @@ user_template() {
 }
 
 # Prints the project file: the project header and the project-scope keys;
-# $1 is the project name (default: that of PROJECT_DIR)
+# $1 is the project name, empty for none
 project_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
-  echo "# The folder that holds this file is the project root; its name without a leading '_' is the project name"
+  echo "# The folder that holds this file is the project root; the key name in [project] is the project name"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
-  conf_body project "${1:-$(name_of_root)}"
+  conf_body project "$1"
 }
 
 # --- init ---
@@ -3944,7 +3960,7 @@ ask() { printf '%s' "$2" >&2; read -r "$1" || true; }
 # line of object $1 and reason $2, then Git's last lines (text $4, from
 # git_tail, O54) and hint $3 (HN-01, O68) on stderr; init goes on, exits 1
 init_fail() {
-  st_done err "$1" Error "$2"
+  st_line err "$1" Error "$2"
   [ -z "${4-}" ] || printf '%s\n' "$4" >&2
   print_hint "$3"
   INIT_FAILED=1
@@ -3975,30 +3991,19 @@ init_put() {
   "$@" >"$f"
 }
 
-# Prints a name derived from repo URL or path $1; prints nothing if none fits
+# Prints a name derived from the last part of repo URL or path $1, without
+# .git (RV-15); prints nothing if none fits
 derive_name() {
-  local s=$1 n
+  local s=$1
   s=${s%%+(/)}
   s=${s%.git}
   s=${s%%+(/)}
   s=${s##*/}
-  s=${s##*:}
-  n=${s,,}
-  n=${n//[^a-z0-9-]/-}
-  n=${n//+(-)/-}
-  n=${n##+([^a-z])}
-  n=${n%%+(-)}
-  n=${n:0:40}
-  n=${n%%+(-)}
-  [[ $n =~ $NAME_RE ]] || return 0
-  ! is_reserved "$n" || return 0
-  echo "$n"
+  suggest_name "${s##*:}"
 }
 
 check_name() {
-  [[ $1 =~ $NAME_RE ]] ||
-    die "invalid name '$1': use lowercase letters, digits, and '-'; start with a letter; max 40"
-  reject_reserved "$1"
+  [[ $1 =~ $NAME_RE ]] || die "invalid project name '$1': $NAME_HINT"
 }
 
 # Dies when item $1 of the project folder exists and is not a folder (V7-14)
@@ -4085,7 +4090,7 @@ init_fetch() {
       st_close
       printf '%s\n' "${out%$'\n'*}" >&2
     fi
-    st_done ok sbx-base/ Fetched "${out##*$'\n'}"
+    st_line ok sbx-base/ Fetched "${out##*$'\n'}"
   else
     # the error of die is the last line with the program name, already split;
     # its hint lines follow it, Git's last lines (FETCH_TAIL) come before it.
@@ -4234,7 +4239,7 @@ init_main() {
   elif [ -z "$repo" ]; then st_line skip "$ws/" Skipped 'no --repo'
   else
     st_work "$ws/" Cloning "$repo"
-    if out=$(git clone -- "$repo" "$dir/$ws" 2>&1); then st_done ok "$ws/" Cloned "$repo"
+    if out=$(git clone -- "$repo" "$dir/$ws" 2>&1); then st_line ok "$ws/" Cloned "$repo"
     else
       # O68: the reason is Git's last line without its 'fatal: ' or 'error: '
       reason=$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)
@@ -4947,7 +4952,7 @@ exec_main() {
     uerr "--service must be agent, proxy, or broker, got '$svc'"
   # The broker service is named broker in compose.broker.yaml
   [ "$svc" != broker ] || svc=broker
-  find_root
+  load_project_config
   if [ "$svc" = broker ]; then
     load_config
     broker_is_on || die "the broker is off; set [broker] enabled = \"on\" in sbxctr.toml or config.toml"
@@ -5001,7 +5006,7 @@ rebuild_warning() {
 
 update_main() {
   local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
-  local h diff=0 fetch_time
+  local h diff=0
   local -A old_files=()
   local -a changed=() stale=() pull=() build=()
   parse_opts update update "$@"
@@ -5016,7 +5021,9 @@ update_main() {
   project_paths
   load_base_source
   if ((rebuild)); then
-    # CM-05: the setting checks of up come before any change
+    # CM-05: the checks of up come before any change; only the rebuild acts
+    # on containers and needs the name (WS-07)
+    project_name
     check_working_dir
     check_working_dir_host
     BROKER=off
@@ -5069,10 +5076,6 @@ update_main() {
   # OUT-03: the fetch is a slow step; update_report prints its status line
   st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
   fetch_base
-  # the time of the slow step is the fetch's, also when --rebuild runs pm down
-  # before the status line
-  st_elapsed
-  fetch_time=$ST_EL
   # CM-05: added, removed, and changed base files in name order ("<f>" and
   # its details, tab-separated); a changed file below images/ is not listed,
   # but the base is not up to date
@@ -5150,18 +5153,17 @@ update_main() {
 }
 
 # OUT-10 CM-05: the status lines of update, with the locals of update_main:
-# the base (Up to date, Updated, or Fetched, with the time of the fetch),
-# then a Changed line per changed base file and a Stale line per stale shadow
+# the base (Up to date, Updated, or Fetched), then a Changed line per changed
+# base file and a Stale line per stale shadow
 update_report() {
   local f
   st_hold
-  # the time of the fetch (fetch_time of update_main)
   if ((same)); then
-    st_line ok sbx-base/ 'Up to date' "$M_VERSION $fetch_time"
+    st_line ok sbx-base/ 'Up to date' "$M_VERSION"
   elif ((have_old)); then
-    st_line ok sbx-base/ Updated "$old_version -> $M_VERSION $fetch_time"
+    st_line ok sbx-base/ Updated "$old_version -> $M_VERSION"
   else
-    st_line ok sbx-base/ Fetched "$M_VERSION $fetch_time"
+    st_line ok sbx-base/ Fetched "$M_VERSION"
   fi
   if ((have_old)); then
     for f in ${changed[@]+"${changed[@]}"}; do

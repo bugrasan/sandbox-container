@@ -102,7 +102,7 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
   mkdir "$WS/demo/sub"
-  : >"$WS/demo/sub/sbxctr.toml"
+  with_name sub </dev/null >"$WS/demo/sub/sbxctr.toml"
   cd "$WS/demo/sub"
   run --separate-stderr "$SCRIPT" pm ps
   assert_error_hint "$WS/demo/sub/sbx-base missing" "run 'sbxctr.sh update'"
@@ -146,37 +146,78 @@ teardown() {
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
-@test "context: a marker in a folder without a leading underscore works" {
-  mv "$DEMO" "$TMP/demo"
-  cd "$TMP/demo/mnt-home"
+@test "WS-07 context: the name is [project] name, also in a moved or renamed folder" {
+  mv "$DEMO" "$TMP/Moved.Folder"
+  cd "$TMP/Moved.Folder/mnt-home"
   run "$SCRIPT" pm ps
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
-@test "context: only one leading underscore is removed from the name" {
-  mv "$DEMO" "$TMP/__demo"
-  cd "$TMP/__demo/sbx-local"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'_demo'"* ]]
+@test "WS-07 context: valid names, also worktrees, digits first, and 31 characters" {
+  local n
+  for n in worktrees 9lives a_b-c_ x "$(printf 'a%.0s' {1..31})"; do
+    set_key project name "$n"
+    run --separate-stderr "$SCRIPT" pm ps
+    [ "$status" -eq 0 ] || { echo "$n: $stderr" >&2; return 1; }
+    [ "$(compose_var SBXI_NAME)" = "$n" ]
+  done
 }
 
-@test "context: an invalid project name exits 1" {
-  mv "$DEMO" "$TMP/_Bad_Name"
-  cd "$TMP/_Bad_Name"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'Bad_Name'"* ]]
+@test "WS-07 context: an invalid name exits 1 before any compose call" {
+  local n
+  for n in Bad _x -x 'a b' a.b "$(printf 'a%.0s' {1..32})"; do
+    set_key project name "$n"
+    run --separate-stderr "$SCRIPT" up
+    assert_runtime_error "[project] name '$n' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" ||
+      return 1
+  done
   no_compose_call
 }
 
-@test "context: the reserved name worktrees exits 1 and skips compose" {
-  mv "$DEMO" "$TMP/_worktrees"
-  cd "$TMP/_worktrees"
-  run --separate-stderr "$SCRIPT" pm ps
-  assert_runtime_error "'worktrees' is reserved"
+@test "WS-07 RV-15 context: without a name every project command exits 1 and suggests one" {
+  mv "$DEMO" "$TMP/_My..App-"
+  cd "$TMP/_My..App-"
+  : >sbxctr.toml
+  local cmd
+  for cmd in up ps down "exec" "config mounts" "shadow squid.conf" "diff squid.conf" "images lock"; do
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" $cmd
+    assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
+      'add name = "my-app" under [project]' || { echo "cmd: $cmd" >&2; return 1; }
+  done
   no_compose_call
+}
+
+@test "WS-07 V7-14 context: without a suggestion the hint shows <name>" {
+  mv "$DEMO" "$TMP/_.-"
+  cd "$TMP/_.-"
+  : >sbxctr.toml
+  run --separate-stderr "$SCRIPT" ps
+  assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
+    'add name = "<name>" under [project]'
+}
+
+@test "WS-07 context: a name in the user file is skipped with a warning" {
+  write_conf '[project]' 'name = "user"'
+  : >"$PROJFILE"
+  run --separate-stderr "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'name' is a project setting; put it in the sbxctr.toml of the project"
+  hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
+}
+
+@test "WS-07 config show, path, gen, and keys work without a valid name" {
+  local toml cmd
+  for toml in '# none' '[project]\nname = "Bad Name"'; do
+    printf "$toml\n" >"$PROJFILE"
+    for cmd in "config show" "config path" "config gen --project --dry-run" "config keys"; do
+      # shellcheck disable=SC2086
+      run --separate-stderr "$SCRIPT" $cmd
+      [ "$status" -eq 0 ] || { echo "$cmd: $stderr" >&2; return 1; }
+      [ -z "$stderr" ] || { echo "$cmd: $stderr" >&2; return 1; }
+    done
+  done
 }
 
 # Copy of the script outside any project, as installed in ~/.local/bin
@@ -188,6 +229,7 @@ installed_copy() {
 
 @test "context: a script copy of another project uses the project of the current folder" {
   rsync -a "$DEMO/" "$TMP/_other/"
+  set_key_in "$TMP/_other/sbxctr.toml" project name other
   cd "$TMP/_other/mnt-home"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]

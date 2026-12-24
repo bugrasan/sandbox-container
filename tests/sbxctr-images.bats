@@ -407,6 +407,7 @@ ran_without_override() {
   local one
   one=$(ovr .services.agent.image)
   cp -a "$DEMO" "$TMP/_other"
+  set_key_in "$TMP/_other/sbxctr.toml" project name other
   mv "$TMP/_other/mnt-workspaces/demo" "$TMP/_other/mnt-workspaces/other"
   cd "$TMP/_other"
   sbx up
@@ -514,7 +515,7 @@ ran_without_override() {
   local var ref re
   for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
     ref=${var#*:} var=${var%%:*}
-    re="^$var Locked $(ere "${ref%:*}")@([^ ]+)( $TIME_RE)?\$"
+    re="^$var Locked $(ere "${ref%:*}")@([^ ]+)\$"
     grep -Eq "$re" <<<"$output" || { echo "no line for $var: $output" >&2; return 1; }
     [[ $(grep -E "$re" <<<"$output") =~ $re ]]
     is_short_of "${BASH_REMATCH[1]}" "$(stub_digest "$ref")"
@@ -533,8 +534,8 @@ ran_without_override() {
     [ "$(grep -n "^$var Pulling " <<<"$output" | cut -d: -f1)" -lt \
       "$(grep -n "^$var Locked " <<<"$output" | cut -d: -f1)" ] || { echo "$output" >&2; return 1; }
   done
-  # OUT-03: a slow step ends with the elapsed time
-  grep -Eq "^SBX_AGENT_IMAGE Locked .* $TIME_RE\$" <<<"$output" || { echo "$output" >&2; return 1; }
+  # OUT-03 O77: no elapsed time, so the reference is the last word
+  grep -Eq "^SBX_AGENT_IMAGE Locked [^ ]+\$" <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
 @test "IM-06 OUT-03 images lock --progress tty ends each Pulling line with a newline" {
@@ -706,7 +707,7 @@ STUB
   export STUB_DIGEST_SALT=2
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local re="^SBX_AGENT_IMAGE Updated ([^ ]+) -> ([^ ]+)( $TIME_RE)?\$"
+  local re="^SBX_AGENT_IMAGE Updated ([^ ]+) -> ([^ ]+)\$"
   [[ $(grep -E "$re" <<<"$output") =~ $re ]] || { echo "$output" >&2; return 1; }
   # is_short_of runs =~ itself, which replaces BASH_REMATCH
   local old=${BASH_REMATCH[1]} new=${BASH_REMATCH[2]}
