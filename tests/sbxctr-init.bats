@@ -59,7 +59,7 @@ opt_line() {
   [ ! -e "$PROJ/sbxctr.conf" ]
   file_has_line "$PROJ/sbxctr.toml" '[project]'
   file_has_line "$PROJ/sbxctr.toml" '# container runtime for top-level commands: podman or docker'
-  file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
+  file_has_line "$PROJ/sbxctr.toml" '#runtime = "podman"'
   file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
   [ "$(git -C "$PROJ/mnt-workspaces/project" log --format=%s)" = init ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
@@ -84,8 +84,8 @@ opt_line() {
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
   file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
-  file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
-  file_lacks "$PROJ/sbxctr.toml" '# code_dir = '
+  file_has_line "$PROJ/sbxctr.toml" '#runtime = "podman"'
+  file_lacks "$PROJ/sbxctr.toml" '#code_dir = '
   file_lacks "$PROJ/sbxctr.toml" '[user]'
   cd "$PROJ"
   sbx config show
@@ -104,7 +104,7 @@ opt_line() {
   sbx config gen --project --dry-run
   [ "$status" -eq 0 ]
   # init sets working_dir to the cloned repo (O72)
-  sed 's|^# working_dir = "/workspaces/<repo>"$|working_dir = "/workspaces/project"|' <<<"$output" |
+  sed 's|^#working_dir = "/workspaces/<repo>"$|working_dir = "/workspaces/project"|' <<<"$output" |
     assert_file_is "$PROJ/sbxctr.toml"
 }
 
@@ -536,7 +536,7 @@ see 'sbxctr.sh help init'" ]
 @test "V7-14 O72 a failed clone leaves working_dir commented out" {
   run_init --name demo --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  file_has_line "$PROJ/sbxctr.toml" '# working_dir = "/workspaces/<repo>"'
+  file_has_line "$PROJ/sbxctr.toml" '#working_dir = "/workspaces/<repo>"'
   lacks_line_re '^working_dir' "$(cat "$PROJ/sbxctr.toml")"
 }
 
@@ -851,7 +851,7 @@ Next steps:
   [ "$status" -eq 0 ]
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
-  grep -q '^# base_ref = "v8"$' "$PROJ/sbxctr.toml"
+  grep -q '^#base_ref = "v8"$' "$PROJ/sbxctr.toml"
 }
 
 @test "V7-14 S13 --base-ref beats SBXCTR_BASE_REF" {
@@ -909,6 +909,31 @@ Next steps:
   SBXCTR_CODE_DIR=// run_init_input n --interactive --name sbxctr-test-none --repo "$REPO"
   [ "$status" -eq 1 ]
   output_has_line "Project folder: /sbxctr-test-none"
+}
+
+# Fails unless the file of $PROJ has key $1 once, as the active line $2
+# (AD-84: no commented line of the same key is left)
+active_once() {
+  local f=$PROJ/sbxctr.toml
+  file_has_line "$f" "$2" || return 1
+  [ "$(grep -Ec "^#? ?$1 = " "$f")" -eq 1 ] || { grep -n "$1 = " "$f" >&2; return 1; }
+}
+
+@test "AD-84 S13.5 init writes its values as active lines without a commented duplicate" {
+  local q=$TMP/'q"uo\te.git'
+  cp -a "$BASE_REPO" "$q"
+  run_init --name demo --repo "$REPO" --base-repo "$q" --base-ref dev --no-relative-worktrees
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # base_repo is a TOML string: " and \ are escaped
+  active_once base_repo "base_repo = \"$TMP/q\\\"uo\\\\te.git\""
+  active_once base_ref 'base_ref = "dev"'
+  active_once relative_worktrees 'relative_worktrees = "off"'
+  active_once working_dir 'working_dir = "/workspaces/project"'
+  active_once name 'name = "demo"'
+  # each active key stays in its section, below its explanation
+  [ "$(grep -E '^(\[|[a-z])' "$PROJ/sbxctr.toml" | sed 's/ = .*//' | tr '\n' ' ')" = \
+    "[project] name base_repo base_ref relative_worktrees [agent] working_dir [proxy] [broker] " ]
+  [ "$(grep -B1 '^base_ref = ' "$PROJ/sbxctr.toml" | head -n 1)" = '# branch, tag, or full commit hash of base_repo' ]
 }
 
 @test "S13.1 code_dir in [project] warns that it belongs in [user] and is skipped" {
@@ -1139,7 +1164,7 @@ Next steps:
   [ "$status" -eq 0 ]
   cmp "$PROJ/sbxctr.toml" "$HERE/sbxctr.toml"
   file_has_line "$HERE/sbxctr.toml" '[project]'
-  file_has_line "$HERE/sbxctr.toml" '# runtime = "podman"'
+  file_has_line "$HERE/sbxctr.toml" '#runtime = "podman"'
 }
 
 @test "V7-14 AD-77 --here prints the label lines, then one status line per step in order" {

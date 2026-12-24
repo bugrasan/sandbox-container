@@ -70,8 +70,8 @@ custom_image() {
   cd "$DEMO"
   run "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
-  output_has_line '# enabled = "off"'
-  output_has_line '# broker_refresh = "2700"'
+  output_has_line '#enabled = "off"'
+  output_has_line '#broker_refresh = "2700"'
 }
 
 @test "broker config: env beats project file beats user file; empty counts as unset" {

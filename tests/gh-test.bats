@@ -572,15 +572,15 @@ STUB
 
 # A project file as init writes it (S13.5), with a build line to replace
 TOML_SECTIONS='[project]
-# base_ref = "v8"
+#base_ref = "v8"
 
 [agent]
 # folder with a Dockerfile; set, the service is built (Compose build)
-# build = ""
+#build = ""
 build = "elsewhere"
 
 [proxy]
-# build = ""
+#build = ""
 
 [broker]
 '
@@ -609,7 +609,7 @@ build = "elsewhere"
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -qx 'build = "sbx-base/images/agent"'
   sed -n '/^\[proxy\]$/,/^\[broker\]$/p' "$f" | grep -qx 'build = "sbx-base/images/proxy"'
   [ "$(grep -c '^[[:space:]]*build[[:space:]]*=' "$f")" -eq 2 ]
-  grep -qx '# build = ""' "$f"
+  grep -qx '#build = ""' "$f"
   ! grep -q '^[[:space:]]*images[[:space:]]*=' "$f"
 }
 

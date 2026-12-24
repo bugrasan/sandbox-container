@@ -232,7 +232,7 @@ log_git() {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
+  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
   file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
@@ -259,7 +259,7 @@ log_git() {
     "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v8"
   output_has_status "sbx-base/ Fetched v8"
   [ "${lines[2]}" = "mnt-home/ Created" ]
-  file_has_line "$d/sbxctr.toml" '# working_dir = "/workspaces/<repo>"'
+  file_has_line "$d/sbxctr.toml" '#working_dir = "/workspaces/<repo>"'
   output_has_line "Next steps:"
   # OUT-06: the current folder is the project folder, so no cd line
   n=${#lines[@]}
@@ -416,7 +416,7 @@ log_git() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
   [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
+  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
 }
 
 @test "V7-14 S13 init reads base_repo and base_ref from [project] of the user file" {
@@ -2275,7 +2275,7 @@ EOF
     $'base_ref\n  env:       SBXCTR_BASE_REF\n  files:     user, project\n  section:   project\n' \
     $'stale_shadow\n  env:       SBXCTR_STALE_SHADOW\n  files:     user, project\n  section:   project\n  default:   refuse\n  up with a stale shadow: refuse or warn' \
     $'relative_worktrees\n  env:       SBXCTR_RELATIVE_WORKTREES\n  files:     user, project\n  section:   project\n  default:   on\n' \
-    $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error: on or off' \
+    $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error and warning: on or off' \
     $'working_dir\n  env:       SBXCTR_AGENT_WORKING_DIR\n  files:     project\n  section:   agent\n  default:   ""\n' \
     $'enabled\n  env:       SBXCTR_BROKER_ENABLED\n  files:     user, project\n  section:   broker\n  default:   off\n' \
     $'proxy_timeout\n  env:       SBXCTR_PROXY_TIMEOUT\n  files:     user, project\n  section:   proxy\n'; do
@@ -2383,19 +2383,19 @@ EOF
   sed -n '/^\[proxy\]$/,/^\[broker\]$/p' <<<"$output" >"$TMP/proxy"
   sed -n '/^\[broker\]$/,$p' <<<"$output" >"$TMP/broker"
   local l
-  for l in '# base_repo = "bugrasan/sandbox-container"' '# base_ref = "v8"' \
-    '# stale_shadow = "refuse"' '# relative_worktrees = "on"' '# runtime = "podman"' \
-    '# down_now_timeout = "3"'; do
+  for l in '#base_repo = "bugrasan/sandbox-container"' '#base_ref = "v8"' \
+    '#stale_shadow = "refuse"' '#relative_worktrees = "on"' '#runtime = "podman"' \
+    '#down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
-  for l in '# working_dir = "/workspaces/<repo>"' '# git_author = "none"' '# base_image = ""' \
-    '# build = ""' '# pull_policy = "missing"'; do
+  for l in '#working_dir = "/workspaces/<repo>"' '#git_author = "none"' '#base_image = ""' \
+    '#build = ""' '#pull_policy = "missing"'; do
     file_has_line "$TMP/agent" "$l" || { echo "[agent] lacks: $l" >&2; return 1; }
   done
-  file_has_line "$TMP/proxy" '# proxy_timeout = "60"'
-  file_has_line "$TMP/proxy" '# pull_policy = "missing"'
-  file_has_line "$TMP/broker" '# enabled = "off"'
-  file_has_line "$TMP/broker" '# pull_policy = "missing"'
+  file_has_line "$TMP/proxy" '#proxy_timeout = "60"'
+  file_has_line "$TMP/proxy" '#pull_policy = "missing"'
+  file_has_line "$TMP/broker" '#enabled = "off"'
+  file_has_line "$TMP/broker" '#pull_policy = "missing"'
   [[ $output != *code_dir* && $output != *hints* && $output != *primary* ]]
 }
 
@@ -2406,13 +2406,13 @@ EOF
   cat >"$TMP/want" <<'EOF2'
 [user]
 # folder that holds the project folders
-# code_dir = "~/code"
+#code_dir = "~/code"
 # folder that 'install' copies sbxctr.sh to
-# install_dir = "~/.local/bin"
+#install_dir = "~/.local/bin"
 # extra command names for install and completion, comma-separated
-# aliases = ""
-# print a hint line after each error: on or off
-# hints = "on"
+#aliases = ""
+# print a hint line after each error and warning: on or off
+#hints = "on"
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"
@@ -2420,7 +2420,7 @@ EOF2
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
-  file_has_line "$TMP/project" '# base_repo = "bugrasan/sandbox-container"'
+  file_has_line "$TMP/project" '#base_repo = "bugrasan/sandbox-container"'
   [[ $output != *sandbox_url* ]]
 }
 

@@ -68,7 +68,7 @@ KEY_TABLE=(
   'code_dir|SBXCTR_CODE_DIR|user|user|~/code|folder that holds the project folders'
   "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
-  'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error: on or off'
+  'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
@@ -83,24 +83,24 @@ KEY_TABLE=(
   'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
   'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)'
   'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)'
-  'image|SBX_BROKER_IMAGE|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)'
   'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
   'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'
-  'build|SBXCTR_BROKER_BUILD|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)'
   'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
-  'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
-  'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off (was broker)'
+  'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off'
+  'gh_apps_client_id|SBXCTR_GH_APPS_CLIENT_ID|user,project|broker||client ID of the GitHub App'
+  'gh_apps_installation_id|SBXCTR_GH_APPS_INSTALLATION_ID|user,project|broker||installation ID of the GitHub App'
   "gh_apps_token_repos|none|project|broker||repos the broker token may use, separated by ','; required when the broker is on"
+  'gh_apps_key_file|SBXCTR_GH_APPS_KEY_FILE|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'age_identity|SBXCTR_AGE_IDENTITY|user,project|broker||age identity file for the key (empty: passphrase)'
+  'image|SBX_BROKER_IMAGE|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)'
+  'build|SBXCTR_BROKER_BUILD|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)'
+  'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   "gh_apps_token_perms|SBXCTR_GH_APPS_TOKEN_PERMS|user,project|broker|$GH_PERMS|broker token permissions as name:level pairs"
   'broker_refresh|SBXCTR_BROKER_REFRESH|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300'
   'broker_max_runtime|SBXCTR_BROKER_MAX_RUNTIME|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit'
   'broker_revoke_grace|SBXCTR_BROKER_REVOKE_GRACE|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
-  'gh_apps_client_id|SBXCTR_GH_APPS_CLIENT_ID|user,project|broker||client ID of the GitHub App'
-  'gh_apps_installation_id|SBXCTR_GH_APPS_INSTALLATION_ID|user,project|broker||installation ID of the GitHub App'
-  'gh_apps_key_file|SBXCTR_GH_APPS_KEY_FILE|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
-  'age_identity|SBXCTR_AGE_IDENTITY|user,project|broker||age identity file for the key (empty: passphrase)'
   'broker_key_timeout|SBXCTR_BROKER_KEY_TIMEOUT|user,project|broker|120|seconds the broker waits for the key, 10 to 600'
 )
 
@@ -143,7 +143,7 @@ gen_body() {
     fi
     # S13.5: an example value, as the default is empty
     [ "$name" != working_dir ] || def='/workspaces/<repo>'
-    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+    printf '# %s\n#%s = "%s"\n' "$help" "$name" "$def"
   done
 }
 
@@ -916,11 +916,11 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   expected_gen user | assert_file_is "$USER_CFG"
   [[ "$(sed -n 1p "$USER_CFG")" == '# sbxctr config file (user); parsed, never sourced;'* ]]
-  file_has_line "$USER_CFG" '# code_dir = "~/code"'
-  file_has_line "$USER_CFG" '# base_repo = "bugrasan/sandbox-container"'
-  file_has_line "$USER_CFG" '# aliases = ""'
-  file_has_line "$USER_CFG" '# install_dir = "~/.local/bin"'
-  file_has_line "$USER_CFG" '# runtime = "podman"'
+  file_has_line "$USER_CFG" '#code_dir = "~/code"'
+  file_has_line "$USER_CFG" '#base_repo = "bugrasan/sandbox-container"'
+  file_has_line "$USER_CFG" '#aliases = ""'
+  file_has_line "$USER_CFG" '#install_dir = "~/.local/bin"'
+  file_has_line "$USER_CFG" '#runtime = "podman"'
   file_has_line "$USER_CFG" '[broker]'
   file_has_line "$USER_CFG" '[project]'
   file_lacks "$USER_CFG" '[general]'
@@ -935,20 +935,56 @@ multiline_detail() {
   file_lacks "$PROJ_CFG" '[user]'
 }
 
+@test "S13.5 AD-84 gen writes keys as #<key> and explanations as '# <text>'" {
+  local scope
+  for scope in --user --project; do
+    run "$SCRIPT" config gen "$scope" --dry-run
+    [ "$status" -eq 0 ]
+    grep -Eq '^#[a-z][a-z0-9_]* = "' <<<"$output"
+    # no key line with a blank after '#'
+    lacks_line_re '^# [a-z][a-z0-9_]* = "'
+    # no other line than a key, a '# ' text, a section, a name, or a blank
+    lacks_line_re '^#([^a-z ]|$)|^#[a-z][a-z0-9_]*( [^=]|$)|^[^#[n]'
+  done
+}
+
+# The keys of [broker] in the order of S13.2: what a user must set comes first
+BROKER_ORDER="enabled gh_apps_client_id gh_apps_installation_id gh_apps_token_repos \
+gh_apps_key_file age_identity image build pull_policy gh_apps_token_perms \
+broker_refresh broker_max_runtime broker_revoke_grace broker_key_timeout "
+
+@test "S13.2 config gen lists the [broker] keys in the order of the key table" {
+  run "$SCRIPT" config gen --project --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(section_lines "$output" broker | sed -n 's/^#\([a-z_]*\) = .*/\1/p' | tr '\n' ' ')" = "$BROKER_ORDER" ]
+  # the user file has no gh_apps_token_repos
+  run "$SCRIPT" config gen --user --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(section_lines "$output" broker | sed -n 's/^#\([a-z_]*\) = .*/\1/p' | tr '\n' ' ')" = "${BROKER_ORDER/gh_apps_token_repos /}" ]
+}
+
+@test "S13.2 config keys lists the [broker] keys in the order of the key table" {
+  run "$SCRIPT" config keys
+  [ "$status" -eq 0 ]
+  [ "$(awk '/^[a-z]/ { k = $1 } $1 == "section:" && $2 == "broker" { printf "%s ", k }' <<<"$output")" = "$BROKER_ORDER" ]
+  output_has_line '  GitHub token broker: on or off'
+  [[ $output != *"was broker"* ]]
+}
+
 @test "CF-38 S13.5 gen --user and gen --project differ by the scope-only keys" {
   run "$SCRIPT" config gen --user
   run "$SCRIPT" config gen --project --force
   local k
   for k in code_dir aliases install_dir hints; do
-    grep -q "^# $k = " "$USER_CFG"
-    file_lacks "$PROJ_CFG" "# $k = "
+    grep -q "^#$k = " "$USER_CFG"
+    file_lacks "$PROJ_CFG" "#$k = "
   done
-  file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/<repo>"'
-  file_lacks "$USER_CFG" '# working_dir = '
-  file_has_line "$PROJ_CFG" '# gh_apps_token_repos = ""'
+  file_has_line "$PROJ_CFG" '#working_dir = "/workspaces/<repo>"'
+  file_lacks "$USER_CFG" '#working_dir = '
+  file_has_line "$PROJ_CFG" '#gh_apps_token_repos = ""'
   file_lacks "$USER_CFG" gh_apps_token_repos
-  file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  file_has_line "$USER_CFG" '# runtime = "podman"'
+  file_has_line "$PROJ_CFG" '#runtime = "podman"'
+  file_has_line "$USER_CFG" '#runtime = "podman"'
   # one line per key and section of the file's scope
   local row n v f s d h nu=0 np=0
   for row in "${KEY_TABLE[@]}"; do
@@ -956,8 +992,8 @@ multiline_detail() {
     [[ ,$f, != *,user,* ]] || nu=$((nu + 1))
     [[ ,$f, != *,project,* ]] || np=$((np + 1))
   done
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
-  [ "$(grep -Ec '^(# )?[a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
+  [ "$(grep -c '^#[a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
+  [ "$(grep -Ec '^#?[a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -986,7 +1022,7 @@ multiline_detail() {
   run "$SCRIPT" config gen --project --force
   [ "$status" -eq 0 ]
   file_has_line sbxctr.toml 'name = "0my_app"'
-  file_has_line sbxctr.toml '# working_dir = "/workspaces/<repo>"'
+  file_has_line sbxctr.toml '#working_dir = "/workspaces/<repo>"'
 }
 
 @test "WS-07 S13.5 gen --project without a valid name writes the suggestion" {
@@ -1009,8 +1045,8 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
   output_has_line '# project name, used for the containers'
-  output_has_line '# name = ""'
-  output_has_line '# working_dir = "/workspaces/<repo>"'
+  output_has_line '#name = ""'
+  output_has_line '#working_dir = "/workspaces/<repo>"'
   lacks_line_re '^name'
 }
 
@@ -2203,7 +2239,7 @@ section_lines() {
     [ "$status" -eq 0 ]
     tpl=$output
     for sec in broker; do
-      [[ $(section_lines "$tpl" "$sec") == *$'\n# broker_revoke_grace = "600"'* ]] || {
+      [[ $(section_lines "$tpl" "$sec") == *$'\n#broker_revoke_grace = "600"'* ]] || {
         echo "$scope [$sec]: no commented broker_revoke_grace" >&2
         return 1
       }
@@ -2214,7 +2250,7 @@ section_lines() {
         return 1
       }
     done
-    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
+    [ "$(grep -c '^#broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
     ! grep -q '^broker_revoke_grace' <<<"$tpl"
   done
 }

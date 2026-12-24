@@ -3845,7 +3845,7 @@ CONF_KEYS=(
   "code_dir|user|user|~/code|folder that holds the project folders"
   "install_dir|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   "aliases|user|user||extra command names for install and completion, comma-separated"
-  "hints|user|user|on|print a hint line after each error: on or off"
+  "hints|user|user|on|print a hint line after each error and warning: on or off"
   "name|project|project|$REQUIRED|project name, used for the containers"
   "runtime|user,project|project|podman|container runtime for top-level commands: podman or docker"
   "base_repo|user,project|project|$DEFAULT_BASE_REPO|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
@@ -3860,24 +3860,24 @@ CONF_KEYS=(
   "base_image|user,project|agent||base image for building the agent (empty: the Dockerfile default)"
   "image|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)"
   "image|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)"
-  "image|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)"
   "build|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)"
   "build|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)"
-  "build|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)"
   "pull_policy|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
   "pull_policy|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
-  "pull_policy|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
   "proxy_timeout|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
-  "enabled|user,project|broker|off|GitHub token broker: on or off (was broker)"
+  "enabled|user,project|broker|off|GitHub token broker: on or off"
+  "gh_apps_client_id|user,project|broker||client ID of the GitHub App"
+  "gh_apps_installation_id|user,project|broker||installation ID of the GitHub App"
   "gh_apps_token_repos|project|broker||repos the broker token may use, separated by ','; required when the broker is on"
+  "gh_apps_key_file|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
+  "age_identity|user,project|broker||age identity file for the key (empty: passphrase)"
+  "image|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)"
+  "build|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)"
+  "pull_policy|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
   "gh_apps_token_perms|user,project|broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
   "broker_refresh|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300"
   "broker_max_runtime|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
   "broker_revoke_grace|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60"
-  "gh_apps_client_id|user,project|broker||client ID of the GitHub App"
-  "gh_apps_installation_id|user,project|broker||installation ID of the GitHub App"
-  "gh_apps_key_file|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App"
-  "age_identity|user,project|broker||age identity file for the key (empty: passphrase)"
   "broker_key_timeout|user,project|broker|120|seconds the broker waits for the key, 10 to 600"
 )
 # Keys whose env name carries the section (S13.3): in several sections, or
@@ -4120,10 +4120,14 @@ setting() {
   echo "$default"
 }
 
-# Prints the commented-out keys of every section for file scope $1 (user
-# or project); the key table is the source, and a section without a key of
-# the scope is left out (S13.5). $2 is the project name: its line is active,
-# but without a name it stays commented out too
+# Values that conf_body writes as active lines, keyed by <section>.<key>;
+# each is a TOML string (toml_string), as init and the project name set them
+declare -A GEN_VALUES=()
+
+# Prints every section with its keys for file scope $1 (user or project); the
+# key table is the source, and a key out of the scope is left out (S13.5). A
+# key in GEN_VALUES is active; the others are "#key", without a blank, so
+# they differ from the "# text" of an explanation (AD-84)
 conf_body() {
   local sec row name files ksec def help
   for sec in "${SECTIONS[@]}"; do
@@ -4132,12 +4136,15 @@ conf_body() {
     for row in "${CONF_KEYS[@]}"; do
       IFS='|' read -r name files ksec def help <<<"$row"
       [[ $ksec == "$sec" && ",$files," == *",$1,"* ]] || continue
-      # S13.5: working_dir has no default, so its line shows the form
-      [ "$name" != working_dir ] || def='/workspaces/<repo>'
-      if [ "$name" != name ]; then printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
-      elif [ -n "${2-}" ]; then printf '# %s\nname = "%s"\n' "$help" "$2"
-      else printf '# %s\n# name = ""\n' "$help"
+      printf '# %s\n' "$help"
+      if [ -n "${GEN_VALUES[$sec.$name]-}" ]; then
+        printf '%s = %s\n' "$name" "${GEN_VALUES[$sec.$name]}"
+        continue
       fi
+      # S13.5: working_dir has no default, so its line shows the form; the
+      # default of name is a text for config keys, not a value
+      case $name in working_dir) def='/workspaces/<repo>' ;; name) def='' ;; esac
+      printf '#%s = "%s"\n' "$name" "$def"
     done
   done
 }
@@ -4155,7 +4162,8 @@ project_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; the key name in [project] is the project name"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
-  conf_body project "$1"
+  [ -z "$1" ] || GEN_VALUES[project.name]=$(toml_string "$1")
+  conf_body project
 }
 
 # --- init ---
@@ -4345,25 +4353,16 @@ toml_string() {
   printf '"%s"\n' "$v"
 }
 
-# Prints the project file of init for project name $1 (V7-14 step 4): the
-# template, with base_repo, base_ref, and working_dir uncommented when they
-# are set, and relative_worktrees = "off" when $2 is 1
+# Prints the project file of init for project name $1 (V7-14 step 4) with the
+# values of init as active lines (AD-84): base_repo, base_ref, and working_dir
+# when they are set, and relative_worktrees = "off" when $2 is 1
 # (--no-relative-worktrees, WS-04)
 init_toml() {
-  local line
-  while IFS= read -r line; do
-    case $line in
-      '# base_repo = '*)
-        [ -z "$INIT_WRITE_REPO" ] || line="base_repo = $(toml_string "$INIT_WRITE_REPO")" ;;
-      '# base_ref = '*)
-        [ -z "$INIT_WRITE_REF" ] || line="base_ref = $(toml_string "$INIT_WRITE_REF")" ;;
-      '# relative_worktrees = '*)
-        [ "${2:-0}" != 1 ] || line='relative_worktrees = "off"' ;;
-      '# working_dir = '*)
-        [ -z "$INIT_WORKING_DIR" ] || line="working_dir = \"$INIT_WORKING_DIR\"" ;;
-    esac
-    printf '%s\n' "$line"
-  done < <(project_template "$1")
+  [ -z "$INIT_WRITE_REPO" ] || GEN_VALUES[project.base_repo]=$(toml_string "$INIT_WRITE_REPO")
+  [ -z "$INIT_WRITE_REF" ] || GEN_VALUES[project.base_ref]=$(toml_string "$INIT_WRITE_REF")
+  [ "${2:-0}" != 1 ] || GEN_VALUES[project.relative_worktrees]=$(toml_string off)
+  [ -z "$INIT_WORKING_DIR" ] || GEN_VALUES[agent.working_dir]=$(toml_string "$INIT_WORKING_DIR")
+  project_template "$1"
 }
 
 # The fetch of init sets INIT_FETCH_FAILED for the next steps (HN-03)
@@ -4926,8 +4925,8 @@ plan_completion() {
     dir=${BASH_COMPLETION_USER_DIR:-}
     dir=${dir%%:*}
     [ -n "$dir" ] || dir=${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion
-    clean_slashes dir
     dir+=/completions
+    clean_slashes dir
     plan_add bash "$dir/sbxctr.sh" emit_bash
     for n in "${NAMES[@]:1}"; do plan_add link "$dir/$n" sbxctr.sh; done
   else
@@ -5221,8 +5220,8 @@ install_main() {
   [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
   if [[ $dir == '~' ]]; then dir=$HOME
   elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
-  clean_slashes dir
   fi
+  clean_slashes dir
   aliases_from_setting
   if ! opt_set --completion && ! opt_set --no-completion; then
     # bash sets an unset SHELL itself; the environment shows the caller's value

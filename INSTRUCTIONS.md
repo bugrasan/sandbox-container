@@ -77,7 +77,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `code_dir` | `user` | user | `~/code` | Folder that holds the project folders |
 | `install_dir` | `user` | user | `~/.local/bin` | Folder that `install` copies `sbxctr.sh` to |
 | `aliases` | `user` | user | empty | Extra command names for `install` and `completion`, comma-separated |
-| `hints` | `user` | user | `on` | Print a `hint:` line after each error: `on` or `off` (see "Hints") |
+| `hints` | `user` | user | `on` | Print a `hint:` line after each error and warning: `on` or `off` (see "Hints") |
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
 | `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test`: `podman` or `docker` |
 | `base_repo` | `project` | user, project | `bugrasan/sandbox-container` | Git repo of `sbx-base/` (section 2, "Base source") |
@@ -153,7 +153,7 @@ Flags come after the command.
 | `sbxctr config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); each key reads `<section>.<key>`, for example `project.base_ref`; the header lists the file paths and, in a project, the effective file of each base file and the base version (section 6) |
 | `sbxctr config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
 | `sbxctr config keys` | Print every key once per section with its env name, files, section, default, and explanation |
-| `sbxctr config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; fails if the file exists |
+| `sbxctr config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; a key line starts with `#` without a blank (`#hints = "on"`), an explanation with `# `; fails if the file exists |
 | `sbxctr config gen --project` | Same for the project file, with only the keys that the project file may hold; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
 | `sbxctr config gen --user --dry-run` | Print the template to stdout; write nothing |
 | `sbxctr config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
@@ -1409,15 +1409,15 @@ Precedence is in section 1.
 | Key | Section | Default | Use |
 |---|---|---|---|
 | `enabled` | `[broker]` | `off` | `"on"` turns the broker on; env `SBXCTR_BROKER_ENABLED` |
+| `gh_apps_client_id` | `[broker]` | – | Client ID of the app |
+| `gh_apps_installation_id` | `[broker]` | – | Installation ID (digits) |
 | `gh_apps_token_repos` | `[broker]` | none, required | Repos the token may reach, comma-separated names with no owner; project file only, no environment variable |
+| `gh_apps_key_file` | `[broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
+| `age_identity` | `[broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
 | `gh_apps_token_perms` | `[broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
 | `broker_refresh` | `[broker]` | `2700` | Seconds between new tokens; 300 to 3300; checked together with `broker_revoke_grace` |
 | `broker_max_runtime` | `[broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` (`1.5h` is rejected); `0` (exactly, not `0h` or `00`) turns the limit off and the broker warns at start |
 | `broker_revoke_grace` | `[broker]` | `600` | Seconds the old token stays valid after a refresh; 60 to 3600 − `broker_refresh` − 60 (see "Refresh and revoke grace") |
-| `gh_apps_client_id` | `[broker]` | – | Client ID of the app |
-| `gh_apps_installation_id` | `[broker]` | – | Installation ID (digits) |
-| `gh_apps_key_file` | `[broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
-| `age_identity` | `[broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
 | `broker_key_timeout` | `[broker]` | `120` | Seconds the broker waits for the key; 10 to 600; also bounds each wait of `pm up`, `pm start`, and `pm broker-restart` (see "Failures are bounded") |
 | `down_now_timeout` | `[project]` | `3` | Seconds per container for `pm down --now`; whole number, 1 to 3600; checked only when `--now` is used; env `SBXCTR_DOWN_NOW_TIMEOUT` |
 
