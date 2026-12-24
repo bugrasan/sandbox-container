@@ -510,14 +510,14 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
 - CF-54 `--user` never reads the policy files and needs no project
 - CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
   - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
-- CF-56 Start check, when `P` is in scope, after the policy check: runs the settings checks of `up` and `start` – `proxy_timeout` (IM-15) always, and with the broker on (setting from `U` and `P`) the broker settings and preflight (CFG-10 to CFG-12, CFG-21)
+- CF-56 Start check, when `P` is in scope, after the policy check: runs the settings checks of `up` and `start` – `proxy_timeout` (IM-15) always, and with the broker on (setting from `U` and `P`) the broker settings and preflight (CFG-10, CFG-11, CFG-21)
   - uses the one shared function that `up`, `start`, `broker-restart`, and `broker-check` use, so the rules exist once
   - reports every problem, each as its own line `<PROG>: error: <reason>` on stderr, and `validate` goes on with its other checks and exits 1
   - a value that another check needs is checked once: an invalid `broker_refresh` does not add a `broker_revoke_grace` error, and a failed repo default does not add a repo name error
   - an invalid `broker` value is one such error (`<PROG>: error: broker is '<v>'; use "on" or "off"`); the broker checks are then skipped, and the `proxy_timeout` check still runs
   - the checks read the config only: `--max-runtime` and `--revoke-grace` do not exist for `validate`
 - CF-57 Success prints `<PROG>: broker settings OK` on stdout; with the broker off the check prints nothing
-- CF-58 `--user` skips the start check of CF-56, including `proxy_timeout`: the repo default and `local/squid.conf` need a project
+- CF-58 `--user` skips the start check of CF-56, including `proxy_timeout`: `gh_apps_token_repos` and `squid.conf` need a project
 - CF-59 `up`, `start`, and `broker-restart` print every setting problem (`broker-restart`: broker only) from the same function as `<PROG>: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
 
 ### `config policy [--force|--diff]`
@@ -549,7 +549,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - the manual-fix hint for a missing `local/` or `templates/` names `./sbxctr.sh config policy` instead of `cf local`
   - the usage errors follow ER-01 (no usage dump)
   - `--repo` is still required without `--here` and without `--interactive`: `init: --repo required, not empty`
-- IN-02 `--here` excludes `--name`, `--dir`, and `--code-dir` (OP-11)
+- IN-02 (replaced by V7-14 for version 7) `--here` excludes `--name`, `--dir`, and `--code-dir` (OP-11)
 - IN-03 (the name rule is replaced by V7-14 for version 7) With `--here` the project folder is `pwd -P`; the name is its basename without one leading `_`
   - an invalid or reserved name dies as today (`invalid name '<n>': use lowercase letters, digits, and '-'; start with a letter; max 40`, `'<n>' is reserved`), exit 1
   - no `code_dir` lookup, no `mkdir` of the project folder, no name prompt
@@ -1054,7 +1054,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-06 Command blocks: a blank line (O67), `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
 - OUT-07 Diagnostics stay on stderr as before: `<PROG>: error: ...`, `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); status lines never carry the `<PROG>:` prefix (O62)
 - OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
-  - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set; add name = "app" under [project]`
+  - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set in <root>/sbxctr.toml; add name = "app" under [project]`
   - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr
 - OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
 - OUT-10 Message map: the new lines replace these texts

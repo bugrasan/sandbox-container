@@ -167,7 +167,7 @@ http_access allow from_broker
 ## 8. Configuration (`sbxctr.sh`)
 
 TOML config files of `docs/spec-toml-config.md` (AD-20, AD-28): the user file `config.toml` and the project file `sbxctr.toml`; sections, env names, and precedence follow its S13; empty counts as unset.
-Every broker key is allowed in both files (`user,project`).
+Every broker key is allowed in both files (`user,project`), except `gh_apps_token_repos` (project file only, CFG-10).
 The keys `gh_apps_key_file` and `age_identity` take a path: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file; an absolute path stays as is.
 Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXCTR_BROKER_REFRESH`; `enabled` is `SBXCTR_BROKER_ENABLED`.
 
@@ -188,7 +188,7 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
 | `git_app_name` | user,project | agent | – | used when `git_author = "app"`; missing is a warning |
 | `git_app_email` | user,project | agent | – | used when `git_author = "app"`; missing is a warning |
 
-- **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`
+- **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`, except `gh_apps_token_repos` with `project`
 - **CFG-10** `gh_apps_token_repos` is required with the broker on and is allowed only in the project file, so a token never covers repos that nobody chose for this project (AD-80)
   - missing: `[broker] gh_apps_token_repos is not set` with the hint `list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml`; every command that checks the broker settings stops with exit 1, and `config validate` reports it as an error line
   - in the user file it warns and is skipped, like every project-only key (S13.2 of `docs/spec-toml-config.md`)
@@ -196,7 +196,7 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
 - **CFG-12** Moved to WS-08 of `docs/spec-layout-v2.md`: the Git identity of the agent does not depend on the broker
 - **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, and `SBXI_BROKER_REVOKE_GRACE` (internal compose variables, spec-toml-config S7), and adds `sbx-base/compose.broker.yaml` to `COMPOSE_FILE` (BR-60)
-- **CFG-21** Checks of CFG-10 to CFG-12, CFG-22, CFG-23, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`; `broker-check` loads broker settings without the key preflight
+- **CFG-21** Checks of CFG-10, CFG-11, CFG-22, CFG-23, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`; `broker-check` loads broker settings without the key preflight
 - **CFG-22** `broker_revoke_grace` is an integer number of seconds from 60 through `3600 - broker_refresh - 60`, inclusive; validate it together with `broker_refresh` and name both keys in the error
 - **CFG-23** `broker_max_runtime` accepts exactly `0` (no time limit) or a nonzero number matching `^[0-9]+[smhd]?$`; `0h`, `00`, `0s`, and `0d` are errors (a typo such as a missing digit of `10h` must not turn the limit off).
   `--max-runtime=<duration>` takes exactly `0` or a nonzero whole number followed by `s`, `m`, `h`, or `d`; an invalid option value is a usage error, exit 2.

@@ -6,7 +6,7 @@ This spec is the single source of truth for the project layout of `sbxctr.sh` ve
 It is a hard break: there is no migration from the v6 layout and no support for it.
 A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
-Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-75 in `docs/arch-decisions.md`.
+Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-81 in `docs/arch-decisions.md`.
 AD-67 to AD-71 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources and the `init` output of the first draft; AD-71 sets the source keys `base_repo` and `base_ref`; AD-72 to AD-75 (todos T7, T9, T10, and Copilot findings) set the image keys, the config sections, and `working_dir`.
 AD-78 to AD-81 set the project name, the optional `working_dir`, the Git identity of the agent, the explicit repo list of the broker token, and the check for an outdated snapshot.
 Keys are named with their section, as `[agent] working_dir`; the sections are in `docs/spec-toml-config.md`, S13.

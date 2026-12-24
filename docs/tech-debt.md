@@ -207,7 +207,7 @@ These cases are judged too rare for more code:
   - Workaround: give the project another name than the repo
 - After an update of `sbxctr`, `stop` and `down` can fail with an old `sbx-base/`; without a valid `[project] name` they always fail (RV-08)
   - Workaround: run `sbxctr update`, or set the name, then run the command again
-- `update --rebuild` does not check `[project] name` and `git_author` before it removes the containers, so an invalid value stops it halfway (RV-11)
+- `update --rebuild` does not check `git_author` before it removes the containers, so an invalid value stops it halfway (RV-11)
   - Workaround: correct the value and run `sbxctr up`
 - Idea for the first three: a unique ID per project, issue [#53](https://github.com/bugrasan/sandbox-container/issues/53)
 - Decisions: [AD-78](arch-decisions.md#ad-78--the-project-name-is-a-setting-and-repos-are-independent-of-it), [AD-81](arch-decisions.md#ad-81--two-checks-for-a-snapshot-that-does-not-match-sbxctr)

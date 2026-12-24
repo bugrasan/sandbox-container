@@ -8,7 +8,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-Version 7: project layout v2 ([issue #48](https://github.com/bugrasan/sandbox-container/issues/48)); the rules are in `docs/spec-layout-v2.md`, and the decisions are AD-53 to AD-75 in `docs/arch-decisions.md`.
+Version 7: project layout v2 ([issue #48](https://github.com/bugrasan/sandbox-container/issues/48)); the rules are in `docs/spec-layout-v2.md`, and the decisions are AD-53 to AD-81 in `docs/arch-decisions.md`.
 There is no migration: a v6 project is created again with `init`, and a v6 `config.toml` needs the key moves below.
 
 ### Added
@@ -26,11 +26,18 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - `diff <file>`: 3-way merge of a shadow, its ancestor, and the base file with `git merge-file`
 - Key `[project] stale_shadow`: `up` refuses (default) or warns when the base changed under a shadow
 - `mnt-workspaces/` is one bind mount at `/workspaces`; a new repo there needs no compose change
-- Key `[agent] working_dir` (project file only, default `/workspaces/<name>`): the agent's working directory, a path inside `/workspaces`; a worktree path works too
+- Key `[project] name` (project file only, required, no environment variable): the project name, with lowercase letters, digits, `-`, and `_`, at most 31 characters (AD-78)
+  - `init` always writes it, from `--name`, the repo URL, or with `--here` and `--dir` the folder name
+- `sbxctr` checks the project name before it acts on containers: it stops when they were started from another folder that still exists, for example the original of a copied project
+- Key `[agent] working_dir` (project file only, optional): the agent's working directory, a path inside `/workspaces`; a worktree path works too
+  - without it, the agent starts in the working directory of its image, `/home/vscode` for the published image
+  - `init --repo` sets it to `/workspaces/<repo>` after a successful clone
+- Value `none` of `[agent] git_author`, the new default; `host` and `app` set the Git identity of the agent with or without the broker (AD-79)
 - `up` sets `worktree.useRelativePaths` inside the agent for each repo in `mnt-workspaces/` that lacks it; with a host Git older than 2.48 it sets nothing and warns
 - Key `[project] relative_worktrees` (`on` by default) and `init --no-relative-worktrees`, which writes `off`, turn that off; `config validate` warns about repos without the setting
 - `up` and `config validate` check the merged compose config: agent `network_mode: none`, `cap_drop` with `ALL`, an empty `cap_add`, and no bind mount of `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config
 - `up --unsafe` starts despite failed invariant checks
+- `up` and `config validate` warn when the release tag of `sbx-base/` differs from the version of `sbxctr` (`Outdated`), and show Compose's own message when `docker-compose config` fails (AD-81)
 - Keys `image`, `build`, and `pull_policy` in `[agent]`, `[proxy]`, and `[broker]`, with the values of Compose; `sbxctr` passes them to Compose in a generated override, the last file of `COMPOSE_FILE`
   - `build` names a folder with a `Dockerfile`, for example `sbx-base/images/agent` for the fetched image or `sbx-local/images/agent` for a custom one
   - without `image`, a built service is tagged `localhost/sbx-<image>:<project>-<version>`
@@ -42,14 +49,15 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
   - a malformed record is an error in `up`, `images update`, and `config validate`
 - Key `[agent] base_image`: base image for an agent build
 - A `hint: <next step>` line after every error that exits 1; key `[user] hints` (`on` by default) and env `SBXCTR_HINTS` turn it off
-- One output convention for all commands, after Docker Compose (AD-77, OUT-01 to OUT-10 in `docs/spec-cli.md`): each command prints one status line per object when its step ends, with a glyph (`✔`, `-`, `!`, `✘`), the object, a status word such as `Created` or `Updated`, details, and the elapsed time of a clone, a fetch, or a pull
+- One output convention for all commands, after Docker Compose (AD-77, OUT-01 to OUT-10 in `docs/spec-cli.md`): each command prints one status line per object when its step ends, with a glyph (`✔`, `-`, `!`, `✘`), the object, a status word such as `Created` or `Updated`, and details
   - a slow step shows a working line (`Cloning`, `Fetching`, `Pulling`) that its status line replaces
   - option `--progress auto|plain|tty` and env `SBXCTR_PROGRESS` pick the terminal form (glyphs, columns, color only on a terminal) or the plain form (single spaces, no glyph); `auto` picks by stdout
   - label lines such as `Project folder:` and `Project name:` align their values after the colon
   - `init` prints no plan, only a status line per step; a failed folder, `.hidden`, or `sbxctr.toml` step stops it, a failed clone or fetch does not
+  - `init` ends with one block, `Next steps:`, which names every step that is left
   - `init --interactive` shows the `Clone:` and `Base:` lines and asks `Proceed? [y/N]` before any change
   - the `cd` line of `Next steps:` appears only when the current folder is not the project folder
-  - `doctor` and `config validate` report each check as a status line, for example `OK`, `Missing`, `Stale`, or `Error`; they print no `hint:` lines
+  - `doctor` and `config validate` report each check as a status line, for example `OK`, `Missing`, `Stale`, or `Error`; they print no `hint:` lines, and each error line of `config validate` ends with its fix
   - `update --dry-run` prefixes every status line with `DRY-RUN MODE - `
   - output of `docker-compose`, `podman`, and `git diff` passes through unchanged
 - `doctor` requires `sha256sum` and `jq`
@@ -59,9 +67,11 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - Config sections by scope: `[user]` (user file only), `[project]`, `[agent]`, `[proxy]`, and `[broker]` (a default in the user file, an override in the project file); every key lives in exactly one section, with no section fallback
 - A key in another section warns `'<key>' belongs in [<section>]`; `[user]` in the project file warns and is skipped
 - `[general]`, `[container]`, and `[container.<name>]` are unknown sections: they warn, and their keys are skipped
-- Env names stay `SBXCTR_<KEY>` for unique keys; a key in more than one section, and `enabled` and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD` and `SBXCTR_BROKER_ENABLED`
+- Env names stay `SBXCTR_<KEY>` for unique keys; a key in more than one section, and `enabled` and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD` and `SBXCTR_BROKER_ENABLED`; `name` and `gh_apps_token_repos` have none
 - `config show` prints each key as `<section>.<key>`; `config keys` prints a `section:` line per key
-- `init` creates the v2 layout, clones the repo into `mnt-workspaces/<name>/`, and fetches `sbx-base/`; it no longer sets `worktree.useRelativePaths` on the host
+- `init` creates the v2 layout, clones the repo into `mnt-workspaces/<repo>/`, writes `sbxctr.toml`, and fetches `sbx-base/`; it no longer sets `worktree.useRelativePaths` on the host
+- New project folders are `<code dir>/<name>`, without a leading `_`; the name no longer comes from the folder name
+- `init --name` works with `--here` and `--dir`; `--here`, `--dir`, and `--code-dir` exclude each other
 - Every block of `init` and of a hint that you may copy holds commands as they are and text as `# ` comments
 - `update` fetches the base snapshot again and prints a `Changed` line per changed base file and a `Stale` line per stale shadow; it never edits `sbx-local/`
 - `update --dry-run` fetches and compares, and writes nothing
@@ -70,18 +80,28 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - `config validate` checks `MANIFEST`, shadows, the new keys, `IMAGES.lock`, mounts, and the merged compose config
 - `config show` lists each base file with the file that applies, and the base version
 - `build` runs `docker-compose build` for the services with a `build` key
-- `test` runs the effective `acceptance.sh`, now a base file
+- `test` runs the effective `acceptance.sh`, now a base file; `AT-20` checks the file owner and deletes its file itself, and `AT-L1` is `SKIP` without `[agent] working_dir`
 - `proxy-restart` checks the effective `squid.conf` in the proxy image
-- The broker repo default and the git author come from the host folder of `[agent] working_dir`
+- With the broker on, `gh_apps_token_repos` is required; it no longer defaults to the repo of `origin` (AD-80)
+- The Git identity of the agent comes from `git config --global` in the agent instead of `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables
+  - an identity in a repo's own `.git/config` now wins, and a mounted Git config is left alone
+  - `git_author = "host"` reads the global Git config of the host, not the one of the repo; a missing value is a warning
 - `doctor` only warns about Git older than 2.48, and no longer needs `curl` or `tar`
 - Hints name the program as called, never `./sbxctr.sh`, since a project holds no copy of the script
 - Status lines replace the messages `sbxctr: wrote ...`, `installed`, `linked`, `shadowed`, `acknowledged`, `locked`, `set worktree.useRelativePaths`, `would update`, `changed:`, `stale shadows:`, `added:`, `enabled:`, and `disabled:`, and the `ok` and `failed` words of `doctor`; scripts that parse the old lines must change, and should use `--progress plain`
 - The release carries `sbxctr.sh` as its only asset; projects fetch the base files from Git
 - `VERSION` is `7`
 
-### Config key moves
+### Config key moves and changes
 
 Move each key of a v6 config file by hand; `sbxctr` warns once per old section.
+Three keys also need a decision:
+
+- `[project] name` is new and required in `sbxctr.toml`; there is no fallback to the folder name
+- `gh_apps_token_repos` is required with the broker on, and allowed only in `sbxctr.toml`
+- `git_author` defaults to `none` (was `host`); set `host` to keep your identity in the agent
+
+Key by key:
 
 - `[general] code_dir` → `[user] code_dir`; env `SBXCTR_CODE_DIR` (unchanged)
 - `[general] aliases` → `[user] aliases`; env `SBXCTR_ALIASES` (unchanged)
@@ -89,18 +109,12 @@ Move each key of a v6 config file by hand; `sbxctr` warns once per old section.
 - `[general] runtime` → `[project] runtime`; env `SBXCTR_RUNTIME` (unchanged)
 - `[general] down_now_timeout` → `[project] down_now_timeout`; env `SBXCTR_DOWN_NOW_TIMEOUT` (unchanged)
 - `[general] broker` → `[broker] enabled`; env `SBXCTR_BROKER` → `SBXCTR_BROKER_ENABLED`
-- `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[container]`, or `[container.agent]` → `[agent]`; env `SBXCTR_GIT_AUTHOR`, `SBXCTR_GIT_APP_NAME`, and `SBXCTR_GIT_APP_EMAIL` (unchanged)
+- `git_author`, `git_app_name`, and `git_app_email` in `[general]`, `[container]`, or `[container.agent]` → `[agent]`; env `SBXCTR_GIT_AUTHOR`, `SBXCTR_GIT_APP_NAME`, and `SBXCTR_GIT_APP_EMAIL` (unchanged); the default of `git_author` is `none`
 - `proxy_timeout` in `[general]`, `[container]`, or `[container.proxy]` → `[proxy] proxy_timeout`; env `SBXCTR_PROXY_TIMEOUT` (unchanged)
 - `broker_max_runtime` and `broker_revoke_grace` in `[general]`, `[container]`, or `[container.broker]` → `[broker]`; env `SBXCTR_BROKER_MAX_RUNTIME` and `SBXCTR_BROKER_REVOKE_GRACE` (unchanged)
-- `gh_apps_token_repos`, `gh_apps_token_perms`, `broker_refresh`, `gh_apps_client_id`, `gh_apps_installation_id`, `gh_apps_key_file`, `age_identity`, and `broker_key_timeout` in `[container.broker]` → `[broker]`; env `SBXCTR_<KEY>` (unchanged)
+- `[container.broker] gh_apps_token_repos` → `[broker] gh_apps_token_repos`, only in `sbxctr.toml`; env `SBXCTR_GH_APPS_TOKEN_REPOS` → removed
+- `gh_apps_token_perms`, `broker_refresh`, `gh_apps_client_id`, `gh_apps_installation_id`, `gh_apps_key_file`, `age_identity`, and `broker_key_timeout` in `[container.broker]` → `[broker]`; env `SBXCTR_<KEY>` (unchanged)
 - `[general] sandbox_url` → removed; `[project] base_repo` names the repo of the base; env `SBXCTR_SANDBOX_URL` → `SBXCTR_BASE_REPO`
-
-Keys of earlier drafts of version 7 on the PR branch moved as well:
-- `base_source` (`tag:`, `git:`, or `file:` sources) → `base_repo` and `base_ref` in `[project]`; `--base-source` → `--base-repo` and `--base-ref`
-- `base_repo` in `[general]` of the user file → `base_repo` in `[project]`, allowed in both files
-- `primary` → `working_dir` in `[agent]`, now a container path; `SBX_PRIMARY` → `SBX_WORKING_DIR`
-- `images = "local"` → `build` in `[agent]`, `[proxy]`, or `[broker]`
-- `base_image` in `[container.agent]` → `base_image` in `[agent]`
 
 ### Removed
 
