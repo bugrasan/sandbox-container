@@ -118,7 +118,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | `app` | runs `git config --global` in the agent with `git_app_name` and `git_app_email` |
 
   - after the agent has started: `docker-compose exec -T agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
-  - your own Git config wins: when something is mounted in the agent at `/home/vscode/.gitconfig`, `/home/vscode/.config`, or `/home/vscode/.config/git`, or below the last one (a mount such as `.config/gh` does not count), `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
+  - your own Git config wins: when something is mounted in the agent at `/home/vscode` itself, `/home/vscode/.gitconfig`, `/home/vscode/.config`, or `/home/vscode/.config/git`, or below the last one (a mount such as `.config/gh` does not count), `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
     - the mounts come from the merged Compose config that IV-01 reads, so a mount in any compose file counts, in short and long syntax (RV-18)
     - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
   - an identity in a repo's own `.git/config` wins over the one `up` sets
@@ -365,9 +365,24 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
     | Problem | Fix |
     |---|---|
-    | step 1: a base file is edited, missing, or not in `MANIFEST` | `run '<PROG> update'` |
+    | step 1: a base file is missing | `run '<PROG> update'` |
+    | step 1: a base file is edited | `to keep the edits, copy the file away, run '<PROG> update', then '<PROG> shadow <f>', and reapply them` (`update` alone would drop them); below `images/`: `copy the folder to sbx-local/images/<image>, set build to it, and run '<PROG> update'` |
+    | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update' would remove it` |
+    | step 1: `MANIFEST` is not valid | `run '<PROG> update'` |
     | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
+    | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> shadow <f>' for the file it named` |
+    | step 4: a record of `IMAGES.lock` is malformed | `delete the file and run '<PROG> images lock'` |
+    | step 4: `<folder>/Dockerfile` is missing | `add it, or change build in [<section>]` |
+    | step 5: a mount source is missing | `create it, or remove the entry` |
+    | step 5: a mount source is a symlink | `use the real file or folder` |
+    | step 5: duplicate or nested entries | `remove one of them` |
+    | step 6: `docker-compose` not found | `install it; '<PROG> doctor' lists the required tools` |
+    | step 6: a permission is listed twice | `remove one of them` |
+    | the config file: an unknown section or key | `remove it, or see '<PROG> config keys'` |
+    | the config file: a duplicate section or key | `remove one of them` |
     | step 6: a failed invariant (IV-02) | `fix the compose files in sbx-local/` |
+
+  - an error text that states the rule it breaks, such as `value must be quoted` or `expected 'key = value'`, needs no further fix
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
