@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 7 images: the image of each service (IM-04),
+# Tests of sbxctr.sh version 8 images: the image of each service (IM-04),
 # the generated Compose override (BI-03), IMAGES.lock (images lock,
 # images update), and builds (build, up --build). Rule IDs come from
 # docs/spec-layout-v2.md (IM, BI) and docs/spec-toml-config.md (S13);
@@ -232,7 +232,7 @@ ran_without_override() {
   set_key agent image 'ghcr.io/me/a b:1'
   sbx up
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
     { echo "$stderr" >&2; return 1; }
   no_compose_call
 }
@@ -256,13 +256,23 @@ ran_without_override() {
   [[ $first == *" SBX_AGENT_IMAGE=$LOCKED_AGENT "* ]] || { echo "$first" >&2; return 1; }
 }
 
-@test "IM-05 a lock record for another reference warns and is not used" {
+@test "IM-05 O69 a lock record for another reference warns and is not used" {
   write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
   set_key agent image ghcr.io/me/agent:5
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # O69: up keeps the stderr warning; only config validate prints Warning
   stderr_has_line "sbxctr.sh: warning: IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  lacks_line_re ' Warning '
   [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+}
+
+@test "IM-05 OUT-08 O69 config validate reports a lock record for another reference as a Warning line" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+  set_key agent image ghcr.io/me/agent:5
+  sbx config validate
+  output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  lacks_line_re 'warning: ' "$stderr"
 }
 
 @test "IM-04 step 1: a variable in the environment beats the lock" {
@@ -348,8 +358,13 @@ ran_without_override() {
   mkdir -p "$LOCAL/images/agent"
   set_key agent build sbx-local/images/agent
   sbx up
-  assert_runtime_error "sbx-local/images/agent/Dockerfile missing"
+  assert_error_hint "sbx-local/images/agent/Dockerfile missing" \
+    "add it, or change build in [agent]"
   no_compose_call
+  # O99: config validate holds the same step in its error line
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-local/images/agent/Dockerfile missing; add it, or change build in [agent]"
 }
 
 @test "BI-03 O33 agent build args: AGENT_UID, AGENT_GID, and BASE_IMAGE only when set" {
@@ -397,6 +412,7 @@ ran_without_override() {
   local one
   one=$(ovr .services.agent.image)
   cp -a "$DEMO" "$TMP/_other"
+  set_key_in "$TMP/_other/sbxctr.toml" project name other
   mv "$TMP/_other/mnt-workspaces/demo" "$TMP/_other/mnt-workspaces/other"
   cd "$TMP/_other"
   sbx up
@@ -442,7 +458,7 @@ ran_without_override() {
   sbx build
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
   [[ $stderr == *"set build in [agent], [proxy], or [broker] of sbxctr.toml"* ]]
   no_compose_call
 }
@@ -465,7 +481,7 @@ ran_without_override() {
 @test "BI-05 up --build without a build key is the usage error of build" {
   sbx up --build
   [ "$status" -eq 2 ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
   log_lacks 'docker-compose up'
 }
 
@@ -497,18 +513,139 @@ ran_without_override() {
   [[ $(cat "$LOCAL/IMAGES.lock") != *debian* ]]
 }
 
-@test "IM-06 images lock prints one locked line per record with a short digest" {
+@test "IM-06 OUT-10 images lock prints one Locked line per record with a short digest" {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "${#lines[@]}" -eq 3 ]
+  [ "$(grep -c ' Locked ' <<<"$output")" -eq 3 ]
   local var ref re
   for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
     ref=${var#*:} var=${var%%:*}
-    re="^sbxctr\.sh: locked $var $(re_escape "${ref%:*}")@([^ ]+)$"
+    re="^$var Locked $(ere "${ref%:*}")@([^ ]+)\$"
     grep -Eq "$re" <<<"$output" || { echo "no line for $var: $output" >&2; return 1; }
     [[ $(grep -E "$re" <<<"$output") =~ $re ]]
     is_short_of "${BASH_REMATCH[1]}" "$(stub_digest "$ref")"
   done
+  no_prog_prefix
+}
+
+@test "IM-06 OUT-03 images lock: each pull is a slow step with a Pulling working line" {
+  sbx images lock
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local var ref
+  for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
+    ref=${var#*:} var=${var%%:*}
+    output_has_line "$var Pulling $ref" || return 1
+    # the working line comes before the status line of the same object
+    [ "$(grep -n "^$var Pulling " <<<"$output" | cut -d: -f1)" -lt \
+      "$(grep -n "^$var Locked " <<<"$output" | cut -d: -f1)" ] || { echo "$output" >&2; return 1; }
+  done
+  # OUT-03 O77: no elapsed time, so the reference is the last word
+  grep -Eq "^SBX_AGENT_IMAGE Locked [^ ]+\$" <<<"$output" || { echo "$output" >&2; return 1; }
+}
+
+@test "IM-06 OUT-03 images lock --progress tty ends each Pulling line with a newline" {
+  sbx images lock --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # BUG-15: each working line ends before its pull, since podman writes to
+  # the terminal; the Locked lines come after the lock file is written
+  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'" … SBX_PROXY_IMAGE +Pulling "
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  re=" … SBX_BROKER_IMAGE +Pulling +$(ere "$BROKER_REF") *"$'\n'" ✔ SBX_AGENT_IMAGE +Locked +"
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  [[ $output != *$'\r\e[2K'* ]] || { printf '%q\n' "$output" >&2; return 1; }
+  assert_tty_columns
+}
+
+# Wraps the podman stub: a pull prints "stub-pull-out <ref>" on stdout and
+# "stub-pull-err <ref>" on stderr; the pull of reference $1, if given, fails
+stub_noisy_pull() {
+  mv "$TMP/stubs/podman" "$TMP/stubs/podman-orig"
+  cat >"$TMP/stubs/podman" <<STUB
+#!/usr/bin/env bash
+if [ "\${1-}" = pull ]; then
+  echo "stub-pull-out \$2"
+  echo "stub-pull-err \$2" >&2
+  [ "\$2" != "${1-}" ] || exit 125
+fi
+exec "\${0%/*}/podman-orig" "\$@"
+STUB
+  chmod +x "$TMP/stubs/podman"
+}
+
+@test "IM-06 OUT-09 images lock: podman's pull output reaches the command's stderr" {
+  stub_noisy_pull
+  sbx images lock
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  # BUG-15: podman's stdout and stderr both go to the user's stderr, unchanged
+  local ref
+  for ref in "$AGENT_REF" "$PROXY_REF" "$BROKER_REF"; do
+    stderr_has_line "stub-pull-out $ref" || return 1
+    stderr_has_line "stub-pull-err $ref" || return 1
+  done
+  lacks_line_re 'stub-pull-'
+}
+
+@test "IM-06 OUT-03 images lock --progress tty: podman's pull output never lands in a working line" {
+  stub_noisy_pull
+  # stdout and stderr in one stream, as on a terminal
+  run "$SCRIPT" images lock --progress tty
+  [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
+  # the working line ends with a newline before podman writes
+  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'"stub-pull-out $(ere "$AGENT_REF")"$'\n'"stub-pull-err $(ere "$AGENT_REF")"$'\n'" … SBX_PROXY_IMAGE +Pulling "
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+}
+
+@test "IM-06 OUT-03 images lock --progress tty: a failed pull ends its working line, then podman's output and the error" {
+  stub_noisy_pull "$PROXY_REF"
+  run "$SCRIPT" images lock --progress tty
+  [ "$status" -eq 1 ]
+  # podman's output as it wrote it (not indented), then the error and a hint
+  local re=" … SBX_PROXY_IMAGE +Pulling +$(ere "$PROXY_REF") *"$'\n'"stub-pull-out $(ere "$PROXY_REF")"$'\n'"stub-pull-err $(ere "$PROXY_REF")"$'\n'"sbxctr\\.sh: (error: )?cannot pull $(ere "$PROXY_REF")"$'\n'"hint: "
+  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
+  lacks_line_re '^    stub-pull-'
+}
+
+@test "IM-06 OUT-10 images lock: a failed second pull prints no Locked line and writes no lock" {
+  stub_noisy_pull "$PROXY_REF"
+  sbx images lock
+  [ "$status" -eq 1 ]
+  lacks_line_re ' Locked( |$)'
+  [ ! -e "$LOCAL/IMAGES.lock" ]
+  # the pull of the first image happened; its line would claim a lock
+  output_has_line "SBX_AGENT_IMAGE Pulling $AGENT_REF"
+}
+
+@test "IM-07 OUT-10 images update: a failed second pull prints no Unchanged or Updated line" {
+  sbx images lock
+  [ "$status" -eq 0 ]
+  local before
+  before=$(checksum "$LOCAL/IMAGES.lock")
+  stub_noisy_pull "$PROXY_REF"
+  export STUB_DIGEST_SALT=2
+  sbx images update
+  [ "$status" -eq 1 ]
+  lacks_line_re ' (Unchanged|Updated)( |$)'
+  [ "$(checksum "$LOCAL/IMAGES.lock")" = "$before" ]
+}
+
+@test "IM-06 OUT-03 images lock plain: each working line and podman's output, then the Locked lines in variable order" {
+  stub_noisy_pull
+  # stdout and stderr in one stream, as in a log
+  run "$SCRIPT" images lock --progress plain
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  local order
+  order=$(grep -Eo '^(SBX_[A-Z]+_IMAGE (Pulling|Locked)|stub-pull-out [^:]+)' <<<"$output" |
+    sed 's/^stub-pull-out .*sbx-\([a-z]*\)$/pull \1/' | tr '\n' ',')
+  [ "$order" = "SBX_AGENT_IMAGE Pulling,pull agent,SBX_PROXY_IMAGE Pulling,pull proxy,SBX_BROKER_IMAGE Pulling,pull broker,SBX_AGENT_IMAGE Locked,SBX_PROXY_IMAGE Locked,SBX_BROKER_IMAGE Locked," ] ||
+    { echo "$order: $output" >&2; return 1; }
+}
+
+@test "OUT-04 images lock and images update refuse an invalid --progress value" {
+  sbx images lock --progress 1
+  assert_usage_error 'images lock: --progress takes auto, plain, or tty' images
+  sbx images update --progress 1
+  assert_usage_error 'images update: --progress takes auto, plain, or tty' images
+  log_lacks 'podman pull'
 }
 
 @test "IM-05 IM-06 images lock records the image key as the reference" {
@@ -530,6 +667,16 @@ ran_without_override() {
   sbx images lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
+  # OUT-10 IM-06: a service that builds gets a Skipped line
+  output_has_line "SBX_AGENT_IMAGE Skipped built locally"
+  lacks_line_re '^SBX_AGENT_IMAGE (Pulling|Locked)'
+}
+
+@test "IM-06 OUT-01 the Skipped line of a built service has the skipped glyph in the tty form" {
+  set_key agent build sbx-base/images/agent
+  sbx images lock --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq '^ - SBX_AGENT_IMAGE +Skipped +built locally$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 @test "IM-06 HN-03 images lock refuses an existing lock" {
@@ -548,23 +695,24 @@ ran_without_override() {
   log_lacks 'podman pull'
 }
 
-@test "IM-07 images update prints unchanged for the same digests" {
+@test "IM-07 OUT-10 images update prints Unchanged for the same digests" {
   sbx images lock
   [ "$status" -eq 0 ]
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbxctr.sh: SBX_AGENT_IMAGE unchanged"
-  output_has_line "sbxctr.sh: SBX_PROXY_IMAGE unchanged"
-  output_has_line "sbxctr.sh: SBX_BROKER_IMAGE unchanged"
+  output_has_status "SBX_AGENT_IMAGE Unchanged"
+  output_has_status "SBX_PROXY_IMAGE Unchanged"
+  output_has_status "SBX_BROKER_IMAGE Unchanged"
+  no_prog_prefix
 }
 
-@test "IM-07 images update rewrites the lock and prints old -> new" {
+@test "IM-07 OUT-10 images update rewrites the lock and prints Updated old -> new" {
   sbx images lock
   [ "$status" -eq 0 ]
   export STUB_DIGEST_SALT=2
   sbx images update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local re='^sbxctr\.sh: SBX_AGENT_IMAGE ([^ ]+) -> ([^ ]+)$'
+  local re="^SBX_AGENT_IMAGE Updated ([^ ]+) -> ([^ ]+)\$"
   [[ $(grep -E "$re" <<<"$output") =~ $re ]] || { echo "$output" >&2; return 1; }
   # is_short_of runs =~ itself, which replaces BASH_REMATCH
   local old=${BASH_REMATCH[1]} new=${BASH_REMATCH[2]}
@@ -582,17 +730,17 @@ ran_without_override() {
 }
 
 @test "IM-05 AD-75 a malformed IMAGES.lock record is an error in up, images update, and config validate" {
-  local bad
+  local bad fix="delete the file and run '$RUN_HINT images lock'"
   for bad in "SBX_AGENT_IMAGE	$LOCKED_AGENT" "SBX_AGENT_IMAGE $AGENT_REF $LOCKED_AGENT" \
     "SBX_SOCKET_IMAGE	x:1	$LOCKED_AGENT" "SBX_AGENT_IMAGE	$AGENT_REF	ghcr.io/x:1"; do
     printf '# sbxctr image lock\n\n%s\n' "$bad" >"$LOCAL/IMAGES.lock"
     sbx up
-    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx images update
-    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx config validate
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: sbx-local/IMAGES.lock:3: malformed record"
+    output_has_error "sbx-local/IMAGES.lock:3: malformed record; $fix" || { echo "record: $bad" >&2; return 1; }
   done
   log_lacks 'docker-compose up'
 }

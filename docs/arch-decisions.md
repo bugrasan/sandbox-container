@@ -1294,3 +1294,100 @@ Decision:
 Consequences:
 - A change to a boundary, service, mount, or credential path updates `docs/threat-model.md` in the same pull request (TM-07)
 - Reviewers can close a finding with a reference to TM-05 instead of a fix
+
+## AD-77 – one output convention for all commands, after Docker Compose
+
+Context:
+- Version 7 had six output styles: `<PROG>: <what happened>` lines, diagnostics, the `ok`/`failed` words of `doctor`, the plan and `Result:` block of `init`, the `changed:` list of `update`, and passthrough output
+- The plan of `init` listed every step before it ran and the `Result:` block listed it again, so each step appeared twice, and the plan lines said nothing about success
+
+Decision:
+- Each command prints one status line per object when its step ends (OUT-01 to OUT-03 of `docs/spec-cli.md`), in the form of Docker Compose: a glyph (`✔`, `-`, `!`, `✘`), the object, a capitalized status word, and details
+  - elapsed times were part of the first version and are removed (O77): they differ between runs and rarely help
+- Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, `--progress` and `SBXCTR_PROGRESS`, as in BuildKit)
+- `init` prints no plan; `--interactive` shows the inputs and asks before any change; a failed step that later steps need stops `init`
+- Diagnostics stay on stderr as `<PROG>: error: ...` and `<PROG>: warning: ...` (O106)
+  - container tools have no common form: podman (`Error:`) and buildx (`ERROR:`) mark errors but do not name themselves, while docker and Compose mostly print the bare text
+  - the program name stays, because `sbxctr` output mixes with the lines of these tools
+- Check commands report problems as status lines on stdout
+- Label lines align values after the colon, as `git log` does
+
+Consequences:
+- The message texts of earlier rules are replaced through the message map OUT-10; scripts that parse the old `<PROG>: wrote ...` lines must change
+- Tests that match the old texts change with this rule
+
+## AD-78 – the project name is a setting, and repos are independent of it
+
+Context:
+- The name came from the folder name without a leading `_`; the `_` dates from a layout where the repo lay next to the sandbox folder (AD-01)
+- `init` cloned the repo into `mnt-workspaces/<name>/` and the agent always started there, so project, repo, and working directory had one name
+- Compose tells projects apart only by name: tested with two folders of the same name, `up` in the second replaced the containers of the first, and `down -v` removed them, without a warning
+
+Decision:
+- `[project] name` in `sbxctr.toml` is the only source of the name; `init` always writes it (WS-07)
+- The name follows the Compose rule, with at most 31 characters, so that `<name>.` in a container name has at most 32
+- New project folders have no `_`; nothing is stripped from a folder name
+- `init --repo` clones into `mnt-workspaces/<repo>/` and sets `[agent] working_dir` to it after a successful clone; without `working_dir` the container keeps the working directory of its image (WS-02, V7-14)
+- The name has no environment variable: an exported one, left over in a shell, would point `up` or `down` in every project at the containers of one
+- Before a command acts on containers, `sbxctr` compares the folder they were started from with the current one (CM-11)
+
+Consequences:
+- A project can be moved, renamed, or published without losing its name
+- A copied project folder keeps the name of the original; CM-11 stops it until it gets its own name
+- No migration: a project file without `name` is an error with a hint
+- Supersedes the folder-name rule of AD-19 and the `working_dir` default of AD-74
+
+## AD-79 – the Git identity of the agent is a choice, set with `git config --global`
+
+Context:
+- Only `compose.broker.yaml` set a Git identity, through `GIT_AUTHOR_*` and `GIT_COMMITTER_*`; without the broker the agent had none
+- The broker does not need it: a token authenticates pushes, while the identity is needed only to create commits
+- These variables override the identity in every repo, so a repo with its own work email got the wrong one
+
+Decision (WS-08):
+- `host` or `app`: `up` runs `git config --global` in the agent
+  - for `host`, the values are what `git config --global` answers on the host; for both, a missing value is a warning, not an error
+- You mount your own Git config: `sbxctr` leaves it alone and prints `Skipped`, because that file is then the place for your identity
+- `none`, the default: `sbxctr` does not touch the agent's Git config; switching from `host` or `app` to `none` takes effect after `down` and `up`
+
+Alternatives, tested in the agent image (Git 2.56.1):
+- Environment variables: override the identity of each repo
+- A file in `GIT_CONFIG_GLOBAL`: Git then ignores a mounted `.gitconfig`, aliases included
+- `git config --system`: needs root in the container
+- `git config --file ~/.config/git/config`: also works next to a mounted `.gitconfig`; rejected, because a mounted Git config is the place for the identity
+
+Consequences:
+- An identity in a repo's own `.git/config` wins
+- With the default `none`, the agent cannot commit until a repo or a mounted Git config has an identity; Git says so itself
+
+## AD-80 – the repos of the broker token are always listed by the user
+
+Context:
+- Without `gh_apps_token_repos`, the token covered the `origin` repo of `working_dir`; that assumed one repo per project
+- A value in the user file applied to every project, so a new project could get a token for unrelated repos without a message
+
+Decision:
+- With the broker on, `gh_apps_token_repos` is required and allowed only in the project file, without an environment variable (CFG-10 of `docs/spec-gh-token-broker.md`)
+- The other broker keys stay in both files: the App keys usually belong to one App, and `gh_apps_token_perms` is a policy with a default
+
+Consequences:
+- `up` and `config validate` name the missing key, also when the user file turns the broker on for all projects
+
+## AD-81 – two checks for a snapshot that does not match `sbxctr`
+
+Context:
+- `sbxctr.sh` and `sbx-base/` are updated separately, so a new `sbxctr` can meet old base files
+- Tested: when a compose file needs a variable that `sbxctr` no longer exports, `docker-compose config` fails and names the variable, but `sbxctr` hid that message
+
+Decision:
+- `up` and `config validate` warn when the release tag in `MANIFEST` differs from the `VERSION` of `sbxctr` (MF-06)
+- A failing `docker-compose config` shows Compose's own message with the hint to run `update` (IV-05)
+
+Alternatives:
+- Only the version: a branch, a commit hash, and a fork have no comparable version
+- Only Compose's message: an outdated file that still works stays unnoticed
+- A higher `format` in `MANIFEST`: it describes how the file is written, which does not change, and someone would have to raise it by hand
+
+Consequences:
+- Nothing to maintain: tag and `VERSION` are equal by RL-01
+- An outdated snapshot from a branch or a fork that does not make Compose fail stays unnoticed

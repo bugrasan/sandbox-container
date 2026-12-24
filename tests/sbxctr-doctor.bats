@@ -53,17 +53,19 @@ dm_entry() {
   printf '%s\n' "$3" >"$SBXCTR_ROOT/sys/block/$1/dm/uuid"
 }
 
-@test "doctor: all tools present exits 0 with ok lines and the label" {
+@test "doctor: all tools present exits 0 with OK status lines and the label" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == *"version 7"* ]]
-  [[ "$output" == *"ok"*"bash"*"4.3"* ]]
-  [[ "$output" == *"ok"*"git 2.53.0"*"2.48"* ]]
-  [[ "$output" == *"ok"*"jq 1.7.1"* ]]
-  [[ "$output" == *"ok"*"age 1.2.1"* ]]
-  [[ "$output" == *"ok"*"podman 5.4.0"* ]]
-  [[ "$output" == *"ok"*"docker-compose 2.40.0"* ]]
+  [[ "${lines[0]}" == *"version 8"* ]]
+  # OUT-10 CM-10: <tool> OK <version>
+  local l
+  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'jq OK 1\.7\.1' 'age OK 1\.2\.1' \
+    'podman OK 5\.4\.0' 'docker-compose OK 2\.40\.0'; do
+    grep -Eq "^$l( |\$)" <<<"$output" || { echo "no line $l: $output" >&2; return 1; }
+  done
   [[ "$output" != *failed* ]]
+  lacks_line_re '^(ok|failed|warn) '
+  lacks_line_re ' (Missing|Error)( |$)'
 }
 
 @test "doctor: needs no project folder and starts nothing" {
@@ -80,7 +82,7 @@ dm_entry() {
     stub_tool "$t" "$t 1.0"
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
-    grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+    grep -Eq "^$t Missing( |\$)" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
   done
 }
 
@@ -89,7 +91,7 @@ dm_entry() {
   for t in curl tar; do
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 0 ] || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
-    ! grep -q "^failed .*$t" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
+    ! grep -Eq "^$t (Missing|Error)" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
   done
 }
 
@@ -97,18 +99,20 @@ dm_entry() {
   stub_tool git 'git version 2.47.3'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nwarn   git 2.47.3: relative worktrees need 2.48 or later\n'* ]]
+  # OUT-08: a warning, so the exit status stays 0
+  grep -Eq '^git Outdated 2\.47\.3( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   [[ "$output" != *failed* ]]
+  lacks_line_re '^git (OK|Error)'
   stub_tool git 'git version 2.48.0'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ok     git 2.48.0"* ]]
+  grep -Eq '^git OK 2\.48\.0( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   stub_tool git 'git version 2.100.1'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
 }
 
-@test "doctor: optional tools show failed lines but never change the exit code" {
+@test "doctor: OUT-10 a missing optional tool is Skipped and never changes the exit code" {
   local t
   for t in shellcheck bats age-plugin-yubikey; do
     rm -f "$TMP/stubs/$t"
@@ -117,60 +121,63 @@ dm_entry() {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
   for t in shellcheck bats age-plugin-yubikey; do
-    [[ "$output" == *"failed"*"$t"* ]] || { echo "$t: $output" >&2; return 1; }
+    output_has_line "$t Skipped optional, not found" || { echo "$t: $output" >&2; return 1; }
   done
 }
 
 @test "doctor: timeout must be GNU coreutils 9, an optional check" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nok     timeout (GNU coreutils) 9.7\n'* ]]
+  grep -Eq '^timeout OK .*9\.7$' <<<"$output" || { echo "$output" >&2; return 1; }
   local v
   for v in 'timeout (uutils coreutils) 0.10.0' 'timeout (GNU coreutils) 8.32' \
     'timeout (GNU coreutils) 10.1'; do
     stub_tool timeout "$v"
     run "$SCRIPT" doctor
     [ "$status" -eq 0 ]
-    [[ "$output" == *"failed timeout is not GNU coreutils 9 ($v)"* ]] ||
+    # an optional check: a status line with a warning word and the version
+    grep -Eq "^timeout [A-Z][a-z]+( [a-z]+)* .*not GNU coreutils 9 \($(ere "$v")\)\$" <<<"$output" ||
       { echo "$v: $output" >&2; return 1; }
+    lacks_line_re '^timeout (OK|Error) ' || return 1
   done
   rm "$TMP/stubs/timeout"
   hide_command timeout
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nfailed timeout is not GNU coreutils 9\n'* ]]
+  output_has_line "timeout Skipped optional, not found"
 }
 
 @test "doctor: shellcheck prints its version on the second line" {
   printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then printf "ShellCheck - tool\\nversion: 0.9.0\\n"; fi\n' >"$TMP/stubs/shellcheck"
   run "$SCRIPT" doctor
-  [[ "$output" == *"shellcheck 0.9.0"* ]]
+  grep -Eq '^shellcheck OK 0\.9\.0( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
 @test "doctor: Linux needs systemctl and XDG_RUNTIME_DIR" {
   run "$SCRIPT" doctor
-  [[ "$output" == *"ok"*systemctl* ]]
-  [[ "$output" == *"ok"*XDG_RUNTIME_DIR* ]]
+  grep -Eq '^systemctl OK( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -Eq '^XDG_RUNTIME_DIR OK( |$)' <<<"$output"
   unset XDG_RUNTIME_DIR
   run "$SCRIPT" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"failed"*XDG_RUNTIME_DIR* ]]
+  grep -Eq '^XDG_RUNTIME_DIR (Missing|Error)( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   rm "$TMP/stubs/systemctl"
   hide_command systemctl
   run "$SCRIPT" doctor
-  [[ "$output" == *"failed"*systemctl* ]]
+  [ "$status" -eq 1 ]
+  grep -Eq '^systemctl (Missing|Error)( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
 @test "doctor: on Darwin the Podman machine must be running and GNU tools work" {
   export STUB_UNAME=Darwin
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ok"*"podman machine"* ]]
+  grep -Eq '^podman machine OK( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   [[ "$output" != *systemctl* ]]
   grep -Fq "podman machine inspect --format {{.State}}" "$STUB_LOG"
   STUB_MACHINE_STATE=stopped run "$SCRIPT" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"failed"*"podman machine"* ]]
+  grep -Eq '^podman machine (Missing|Error)( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
 @test "doctor: on Darwin failing GNU tools fail the GNU check" {
@@ -184,7 +191,7 @@ dm_entry() {
   chmod +x "$TMP/stubs/brew" "$prefix/opt/coreutils/libexec/gnubin/realpath"
   run "$SCRIPT" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"failed"*GNU* ]]
+  grep -Eq '^.*GNU.* (Missing|Error)( |$)|^[^ ].* (Missing|Error) .*GNU' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Fxq 'brew --prefix' "$STUB_LOG"
 }
 
@@ -196,6 +203,7 @@ dm_entry() {
   [[ "$output" != *$'\e'* ]]
   run run_in_tty "'$SCRIPT' doctor"
   [[ "$output" == *$'\e[32m'* ]]
+  [[ $output =~ $'\e'\[32m\ ?✔ ]] || { echo "$output" >&2; return 1; }
   run run_in_tty "NO_COLOR=1 '$SCRIPT' doctor"
   [[ "$output" != *$'\e'* ]]
 }
@@ -206,6 +214,65 @@ dm_entry() {
   run "$SCRIPT" doctor -h
   [ "$status" -eq 0 ]
   [[ "$output" == "Usage: sbxctr.sh doctor"* ]]
+}
+
+# --- status lines (OUT-01, OUT-04, OUT-08) ---
+
+@test "OUT-01 OUT-08 doctor: plain status lines without glyphs when captured" {
+  run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  no_escape "$output"
+  lacks_line_re '^ ?(✔|✘|!|-) '
+  no_prog_prefix
+}
+
+@test "OUT-01 OUT-08 doctor --progress tty: glyphs per status and aligned columns" {
+  stub_tool git 'git version 2.47.3'
+  rm -f "$TMP/stubs/bats"
+  hide_command bats
+  run --separate-stderr "$SCRIPT" doctor --progress tty
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  local t
+  t=$(tty_lines)
+  grep -Eq '^ ✔ jq +OK +1\.7\.1( |$)' <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq '^ ! git +Outdated +2\.47\.3( |$)' <<<"$t"
+  grep -Eq '^ - bats +Skipped +optional, not found$' <<<"$t"
+  assert_tty_columns
+  no_color_codes
+}
+
+@test "OUT-08 doctor: a missing required tool is an error line with the error glyph and exit 1" {
+  (hide_command jq; run --separate-stderr "$SCRIPT" doctor --progress tty
+    echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out"; printf '%s\n' "$stderr" >"$TMP/err")
+  [ "$(cat "$TMP/rc")" -eq 1 ]
+  grep -Eq '^ ✘ jq +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
+  # O63: check commands print no hint line
+  ! grep -q '^hint: ' "$TMP/err"
+}
+
+@test "OUT-08 doctor: warnings and skipped tools alone keep exit 0 and print no hint" {
+  stub_tool git 'git version 2.47.3'
+  rm -f "$TMP/stubs/shellcheck"
+  hide_command shellcheck
+  run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  no_hint
+  lacks_line_re ' (Missing|Error)( |$)'
+}
+
+@test "OUT-04 doctor takes --progress; an invalid value is a usage error" {
+  run --separate-stderr "$SCRIPT" doctor --progress plain
+  [ "$status" -eq 0 ]
+  grep -Eq '^jq OK 1\.7\.1( |$)' <<<"$output"
+  run --separate-stderr "$SCRIPT" doctor --progress loud
+  assert_usage_error 'doctor: --progress takes auto, plain, or tty' doctor
+}
+
+@test "OUT-04 doctor with SBXCTR_PROGRESS=tty prints glyphs" {
+  export SBXCTR_PROGRESS=tty
+  run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 0 ]
+  grep -Eq '^ ✔ jq +OK +1\.7\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 # --- swap info (CMD-11) ---

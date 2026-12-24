@@ -7,7 +7,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 7; needs util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` fetches the base snapshot again and lists stale shadows; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `images` locks the image digests; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `sbxctr.sh` | Sandbox control (version 8; needs util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` fetches the base snapshot again and lists stale shadows; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `images` locks the image digests; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy` and `agent` (published images `ghcr.io/bugrasan/sbx-proxy:1` and `ghcr.io/bugrasan/sbx-agent:1`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `sbx-base/compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
@@ -20,7 +20,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `images/broker/` | `Dockerfile` and `VERSION` of `sbx-broker`: `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015; also the broker scripts: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), `broker-health` (health check), and `gh-token-client` (agent side: git credential helper, `gh` shim, and `check` for `broker-check`) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `release.yaml` (release of a tag `v<n>`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
-| `docs/` | `spec-layout-v2.md` (project layout of version 7), `spec-cli.md`, `spec-toml-config.md`, `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `spec-gh-test.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `docs/` | `spec-layout-v2.md` (project layout of version 8), `spec-cli.md`, `spec-toml-config.md`, `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `spec-gh-test.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
 | `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
 | `tests/broker.bats`, `tests/mock-github-api.py` | Tests of the broker scripts against a mock GitHub API; no container engine needed |
@@ -28,17 +28,17 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 ## Layout
 
 `sbxctr init` creates one project folder per sandbox; `init --here` turns the current folder into one.
-`<name>` is the project folder name without one leading `_`.
-`<code dir>` is `~/code` unless you set `code_dir` (file or `SBXCTR_CODE_DIR`) or pass `--dir`.
-The file `sbxctr.toml` marks the project root; with `--dir`, the folder name may have the `_` or not.
+The file `sbxctr.toml` marks the project root, and its key `[project] name` is the project name `<name>`.
+The folder name does not have to match it, so you can move or rename the folder.
+`<code dir>` is `~/code` unless you set `code_dir` (file or `SBXCTR_CODE_DIR`) or pass `--code-dir`.
 
 ```text
-<code dir>/_<name>/            # project folder; the folder with sbxctr.toml is the project root
+<code dir>/<name>/             # project folder; the folder with sbxctr.toml is the project root
 ├── sbxctr.toml                # root marker and project config (TOML)
 ├── .hidden                    # mnt-home, sbx-base, sbx-local
 ├── mnt-home/                  # entries mounted at /home/vscode/<target>
 ├── mnt-workspaces/            # mounted read-write at /workspaces
-│   ├── <name>/                # clone of the project repo; the agent starts in [agent] working_dir
+│   ├── <repo>/                # clone of a repo; [agent] working_dir may point into one of them
 │   └── worktrees/<repo>/<branch>/
 ├── sbx-base/                  # read-only base snapshot; replaced by update
 │   ├── MANIFEST               # version, source, ref, commit, and sha256 of each file
@@ -77,8 +77,8 @@ sandbox-container/
 
 | Host path | Container path |
 |---|---|
-| `_<name>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir` (default `/workspaces/<name>`) |
-| `_<name>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in the effective `compose.mounts.yaml` |
+| `<project folder>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir`, or the image default `/home/vscode` when it is unset |
+| `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in the effective `compose.mounts.yaml` |
 | effective `squid.conf` (`sbx-local/` or `sbx-base/`) | `/config/squid.conf` in `proxy`, read-only |
 
 The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, and `.hidden` are not mounted into the agent.
@@ -97,47 +97,52 @@ curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/downlo
 chmod +x sbxctr.sh
 ./sbxctr.sh install
 sbxctr init --repo <git URL or path>
-cd ~/code/_<name>
+cd ~/code/<name>
 ```
 
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
-- `init` clones the repo into `mnt-workspaces/<name>/` and fetches `sbx-base/` with Git from `[project] base_repo` at `base_ref`
+- `init` clones the repo into `mnt-workspaces/<repo>/`, writes `sbxctr.toml`, and fetches `sbx-base/` with Git from `[project] base_repo` at `base_ref`
 - `base_repo` (option `--base-repo`, default `bugrasan/sandbox-container`) takes `<owner>/<name>` on GitHub, an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local absolute or `~/` path
 - `base_ref` (option `--base-ref`, default `v<VERSION>`, the tag of the running `sbxctr.sh`) takes a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`
 - The fetch is shallow and takes the repo folders `sbx-base/` and `images/`; `images/` lands in `sbx-base/images/`
 - Until the release of a version exists, a dev build needs `base_ref`, for example `--base-ref <branch>`
 - `init --here` in an existing folder keeps what exists and needs no `--repo`; see `INSTRUCTIONS.md`, "Use the current folder"
-- Without `--name`, `init` derives `<name>` from the repo URL: last part, `.git` removed, lowercase, invalid characters to `-`, leading non-letters removed, at most 40 characters
-- `--code-dir <path>` sets the folder that holds the project folders for one run; it beats `SBXCTR_CODE_DIR` and the file key `code_dir`, and excludes `--dir`
+- `init` always writes `[project] name`: lowercase letters, digits, `-`, and `_`, starting with a letter or digit, at most 31 characters
+- Without `--name`, the name comes from the repo URL, for example `my-app` for `My.App.git`; with `--here` or `--dir`, it is the folder name
+- Project names must be unique on a machine: `sbxctr` stops when the containers of the name belong to another folder that still exists, so give a copied project folder its own name
+- `--code-dir <path>` sets the folder that holds the project folders for one run; it beats `SBXCTR_CODE_DIR` and the file key `code_dir`, and excludes `--dir` and `--here`
 - `up` sets `worktree.useRelativePaths` inside the agent for each repo in `mnt-workspaces/`; `init --no-relative-worktrees` writes `relative_worktrees = "off"` to turn that off
 - Version 7 has no migration: a project of version 6 or older is created again with `init`
 - This repository started as `.agent-policy/` of `bugrasan/devcontainer-base-ai` (see `docs/dev-faq.md`, "Where does this repository come from?")
 
-`init` prints its plan first, then a `Result:` block with one line per item, then the next steps.
-Each item is `[ok]`, `[keep]`, `[skip]`, or `[fail]`; a failed clone or fetch makes `init` exit with code 1.
-For example, a run without `--repo` whose fetch failed:
+`init` prints the project folder and name, then one status line per step when the step ends, then the next steps.
+A status line holds a glyph, the object, a status word, and details, as in Docker Compose: `✔` done, `-` skipped, `!` warning, `✘` error.
+A failed clone or fetch prints an `Error` line and continues; `init` then exits with code 1.
+For example, `sbxctr init --repo https://github.com/acme/demo.git` in `~/code`:
 
 ```text
-Result:
-  [ok]   created mnt-home/
-  [ok]   created mnt-workspaces/worktrees/
-  [ok]   created sbx-local/SHADOWS
-  [ok]   created .hidden
-  [ok]   created sbxctr.toml
-  [skip] mnt-workspaces/<name>/ (no --repo)
-  [fail] fetch sbx-base/: <short reason>
-```
+Project folder: /home/u/code/demo
+Project name:   demo
+ ✔ mnt-home/                  Created
+ ✔ mnt-workspaces/worktrees/  Created
+ ✔ sbx-local/SHADOWS          Created
+ ✔ .hidden                    Created
+ ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git
+ ✔ sbxctr.toml                Created
+ ✔ sbx-base/                  Fetched   v8
 
-Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
-After a successful run, the last block reads:
-
-```text
 Next steps:
-  cd <dir>
+  cd /home/u/code/demo
   # put home mount sources in mnt-home/, then:
   sbxctr config mounts
   sbxctr up
 ```
+
+Every command that changes or checks files prints such status lines.
+On a terminal they have glyphs and aligned columns; in a pipe or a file they are plain lines such as `sbx-base/ Fetched v8`.
+`--progress auto|plain|tty` or `SBXCTR_PROGRESS` picks the form; see `INSTRUCTIONS.md`, "Output".
+Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
+The `cd` line appears only when you are not in the project folder already.
 
 Every error that exits with code 1 prints a second line `hint: <next step>`.
 Set `hints = "off"` in `[user]`, or `SBXCTR_HINTS=off`, to drop these lines.
@@ -161,21 +166,26 @@ A project file `sbxctr.toml` overrides the defaults for one project:
 
 ```toml
 [project]
-base_ref = "v7"
+name = "demo"
+base_ref = "v8"
 
 [agent]
 working_dir = "/workspaces/api"
+git_author = "host"
 
 [broker]
 enabled = "on"
+gh_apps_token_repos = "api"
 ```
 
 The section of a key says its scope:
 - `[user]` holds `code_dir`, `install_dir`, `aliases`, and `hints`; only the user file may hold it
 - `[project]`, `[agent]`, `[proxy]`, and `[broker]` hold defaults in the user file and overrides in `sbxctr.toml`
-- `[agent] working_dir` (default `/workspaces/<name>`) is the agent's working directory; only `sbxctr.toml` may hold it
+- Only `sbxctr.toml` may hold `[project] name`, `[agent] working_dir`, and `[broker] gh_apps_token_repos`
+- `[agent] working_dir` is the agent's working directory; without it, the agent starts in the image default `/home/vscode`
+- `[agent] git_author` (`none`, `host`, or `app`; default `none`) sets the Git identity of the agent, with or without the broker (`INSTRUCTIONS.md`, "Git identity of the agent")
 - Every key lives in exactly one section; `[general]` and the container sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
-- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_BASE_REF`; a key in several sections, and `enabled` and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD`, `SBXCTR_BROKER_ENABLED`, and `SBXCTR_AGENT_WORKING_DIR`
+- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_BASE_REF`; a key in several sections, and `enabled` and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD`, `SBXCTR_BROKER_ENABLED`, and `SBXCTR_AGENT_WORKING_DIR`; `name` and `gh_apps_token_repos` have none
 - `runtime` (`podman` or `docker`, default `podman`) picks the runtime of the top-level commands; `docker` is not implemented yet
 
 `sbxctr config gen --user` writes the user file with every section and key commented out, its default, and a one-line explanation; add `--dry-run` to print it, `--diff` to compare, or `--force` to replace an existing file and keep a backup `<file>.bak-<UTC time>`.
@@ -233,7 +243,7 @@ Install options:
 - It checks every target first and writes nothing when one fails; `--force` replaces only the existing targets selected for this run (by `<dir>`, the aliases, and the completion shells), without a backup
 - A tagged version such as `7-my_tag` is refused with `install: version <VERSION> is a tagged build; use --force to continue`; `--force` allows it
 - `completion bash|zsh --write` follows the same rules for the completion files of that shell
-- To update `sbxctr`, download the asset of the new release and run `./sbxctr.sh install --force`
+- To update `sbxctr`, download the asset of the new release, run `./sbxctr.sh install --force`, and then `sbxctr update` in each project; `up` and `config validate` warn when `sbx-base/` is from another release
 - Run `./sbxctr.sh install -h` for the options
 
 `sbxctr` walks up from the current folder to the first folder that holds a file `sbxctr.toml`, and works on that project.
@@ -273,7 +283,8 @@ sbxctr broker-restart --max-runtime=2h --revoke-grace=800   # restart with a new
 sbxctr broker-check          # report the broker state and test the token and gh in the agent; changes nothing
 ```
 
-- Broker keys (`enabled`, `broker_*`, `gh_apps_*`, and `age_identity`) go into `[broker]`, and the `git_*` keys into `[agent]`, of `config.toml` or `sbxctr.toml`; `gh_apps_key_file` and `age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
+- With the broker on, `gh_apps_token_repos` in `[broker]` of `sbxctr.toml` is required: the repos that the token may reach, comma-separated
+- The other broker keys (`enabled`, `broker_*`, `gh_apps_*`, and `age_identity`) go into `[broker]` of `config.toml` or `sbxctr.toml`; `gh_apps_key_file` and `age_identity` resolve a relative path against `~/` in the user file and against the project root in the project file
 - `broker_max_runtime` (default `4h`; `0` for no limit) and `broker_revoke_grace` (default `600` s, range 60 to 3600 − `broker_refresh` − 60) bound a broker run; the options `--max-runtime` and `--revoke-grace` of `up`, `start`, and `broker-restart` beat the keys for one run
 - Lifecycle: `pm up` and `pm start` read the broker state (`none`, `init`, `waiting`, `minting`, `serving`, `stale`) and load the key only when the broker needs it; every wait is bounded; one lifecycle command at a time per project
 - The broker stops by itself (fail closed) when no refresh succeeds before the token expires, or at `broker_max_runtime`; it prints the recovery command, and `broker-restart` brings it back with a new key load
@@ -283,7 +294,7 @@ sbxctr broker-check          # report the broker state and test the token and gh
 
 Docker: the `dk` group of `sbxctr` is not implemented yet; planned after `pm` is stable.
 The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
-- Run from the project folder; export `SBXI_NAME=<name>`, `SBX_WORKING_DIR=/workspaces/<name>` (the `[agent] working_dir`), `SBX_SQUID_CONF=<absolute path of the effective squid.conf>`, `AGENT_UID=1000`, and `AGENT_GID=1000`; unset `COMPOSE_PROJECT_NAME`, which would override the project name
+- Run from the project folder; export `SBXI_NAME=<name>`, `SBX_SQUID_CONF=<absolute path of the effective squid.conf>`, `AGENT_UID=1000`, and `AGENT_GID=1000`; unset `COMPOSE_PROJECT_NAME`, which would override the project name
 - Export `COMPOSE_FILE` with the absolute paths of the effective `compose.yaml` and `compose.mounts.yaml`, joined by `:`
 - The published agent image runs as UID 1000; with another host UID, see TD-01 in `docs/tech-debt.md`
 - Plain `docker compose` without `COMPOSE_FILE` does not find the files: the default file names are `compose.yaml` and `docker-compose.yaml` in the current folder ([How Compose works](https://docs.docker.com/compose/intro/compose-application-model/))

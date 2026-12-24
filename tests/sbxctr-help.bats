@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of docs/spec-cli.md: PR (program name, getopt prerequisite), OP
 # (option parsing), ER (messages and exit codes), H (help), TL (top level),
-# and VE (version), with the V7 changes of version 7; no container engine
+# and VE (version), with the V7 changes of version 8; no container engine
 # needed. Help texts are compared with an installed copy named sbxctr, so the
 # text matches the spec word for word
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154,SC2086
@@ -94,7 +94,7 @@ EOF
 
 @test "PR-02 the installed copy reports sbxctr in help, version, and errors" {
   run_help -v
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$INSTALLED" bogus
@@ -103,7 +103,7 @@ EOF
 
 @test "PR-02 the project copy reports sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 7" ]
+  [ "$output" = "sbxctr.sh version 8" ]
   run --separate-stderr "$SCRIPT" -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
@@ -113,7 +113,7 @@ EOF
 @test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
   ln -s "$SCRIPT" "$TMP/bin/sbx"
   run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 7" ]
+  [ "$output" = "sbx version 8" ]
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
@@ -142,7 +142,7 @@ assert_getopt_failure() {
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   # HN-01 HN-03: the steps may move to a hint block; the texts stay
-  [ "${stderr%%$'\n'*}" = "$1: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
+  [ "${stderr%%$'\n'*}" = "$1: error: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
     [[ $stderr == *"Linux: install util-linux"* ]] &&
     [[ $stderr == *'macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH'* ]] ||
     { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -240,9 +240,9 @@ assert_getopt_failure() {
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
   run_help -v
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
   run_help --version
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
 }
 
 @test "H-02 -h, --help, -v, and --version with a word fail with unexpected argument" {
@@ -313,7 +313,7 @@ assert_getopt_failure() {
 @test "ER-01 an unknown option prints exactly the message and the see line" {
   run --separate-stderr "$SCRIPT" config gen --bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: config gen: unknown option '--bogus'
+  [ "$stderr" = "sbxctr.sh: error: config gen: unknown option '--bogus'
 see 'sbxctr.sh help config'" ]
   [ -z "$output" ]
 }
@@ -575,17 +575,17 @@ plain_installed() {
   assert_usage_error "config gen: --dry-run and --diff exclude each other" config
   run --separate-stderr "$SCRIPT" config mounts --update --force
   assert_usage_error "config mounts: --update and --force exclude each other" config
-  run --separate-stderr "$SCRIPT" init --here --name x
-  assert_usage_error "init: --here and --name exclude each other" init
+  run --separate-stderr "$SCRIPT" init --here --code-dir x
+  assert_usage_error "init: --here and --code-dir exclude each other" init
   run --separate-stderr "$SCRIPT" init --dir d --code-dir c
   assert_usage_error "init: --dir and --code-dir exclude each other" init
 }
 
 @test "OP-11 with three exclusive options the first two given in order are named" {
-  run --separate-stderr "$SCRIPT" init --here --dir d --name n
+  run --separate-stderr "$SCRIPT" init --here --dir d --code-dir c
   assert_usage_error "init: --here and --dir exclude each other" init
-  run --separate-stderr "$SCRIPT" init --name n --here --dir d
-  assert_usage_error "init: --name and --here exclude each other" init
+  run --separate-stderr "$SCRIPT" init --name n --code-dir c --here --dir d
+  assert_usage_error "init: --code-dir and --here exclude each other" init
   run --separate-stderr "$SCRIPT" config gen --user --force --diff --dry-run
   assert_usage_error "config gen: --force and --diff exclude each other" config
 }
@@ -723,22 +723,25 @@ check_cmd_help() {
   done
 }
 
+# Option line of --progress (OUT-04)
+PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
+
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
-    'init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' \
+    'init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' \
     'Create a project folder with the base snapshot and the repo.' \
     '--here|use the current folder as the project folder' \
-    '--name <name>|project name; folder is <code-dir>/_<name>' \
-    '--dir <path>|project folder; name is its basename' \
-    '--repo <url>|repo to clone into mnt-workspaces/<name>' \
+    '--name <name>|project name; new folder: <code-dir>/<name>' \
+    '--dir <path>|new project folder; name: --name, else its basename' \
+    '--repo <url>|repo to clone into mnt-workspaces/<repo>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
-    '--base-ref <ref>|base branch, tag, or commit (default v7)' \
+    '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
-    '--interactive|ask for missing values and confirm the plan'
+    '--interactive|ask for missing values and confirm the inputs' "$PROGRESS_OPT"
   check_cmd_help update 'update [--dry-run]' \
     'Fetch the base snapshot again and list the shadows that became stale.' \
-    '--dry-run|update: change nothing; gen: print to stdout'
+    '--dry-run|update: change nothing; gen: print to stdout' "$PROGRESS_OPT"
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
     '--service <name>|service: agent (default), proxy, or broker' \
@@ -780,6 +783,7 @@ Options:
   --aliases <list>          extra command names, comma-separated (key aliases)
   --write                   install into the user completion folder
   --force                   allow tagged builds and replace existing targets
+  --progress <mode>         progress output: auto, plain, or tty
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -802,6 +806,7 @@ Options:
   --completion <list>       shells for completion, comma-separated: bash, zsh
   --no-completion           install no shell completion
   --force                   allow tagged builds and replace existing targets
+  --progress <mode>         progress output: auto, plain, or tty
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -844,17 +849,36 @@ EOF
     'Write a commented config template.' "$user" "$project" \
     '--dry-run|update: change nothing; gen: print to stdout' \
     '--diff|print a diff; write nothing' \
-    '--force|overwrite an existing target; keep a backup'
+    '--force|overwrite an existing target; keep a backup' "$PROGRESS_OPT"
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.'
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
     'Check the config files; in a project also base, shadows, and mounts.' \
-    "$user" "$project"
+    "$user" "$project" "$PROGRESS_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
     '--update|merge new mount folders into the file (default)' \
     '--force|overwrite an existing target; keep a backup' \
-    '--diff|print a diff; write nothing'
+    '--diff|print a diff; write nothing' "$PROGRESS_OPT"
+}
+
+@test "OUT-04 H-10 every command with status lines lists --progress; the others do not" {
+  local want words
+  want=$(printf '  %-26s%s' '--progress <mode>' 'progress output: auto, plain, or tty')
+  for words in init update shadow "config mounts" "config gen" "config validate" \
+    "images lock" "images update" install completion doctor; do
+    # shellcheck disable=SC2086
+    run_help help $words
+    output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
+    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | tail -n 2 | head -n 1)" = \
+      "$(printf '  %-26s%s' '-h, --help' 'show this help')" ] || { echo "help $words: -h not last" >&2; return 1; }
+  done
+  for words in diff exec "config show" "config path" "config keys" "pm up" up build \
+    ps "pm down" "pm test" help; do
+    # shellcheck disable=SC2086
+    run_help help $words
+    [[ $output != *--progress* ]] || { echo "help $words lists --progress" >&2; return 1; }
+  done
 }
 
 # Option lines of H-10 for the broker run options
@@ -1032,7 +1056,7 @@ CHILD
   assert_usage_error "help: unknown topic 'bogus'" ""
   run --separate-stderr "$SCRIPT" help pm bogus
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: help: unknown topic '"*"'"$'\n'"see 'sbxctr.sh help'" ]]
+  [[ "$stderr" == "sbxctr.sh: error: help: unknown topic '"*"'"$'\n'"see 'sbxctr.sh help'" ]]
   run --separate-stderr "$SCRIPT" help uc
   assert_usage_error "help: unknown topic 'uc'" ""
   run --separate-stderr "$SCRIPT" help mark

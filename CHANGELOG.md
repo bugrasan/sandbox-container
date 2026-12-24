@@ -8,6 +8,56 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+Version 8: one output style, a project name of its own, and a Git identity you choose; the decisions are AD-77 to AD-81 in `docs/arch-decisions.md`.
+
+### Update a version 7 project
+
+1. Add `name = "<name>"` under `[project]` in `sbxctr.toml`; use the old name (the folder name without a leading `_`), so the project keeps its containers and images
+2. With the broker on, set `gh_apps_token_repos` under `[broker]` in `sbxctr.toml`; a value in the user file or in `SBXCTR_GH_APPS_TOKEN_REPOS` no longer counts
+3. Run `sbxctr update`, so `sbx-base/` matches the new `sbxctr`; `stop` and `down` need this too
+4. Optional, under `[agent]`: `git_author = "host"` and `working_dir = "/workspaces/<repo>"`; both were defaults in version 7
+5. Run `sbxctr config validate`; it names what is still missing and how to fix it
+
+### Added
+
+- Key `[project] name` (project file only, required, no environment variable): the project name, with lowercase letters, digits, `-`, and `_`, at most 31 characters (AD-78)
+  - `init` always writes it, from `--name`, the repo URL, or with `--here` and `--dir` the folder name
+- `sbxctr` checks the project name before it acts on containers: it stops when they were started from another folder that still exists, for example the original of a copied project
+- Value `none` of `[agent] git_author` (AD-79)
+- `up` and `config validate` warn when the release tag of `sbx-base/` differs from the version of `sbxctr` (`Outdated`), and show Compose's own message when `docker-compose config` fails (AD-81)
+- Option `--progress auto|plain|tty` and env `SBXCTR_PROGRESS` pick the terminal form (glyphs, columns, color only on a terminal) or the plain form of the status lines; `auto` picks by stdout
+
+### Changed
+
+- One output convention for all commands, after Docker Compose (AD-77, OUT-01 to OUT-10 in `docs/spec-cli.md`): each command prints one status line per object when its step ends, with a glyph (`✔`, `-`, `!`, `✘`), the object, a status word such as `Created` or `Updated`, and details
+  - a slow step shows a working line (`Cloning`, `Fetching`, `Pulling`) that its status line replaces
+  - status lines replace the messages `sbxctr: wrote ...`, `installed`, `linked`, `shadowed`, `acknowledged`, `locked`, `set worktree.useRelativePaths`, `would update`, `changed:`, `stale shadows:`, `added:`, `enabled:`, and `disabled:`, and the `ok` and `failed` words of `doctor`; scripts that parse the old lines must change, and should use `--progress plain`
+  - `update --dry-run` prefixes every status line with `DRY-RUN MODE - `
+  - every error line starts with `sbxctr: error:`, like the warnings with `sbxctr: warning:`
+- `doctor` and `config validate` report each check as a status line, for example `OK`, `Missing`, `Stale`, or `Error`; each error line of `config validate` ends with its fix, so there are no `hint:` lines
+- `init` prints a status line per step instead of a plan and a `Result:` block, and ends with one block, `Next steps:`
+  - the project folder is `<code dir>/<name>`, without a leading `_`, and `--name` works with `--here` and `--dir`
+  - the repo is cloned into `mnt-workspaces/<repo>/`, and `working_dir` is set to it after a successful clone
+  - `--interactive` shows the `Clone:` and `Base:` lines and asks before any change
+- `[agent] working_dir` has no default; without it, the agent starts in the working directory of its image, `/home/vscode` for the published image
+- The Git identity of the agent comes from `git config --global` in the agent, with or without the broker, instead of `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables
+  - the default of `git_author` is `none` (was `host`)
+  - an identity in a repo's own `.git/config` now wins, and a mounted Git config is left alone
+  - `host` reads the global Git config of the host, not the one of the repo; a missing value is a warning
+- With the broker on, `gh_apps_token_repos` is required and allowed only in `sbxctr.toml`; it no longer defaults to the repo of `origin` (AD-80)
+- `test`: `AT-20` checks the file owner and deletes its file itself, and `AT-L1` is `SKIP` without `[agent] working_dir`
+- `VERSION` is `8`
+
+### Removed
+
+- The environment variable `SBXCTR_GH_APPS_TOKEN_REPOS`
+
+### Fixed
+
+- Repos whose name starts with a dot, such as `.github`, get relative worktrees
+
+## [7] - 2026-12-23
+
 Version 7: project layout v2 ([issue #48](https://github.com/bugrasan/sandbox-container/issues/48)); the rules are in `docs/spec-layout-v2.md`, and the decisions are AD-53 to AD-75 in `docs/arch-decisions.md`.
 There is no migration: a v6 project is created again with `init`, and a v6 `config.toml` needs the key moves below.
 

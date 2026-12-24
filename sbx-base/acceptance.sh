@@ -4,16 +4,18 @@
 # With SBXI_BROKER=on (set by `sbxctr test`) it also runs AT-B01 to AT-B08.
 # Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
 # with bash and sets COMPOSE_FILE, SBXI_NAME, SBXI_MOUNT_TARGETS,
-# SBX_WORKING_DIR, and COMPOSE (the compose command).
+# SBX_WORKING_DIR (empty when [agent] working_dir is unset), and COMPOSE (the
+# compose command).
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ] ||
-  [ -z "${SBX_WORKING_DIR:-}" ]; then
+if [ $# -gt 0 ] || [ -z "${COMPOSE_FILE:-}" ] || [ -z "${SBXI_NAME:-}" ]; then
   echo "acceptance.sh: run through 'sbxctr test'" >&2
   exit 2
 fi
 # The project root is the parent of sbx-base/ or sbx-local/
 project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+engine=${ENGINE:-podman}
+working_dir=${SBX_WORKING_DIR:-}
 read -ra compose <<< "${COMPOSE:-docker-compose}"
 dc() { "${compose[@]}" "$@"; }
 agent() { dc exec -T agent "$@"; }
@@ -53,15 +55,21 @@ logs=$(dc logs proxy 2>&1)
 check AT-16-tunnel yes "$(grep -q 'TCP_TUNNEL/200' <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q 'TCP_DENIED/403' <<< "$logs" && echo yes || echo no)"
 
-# AT-20: the file must exist with the agent's UID in the container; compare the host owner by hand
-f=.acceptance-$$
-agent bash -c "id -u; touch $SBX_WORKING_DIR/$f"
-echo "AT-20: inspect $project/mnt-workspaces/${SBX_WORKING_DIR#/workspaces/}/$f on the host; it should belong to you (Podman keep-id) or to AGENT_UID (Docker); then delete it"
+# AT-20: a file of the agent belongs to you on the host (Podman keep-id), or
+# to AGENT_UID (Docker), so both sides can edit the workspaces
+f=${working_dir:-/workspaces}/.acceptance-$$
+if [ "$engine" = docker ]; then owner=${AGENT_UID:-1000}; else owner=$(id -u); fi
+agent touch "$f"
+check AT-20 "$owner" "$(stat -c %u "$project/mnt-workspaces/${f#/workspaces/}" 2>&1)"
+agent rm -f "$f"
 
 # Layout: the agent sees mnt-workspaces/ at /workspaces and the home mounts
 # only (WS-01, RS-07, LY-05)
-check AT-L1-dir yes "$(agent test -d "$SBX_WORKING_DIR" && echo yes || echo no)"
-check AT-L1-cwd "$SBX_WORKING_DIR" "$(agent pwd)"
+if [ -z "$working_dir" ]; then echo "SKIP AT-L1: [agent] working_dir is not set"
+else
+  check AT-L1-dir yes "$(agent test -d "$working_dir" && echo yes || echo no)"
+  check AT-L1-cwd "$working_dir" "$(agent pwd)"
+fi
 # AT-L2: /workspaces is one bind mount of mnt-workspaces/: same entries
 check AT-L2 "$(find "$project/mnt-workspaces" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | paste -sd' ')" \
   "$(agent ls -A /workspaces | LC_ALL=C sort | paste -sd' ')"
@@ -70,7 +78,6 @@ mounts=$(agent cat /proc/self/mountinfo)
 check AT-L2-mount /workspaces "$(awk '$5 == "/workspaces" || index($5, "/workspaces/") == 1 { print $5 }' <<< "$mounts" | paste -sd' ')"
 # The engine's mount source, as field 4 is "/" when mnt-workspaces is its
 # own file system
-engine=${ENGINE:-podman}
 ws_src=$("$engine" inspect --format '{{range .Mounts}}{{if eq .Destination "/workspaces"}}{{.Source}}{{end}}{{end}}' \
   "$SBXI_NAME.agent" 2>&1) || ws_src="inspect failed: $ws_src"
 [ ! -d "$ws_src" ] || ws_src=$(cd "$ws_src" && pwd -P)

@@ -19,13 +19,16 @@
 # starts nor stops it, so a missing or unresponsive socket fails the run as a setup failure.
 # Optional: COMPOSE (default "podman compose"), OLD_REF, SBX_PROXY_IMAGE
 # (prebuilt proxy image), SBX_AGENT_IMAGE (agent image; default: the proxy
-# image, which has bash and socat).
+# image, which has bash and socat). An OLD_REF of layout v2 whose compose
+# file still needs SBX_WORKING_DIR reads it from the environment of the call.
 # shellcheck disable=SC2317
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 read -ra compose <<< "${COMPOSE:-podman compose}"
 old_ref=${OLD_REF:-9fc87fb^}
+# Project names are $id plus at most 17 characters: with a PID of up to 7
+# digits they stay within the 31 characters of WS-07
 id=sbxshut$$
 orig_path=$PATH
 # Outside the repo: SY-02 refuses a local base_repo ($here) that contains a
@@ -52,7 +55,7 @@ compose_file() { # project
 # reads SQUID_IMAGE and AGENT_IMAGE, v2 the SBX_* variables): project, args...
 dc() {
   local p=$1; shift
-  COMPOSE_PROJECT_NAME=$p SBXI_NAME=$p SBX_WORKING_DIR=/workspaces/$p \
+  COMPOSE_PROJECT_NAME=$p SBXI_NAME=$p \
     SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" SQUID_IMAGE=$image AGENT_IMAGE=$agent_image \
     "${compose[@]}" -f "$(compose_file "$p")" -f "$tmp/$p/override.yaml" "$@"
 }
@@ -232,22 +235,22 @@ cli_run() {
   (cd "$tmp/$p" && env XDG_CONFIG_HOME="$tmp/$p/xdg" CALLS_LOG="$tmp/$p.calls" PATH="$tmp/bin:$PATH" \
     bash "$here/sbxctr.sh" "$@")
 }
-# Makes a layout v2 project with 'init --here --base-repo <repo> --base-ref
-# <HEAD>' (SY-01, SY-02), so sbx-base/ is this checkout's last commit; no
-# repo is cloned, so the working_dir folder is made first; with $2 set,
-# down_now_timeout goes under [project] of sbxctr.toml; prints FAIL lines only
+# Makes a layout v2 project with 'init --here --name <project> --base-repo
+# <repo> --base-ref <HEAD>' (SY-01, SY-02), so sbx-base/ is this checkout's
+# last commit and sbxctr.toml holds [project] name (WS-07); with $2 set,
+# down_now_timeout goes under [project] too; prints FAIL lines only
 prepare_cli() { # project, down_now_timeout (seconds, or empty)
   local p=$1 d=$tmp/$1
-  mkdir -p "$d/xdg" "$d/mnt-workspaces/$p"
+  mkdir -p "$d/xdg"
   write_override "$p" off
-  cli_run "$p" init --here --base-repo "$here" --base-ref "$(git -C "$here" rev-parse HEAD)" >"$tmp/$p.init" 2>&1 ||
+  cli_run "$p" init --here --name "$p" --base-repo "$here" --base-ref "$(git -C "$here" rev-parse HEAD)" >"$tmp/$p.init" 2>&1 ||
     { echo "FAIL $p: init"; sed 's/^/  /' "$tmp/$p.init"; return 1; }
   [ -f "$d/sbx-base/MANIFEST" ] || { echo "FAIL $p: init wrote no sbx-base/MANIFEST"; return 1; }
+  grep -Fqx "name = \"$p\"" "$d/sbxctr.toml" || { echo "FAIL $p: init wrote no [project] name"; return 1; }
   [ -n "$2" ] || return 0
   awk -v v="$2" '
     { print }
-    /^\[project\]/ && !done { print "down_now_timeout = \"" v "\""; done = 1 }
-    END { if (!done) printf "[project]\ndown_now_timeout = \"%s\"\n", v }
+    /^\[project\]$/ { print "down_now_timeout = \"" v "\"" }
   ' "$d/sbxctr.toml" >"$d/sbxctr.toml.new" && mv "$d/sbxctr.toml.new" "$d/sbxctr.toml"
 }
 
@@ -262,7 +265,7 @@ cli_case() { # name, plain|now, down_now_timeout (empty: default), expected last
   projects+=("$p")
   prepare_cli "$p" "$3" || { fail=1; return 1; }
   # The compose files in the order of RS-04, broker off; images are exported
-  env -u COMPOSE_PROJECT_NAME SBXI_NAME="$p" SBX_WORKING_DIR="/workspaces/$p" SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" \
+  env -u COMPOSE_PROJECT_NAME SBXI_NAME="$p" SBX_SQUID_CONF="$tmp/$p/sbx-base/squid.conf" \
     DOCKER_HOST="unix://$cli_sock" \
     COMPOSE_FILE="$tmp/$p/sbx-base/compose.yaml:$tmp/$p/sbx-base/compose.podman.yaml:$tmp/$p/sbx-base/compose.mounts.yaml" \
     "${compose[@]}" up -d --no-build >/dev/null 2>&1 || { echo "FAIL $p: up"; fail=1; return 1; }
@@ -304,9 +307,9 @@ if cli_case cli-now-default now "" "down -v --timeout 3"; then
   assert "cli-now-default-fast-stop" test "$stop_s" -le 12
 fi
 # down_now_timeout = 20 in sbxctr.toml: the proxy finishes its 15 s drain inside the timeout
-if cli_case cli-now-configured now 20 "down -v --timeout 20"; then
-  check "cli-now-configured-proxy-exit" 0 "$proxy_rc"
-  assert "cli-now-configured-bounded-stop" test "$stop_s" -le 25
+if cli_case cli-now-config now 20 "down -v --timeout 20"; then
+  check "cli-now-config-proxy-exit" 0 "$proxy_rc"
+  assert "cli-now-config-bounded-stop" test "$stop_s" -le 25
 fi
 
 exit "$fail"

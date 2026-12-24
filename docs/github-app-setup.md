@@ -1,9 +1,10 @@
 # GitHub App setup for the token broker
 
-One-time setup for the token broker (`broker = "on"`; see `INSTRUCTIONS.md`, section 12).
+One-time setup for the token broker (`[broker] enabled = "on"`; see `INSTRUCTIONS.md`, section 12).
 You register one GitHub App, install it on your repos, and keep its private key encrypted on the host.
 One app serves all your projects.
-The setup takes effort once; after that, each project only needs its repo in the app's installation.
+The setup takes effort once.
+After that, each project needs its repos in the app's installation and two keys in its `sbxctr.toml` (section 7).
 
 Statements marked "unverified" have not been checked against GitHub or run.
 No GitHub App was registered while this guide was written.
@@ -65,10 +66,10 @@ Add it only for a project that needs it:
 2. Open **Permissions & events** (exact tab name unverified), set **Workflows** to **Read and write**, and save
 3. Accept the new permission on each installation
    - GitHub prompts the owner of each account where the app is installed to approve it; until then the installation keeps the old permissions ([Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), "About changes to permissions")
-4. Add `workflows:write` to `gh_apps_token_perms` in `[container.broker]` of that project's `sbxctr.toml` only, for example:
+4. Add `workflows:write` to `gh_apps_token_perms` in `[broker]` of that project's `sbxctr.toml` only, for example:
 
    ```toml
-   [container.broker]
+   [broker]
    gh_apps_token_perms = "contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read,workflows:write"
    ```
 
@@ -143,10 +144,10 @@ rm ~/Downloads/<app-name>.<date>.private-key.pem
 
 ## 6. Config keys of the app
 
-Set these in `[container.broker]` of the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`, since one app serves all projects:
+Set these in `[broker]` of the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml`, since one app serves all projects:
 
 ```toml
-[container.broker]
+[broker]
 gh_apps_client_id = "Iv1.xxxxxxxxxxxx"
 gh_apps_installation_id = 12345678
 gh_apps_key_file = "~/.config/sbxctr/gh-app.pem.age"
@@ -156,10 +157,35 @@ age_identity = "~/.config/sbxctr/yubikey-identity.txt"
 
 - `gh_apps_key_file` defaults to `~/.config/sbxctr/gh-app.pem.age`
 - `broker_key_timeout` (default 120 s) sets how long the broker waits for the key; it also bounds each wait of `pm up`, `pm start`, and `pm broker-restart`
-- `broker_max_runtime` (default `4h`; `0` for no limit) and `broker_revoke_grace` (default `600` s) also work in `[general]` and `[container]`; set them in the user file for all projects or in a project's `sbxctr.toml` (`INSTRUCTIONS.md`, section 12)
-- A project file may set them too (files `user,project`); it beats the user file (`INSTRUCTIONS.md`, section 1)
+- `broker_max_runtime` (default `4h`; `0` for no limit) and `broker_revoke_grace` (default `600` s) belong in `[broker]` too; set them in the user file for all projects or in a project's `sbxctr.toml` (`INSTRUCTIONS.md`, section 12)
+- A project file may set all of these keys too (files `user,project`); it beats the user file (`INSTRUCTIONS.md`, section 1)
 - A relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file; use `~/` or an absolute path to be explicit
-- `broker = "on"` and the per-project keys (`gh_apps_token_repos`, `gh_apps_token_perms`, and others) usually go into the project's `sbxctr.toml` (`broker` in `[general]`, the others in `[container.broker]`); see `INSTRUCTIONS.md`, section 12
+
+## 7. Turn the broker on for a project
+
+1. Set these keys in the project's `sbxctr.toml`; both are required:
+
+   ```toml
+   [broker]
+   enabled = "on"
+   gh_apps_token_repos = "repo1,repo2"
+   ```
+
+   - `gh_apps_token_repos` lists the repos that the token may reach: comma-separated names with no owner, all in the app's installation (section 3)
+   - It works only in the project file and has no environment variable, so a token never covers repos that you did not choose for this project
+   - `enabled = "on"` in the user file turns the broker on for all projects; each of them then needs its own `gh_apps_token_repos`
+2. Optional: set `gh_apps_token_perms` in `[broker]` to change what the token may do (section 2)
+3. Optional: set the Git identity for the agent's commits, which does not depend on the broker:
+
+   ```toml
+   [agent]
+   git_author = "app"
+   git_app_name = "<name>"
+   git_app_email = "<email>"
+   ```
+
+   - `"app"` uses the two `git_app_*` keys, `"host"` your global Git identity on the host, and `"none"` (default) sets nothing
+   - Details: `INSTRUCTIONS.md`, "Git identity of the agent"
 
 ## Branch ruleset for agentic development (recommended)
 

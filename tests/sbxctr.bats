@@ -102,7 +102,7 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
   mkdir "$WS/demo/sub"
-  : >"$WS/demo/sub/sbxctr.toml"
+  with_name sub </dev/null >"$WS/demo/sub/sbxctr.toml"
   cd "$WS/demo/sub"
   run --separate-stderr "$SCRIPT" pm ps
   assert_error_hint "$WS/demo/sub/sbx-base missing" "run 'sbxctr.sh update'"
@@ -146,37 +146,78 @@ teardown() {
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
-@test "context: a marker in a folder without a leading underscore works" {
-  mv "$DEMO" "$TMP/demo"
-  cd "$TMP/demo/mnt-home"
+@test "WS-07 context: the name is [project] name, also in a moved or renamed folder" {
+  mv "$DEMO" "$TMP/Moved.Folder"
+  cd "$TMP/Moved.Folder/mnt-home"
   run "$SCRIPT" pm ps
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(compose_var SBXI_NAME)" = demo ]
 }
 
-@test "context: only one leading underscore is removed from the name" {
-  mv "$DEMO" "$TMP/__demo"
-  cd "$TMP/__demo/sbx-local"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'_demo'"* ]]
+@test "WS-07 context: valid names, also worktrees, digits first, and 31 characters" {
+  local n
+  for n in worktrees 9lives a_b-c_ x "$(printf 'a%.0s' {1..31})"; do
+    set_key project name "$n"
+    run --separate-stderr "$SCRIPT" pm ps
+    [ "$status" -eq 0 ] || { echo "$n: $stderr" >&2; return 1; }
+    [ "$(compose_var SBXI_NAME)" = "$n" ]
+  done
 }
 
-@test "context: an invalid project name exits 1" {
-  mv "$DEMO" "$TMP/_Bad_Name"
-  cd "$TMP/_Bad_Name"
-  run "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'Bad_Name'"* ]]
+@test "WS-07 context: an invalid name exits 1 before any compose call" {
+  local n
+  for n in Bad _x -x 'a b' a.b "$(printf 'a%.0s' {1..32})"; do
+    set_key project name "$n"
+    run --separate-stderr "$SCRIPT" up
+    assert_runtime_error "[project] name '$n' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" ||
+      return 1
+  done
   no_compose_call
 }
 
-@test "context: the reserved name worktrees exits 1 and skips compose" {
-  mv "$DEMO" "$TMP/_worktrees"
-  cd "$TMP/_worktrees"
-  run --separate-stderr "$SCRIPT" pm ps
-  assert_runtime_error "'worktrees' is reserved"
+@test "WS-07 RV-15 context: without a name every project command exits 1 and suggests one" {
+  mv "$DEMO" "$TMP/_My..App-"
+  cd "$TMP/_My..App-"
+  : >sbxctr.toml
+  local cmd
+  for cmd in up ps down "exec" "config mounts" "shadow squid.conf" "diff squid.conf" "images lock"; do
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" $cmd
+    assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
+      'add name = "my-app" under [project]' || { echo "cmd: $cmd" >&2; return 1; }
+  done
   no_compose_call
+}
+
+@test "WS-07 V7-14 context: without a suggestion the hint shows <name>" {
+  mv "$DEMO" "$TMP/_.-"
+  cd "$TMP/_.-"
+  : >sbxctr.toml
+  run --separate-stderr "$SCRIPT" ps
+  assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
+    'add name = "<name>" under [project]'
+}
+
+@test "WS-07 context: a name in the user file is skipped with a warning" {
+  write_conf '[project]' 'name = "user"'
+  : >"$PROJFILE"
+  run --separate-stderr "$SCRIPT" ps
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'name' is a project setting; put it in the sbxctr.toml of the project"
+  hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
+}
+
+@test "WS-07 config show, path, gen, and keys work without a valid name" {
+  local toml cmd
+  for toml in '# none' '[project]\nname = "Bad Name"'; do
+    printf "$toml\n" >"$PROJFILE"
+    for cmd in "config show" "config path" "config gen --project --dry-run" "config keys"; do
+      # shellcheck disable=SC2086
+      run --separate-stderr "$SCRIPT" $cmd
+      [ "$status" -eq 0 ] || { echo "$cmd: $stderr" >&2; return 1; }
+      [ -z "$stderr" ] || { echo "$cmd: $stderr" >&2; return 1; }
+    done
+  done
 }
 
 # Copy of the script outside any project, as installed in ~/.local/bin
@@ -188,6 +229,7 @@ installed_copy() {
 
 @test "context: a script copy of another project uses the project of the current folder" {
   rsync -a "$DEMO/" "$TMP/_other/"
+  set_key_in "$TMP/_other/sbxctr.toml" project name other
   cd "$TMP/_other/mnt-home"
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
@@ -201,14 +243,14 @@ installed_copy() {
   run "$INSTALLED" pm ps
   [ "$status" -eq 1 ]
   [[ "$output" == *"no sbxctr.toml in $TMP or above"$'\n'"hint: run 'sbxctr init --here' in the project folder"* ]]
-  [[ "$output" == "sbxctr: no project root found"* ]]
+  [[ "$output" == "sbxctr: error: no project root found"* ]]
   no_compose_call
 }
 
 @test "V7-18 CM-01 context: an installed copy of any version runs without a version warning" {
   installed_copy
   local v
-  for v in 5 8 7-my_tag; do
+  for v in 5 9 8-my_tag; do
     sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$INSTALLED"
     cd "$DEMO/mnt-home"
     run --separate-stderr "$INSTALLED" pm ps
@@ -222,10 +264,10 @@ installed_copy() {
   tag_version
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 7-my_tag" ]
+  [ "$output" = "sbxctr.sh version 8-my_tag" ]
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 7-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
+  [[ "$output" == *"install: version 8-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
 }
 
 @test "context: a symlink to the script works from a project folder" {
@@ -246,7 +288,8 @@ installed_copy() {
   [ "$(compose_args)" = "ps -a" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error: $CONF:2: unknown key"*bogus* ]]
+  output_has_error_start "$CONF:2: unknown key"
+  [[ "$output" == *" Error "*bogus* ]]
 }
 
 @test "CF-07 context: a config warning prints once for the dispatch and for config show" {
@@ -338,9 +381,9 @@ installed_copy() {
 @test "pm: without docker-compose on PATH exits 1" {
   rm "$TMP/stubs/docker-compose"
   hide_command docker-compose
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *docker-compose* ]]
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_error_hint "docker-compose not found" \
+    "install it; '$RUN_HINT doctor' lists the required tools"
   log_lacks systemctl
 }
 
@@ -450,7 +493,7 @@ installed_copy() {
   remove_base squid.conf
   run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update'"
-  log_lacks podman
+  log_lacks 'podman run'
   no_compose_call
 }
 
@@ -471,7 +514,7 @@ EOF
   output_has_line "target=/home/vscode/.copilot"
 }
 
-@test "acceptance: refuses to run without SBXI_NAME" {
+@test "CM-07 acceptance: refuses to run without SBXI_NAME" {
   COMPOSE_FILE=x SBX_NAME=demo run bash "$BASE/acceptance.sh"
   [ "$status" -eq 2 ]
   [[ "$output" == *"run through 'sbxctr test'"* ]]
@@ -698,7 +741,7 @@ plain_version() {
 
 # Makes the script a tagged build, whatever the repository version is
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SCRIPT"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' "$SCRIPT"
 }
 
 @test "S13.1 config: every section header is accepted without a warning" {
@@ -900,7 +943,7 @@ tag_version() {
   tag_version
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 7-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
+  [[ "$output" == *"install: version 8-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
   [ ! -e "$HOME/.local/bin" ]
   run "$SCRIPT" install --install-dir "$TMP/opt"
   [ "$status" -eq 1 ]
@@ -919,14 +962,14 @@ tag_version() {
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  grep -qx 'readonly VERSION=7' "$HOME/.local/bin/sbxctr.sh"
+  grep -qx 'readonly VERSION=8' "$HOME/.local/bin/sbxctr.sh"
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {
   plain_version
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
-  [[ "$output" == *"sbxctr.sh: installed $HOME/.local/bin/sbxctr.sh"* ]]
+  [[ "$output" == *"$HOME/.local/bin/sbxctr.sh Installed"* ]]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
   [ ! -L "$HOME/.local/bin/sbxctr.sh" ]
   [ "$(stat -c %a "$HOME/.local/bin/sbxctr.sh")" = 755 ]
@@ -939,8 +982,32 @@ tag_version() {
   [ "$status" -eq 0 ]
   [ -L "$TMP/ibin/sbxctr" ]
   [ "$(readlink "$TMP/ibin/sbxctr")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
-sbxctr.sh: linked $TMP/ibin/sbxctr" ]
+  [ "$output" = "$TMP/ibin/sbxctr.sh Installed
+$TMP/ibin/sbxctr Linked" ]
+}
+
+@test "OUT-01 OUT-10 install --progress tty: done glyphs and aligned columns" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr.sh") +Installed *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  assert_tty_columns
+  no_color_codes
+}
+
+@test "OUT-04 install: an invalid --progress is a usage error and installs nothing" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress x
+  assert_usage_error 'install: --progress takes auto, plain, or tty' install
+  [ ! -e "$TMP/ibin" ]
+}
+
+@test "OUT-07 install status lines carry no program prefix" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
+  [ "$status" -eq 0 ]
+  no_prog_prefix
 }
 
 @test "IM-08 install: the sbxctr link makes the installed copy report PROG sbxctr" {
@@ -958,10 +1025,10 @@ sbxctr.sh: linked $TMP/ibin/sbxctr" ]
   [ "$status" -eq 0 ]
   [ "$(readlink "$TMP/ibin/sc")" = sbxctr.sh ]
   [ "$(readlink "$TMP/ibin/sbx")" = sbxctr.sh ]
-  [ "$output" = "sbxctr.sh: installed $TMP/ibin/sbxctr.sh
-sbxctr.sh: linked $TMP/ibin/sbxctr
-sbxctr.sh: linked $TMP/ibin/sc
-sbxctr.sh: linked $TMP/ibin/sbx" ]
+  [ "$output" = "$TMP/ibin/sbxctr.sh Installed
+$TMP/ibin/sbxctr Linked
+$TMP/ibin/sc Linked
+$TMP/ibin/sbx Linked" ]
 }
 
 @test "IM-08 install: --aliases takes a separate value and trims items (OP-12)" {
@@ -1093,7 +1160,7 @@ sbxctr.sh: linked $TMP/ibin/sbx" ]
   [ -f "$XDG_DATA_HOME/zsh/site-functions/_sbxctr" ]
   [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
   [[ "$stderr" != *"SHELL is"* ]]
-  [[ "$output" == *"wrote $XDG_DATA_HOME/zsh/site-functions/_sbxctr"*"wrote $XDG_DATA_HOME/bash-completion/completions/sbxctr.sh"* ]]
+  [[ "$output" == *"$XDG_DATA_HOME/zsh/site-functions/_sbxctr Written"*"$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh Written"* ]]
 }
 
 @test "IM-07 install: --no-completion installs no completion and does not warn" {
@@ -1141,13 +1208,14 @@ sbxctr.sh: linked $TMP/ibin/sbx" ]
     --install-dir "$TMP/home2/bin" --aliases=sc --completion=bash,zsh
   [ "$status" -eq 0 ]
   local h=$TMP/home2
-  [ "$output" = "sbxctr.sh: installed $h/bin/sbxctr.sh
-sbxctr.sh: linked $h/bin/sbxctr
-sbxctr.sh: linked $h/bin/sc
-sbxctr.sh: wrote $h/.local/share/bash-completion/completions/sbxctr.sh
-sbxctr.sh: linked $h/.local/share/bash-completion/completions/sbxctr
-sbxctr.sh: linked $h/.local/share/bash-completion/completions/sc
-sbxctr.sh: wrote $h/.local/share/zsh/site-functions/_sbxctr
+  [ "$output" = "$h/bin/sbxctr.sh Installed
+$h/bin/sbxctr Linked
+$h/bin/sc Linked
+$h/.local/share/bash-completion/completions/sbxctr.sh Written
+$h/.local/share/bash-completion/completions/sbxctr Linked
+$h/.local/share/bash-completion/completions/sc Linked
+$h/.local/share/zsh/site-functions/_sbxctr Written
+
 add this line to ~/.zshrc before compinit:
   fpath=($h/.local/share/zsh/site-functions \$fpath)" ]
   [[ "$stderr" == *"sbxctr.sh: warning: $h/bin is not on PATH"* ]]
@@ -1160,7 +1228,7 @@ add this line to ~/.zshrc before compinit:
   [ "$status" -eq 0 ]
   [ -f "$TMP/opt/bin/sbxctr.sh" ]
   [ ! -e "$TMP/env-bin" ] && [ ! -e "$TMP/conf-bin" ]
-  [[ "$output" == *"installed $TMP/opt/bin/sbxctr.sh"* ]]
+  [[ "$output" == *"$TMP/opt/bin/sbxctr.sh Installed"* ]]
 }
 
 @test "IM-05 install: the env var wins over the config file, which wins over the default" {
@@ -1336,11 +1404,11 @@ add this line to ~/.zshrc before compinit:
   local zd=$XDG_DATA_HOME/zsh/site-functions
   run --separate-stderr "$SCRIPT" install --aliases=sc --completion=bash,zsh --force
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: installed $bin/sbxctr.sh"
-  output_has_line "sbxctr.sh: linked $bin/sbxctr"
-  output_has_line "sbxctr.sh: linked $bin/sc"
-  output_has_line "sbxctr.sh: wrote $bd/sbxctr.sh"
-  output_has_line "sbxctr.sh: wrote $zd/_sbxctr"
+  output_has_line "$bin/sbxctr.sh Installed"
+  output_has_line "$bin/sbxctr Linked"
+  output_has_line "$bin/sc Linked"
+  output_has_line "$bd/sbxctr.sh Written"
+  output_has_line "$zd/_sbxctr Written"
   [ -x "$bin/sbxctr.sh" ]
   [ ! -L "$bin/sbxctr.sh" ]
   cmp "$SCRIPT" "$bin/sbxctr.sh"
@@ -1352,7 +1420,7 @@ add this line to ~/.zshrc before compinit:
   [ "$(head -n 1 "$zd/_sbxctr")" = "#compdef sbxctr.sh sbxctr sc" ]
   run "$bin/sbxctr" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr version 7-my_tag" ]
+  [ "$output" = "sbxctr version 8-my_tag" ]
 }
 
 @test "ISSUE-13 IM-09 install: --force on a tagged build replaces every existing target" {
@@ -1387,7 +1455,7 @@ add this line to ~/.zshrc before compinit:
   local before
   before=$(tree_sum "$TMP")
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=bash,zsh
-  assert_error_hint "install: version 7-my_tag is a tagged build" "use --force to continue"
+  assert_error_hint "install: version 8-my_tag is a tagged build" "use --force to continue"
   [ -z "$output" ]
   [ "$(tree_sum "$TMP")" = "$before" ]
 }
@@ -1499,7 +1567,7 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 # Runs `docker-compose config --format json` with the env pm sets up
 compose_config() {
   cd "$BASE" || return 1
-  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo SBX_WORKING_DIR=/workspaces/demo \
+  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo \
     SBX_SQUID_CONF="$BASE/squid.conf" \
     COMPOSE_FILE="$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" \
     "$REAL_COMPOSE" config --format json
@@ -1515,7 +1583,7 @@ compose_config() {
       <<<"$output")" = "[\"$BASE/squid.conf\",true]" ]
   [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces")
       | .source' <<<"$output")" = "$WS" ]
-  [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = /workspaces/demo ]
+  [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = null ]
   [ "$(jq -r '.services.agent.environment.HOME' <<<"$output")" = /home/vscode ]
   [ "$(jq '[.services.agent.volumes[] | select(.target | startswith("/home/"))]
       | length' <<<"$output")" -eq 0 ]
@@ -1524,7 +1592,7 @@ compose_config() {
 @test "compose: config without SBXI_NAME fails with the hint" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   cd "$BASE"
-  run env -u SBXI_NAME SBX_NAME=demo SBX_WORKING_DIR=/workspaces/demo \
+  run env -u SBXI_NAME SBX_NAME=demo \
     SBX_SQUID_CONF="$BASE/squid.conf" "$REAL_COMPOSE" -f compose.yaml config
   [ "$status" -ne 0 ]
   [[ "$output" == *"run through sbxctr.sh or set SBXI_NAME"* ]]
@@ -1560,7 +1628,7 @@ compose_config() {
   export XDG_CONFIG_HOME=
   run "$SCRIPT" config gen --user
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh: wrote $HOME/.config/sbxctr/config.toml" ]
+  [ "$output" = "$HOME/.config/sbxctr/config.toml Written" ]
   [ -f "$HOME/.config/sbxctr/config.toml" ]
   [ ! -e "$HOME/.config/sbxctr/sbxctr.conf" ]
 }

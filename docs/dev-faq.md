@@ -5,14 +5,20 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
 
-**Why is the project folder usually named `_<name>`? Where does the name come from?**
-- The folder that holds the file `sbxctr.toml` is the project root; `sbxctr.sh` derives the name and all paths from it (AD-19, AD-20, and AD-28 in `arch-decisions.md`)
-- `<name>` is the root folder name without one leading `_`; `_foo` and `foo` both give `foo`; it must match `^[a-z][a-z0-9-]{0,39}$`
-- `init --name` creates `<code dir>/_<name>`; `init --dir` accepts a last component with or without `_`; `init --here` uses the current folder
-- `worktrees` is reserved: the default repo folder `mnt-workspaces/<name>/` would collide with `mnt-workspaces/worktrees/`
-- `<name>` is the compose project name, and `[agent] working_dir` defaults to `/workspaces/<name>`, the repo path in the container
-- The `_` sets the project folder apart from a repo folder of the same name
-- A wrong project folder name stops `pm`, `config`, `exec`, `update`, and the top-level commands; `init`, `install`, `completion`, `help`, `-h`, and `-v` work anywhere (`config keys` needs no project either)
+**Where does the project name come from, and why not from the folder name?**
+- `[project] name` in `sbxctr.toml` is the only source; `init` always writes it (AD-78 in `arch-decisions.md`, WS-07 in `spec-layout-v2.md`)
+- It matches `^[a-z0-9][a-z0-9_-]{0,30}$`, the Compose rule for project names with at most 31 characters
+- A project can be moved, renamed, or published without losing its name, because the folder name does not matter
+- The project name and the repo folders in `mnt-workspaces/` are independent; no project name is reserved, but a repo folder cannot be `worktrees`
+- `init` creates `<code dir>/<name>`; `--here` uses the current folder, and `--dir` a folder of your choice
+- The name has no environment variable: one left over in a shell would point `up` or `down` in every project at the containers of one
+- Without a valid name, the commands that act on containers stop; `update`, `config show`, `config path`, `config gen`, and `config keys` still work
+
+**Why does `sbxctr` stop with `the name '<name>' is in use by <folder>`?**
+- Compose tells projects apart only by name, so `up` in a second folder of the same name would replace the containers of the first
+- `sbxctr` reads the folder from the label `com.docker.compose.project.working_dir` of the containers, and stops when it is another folder that still exists (CM-11 in `spec-layout-v2.md`)
+- A copied project folder keeps the name of the original; set another `[project] name` in the copy
+- TD-22 in `tech-debt.md` lists the edge cases that the check does not cover
 
 **Where can I run `sbxctr` from?**
 - From any folder at or below a folder that holds `sbxctr.toml`: the command walks up from the current folder (`pwd -P`) to the first such folder
@@ -45,8 +51,8 @@ Statements marked "unverified" or "untested" have not been run.
 - `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] belongs in <user file>` once, and its keys are skipped
 - A key under the wrong section prints `<file>:<n>: '<key>' belongs in [<section>]` and is skipped, for example `base_ref` under `[agent]`
 - Fix: move the line to the file and section that the message names; `sbxctr config path --user` prints the real path of the user file
-- `[agent] working_dir` is a project-only key; in the user file it prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- The env variable still works for every key; the scope limits only the files
+- `[project] name`, `[agent] working_dir`, and `[broker] gh_apps_token_repos` are project-only keys; in the user file, `working_dir` for example prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
+- The scope limits only the files: an env variable overrides both, but `name` and `gh_apps_token_repos` have none
 - `sbxctr config keys` shows the `section:` and `files:` lines of each key, and `config gen --project` writes only the keys that the project file may hold
 
 **How are the environment names of the keys formed?**
@@ -54,6 +60,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A key that exists in more than one section adds the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, and `SBXCTR_BROKER_PULL_POLICY`
 - So do names that are not specific on their own: `enabled` is `SBXCTR_BROKER_ENABLED`, and `working_dir` is `SBXCTR_AGENT_WORKING_DIR`
 - `image` has no `SBXCTR_` name; its variable is `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, or `SBX_BROKER_IMAGE`
+- `[project] name` and `[broker] gh_apps_token_repos` have no env name, because an exported variable would apply to every project (AD-78, AD-80)
 - `config keys` prints the env name of each key
 
 **Why does `sbxctr.sh` stop with `util-linux getopt not found`?**
@@ -78,9 +85,9 @@ Statements marked "unverified" or "untested" have not been run.
 - `up` sets `worktree.useRelativePaths` in the agent (AD-69); see "How is the Git version checked?" for the warnings
 
 **Where did `.env`, `P`, and `WS` go?**
-- `sbxctr.sh` derives the name and the paths from the project folder and exports them before each compose call (AD-01)
-- `SBXI_NAME` replaces `P` (`SBX_NAME` in v3, `SBXCTR_NAME` in v4; AD-11, AD-21); the mount of `../mnt-workspaces` and `SBX_WORKING_DIR` replace `WS`
-- A separate `.env` could drift from the folder layout; the derived values cannot
+- `sbxctr.sh` reads the name from `sbxctr.toml`, derives the paths from the project folder, and exports them before each compose call (AD-01, AD-78)
+- `SBXI_NAME` replaces `P` (`SBX_NAME` in v3, `SBXCTR_NAME` in v4; AD-11, AD-21); the mount of `../mnt-workspaces` replaces `WS`
+- A separate `.env` could drift from the folder layout; the derived paths cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
 **Why does `sbxctr.sh` parse `compose.mounts.yaml` line by line?**
@@ -98,7 +105,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbx-base/` can be committed with the project; `sbx-local/` holds your changes
 
 **How do I update a shadow after the base changed?**
-- `update` lists the shadows that became stale; `up` refuses to start with a stale shadow unless `[project] stale_shadow = "warn"`
+- `update` prints a `Stale` warning line for each shadow that became stale; `up` refuses to start with a stale shadow unless `[project] stale_shadow = "warn"`
 - `sbxctr diff <f>` prints a 3-way merge of `sbx-local/<f>`, its ancestor in `sbx-local/.ancestor/`, and the new `sbx-base/<f>`, with `git merge-file`; it works offline
 - Merge by hand, then run `sbxctr shadow --ack <f>`, which records the current base file as the new ancestor
 - This replaces the template version lines and `config policy` of version 6 (AD-63)
@@ -106,7 +113,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How is the Git version checked?**
 - Relative worktrees need Git 2.48 or later on the host and in the agent image
-- `init` runs `git --version` on the machine it runs on, which is usually the host, and warns below 2.48
+- `init` runs `git --version` on the machine it runs on, which is usually the host, and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48
 - `up` checks the host Git before it sets `worktree.useRelativePaths`; below 2.48 it sets nothing and warns once
 - `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails, it prints `warning: could not check Git in the agent`
 - Neither check changes the exit code
@@ -117,6 +124,13 @@ Statements marked "unverified" or "untested" have not been run.
 - Git in the container also sees the host worktrees as deleted; `git worktree prune` or automatic cleanup removes their administrative files ([git-worktree.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/git-worktree.adoc))
 - `up` sets it after the agent has started, for each repo in `mnt-workspaces/` that lacks it, so a repo cloned later gets it too; `init` no longer sets it on the host (AD-69)
 - `[project] relative_worktrees = "off"` turns it off, and `init --no-relative-worktrees` writes that line
+
+**Which Git identity does the agent use, and where does it start?**
+- `[agent] git_author` is `none` by default: `sbxctr` does not touch the agent's Git config, so the agent cannot commit until a repo or a mounted Git config has an identity
+- With `host` or `app`, `up` runs `git config --global` in the agent; an identity in a repo's own `.git/config` wins (AD-79)
+- It does not depend on the broker: a token authenticates pushes, while the identity only creates commits
+- `sbxctr` uses no `GIT_AUTHOR_*` variables, because they would override the identity of every repo
+- Without `[agent] working_dir`, the agent starts in the working directory of its image, `/home/vscode` for the published image
 
 ## Volumes and the socket
 
@@ -196,14 +210,16 @@ Statements marked "unverified" or "untested" have not been run.
 - `diff <f>` is different: it prints a 3-way merge with Git's conflict markers, not a unified diff
 - Scripts and tests that parse the diff direction must follow it
 
-**How does `sbxctr.sh` decide whether to color a diff?**
+**How does `sbxctr.sh` decide whether to color a diff or a status line?**
 - Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
 - The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
 - So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
 - The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
 - One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
 - The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
-- Messages of the script (`no differences`, `changed:`, and so on) never get color
+- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same test: their glyph is colored only in the tty form, with stdout a terminal and `NO_COLOR` unset; `✔` is green, `!` yellow, `✘` red, and `-` plain
+- `--progress tty` in a pipe gives glyphs and columns, but no color
+- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` on stderr is cyan under the same test for stderr
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**
@@ -340,19 +356,19 @@ Statements marked "unverified" or "untested" have not been run.
 ## Testing `sbxctr.sh`
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- The repository script has the plain version `7`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- The repository script has the plain version `8`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
 - `--force` also skips the existing-target check (`<target> exists; use --force to replace it`); the bats tests cover that check and the install paths without `--force` on a copy pinned to `VERSION=5` (`plain_version` in `tests/sbxctr.bats`, `setup` in `tests/sbxctr-completion.bats`, `plain_installed` in `tests/sbxctr-help.bats`), so they do not depend on the repository version
 - Only the VE-05 tests in `tests/sbxctr.bats` and `tests/sbxctr-completion.bats` run `install` and `completion bash --write` on the repository version
 - To test the tagged guard, patch the version in a copy, never in the repository script (`tag_version` in `tests/sbxctr.bats` does this):
   ```bash
   mkdir -p "$TMP/src"
-  sed 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' sbxctr.sh > "$TMP/src/sbxctr.sh"
+  sed 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' sbxctr.sh > "$TMP/src/sbxctr.sh"
   chmod +x "$TMP/src/sbxctr.sh"
   HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
   ```
 - The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
-- Use a tagged value such as `7-my_tag` to test the refusal and the forced install; version 7 has no warning about an older copy, since a project holds no copy of the script
+- Use a tagged value such as `8-my_tag` to test the refusal and the forced install; there is no warning about an older copy, because a project holds no copy of the script
 - Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
 - Without `--force`, the tagged guard runs before config is read, so the refusal does not depend on any config file
@@ -397,7 +413,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How do I see the broker logs?**
 - `podman logs <name>.broker` (untested)
-- `docker-compose logs broker` needs the full environment of `pm` with the broker on: `compose.broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*`, `SBXI_GH_APPS_*`, and `SBXI_GIT_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
+- `docker-compose logs broker` needs the full environment of `pm` with the broker on: `compose.broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*` and `SBXI_GH_APPS_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
 - The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
 - The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
 
@@ -448,7 +464,8 @@ Statements marked "unverified" or "untested" have not been run.
 - With `[broker] enabled = "off"` (default), nothing changes from version 5
 - With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
 - A new or recreated broker repeats the prompt; `pm broker-restart` (or the top-level `broker-restart`) always does, and `pm up` and `pm start` ask only when the broker state needs a key; a `serving` broker is reused with no prompt (AD-38)
-- The broker keys live in `[broker]` of `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
+- `gh_apps_token_repos` is required and lives only in `[broker]` of `sbxctr.toml`, so a token never covers repos that nobody chose for this project (AD-80)
+- The other broker keys live in `[broker]` of `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
 - The broker becomes opt-out later (FUT-04)
 
 ## Releases and images

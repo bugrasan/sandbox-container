@@ -1,6 +1,6 @@
 # Fixture and assertion helpers for the sbxctr*.bats files (plain bats, no
 # bats-assert); $output, $stderr, and $status are set by bats `run`
-# Layout v2 (docs/spec-layout-v2.md, version 7); there is no v6 fixture
+# Layout v2 (docs/spec-layout-v2.md, version 8); there is no v6 fixture
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
@@ -23,7 +23,7 @@ fixture_template() {
 
 # The git and file part of fixture_template, in folder $1; $2 is the final
 # template folder. base.git is a bare clone of the checkout commit with the
-# annotated tag v7 (VERSION 7, the default base_ref of SY-01) and the branch
+# annotated tag v8 (VERSION 7, the default base_ref of SY-01) and the branch
 # dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
 build_template() {
   local wip=$1 tpl=$2 sha p demo
@@ -37,17 +37,17 @@ build_template() {
   echo "$sha" >"$wip/commit"
   make_repo "$wip/repos/project.git"
   git clone -q --bare "$wip/checkout" "$wip/base.git"
-  git -C "$wip/base.git" "${who[@]}" tag -a -m v7 v7 "$sha"
+  git -C "$wip/base.git" "${who[@]}" tag -a -m v8 v8 "$sha"
   git -C "$wip/base.git" branch dev "$sha"
 
   # The LY-01 project; base modes (LY-06) are set per test in setup_fixture
   p=$wip/project
   mkdir -p "$p/mnt-home" "$p/mnt-workspaces/worktrees" "$p/sbx-local"
-  printf '# test marker\n' >"$p/sbxctr.toml"
+  printf '# test marker\n' | with_name demo >"$p/sbxctr.toml"
   printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
   printf '# sbxctr shadows\n' >"$p/sbx-local/SHADOWS"
   copy_base "$wip/checkout" "$p/sbx-base"
-  write_manifest "$p/sbx-base" v7 "$tpl/base.git" v7 "$sha"
+  write_manifest "$p/sbx-base" v8 "$tpl/base.git" v8 "$sha"
   demo=$p/mnt-workspaces/demo
   make_workspace_repo "$demo" https://github.com/acme/widgets.git \
     'Test User' test@example.com
@@ -121,7 +121,8 @@ setup_fixture() {
     SBXCTR_BROKER_BUILD SBXCTR_AGENT_PULL_POLICY SBXCTR_PROXY_PULL_POLICY \
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
-    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT
+    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
+    SBXCTR_PROGRESS STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -268,6 +269,21 @@ set_key_in() {
   mv "$file.new" "$file"
 }
 
+# Copies the TOML text on stdin with the line name = "$1" (WS-07) at the end
+# of its last [project] section, or of a new one at the end of the file, so
+# the lines before it keep their numbers; text that sets a name is unchanged
+with_name() {
+  awk -v line="name = \"$1\"" '
+    /^\[/ { insec = ($0 ~ /^\[ *project *\]/) }
+    insec { at = NR }
+    insec && /^name *=/ { set = 1 }
+    { l[NR] = $0 }
+    END {
+      if (!at && !set) { l[++NR] = "[project]"; at = NR }
+      for (i = 1; i <= NR; i++) { print l[i]; if (i == at && !set) print line }
+    }'
+}
+
 # set_key <section> <key> <value>: in the project file sbxctr.toml
 set_key() {
   set_key_in "$PROJFILE" "$@"
@@ -323,13 +339,13 @@ base_tag() {
   git -C "$BASE_REPO" tag "$1" "${2:-$NEW_SHA}"
 }
 
-# Tag v8 of the base repo: main plus a line '# v8' in sbx-base/squid.conf,
-# selected with env SBXCTR_BASE_REF=v8 (the default ref is v7); NEW_SHA is
+# Tag v9 of the base repo: main plus a line '# v9' in sbx-base/squid.conf,
+# selected with env SBXCTR_BASE_REF=v9 (the default ref is v8); NEW_SHA is
 # its commit
-release_v8_squid() {
-  base_change main 'printf "# v8\n" >>sbx-base/squid.conf'
-  base_tag v8
-  export SBXCTR_BASE_REF=v8
+release_v9_squid() {
+  base_change main 'printf "# v9\n" >>sbx-base/squid.conf'
+  base_tag v9
+  export SBXCTR_BASE_REF=v9
 }
 
 # A 40-hex fake commit sha derived from $1
@@ -339,7 +355,6 @@ fake_sha() {
   echo "${s%% *}"
 }
 
-# --- running the script ---
 # --- running the script ---
 
 # Runs the script with stdout in $output and stderr in $stderr
@@ -355,6 +370,165 @@ entries() {
 # Escapes the ERE special characters of $1
 re_escape() {
   sed 's/[][\.*^$+?(){}|/]/\\&/g' <<<"$1"
+}
+
+# --- status lines (OUT-01 to OUT-10 of docs/spec-cli.md) ---
+
+# Escapes the ERE special characters of $1; unlike re_escape it keeps '/',
+# which GNU grep 3.8 and later warn about when escaped
+# shellcheck disable=SC2001 # a bracket class, not a plain substitution
+ere() {
+  sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"
+}
+
+# Fails unless stdout has the plain status line $1 (OUT-01); no line shows an
+# elapsed time (OUT-03, O77)
+output_has_status() {
+  grep -Fxq -- "$1" <<<"$output" || {
+    printf 'stdout lacks the status line: %s\nstdout:\n%s\n' "$1" "$output" >&2
+    return 1
+  }
+}
+
+# Fails unless stdout has the status lines $@ (as output_has_status reads
+# them) in this order
+assert_status_order() {
+  local l last=0 n
+  for l in "$@"; do
+    n=$(grep -Fxn -- "$l" <<<"$output" | head -n 1 | cut -d: -f1)
+    [[ -n $n && $n -gt $last ]] || {
+      printf 'status line missing or out of order: %s\nstdout:\n%s\n' "$l" "$output" >&2
+      return 1
+    }
+    last=$n
+  done
+}
+
+# Fails unless stdout has an error status line (OUT-01, OUT-08, OUT-10)
+# "<subject> Error <details>" for the problem text $1 of the rule: <details>,
+# "<subject> <details>", "<subject>: <details>", or "<subject>:<details>"
+# must be $1, so the rule may put any leading part of the text (such as a
+# file, or a file and its line number) into the subject column
+output_has_error() {
+  error_match "$1" ''
+}
+
+# Like output_has_error, but the text only has to start with $1
+output_has_error_start() {
+  error_match "$1" '*'
+}
+
+# The matcher of output_has_error: text $1, then '' (whole) or '*' (start)
+error_match() {
+  local l s d w=$1 tail=$2
+  while IFS= read -r l; do
+    [[ $l =~ ^(.+)\ Error\ (.+)$ ]] || continue
+    s=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]}
+    if [ -z "$tail" ]; then
+      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && return 0
+    else
+      [[ $d == "$w"* || "$s $d" == "$w"* || "$s: $d" == "$w"* || "$s:$d" == "$w"* ]] &&
+        return 0
+    fi
+  done <<<"$output"
+  printf 'stdout lacks the Error status line for: %s\nstdout:\n%s\n' "$w" "$output" >&2
+  return 1
+}
+
+# Fails if a line of $2 (default stdout) matches the ERE $1; a bare
+# "! grep" does not fail a bats test unless it is the last command
+lacks_line_re() {
+  local text=${2-$output}
+  if grep -Eq -- "$1" <<<"$text"; then
+    printf 'unexpected line matching %s:\n%s\n' "$1" "$(grep -E -- "$1" <<<"$text")" >&2
+    return 1
+  fi
+}
+
+# The number of error status lines on stdout (plain form: " Error ")
+error_count() {
+  grep -c -- ' Error ' <<<"$output" || true
+}
+
+# Fails if a stdout line carries the program prefix (OUT-07)
+no_prog_prefix() {
+  if grep -q '^sbxctr\.sh: ' <<<"$output"; then
+    printf 'status line with the program prefix\nstdout:\n%s\n' "$output" >&2
+    return 1
+  fi
+}
+
+# Fails if $1 holds an escape code
+no_escape() {
+  [[ $1 != *$'\e'* ]] || {
+    printf 'unexpected escape code in: %q\n' "$1" >&2
+    return 1
+  }
+}
+
+# Fails if stdout holds an SGR (color) escape code; the line erase \e[2K of
+# the tty form (OUT-03) is not a color
+no_color_codes() {
+  local re=$'\e''\[[0-9;]*m'
+  [[ ! $output =~ $re ]] || {
+    printf 'unexpected color code in: %q\n' "$output" >&2
+    return 1
+  }
+}
+
+# Prints stdout of the tty form (OUT-01, OUT-03) as the terminal shows it:
+# per line only the part after the last \r (a working line that a status
+# line erased), and without a trailing \r of a pseudo terminal
+tty_lines() {
+  local l
+  while IFS= read -r l; do
+    l=${l%$'\r'}
+    l=${l##*$'\r'}
+    l=${l#$'\e[2K'}
+    printf '%s\n' "$l"
+  done <<<"$output"
+}
+
+# Fails unless the tty status lines of stdout (" <glyph> <object>  <Status>
+# ...") line up (OUT-01): every status word starts in the column after the
+# widest object plus two spaces, and every details text in the column after
+# the widest status word plus two spaces; status words and details are
+# separated by two or more spaces, words inside them by one
+assert_tty_columns() {
+  local l rest obj tail st det n=0 wobj=0 col='' dcol=''
+  local -a objs=() cols=() dcols=()
+  while IFS= read -r l; do
+    [[ $l =~ ^\ (✔|✘|!|-)\ (.+)$ ]] || continue
+    rest=${BASH_REMATCH[2]}
+    [[ $rest =~ ^([^ ]+( [^ ]+)*)(\ \ +)([^ ].*)$ ]] || {
+      echo "no status column: '$l'" >&2
+      return 1
+    }
+    obj=${BASH_REMATCH[1]}
+    objs+=("$obj")
+    cols+=($((${#obj} + ${#BASH_REMATCH[3]})))
+    tail=${BASH_REMATCH[4]}
+    ((${#obj} <= wobj)) || wobj=${#obj}
+    if [[ $tail =~ ^([^ ]+( [^ ]+)*)(\ \ +)([^ ].*)$ ]]; then
+      st=${BASH_REMATCH[1]}
+      dcols+=($((${#st} + ${#BASH_REMATCH[3]})))
+    fi
+    n=$((n + 1))
+  done < <(tty_lines)
+  ((n > 0)) || { echo "no tty status line: $output" >&2; return 1; }
+  for col in "${cols[@]}"; do
+    ((col == wobj + 2)) || {
+      printf 'status column %s, want %s (widest object + 2)\n%s\n' "$col" \
+        $((wobj + 2)) "$(tty_lines)" >&2
+      return 1
+    }
+  done
+  for dcol in ${dcols[@]+"${dcols[@]}"}; do
+    ((dcol == dcols[0])) || {
+      printf 'details columns differ: %s\n%s\n' "${dcols[*]}" "$(tty_lines)" >&2
+      return 1
+    }
+  done
 }
 
 # --- stubs ---
@@ -391,7 +565,7 @@ re_escape() {
 # so any probe made of sh, cat, test, and broker-health works. Waits use sleep
 # and `date +%s`, both stubbed with a fake clock ($STUB_LOG.sleep lists the
 # sleeps); loops must not use $SECONDS. docker-compose logs its arguments,
-# COMPOSE_FILE, SBX_WORKING_DIR, SBX_SQUID_CONF, the three image variables
+# COMPOSE_FILE, SBX_SQUID_CONF, the three image variables
 # (SBX_AGENT_IMAGE, SBX_PROXY_IMAGE, SBX_BROKER_IMAGE; "(unset)" when unset),
 # and more, plus the exported SBXI_G* and SBXI_BROKER* variables; `exec`
 # prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC; the
@@ -410,7 +584,8 @@ re_escape() {
 #                       arguments and environment (IV-01, IM-05 read its
 #                       JSON); it writes the SBXI_* environment of the call to
 #                       $STUB_LOG.env.config; STUB_CONFIG_RC makes it fail
-#                       with that status instead (IV-05)
+#                       with that status and the error output
+#                       $STUB_CONFIG_ERR instead (IV-05)
 #   docker-compose build  logs like every call and exits $STUB_BUILD_RC
 #                       (default 0); `pull` exits $STUB_COMPOSE_PULL_RC
 #   override (BI-03)    every logged call copies the last file of
@@ -418,12 +593,16 @@ re_escape() {
 #                       $STUB_LOG.override and $STUB_LOG.override.<subcommand>,
 #                       as the script removes it at exit (see ovr); the log
 #                       line also shows DOCKER_BUILDKIT
+#   podman ps           the lookup of CM-11: prints $STUB_PS_DIRS, the label
+#                       com.docker.compose.project.working_dir of each
+#                       container, one per line (default: no containers), and
+#                       exits $STUB_PS_RC (default 0)
 #   podman pull         exits $STUB_PULL_RC (default 0)
 #   podman image inspect --format '{{.Digest}}' <ref>  prints the fake digest
 #                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> (see
 #                       stub_digest); change STUB_DIGEST_SALT to make a pull
 #                       return a new digest
-# There is no curl stub: version 7 fetches with Git only (SY-03)
+# There is no curl stub: version 8 fetches with Git only (SY-03)
 write_stubs() {
   local real_sleep real_date real_compose
   real_sleep=$(command -v sleep)
@@ -530,7 +709,7 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 sub=${1-}
 log_call() {
-  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_WORKING_DIR=${SBX_WORKING_DIR-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
   # The override is the last file, outside sbx-base/ and sbx-local/ (RS-04);
   # cat, not cp, so the copies are writable; silent for read-only tests
   local ovr=${COMPOSE_FILE##*:} f
@@ -559,7 +738,7 @@ if [ "$sub" = config ]; then
   log_call "$@"
   { echo; env | grep -E '^SBXI_' | LC_ALL=C sort; } >"$STUB_LOG.env.config"
   if [ "${STUB_CONFIG_RC:-0}" != 0 ]; then
-    echo 'stub: docker-compose config failed' >&2
+    printf '%s\n' "${STUB_CONFIG_ERR-stub: bad compose file}" >&2
     exit "$STUB_CONFIG_RC"
   fi
   [ -n "$REAL_COMPOSE" ] || { echo 'stub: no real docker-compose' >&2; exit 98; }
@@ -717,6 +896,9 @@ STUB
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
 case ${1-} in
+  ps)
+    [ -z "${STUB_PS_DIRS-}" ] || printf '%s\n' "$STUB_PS_DIRS"
+    exit "${STUB_PS_RC:-0}" ;;
   pull) exit "${STUB_PULL_RC:-0}" ;;
   image)
     case ${2-} in
@@ -870,7 +1052,7 @@ assert_usage() {
 # line "see '<PROG> help $2'" ($2 may be empty); $3 is PROG (default sbxctr.sh)
 assert_usage_error() {
   local prog=${3:-sbxctr.sh} want
-  want="$prog: $1"$'\n'"see '$prog help${2:+ $2}'"
+  want="$prog: error: $1"$'\n'"see '$prog help${2:+ $2}'"
   [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
     printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2
@@ -884,7 +1066,7 @@ assert_usage_error() {
 # only by lines indented two spaces (HN-03), and nothing else; $2 is PROG
 # (default sbxctr.sh); with $3 the hint line must be "hint: $3"
 assert_runtime_error() {
-  local want="${2:-sbxctr.sh}: $1" l n=0 bad=0
+  local want="${2:-sbxctr.sh}: error: $1" l n=0 bad=0
   [ "$status" -eq 1 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   while IFS= read -r l; do
     n=$((n + 1))
@@ -912,7 +1094,7 @@ assert_error_hint() {
 # (HN-01; for errors that are not the only stderr line)
 hint_after() {
   local next
-  next=$(awk -v l="sbxctr.sh: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
+  next=$(awk -v l="sbxctr.sh: error: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
   [ "$next" = "hint: $2" ] || {
     printf 'line after "%s" is "%s", not "hint: %s"\nstderr:\n%s\n' "$1" \
       "$next" "$2" "$stderr" >&2
@@ -1024,7 +1206,7 @@ make_repo() {
 init_fixture() {
   REPO=$FIXTURE/repos/project.git
   export SBXCTR_CODE_DIR=$TMP/code
-  PROJ=$SBXCTR_CODE_DIR/_demo
+  PROJ=$SBXCTR_CODE_DIR/demo
 }
 
 # Runs `sbxctr.sh init <args>` from $TMP with stdin from /dev/null
@@ -1041,15 +1223,42 @@ run_init_input() {
   run bash -c 'printf "%s\n" "$1" | "$2" init "${@:3}"' _ "$input" "$SCRIPT" "$@"
 }
 
+# Runs `sbxctr.sh init <args>` like run_init, with stderr in file $ERR_FILE:
+# bats strips the leading spaces of $stderr, which hides the indentation of
+# Git's lines when they come first (O54, O68)
+run_init_errfile() {
+  ERR_FILE=$TMP/init.err
+  cd "$TMP" || return 1
+  run bash -c '"$1" init "${@:3}" 2>"$2" </dev/null' _ "$SCRIPT" "$ERR_FILE" "$@"
+}
+
+# Fails unless file $ERR_FILE holds 1 to 5 lines indented by 4 spaces (Git's
+# last lines), then the hint: the first line is 'hint: ' + $1, and the lines
+# after it are not Git's (O68)
+errfile_tail_then_hint() {
+  local n
+  n=$(grep -n '^hint: ' "$ERR_FILE" | head -n 1 | cut -d: -f1)
+  if [[ -n $n && $n -ge 2 && $n -le 6 ]] &&
+    ! sed -n "1,$((n - 1))p" "$ERR_FILE" | grep -qv '^    [^ ]' &&
+    [[ $(sed -n "${n}p" "$ERR_FILE") == "hint: $1"* ]] &&
+    ! sed -n "$((n + 1)),\$p" "$ERR_FILE" | grep -q '^    '; then
+    return 0
+  fi
+  printf "stderr lacks Git's indented lines, then 'hint: %s':\n" "$1" >&2
+  cat "$ERR_FILE" >&2
+  return 1
+}
+
 # Writes the config file from the lines given as arguments
 write_conf() {
   mkdir -p "$(dirname "$CONF")"
   printf '%s\n' "$@" >"$CONF"
 }
 
-# Writes the project file from the lines given as arguments
+# Writes the project file from the lines given as arguments, with the name
+# demo unless they set one
 write_proj() {
-  printf '%s\n' "$@" >"$PROJFILE"
+  printf '%s\n' "$@" | with_name demo >"$PROJFILE"
 }
 
 # Fails if the stub log has a line starting with $1
@@ -1104,15 +1313,21 @@ run_in_tty() {
 }
 
 # Turns the broker on for the fixture (S13): app keys in [broker] of the
-# user file, [broker] enabled in the project file, and a key file; the repo
-# of [agent] working_dir already has an origin and a git identity, and the
-# base squid.conf has the broker listener (PRX-07)
+# user file, the keys of write_broker_proj in the project file, and a key
+# file; the base squid.conf has the broker listener (PRX-07)
 broker_fixture() {
   mkdir -p "$HOME/.config/sbxctr"
   printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
   write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"'
-  write_proj '[broker]' 'enabled = "on"'
+  write_broker_proj ''
+}
+
+# Writes the project file with the broker on and gh_apps_token_repos, which
+# is required and allowed only there (CFG-10); the arguments are more lines
+# of [broker], then of other sections
+write_broker_proj() {
+  write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "widgets"' "$@"
 }
 
 # Prints the stub log without the compose environment. load_broker_key runs
@@ -1128,12 +1343,13 @@ stub_log() {
 }
 
 # Prints the stub log lines for docker-compose, age, without the Git check
-# and without the broker probes, proxy health checks, ps -q lookups, and the
-# config call of the invariant checks
+# and without the broker probes, proxy health checks, ps -q lookups, the
+# config call of the invariant checks, and the container lookup of CM-11
 call_log() {
   stub_log | awk '
     /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
     /^docker-compose config/ { next }
+    /^podman ps -a --filter label=com\.docker\.compose\.project=/ { next }
     /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
     /^(broker-probe|proxy-health): / { next }
     /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }

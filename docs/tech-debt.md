@@ -1,9 +1,10 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
-TD-01 to TD-09 and TD-11 to TD-21 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-22 are not workarounds for upstream defects, so no upstream issue exists.
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
+TD-22 lists edge cases that the review of AD-78 to AD-81 found and the maintainer accepted.
 TD-03 is resolved and stays here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
@@ -183,9 +184,30 @@ TD-10 is a workaround for an upstream defect and links it.
 - The SY-02 check resolves the repo folder, a `.git` symlink, the `gitdir:` of a `.git` file, and its `commondir`, then refuses any of them that the agent can write
 - It does not follow symlinks inside those folders (`refs/`, `packed-refs`, `objects/`), nor `objects/info/alternates`
 - Symlinked `refs/` or `packed-refs` into `mnt-workspaces/` would let the agent move `base_ref` when it is a branch or tag; the legacy `git-new-workdir` script creates such symlinks
+- Impact: the next `update` installs a base the agent wrote; `sbxctr test` then runs its `acceptance.sh` with bash on the host, as you
 - Symlinked `objects/` or alternates only let the agent break the fetch: Git checks object hashes, and a test with a replaced object failed with `fatal: missing blob object`
-- Rating: SSVC (CISA table) none, no, partial, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:L/I:L/A:N` gives 3.9
+- Rating: SSVC (CISA table) none, no, total, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N` gives 7.2
+  - an earlier rating (partial, `C:L/I:L`, 3.9) missed that `acceptance.sh` runs on the host
 - Why accepted: it needs a setup you build by hand on the host, which the threat model puts out of scope ([TM-05](threat-model.md#tm-05--out-of-scope-trusted-by-assumption))
 - Workaround: for a local `base_repo`, use a plain clone or `git worktree`, or set `base_ref` to a full commit hash
 - Fix: also run the check on the real path of `refs/`, `packed-refs`, and `objects/` in each resolved folder, and on each alternates entry
 - Decision: [AD-76](arch-decisions.md#ad-76--a-threat-model-as-the-yardstick-for-review-findings)
+
+## TD-22 – accepted edge cases of project names and containers
+
+A project is found by its name and its folder (WS-07 and CM-11 in `spec-layout-v2.md`).
+These cases are judged too rare for more code:
+
+- `[project] name` is changed while the containers run: `up` starts a second sandbox, and `down` stops only the new one (RV-06)
+  - Workaround: run `sbxctr down` before you change the name; else set the old name back and run it
+- The original project was moved, and then a copy with the same name is started: the copy takes over the containers of the original
+- A project was moved, and later a new folder appears at the old path: CM-11 refuses, because some containers keep the old folder in their label (RV-09)
+  - Workaround: remove or rename the folder at the old path; or run `docker-compose -p <name> down -v`, with `DOCKER_HOST` set to the Podman socket (`unix://$XDG_RUNTIME_DIR/podman/podman.sock` on Linux)
+- A repo in `mnt-workspaces/` has its own compose file, and its folder has the name of the project: `docker-compose up --remove-orphans` in that folder removes the sandbox containers, because Compose sees one project (RV-07)
+  - Workaround: give the project another name than the repo
+- After an update of `sbxctr`, `stop` and `down` can fail with an old `sbx-base/`; without a valid `[project] name` they always fail (RV-08)
+  - Workaround: run `sbxctr update`, or set the name, then run the command again
+- `update --rebuild` does not check `git_author` before it removes the containers, so an invalid value stops it halfway (RV-11)
+  - Workaround: correct the value and run `sbxctr up`
+- Idea for the first three: a unique ID per project, issue [#53](https://github.com/bugrasan/sandbox-container/issues/53)
+- Decisions: [AD-78](arch-decisions.md#ad-78--the-project-name-is-a-setting-and-repos-are-independent-of-it), [AD-81](arch-decisions.md#ad-81--two-checks-for-a-snapshot-that-does-not-match-sbxctr)

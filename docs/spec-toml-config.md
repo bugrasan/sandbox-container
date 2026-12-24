@@ -1,7 +1,7 @@
 # Spec – TOML config files (sbxctr.sh version `5-toml_conf`)
 
 This spec is the single source of truth for the switch from `KEY=value` config files to TOML.
-For version 7, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
+For version 8, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
 It is a hard break: there is no migration and no support for the old format or the old file names.
 The command line (verbs, options, help, messages) is specified in `docs/spec-cli.md`.
 
@@ -84,7 +84,7 @@ The value is a whole number of seconds from 10 through 600; `up`, `start`, and `
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
 - A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `<user file>` is the real path of the user file
-  - example: `sbxctr: warning: /home/u/code/_demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
+  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
   - `config validate` reports the same text as an error (`docs/spec-cli.md`, CF-55)
 - The checks run in this order, and only the first failed one warns: unknown key, file scope, section
 - The env variable (S5) still overrides every key; the file scope limits only the files
@@ -159,7 +159,7 @@ They move to the prefix `SBXI_`, so no config key can collide with them:
 |---|---|
 | `SBXCTR_NAME` | `SBXI_NAME` |
 | `SBXCTR_MOUNT_TARGETS` | `SBXI_MOUNT_TARGETS` |
-| broker values | `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_GIT_NAME`, `SBXI_GIT_EMAIL`, `SBXI_BROKER` |
+| broker values | `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, `SBXI_BROKER_REVOKE_GRACE`, `SBXI_BROKER` |
 
 - `SBXCTR_` is reserved for config keys (S5); `SBXI_` is reserved for internal variables
 - Compose files, `tests/acceptance.sh`, and messages use the new names
@@ -187,7 +187,7 @@ Project file header (three lines):
 
 ```toml
 # sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
-# The folder that holds this file is the project root; its name without a leading '_' is the project name
+# The folder that holds this file is the project root; the key name in [project] is the project name
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default
 ```
 
@@ -200,7 +200,7 @@ User body (after the header, each section preceded by a blank line); it holds ev
 # Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path
 # base_repo = "bugrasan/sandbox-container"
 # branch, tag, or full commit hash of base_repo (default: the tag of this sbxctr.sh)
-# base_ref = "v7"
+# base_ref = "v8"
 # print a hint line after each error: on or off
 # hints = "on"
 # extra command names for install and completion, comma-separated
@@ -226,7 +226,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 # Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path
 # base_repo = "bugrasan/sandbox-container"
 # branch, tag, or full commit hash of base_repo (default: the tag of this sbxctr.sh)
-# base_ref = "v7"
+# base_ref = "v8"
 # up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off
 # relative_worktrees = "on"
 # print a hint line after each error: on or off
@@ -287,7 +287,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `base_image` is allowed in `[container.agent]` of both files; env `SBXCTR_BASE_IMAGE`; only `build` reads it
 - The project template writes `primary` as `# primary = "<name>"` with the real project name
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
-- S10 for version 7: `readonly VERSION=7`; the project-copy check is removed
+- S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check
 
 ## S13 – version 7: sections by scope (T10, AD-74)
@@ -315,14 +315,15 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `install_dir` | user | user | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
 | `aliases` | user | user | empty | extra command names for install and completion, comma-separated |
 | `hints` | user | user | `on` | print a hint line after each error: on or off |
+| `name` | project | project | none, required | project name, used for the containers (WS-07 of `docs/spec-layout-v2.md`) |
 | `runtime` | project | user, project | `podman` | container runtime for top-level commands: podman or docker |
 | `base_repo` | project | user, project | `bugrasan/sandbox-container` | Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path |
 | `base_ref` | project | user, project | `v<VERSION>` | branch, tag, or full commit hash of base_repo |
 | `stale_shadow` | project | user, project | `refuse` | up with a stale shadow: refuse or warn |
 | `relative_worktrees` | project | user, project | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
 | `down_now_timeout` | project | user, project | `3` | seconds per container for `down --now`, 1 to 3600 |
-| `working_dir` | agent | project | `/workspaces/<name>` | the agent's working directory, inside /workspaces |
-| `git_author` | agent | user, project | `host` | git author in the agent: host or app |
+| `working_dir` | agent | project | empty | the agent's working directory, inside /workspaces (empty: the image default) |
+| `git_author` | agent | user, project | `none` | git identity in the agent: none, host (your global git identity), or app |
 | `git_app_name` | agent | user, project | empty | git author name when `git_author` is app |
 | `git_app_email` | agent | user, project | empty | git author email when `git_author` is app |
 | `base_image` | agent | user, project | empty | base image for building the agent (empty: the Dockerfile default) |
@@ -331,7 +332,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `enabled` | broker | user, project | `off` | GitHub token broker: on or off (was `broker`) |
-| `gh_apps_token_repos` | broker | user, project | repo name of `origin` | repos the broker token may use |
+| `gh_apps_token_repos` | broker | project | empty | repos the broker token may use, separated by ','; required when the broker is on |
 | `gh_apps_token_perms` | broker | user, project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
 | `broker_refresh` | broker | user, project | `2700` | seconds before the broker mints a new token, 300 to 3300 |
 | `broker_max_runtime` | broker | user, project | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d`; `0` for no limit |
@@ -344,13 +345,14 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - Removed: `primary` (now `[agent] working_dir`), `broker` (now `[broker] enabled`), `images` (now the image keys), `base_source`, and `sandbox_url`; each is an unknown key (warning, skipped)
 - A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, IM-03, HN-02); the broker keys as in `docs/spec-gh-token-broker.md`, section 8
+- Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, WS-07, WS-08, ST-01, IM-03, HN-02); the broker keys as in `docs/spec-gh-token-broker.md`, section 8
 
 ### S13.3 Environment names (O47)
 
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
   - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`
+  - `name` and `gh_apps_token_repos` have no env name: an exported variable would apply to every project, but they belong to exactly one (WS-07 of `docs/spec-layout-v2.md`, CFG-10 of `docs/spec-gh-token-broker.md`); `config keys` prints `env:       none` for them
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 
 ### S13.4 Precedence
@@ -377,7 +379,7 @@ The headers of S9 stay. User body (`config gen --user`), each key commented out 
 # hints = "on"
 
 [project]
-# (every [project] key; these are defaults for all projects)
+# (every [project] key except name; these are defaults for all projects)
 
 [agent]
 # (every [agent] key except working_dir)
@@ -386,8 +388,9 @@ The headers of S9 stay. User body (`config gen --user`), each key commented out 
 # (every [proxy] key)
 
 [broker]
-# (every [broker] key)
+# (every [broker] key except gh_apps_token_repos)
 ```
 
-Project body (`config gen --project` and `init`): `[project]`, `[agent]` (with `# working_dir = "/workspaces/<name>"` and the real project name), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
+Project body (`config gen --project` and `init`): `[project]` (with an active `name = "<name>"` line), `[agent]` (with `# working_dir = "/workspaces/<repo>"`), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
+The `name` line of `config gen --project` keeps the current valid name (RV-13), also with `--force`; without one it holds the suggestion of WS-07, and without a suggestion it stays commented out.
 
