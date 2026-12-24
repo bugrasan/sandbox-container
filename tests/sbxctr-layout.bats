@@ -77,7 +77,7 @@ real_config_from_log() {
     SBX_SQUID_CONF="$(compose_var SBX_SQUID_CONF)" COMPOSE_FILE="$files" \
     SBXI_GH_APPS_CLIENT_ID=x SBXI_GH_APPS_INSTALLATION_ID=1 \
     SBXI_GH_APPS_TOKEN_REPOS=x SBXI_GH_APPS_TOKEN_PERMS_JSON='{}' \
-    SBXI_GIT_NAME=x SBXI_GIT_EMAIL=x@x "$REAL_COMPOSE" config --format json
+    "$REAL_COMPOSE" config --format json
 }
 
 # Stub $1 that prints $2 for --version and logs any other call
@@ -1161,38 +1161,246 @@ refused_writable() {
   [ "$(ovr '.services.agent | has("working_dir")')" = false ]
 }
 
-@test "WS-05 the broker repo default comes from the origin of the working_dir repo" {
-  broker_fixture
-  make_workspace_repo "$WS/other" https://github.com/acme/gadgets.git 'Other User' other@example.com
-  export SBXCTR_AGENT_WORKING_DIR=/workspaces/other
-  sbx start
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $(cat "$STUB_LOG.env"; echo) == *$'\nSBXI_GH_APPS_TOKEN_REPOS=gadgets\n'* ]]
+# --- WS-08: the git identity of the agent (AD-79) ---
+
+# The agent git config calls of WS-08 in the stub log, without the prefix
+# "docker-compose exec -T agent git config --global "
+identity_calls() {
+  stub_log | sed -n 's/^docker-compose exec -T agent git config --global //p'
 }
 
-@test "WS-05 git_author = host reads the identity of the working_dir repo" {
-  broker_fixture
-  make_workspace_repo "$WS/other" https://github.com/acme/gadgets.git 'Other User' other@example.com
-  export SBXCTR_AGENT_WORKING_DIR=/workspaces/other
-  sbx start
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $(cat "$STUB_LOG.env"; echo) == *$'\nSBXI_GIT_NAME=Other User\n'* ]]
-  [[ $(cat "$STUB_LOG.env"; echo) == *$'\nSBXI_GIT_EMAIL=other@example.com\n'* ]]
+# The global git identity of the host (HOME is the test's): $1 and $2
+host_identity() {
+  git config --global user.name "$1"
+  git config --global user.email "$2"
 }
 
-@test "WS-05 without working_dir the lookups name the key to set, also inside another Git repo" {
+# Fails unless the identity calls of the last run are the lines $@
+assert_identity_calls() {
+  diff -u <(printf '%s' "${@/%/$'\n'}") <(identity_calls) >&2
+}
+
+# Adds volume lines $@ to the agent in a shadow of compose.podman.yaml, a
+# compose file that is not the mounts file (RV-18)
+agent_volumes() {
+  [ -f "$LOCAL/compose.podman.yaml" ] || make_shadow compose.podman.yaml
+  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
+  chmod u+w "$LOCAL/compose.podman.yaml"
+  { echo '    volumes:'; printf '      %s\n' "$@"; } >>"$LOCAL/compose.podman.yaml"
+}
+
+NO_HOST_NAME="git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name \"<name>\"' and 'up' again"
+NO_HOST_EMAIL="git user.email is not set in your global Git config; the agent gets none; run 'git config --global user.email \"<email>\"' and 'up' again"
+NO_APP_NAME='git_author is app, but git_app_name is not set; the agent gets no user.name; set it in [agent]'
+NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no user.email; set it in [agent]'
+
+@test "WS-08 the default none does not touch the agent's git config" {
+  host_identity 'Host User' host@example.com
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -z "$(identity_calls)" ]
+  [[ $output$stderr != *'git identity'* ]]
+}
+
+@test "WS-08 WS-05 host sets the global identity of the host, not that of a repo" {
+  host_identity 'Host User' host@example.com
+  # the repo demo has the identity Test User
+  set_key agent working_dir /workspaces/demo
+  set_key agent git_author host
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  assert_identity_calls 'user.name Host User' 'user.email host@example.com'
+  assert_order '^docker-compose up -d$' '^docker-compose exec -T agent git config --global user.name'
+  output_has_status 'git identity Set host'
+  lacks_line_re 'warning: ' "$stderr"
+}
+
+@test "WS-08 app sets git_app_name and git_app_email" {
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot[bot]"' \
+    'git_app_email = "bot@example.com"'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  assert_identity_calls 'user.name bot[bot]' 'user.email bot@example.com'
+  output_has_status 'git identity Set app'
+}
+
+@test "WS-08 BR-66 the identity is the same with the broker on, and Compose sets none" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   broker_fixture
-  unset SBXCTR_AGENT_WORKING_DIR
-  # an origin of a repo around the project must not count
-  make_workspace_repo "$TMP/around" https://github.com/acme/wrong.git Wrong wrong@example.com
-  mv "$TMP/around/.git" "$DEMO/.git"
-  sbx start
-  [ "$status" -eq 1 ]
-  [[ $stderr == *"cannot read the repo name from the origin of $DEMO/mnt-workspaces; set gh_apps_token_repos in [broker]"* ]] ||
-    { echo "$stderr" >&2; return 1; }
-  [[ $stderr == *"git user.name is not set in $DEMO/mnt-workspaces; set it, or use git_author = \"app\""* ]]
-  [[ $stderr == *"git user.email is not set in $DEMO/mnt-workspaces; set it, or use git_author = \"app\""* ]]
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  assert_identity_calls 'user.name Host User' 'user.email host@example.com'
+  run ! grep -q SBXI_GIT_ "$STUB_LOG.env" "$STUB_LOG.env.config"
+  real_config_from_log
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(jq '.services.agent.environment | keys | map(select(startswith("GIT_"))) | length' <<<"$output")" = 0 ]
+}
+
+@test "WS-08 RV-10 host without a value warns, removes it from the agent, and goes on" {
+  set_key agent git_author host
+  git config --global user.name 'Host User'
+  # with --global, Git does not follow [include]
+  git config --file "$HOME/inc" user.email inc@example.com
+  git config --global include.path "$HOME/inc"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: $NO_HOST_EMAIL"
+  [[ $stderr != *'user.name is not set'* ]]
+  assert_identity_calls 'user.name Host User' '--unset-all user.email'
+  output_has_status 'git identity Set host'
+}
+
+@test "WS-08 host without any value prints both warnings and no Set line" {
+  set_key agent git_author host
+  # 5 is the exit status of --unset-all for a value that is not set
+  STUB_EXEC_RC=5 sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: $NO_HOST_NAME"
+  stderr_has_line "sbxctr.sh: warning: $NO_HOST_EMAIL"
+  assert_identity_calls '--unset-all user.name' '--unset-all user.email'
+  lacks_line_re 'could not (set|remove) ' "$stderr"
+  [[ $output != *'git identity'* ]]
+}
+
+@test "WS-08 O96 app without git_app_name or git_app_email warns and goes on" {
+  write_proj '[agent]' 'git_author = "app"' 'git_app_email = "bot@example.com"'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: $NO_APP_NAME"
+  assert_identity_calls '--unset-all user.name' 'user.email bot@example.com'
+  : >"$STUB_LOG"
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: $NO_APP_EMAIL"
+  assert_identity_calls 'user.name bot' '--unset-all user.email'
+}
+
+@test "WS-08 a failing git config in the agent is a warning" {
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  STUB_EXEC_RC=1 sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  grep -q '^sbxctr.sh: warning: could not set user.name in the agent' <<<"$stderr"
+  grep -q '^sbxctr.sh: warning: could not set user.email in the agent' <<<"$stderr"
+  [[ $output != *'git identity Set'* ]]
+  # a failed removal too, unlike exit status 5
+  git config --global --unset user.email
+  STUB_EXEC_RC=1 sbx up
+  [ "$status" -eq 0 ]
+  grep -q '^sbxctr.sh: warning: could not remove user.email from the agent' <<<"$stderr"
+}
+
+@test "WS-08 a mounted git config is left alone" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  local t
+  for t in .gitconfig .config .config/git .config/git/config; do
+    : >"$STUB_LOG"
+    mkdir -p "$DEMO/mnt-home/$t"
+    write_mounts_file "$t"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$t: $stderr" >&2; return 1; }
+    output_has_status "git identity Skipped $DEMO/mnt-home/$t is mounted; set user.name and user.email there"
+    [ -z "$(identity_calls)" ] || { echo "$t" >&2; return 1; }
+    [[ $output != *'git identity Set'* ]]
+    # the mounts come from the config call of the invariant check
+    [ "$(log_count '^docker-compose config')" -eq 1 ]
+  done
+}
+
+@test "WS-08 a mount elsewhere in .config is no git config" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.gitconfig.d"
+  write_mounts_file .config/gh .gitconfig.d
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status 'git identity Set host'
+}
+
+@test "WS-08 RV-18 a mount in another compose file counts, in short and long syntax" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  set_key agent git_author host
+  mkdir -p "$TMP/my"
+  : >"$TMP/my/gitconfig"
+  agent_volumes "- $TMP/my/gitconfig:/home/vscode/.gitconfig:ro"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "git identity Skipped $TMP/my/gitconfig is mounted; set user.name and user.email there"
+  [ -z "$(identity_calls)" ]
+  # nothing is missing: the mounted file is the place for the identity
+  [[ $stderr != *'is not set in your global Git config'* ]]
+  agent_volumes '- type: bind' "  source: $TMP/my" '  target: /home/vscode/.config/git/'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "git identity Skipped $TMP/my is mounted; set user.name and user.email there"
+}
+
+@test "WS-08 none prints nothing about a mounted git config" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  : >"$DEMO/mnt-home/.gitconfig"
+  write_mounts_file .gitconfig
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $output$stderr != *'git identity'* ]]
+}
+
+@test "WS-08 an invalid git_author stops up before any compose call, but not start or stop" {
+  set_key agent git_author bot
+  sbx up
+  assert_error_hint "[agent] git_author is 'bot'" 'use "none", "host", or "app"'
   no_compose_call
+  local c
+  for c in start stop; do
+    sbx "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
+  done
+}
+
+@test "WS-08 CM-09 config validate reports an invalid git_author as one error" {
+  set_key agent git_author bot
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_status "settings Error [agent] git_author is 'bot'; use \"none\", \"host\", or \"app\""
+  [ "$(error_count)" -eq 1 ]
+}
+
+@test "WS-08 CM-09 config validate warns about missing values of host and app" {
+  set_key agent git_author host
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status "git identity Warning $NO_HOST_NAME"
+  output_has_status "git identity Warning $NO_HOST_EMAIL"
+  [ -z "$stderr" ]
+  set_key agent git_author app
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status "git identity Warning $NO_APP_NAME"
+  output_has_status "git identity Warning $NO_APP_EMAIL"
+  [ -z "$(identity_calls)" ]
+}
+
+@test "WS-08 CM-09 config validate has no identity line for none, a full identity, or a mounted git config" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  sbx config validate
+  [ "$status" -eq 0 ]
+  [[ $output != *'git identity'* ]]
+  set_key agent git_author host
+  : >"$DEMO/mnt-home/.gitconfig"
+  write_mounts_file .gitconfig
+  sbx config validate
+  [ "$status" -eq 0 ]
+  [[ $output != *'git identity'* ]]
+  write_mounts_file
+  host_identity 'Host User' host@example.com
+  sbx config validate
+  [ "$status" -eq 0 ]
+  [[ $output != *'git identity'* ]]
 }
 
 # The agent git config calls of WS-04 in the stub log
@@ -1969,7 +2177,7 @@ EOF
     '# down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
-  for l in '# working_dir = "/workspaces/<repo>"' '# git_author = "host"' '# base_image = ""' \
+  for l in '# working_dir = "/workspaces/<repo>"' '# git_author = "none"' '# base_image = ""' \
     '# build = ""' '# pull_policy = "missing"'; do
     file_has_line "$TMP/agent" "$l" || { echo "[agent] lacks: $l" >&2; return 1; }
   done

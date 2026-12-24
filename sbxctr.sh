@@ -1693,6 +1693,17 @@ relative_worktrees_mode() {
   esac
 }
 
+# WS-08: git_author takes none, host, or app; any other value is a problem
+# (up: exit 1 before any compose call; validate: an error line)
+git_author_mode() {
+  local v
+  v=$(setting git_author none agent)
+  case $v in
+    none | host | app) ;;
+    *) problem "[agent] git_author is '$v'; use \"none\", \"host\", or \"app\"" ;;
+  esac
+}
+
 # WS-07: config validate reports a missing or invalid name with its fix
 # (O99); a valid stand-in keeps the later checks free of follow-up errors
 check_name_key() {
@@ -1718,6 +1729,7 @@ check_keys() {
   ! check_working_dir || check_working_dir_host
   stale_mode
   relative_worktrees_mode
+  git_author_mode
   # IM-03, IM-05: the image keys and IMAGES.lock
   resolve_images check
 }
@@ -1822,6 +1834,73 @@ set_relative_worktrees() {
   done
 }
 
+# WS-08: what is mounted in the agent as its global Git config, or empty; set
+# by check_invariants. GIT_ID holds the name and the email for the agent
+GIT_MOUNT=''
+declare -A GIT_ID=()
+
+# WS-08: sets GIT_ID for git_author $1: host takes what git config --global
+# answers on the host, app takes the keys; a missing value only warns
+load_git_identity() {
+  local k t
+  for k in name email; do
+    if [ "$1" = host ]; then
+      GIT_ID[$k]=$(git config --global "user.$k") || true
+      t="git user.$k is not set in your global Git config; the agent gets none; run 'git config --global user.$k \"<$k>\"' and 'up' again"
+    else
+      GIT_ID[$k]=$(setting "git_app_$k" '' agent)
+      t="git_author is app, but git_app_$k is not set; the agent gets no user.$k; set it in [agent]"
+    fi
+    [ -n "${GIT_ID[$k]}" ] || check_warn 'git identity' "$t" "$t"
+  done
+}
+
+# WS-08: config validate warns about missing values of host and app, unless
+# the user's own Git config is mounted; git_author_mode reports other values
+warn_git_identity() {
+  local v
+  v=$(setting git_author none agent)
+  [[ $v == @(host|app) && -z $GIT_MOUNT ]] || return 0
+  load_git_identity "$v"
+}
+
+# WS-08, RV-10: removes user.$1 (name or email) from the agent's global Git
+# config, so no old value stays; Git exits 5 when it was not set
+unset_agent_identity() {
+  local rc=0
+  docker-compose exec -T agent git config --global --unset-all "user.$1" \
+    </dev/null >/dev/null || rc=$?
+  ((rc == 0 || rc == 5)) ||
+    warn "could not remove user.$1 from the agent; run '$RUN up' again"
+}
+
+# WS-08, AD-79: after the agent is up, sets its global Git identity for
+# git_author host or app. A mounted Git config is the user's own file, so it
+# stays as it is. Only warns, never fails
+set_git_identity() {
+  local mode k n=0 failed=0
+  mode=$(setting git_author none agent)
+  [ "$mode" != none ] || return 0
+  if [ -n "$GIT_MOUNT" ]; then
+    st_line skip 'git identity' Skipped \
+      "$GIT_MOUNT is mounted; set user.name and user.email there"
+    return 0
+  fi
+  load_git_identity "$mode"
+  for k in name email; do
+    if [ -z "${GIT_ID[$k]}" ]; then
+      unset_agent_identity "$k"
+    elif docker-compose exec -T agent git config --global "user.$k" \
+      "${GIT_ID[$k]}" </dev/null >/dev/null; then
+      n=$((n + 1))
+    else
+      failed=1
+      warn "could not set user.$k in the agent; run '$RUN up' again"
+    fi
+  done
+  ((failed || !n)) || st_line ok 'git identity' Set "$mode"
+}
+
 # Step 5 of CM-09: the effective mounts file and mnt-home/
 check_mounts() {
   local msg
@@ -1843,11 +1922,12 @@ check_mounts() {
 
 # IV-01, IV-02: runs docker-compose config with the effective files and sets
 # INVARIANTS to the failed checks; fails when config fails (IV-05). With the
-# broker off, or $1 = placeholders, the broker values are placeholders (IV-06)
+# broker off, or $1 = placeholders, the broker values are placeholders (IV-06);
+# sets GIT_MOUNT from the same config (WS-08)
 INVARIANTS=()
 check_invariants() {
   local json v src real base loc toml ucd ucf in
-  INVARIANTS=()
+  INVARIANTS=() GIT_MOUNT=''
   command -v jq >/dev/null || die "jq not found"
   json=$(
     if [ "$BROKER" != on ] || [ "${1-}" = placeholders ]; then broker_placeholders; fi
@@ -1861,6 +1941,11 @@ check_invariants() {
   # AD-75: an added capability would undo cap_drop ALL, so cap_add stays empty
   v=$(jq -r '(.services.agent.cap_add // []) | join(", ")' <<<"$json")
   [ -z "$v" ] || INVARIANTS+=("agent cap_add adds $v")
+  # WS-08: the first mount at the agent's Git config or below it; a mount
+  # without a source, such as a tmpfs, counts by its type
+  GIT_MOUNT=$(jq -r 'first(.services.agent.volumes[]?
+    | select(.target | sub("/+$"; "") | test("^/home/vscode/(\\.config|(\\.gitconfig|\\.config/git)(/.*)?)$"))
+    | .source // .type)' <<<"$json")
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
   toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
@@ -1949,6 +2034,7 @@ validate_project() {
     compose_env
     if check_invariants placeholders; then
       for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do problem "$t"; done
+      warn_git_identity
     else
       problem "$CONFIG_FAILED"
     fi
@@ -2419,8 +2505,7 @@ export_broker_env() {
   export SBXI_GH_APPS_CLIENT_ID=$BR_CLIENT_ID SBXI_GH_APPS_INSTALLATION_ID=$BR_INSTALL_ID \
     SBXI_GH_APPS_TOKEN_REPOS=$BR_REPOS SBXI_GH_APPS_TOKEN_PERMS_JSON=$BR_PERMS_JSON \
     SBXI_BROKER_REFRESH=$BR_REFRESH SBXI_BROKER_MAX_RUNTIME=$BR_MAX_RUNTIME \
-    SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_BROKER_REVOKE_GRACE=$BR_REVOKE_GRACE \
-    SBXI_GIT_NAME=$BR_GIT_NAME SBXI_GIT_EMAIL=$BR_GIT_EMAIL
+    SBXI_BROKER_KEY_TIMEOUT=$BR_KEY_TIMEOUT SBXI_BROKER_REVOKE_GRACE=$BR_REVOKE_GRACE
 }
 
 # The base files of COMPOSE_FILE in the order of RS-04; $1 = on adds the
@@ -2800,7 +2885,7 @@ images_main() {
   esac
 }
 
-# --- broker settings (CFG-10 to CFG-12, CFG-21) ---
+# --- broker settings (CFG-10, CFG-11, CFG-21) ---
 
 BROKER=off
 DEFAULT_GH_PERMS=contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read
@@ -2813,22 +2898,6 @@ broker_is_on() {
     off) return 1 ;;
     *) die "[broker] enabled is '$v'; use \"on\" or \"off\"" ;;
   esac
-}
-
-# Runs git in the working_dir repo; prints nothing without one, as Git would
-# then answer for a repo around the project
-work_git() {
-  [ -z "$WORK_REL" ] || git -C "$PROJECT_DIR/$WORK_REL" "$@" || true
-}
-
-# Prints the repo name of the origin of the working_dir repo
-default_broker_repo() {
-  local url
-  url=$(work_git remote get-url origin 2>/dev/null)
-  url=$(repo_basename "$url")
-  [ -n "$url" ] ||
-    die "cannot read the repo name from the origin of $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set gh_apps_token_repos in [broker]"
-  echo "$url"
 }
 
 # Prints the permissions JSON for the list $1 of name:level pairs
@@ -2862,8 +2931,9 @@ in_range() {
 # and broker_preflight
 BR_PROBLEMS=()
 
-# Records problem $1; the text is the message that die would print
-br_problem() { BR_PROBLEMS+=("$1"); }
+# Records problem $1, the message that die would print, with its hint $2, if
+# the message does not end with the step (\x1f separates them)
+br_problem() { BR_PROBLEMS+=("$1${2:+$'\x1f'$2}"); }
 
 # Runs the command in a subshell, since it may die; on success its output goes
 # to BR_OUT, on failure its message (without the program name) is a problem
@@ -2890,7 +2960,7 @@ load_proxy_settings() {
 # Sets the BR_* variables from the settings; records every invalid value in
 # BR_PROBLEMS and goes on with a default for it
 load_broker_settings() {
-  local v refresh_ok=1 repo_ok=1
+  local v refresh_ok=1
   BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
     br_problem "gh_apps_client_id is not set; set it in [broker] of $(user_config_path)"
@@ -2898,10 +2968,11 @@ load_broker_settings() {
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
     br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
+  # CFG-10, AD-80: required, so a token never covers repos nobody chose
   if [ -z "$BR_REPOS" ]; then
-    if br_try default_broker_repo; then BR_REPOS=$BR_OUT; else repo_ok=0; fi
-  fi
-  if ((repo_ok)) && ! [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
+    br_problem '[broker] gh_apps_token_repos is not set' \
+      'list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml'
+  elif ! [[ $BR_REPOS =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ && ,$BR_REPOS, != *,.,* &&
     ,$BR_REPOS, != *,..,* ]]; then
     br_problem "gh_apps_token_repos '$BR_REPOS' is invalid; use repo names separated by ','"
   fi
@@ -2942,30 +3013,13 @@ load_broker_settings() {
   fi
   BR_KEY_FILE=$(setting gh_apps_key_file "$HOME/.config/sbxctr/gh-app.pem.age" broker)
   BR_IDENTITY=$(setting age_identity '' broker)
-  BR_GIT_NAME='-' BR_GIT_EMAIL='-'
-  v=$(setting git_author host agent)
-  case $v in
-    host)
-      BR_GIT_NAME=$(work_git config user.name)
-      [ -n "$BR_GIT_NAME" ] ||
-        br_problem "git user.name is not set in $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set it, or use git_author = \"app\""
-      BR_GIT_EMAIL=$(work_git config user.email)
-      [ -n "$BR_GIT_EMAIL" ] ||
-        br_problem "git user.email is not set in $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set it, or use git_author = \"app\"" ;;
-    app)
-      BR_GIT_NAME=$(setting git_app_name '' agent)
-      [ -n "$BR_GIT_NAME" ] || br_problem "git_app_name is not set; git_author = \"app\" needs it"
-      BR_GIT_EMAIL=$(setting git_app_email '' agent)
-      [ -n "$BR_GIT_EMAIL" ] || br_problem "git_app_email is not set; git_author = \"app\" needs it" ;;
-    *) br_problem "git_author is '$v'; use \"host\" or \"app\"" ;;
-  esac
 }
 
 # Sets placeholder BR_* values for commands that start no broker (stop, down,
 # ps, build, proxy-restart), so compose.broker.yaml still interpolates
 broker_placeholders() {
   BR_CLIENT_ID=- BR_INSTALL_ID=0 BR_REPOS=- BR_PERMS_JSON='{}' BR_REFRESH=2700
-  BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120 BR_GIT_NAME=- BR_GIT_EMAIL=-
+  BR_MAX_RUNTIME=4h BR_REVOKE_GRACE=600 BR_KEY_TIMEOUT=120
 }
 
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
@@ -2999,7 +3053,7 @@ broker_preflight() {
 # the other arguments name the parts (proxy, broker, preflight). Prints each
 # problem as its own line and fails if there is one; sets the variables.
 check_settings() {
-  local label=$1 p
+  local label=$1 p hint
   shift
   BR_PROBLEMS=()
   for p; do
@@ -3015,10 +3069,15 @@ check_settings() {
   # goes to a hint line, and the last line gets the default hint if it has none
   [ -n "$label" ] || hints_on || true
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    # config validate (OUT-08): an error status line
-    if [ "$label" = status ]; then st_line err settings Error "$p"; continue; fi
+    hint=''
+    [[ $p != *$'\x1f'* ]] || { hint=${p##*$'\x1f'} p=${p%$'\x1f'*}; }
+    # config validate (OUT-08, O99): an error status line with the hint
+    if [ "$label" = status ]; then
+      st_line err settings Error "$p${hint:+; $hint}"
+      continue
+    fi
     if [ -n "$label" ]; then echo "$PROG: $label$p" >&2; continue; fi
-    split_message "$p"
+    if [ -n "$hint" ]; then ERR_MSG=$p ERR_HINT=$hint; else split_message "$p"; fi
     echo "$PROG: $ERR_MSG" >&2
     print_hint "$ERR_HINT"
   done
@@ -3542,6 +3601,7 @@ pm_exec() {
       check_working_dir_host
       stale_mode
       relative_worktrees_mode
+      git_author_mode
       resolve_images check
       read_shadows
       check_shadow_files
@@ -3588,7 +3648,8 @@ pm_exec() {
       if [ "$BROKER" = on ]; then broker_up; else proxy_up; fi
       docker-compose up -d ${UP_BUILD[@]+"${UP_BUILD[@]}"}
       check_agent_git
-      set_relative_worktrees ;;
+      set_relative_worktrees
+      set_git_identity ;;
     ps) docker-compose ps -a ;;
     stop) docker-compose stop ;;
     start)
@@ -3655,7 +3716,7 @@ CONF_KEYS=(
   "relative_worktrees|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off"
   "down_now_timeout|user,project|project|3|seconds per container for down --now, 1 to 3600"
   "working_dir|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
-  "git_author|user,project|agent|host|git author in the agent: host (your git identity) or app"
+  "git_author|user,project|agent|none|git identity in the agent: none, host (your global git identity), or app"
   "git_app_name|user,project|agent||git author name when git_author is app"
   "git_app_email|user,project|agent||git author email when git_author is app"
   "base_image|user,project|agent||base image for building the agent (empty: the Dockerfile default)"
@@ -3670,7 +3731,7 @@ CONF_KEYS=(
   "pull_policy|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>"
   "proxy_timeout|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600"
   "enabled|user,project|broker|off|GitHub token broker: on or off (was broker)"
-  "gh_apps_token_repos|user,project|broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_repos|project|broker||repos the broker token may use, separated by ','; required when the broker is on"
   "gh_apps_token_perms|user,project|broker|$DEFAULT_GH_PERMS|broker token permissions as name:level pairs"
   "broker_refresh|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300"
   "broker_max_runtime|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit"
@@ -3685,7 +3746,7 @@ CONF_KEYS=(
 # a name that is not specific; image uses SBX_<SECTION>_IMAGE instead
 readonly SECTION_ENV_KEYS=" build pull_policy enabled working_dir "
 # Keys without an env name (S13.3): they belong to exactly one project
-readonly NO_ENV_KEYS=" name "
+readonly NO_ENV_KEYS=" name gh_apps_token_repos "
 # Keys whose value starts with ~ or ~/ for $HOME
 readonly PATH_KEYS=" code_dir install_dir gh_apps_key_file age_identity "
 # Keys whose relative value resolves against ~ (user file) or the project root
@@ -4025,12 +4086,12 @@ init_derive_name() {
 }
 
 # WS-07: dies when INIT_NAME is not valid; $1 (--here or --dir) is the option
-# that set INIT_DIR: the hint then suggests a name made from the folder name
+# that set INIT_DIR: the hint then suggests a name made from the rejected one
 init_check_name() {
   local hint='' n
   [[ ! $INIT_NAME =~ $NAME_RE ]] || return 0
   if [ -n "${1-}" ]; then
-    n=$(suggest_name "${INIT_DIR##*/}")
+    n=$(suggest_name "$INIT_NAME")
     hint="choose a name: $RUN init $1"
     [ "$1" != --dir ] || hint+=" $(sh_word "$INIT_DIR")"
     hint+=" --name ${n:-<name>}"
@@ -4044,7 +4105,7 @@ init_check_new_dir() {
   local d=$INIT_DIR
   [[ -e $d || -L $d ]] || return 0
   if [ -d "$d/mnt-workspaces" ] && [ ! -e "$d/sbxctr.toml" ]; then
-    die "$d exists" "to continue, run 'cd $(sh_word "$d")' and '$RUN init --here'"
+    die "$d exists" "to continue, run 'cd $(sh_word "$d")' and '$RUN init --here' with your other options"
   fi
   die "$d exists" 'choose another name with --name, or another folder with --dir'
 }

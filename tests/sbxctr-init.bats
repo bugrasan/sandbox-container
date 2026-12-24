@@ -311,10 +311,15 @@ Next steps:
   [ -f "$TMP/c/x1/sbxctr.toml" ]
 }
 
-@test "V7-14 RV-15 an invalid --name with --dir or --here gets a hint with the folder name" {
-  run_init --dir "$TMP/My.App" --name Bad --repo "$REPO"
-  assert_error_hint "invalid project name 'Bad': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --dir $TMP/My.App --name my-app"
+@test "V7-14 RV-15 an invalid --name with --dir or --here gets a hint made from that name" {
+  run_init --dir "$TMP/My.App" --name Bad.Name --repo "$REPO"
+  assert_error_hint "invalid project name 'Bad.Name': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --dir $TMP/My.App --name bad-name"
+  HERE=$TMP/here/plain
+  mkdir -p "$HERE"
+  run_here --name Other_1
+  assert_error_hint "invalid project name 'Other_1': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --here --name other_1"
   HERE=$TMP/here/___
   mkdir -p "$HERE"
   run_here
@@ -485,7 +490,7 @@ see 'sbxctr.sh help init'" ]
 @test "V7-14 RV-16 a folder of an interrupted init gets the hint to continue with --here" {
   mkdir -p "$PROJ/mnt-workspaces/worktrees"
   run_init --name demo --repo "$REPO"
-  assert_error_hint "$PROJ exists" "to continue, run 'cd $PROJ' and 'sbxctr.sh init --here'"
+  assert_error_hint "$PROJ exists" "to continue, run 'cd $PROJ' and 'sbxctr.sh init --here' with your other options"
   # with an sbxctr.toml the project is complete
   : >"$PROJ/sbxctr.toml"
   run_init --name demo --repo "$REPO"
@@ -493,7 +498,7 @@ see 'sbxctr.sh help init'" ]
     "choose another name with --name, or another folder with --dir"
   mkdir -p "$TMP/int/mnt-workspaces"
   run_init --dir "$TMP/int" --repo "$REPO"
-  assert_error_hint "$TMP/int exists" "to continue, run 'cd $TMP/int' and 'sbxctr.sh init --here'"
+  assert_error_hint "$TMP/int exists" "to continue, run 'cd $TMP/int' and 'sbxctr.sh init --here' with your other options"
 }
 
 # --- init: the repo folder (O71) ---

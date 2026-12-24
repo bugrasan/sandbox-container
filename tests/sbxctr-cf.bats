@@ -77,7 +77,7 @@ KEY_TABLE=(
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
-  'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|host|git author in the agent: host (your git identity) or app'
+  'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|none|git identity in the agent: none, host (your global git identity), or app'
   'git_app_name|SBXCTR_GIT_APP_NAME|user,project|agent||git author name when git_author is app'
   'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
   'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
@@ -92,7 +92,7 @@ KEY_TABLE=(
   'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
   'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off (was broker)'
-  "gh_apps_token_repos|SBXCTR_GH_APPS_TOKEN_REPOS|user,project|broker||repos the broker token may use, separated by ','; default: the repo name of origin"
+  "gh_apps_token_repos|none|project|broker||repos the broker token may use, separated by ','; required when the broker is on"
   "gh_apps_token_perms|SBXCTR_GH_APPS_TOKEN_PERMS|user,project|broker|$GH_PERMS|broker token permissions as name:level pairs"
   'broker_refresh|SBXCTR_BROKER_REFRESH|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300'
   'broker_max_runtime|SBXCTR_BROKER_MAX_RUNTIME|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit'
@@ -448,8 +448,7 @@ expected_gen() {
 # Sets up a validate run whose error has a two-line detail: a repo list with
 # a newline ("one", "two")
 multiline_detail() {
-  use_demo_repo
-  export SBXCTR_BROKER_ENABLED=on SBXCTR_GH_APPS_TOKEN_REPOS=$'one\ntwo'
+  write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "one\ntwo"'
 }
 
 @test "OUT-01 OUT-08 validate --progress tty: a multi-line detail keeps its later lines, under the details column" {
@@ -946,6 +945,8 @@ multiline_detail() {
   done
   file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/<repo>"'
   file_lacks "$USER_CFG" '# working_dir = '
+  file_has_line "$PROJ_CFG" '# gh_apps_token_repos = ""'
+  file_lacks "$USER_CFG" gh_apps_token_repos
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
   file_has_line "$USER_CFG" '# runtime = "podman"'
   # one line per key and section of the file's scope

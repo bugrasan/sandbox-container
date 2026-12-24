@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
 # Tests of the GitHub token broker options of sbxctr.sh (spec sections 6 to
 # 10): keys, defaults, COMPOSE_FILE, command sequences, macOS; stubbed tools.
-# Layout v2 (version 7): the broker repo default and the host git identity
-# come from the repo of [agent] working_dir (WS-05), the listener check reads
-# the effective squid.conf (RS-02), build needs a build key (BI-04), and the
-# keys live in [broker], [agent], and [proxy] (S13)
+# Layout v2 (version 7): gh_apps_token_repos is required in the project file
+# (CFG-10), the listener check reads the effective squid.conf (RS-02), build
+# needs a build key (BI-04), and the keys live in [broker] and [proxy] (S13)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -35,17 +34,17 @@ custom_image() {
 
 @test "broker config: S13.1 a broker key in [project] warns and is skipped" {
   broker_fixture
-  write_proj '[broker]' 'enabled = "on"' '[project]' 'broker_refresh = "600"'
+  write_broker_proj '[project]' 'broker_refresh = "600"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$PROJFILE:4: 'broker_refresh' belongs in [broker]"* ]]
+  [[ "$output" == *"$PROJFILE:5: 'broker_refresh' belongs in [broker]"* ]]
   [[ $(env_of_compose) == *$'\nSBXI_BROKER_REFRESH=2700\n'* ]]
 }
 
 @test "broker config: the project file may hold the app keys in [broker] (D6)" {
   broker_fixture
   write_conf '[broker]' 'gh_apps_installation_id = "12345"'
-  write_proj '[broker]' 'enabled = "on"' 'gh_apps_client_id = "Iv1.proj"'
+  write_broker_proj 'gh_apps_client_id = "Iv1.proj"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   [[ "$output" != *warning* ]]
@@ -82,23 +81,13 @@ custom_image() {
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
   grep -q 'REFRESH=1000' <(env_of_compose)
-  write_proj '[broker]' 'enabled = "on"' 'broker_refresh = "1500"'
+  write_broker_proj 'broker_refresh = "1500"'
   run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
   SBXCTR_BROKER_REFRESH=2000 run "$SCRIPT" pm start
   grep -q 'REFRESH=2000' <(env_of_compose)
   SBXCTR_BROKER_REFRESH= run "$SCRIPT" pm start
   grep -q 'REFRESH=1500' <(env_of_compose)
-}
-
-@test "broker config: S13.4 git_author is read from [agent] only" {
-  broker_fixture
-  write_conf '[agent]' 'git_author = "app"' 'git_app_name = "bot[bot]"' \
-    'git_app_email = "bot@example.com"' \
-    '[broker]' 'gh_apps_client_id = "Iv1.abc"' 'gh_apps_installation_id = "12345"'
-  run "$SCRIPT" pm start
-  [ "$status" -eq 0 ]
-  [[ $(env_of_compose) == *$'\nSBXI_GIT_NAME=bot[bot]\n'* ]]
 }
 
 # --- compose environment (CFG-20, BR-60, BR-62, BR-66) ---
@@ -135,14 +124,15 @@ env_of_compose() {
   [[ $e == *$'\nSBXI_BROKER_MAX_RUNTIME=4h\n'* ]]
   [[ $e == *$'\nSBXI_BROKER_KEY_TIMEOUT=120\n'* ]]
   [[ $e == *$'\nSBXI_BROKER_REVOKE_GRACE=600\n'* ]]
-  [[ $e == *$'\nSBXI_GIT_NAME=Test User\n'* ]]
-  [[ $e == *$'\nSBXI_GIT_EMAIL=test@example.com\n'* ]]
+  # BR-66: the git identity does not depend on the broker (WS-08)
+  [[ $e != *SBXI_GIT_* ]]
   [[ $e == *$'\nSBXI_GH_APPS_TOKEN_PERMS_JSON={"contents":"write","pull_requests":"write","issues":"write","actions":"read","checks":"read","statuses":"read"}\n'* ]]
 }
 
 @test "broker on: explicit values are exported" {
   broker_fixture
-  export SBXCTR_GH_APPS_TOKEN_REPOS=a,b.c SBXCTR_GH_APPS_TOKEN_PERMS=contents:read,workflows:write \
+  set_key broker gh_apps_token_repos a,b.c
+  export SBXCTR_GH_APPS_TOKEN_PERMS=contents:read,workflows:write \
     SBXCTR_BROKER_REFRESH=300 SBXCTR_BROKER_MAX_RUNTIME=90m SBXCTR_BROKER_KEY_TIMEOUT=600
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
@@ -155,21 +145,10 @@ env_of_compose() {
   [[ $e == *$'\nSBXI_BROKER_KEY_TIMEOUT=600\n'* ]]
 }
 
-@test "broker on: git_author app uses the app name and email" {
-  broker_fixture
-  export SBXCTR_GIT_AUTHOR=app SBXCTR_GIT_APP_NAME='bot[bot]' SBXCTR_GIT_APP_EMAIL=bot@example.com
-  run "$SCRIPT" pm start
-  [ "$status" -eq 0 ]
-  local e
-  e=$(env_of_compose; echo x)
-  [[ $e == *$'\nSBXI_GIT_NAME=bot[bot]\n'* ]]
-  [[ $e == *$'\nSBXI_GIT_EMAIL=bot@example.com\n'* ]]
-}
-
 # --- validation (CFG-10 to CFG-12) ---
 
 # Runs pm start with the broker fixture and one changed variable $1=$2; the
-# message names the key of $1 (SBXCTR_GH_APPS_TOKEN_REPOS: gh_apps_token_repos)
+# message names the key of $1 (SBXCTR_BROKER_REFRESH: broker_refresh)
 expect_config_error() {
   local key=${1#SBXCTR_}
   key=${key,,}
@@ -184,10 +163,6 @@ expect_config_error() {
 @test "broker config: invalid values die before compose runs" {
   broker_fixture
   expect_config_error SBXCTR_BROKER_ENABLED maybe
-  expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS 'a b'
-  expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS 'a,,b'
-  expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS '.'
-  expect_config_error SBXCTR_GH_APPS_TOKEN_REPOS 'a,..'
   expect_config_error SBXCTR_BROKER_REFRESH 18446744073709551916
   expect_config_error SBXCTR_BROKER_KEY_TIMEOUT 18446744073709551626
   expect_config_error SBXCTR_BROKER_REFRESH 299
@@ -198,7 +173,6 @@ expect_config_error() {
   expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0s
   expect_config_error SBXCTR_BROKER_MAX_RUNTIME 0d
   expect_config_error SBXCTR_BROKER_MAX_RUNTIME 4w
-  expect_config_error SBXCTR_GIT_AUTHOR bot
   expect_config_error SBXCTR_GH_APPS_INSTALLATION_ID 12a
   expect_config_error SBXCTR_BROKER_KEY_TIMEOUT 9
   expect_config_error SBXCTR_BROKER_KEY_TIMEOUT 601
@@ -227,57 +201,74 @@ expect_config_error() {
   no_compose_call
 }
 
-@test "broker config: the default repo comes from origin (CFG-10)" {
+@test "broker config: invalid gh_apps_token_repos die before compose runs (CFG-10)" {
   broker_fixture
-  local url
-  for url in https://github.com/acme/Widgets.git/ git@github.com:acme/Widgets.git \
-    https://github.com/acme/Widgets ssh://git@github.com/acme/Widgets.git/; do
-    git -C "$WS/demo" remote set-url origin "$url"
+  local v
+  for v in 'a b' 'a,,b' '.' 'a,..'; do
+    set_key broker gh_apps_token_repos "$v"
     run "$SCRIPT" pm start
-    [ "$status" -eq 0 ]
-    [[ $(env_of_compose) == *$'\nSBXI_GH_APPS_TOKEN_REPOS=Widgets\n'* ]] || { echo "$url" >&2; return 1; }
+    [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
+    [[ "$output" == *"gh_apps_token_repos '$v' is invalid"* ]] || { echo "$v: $output" >&2; return 1; }
   done
-}
-
-@test "broker config: no origin dies with a hint to set gh_apps_token_repos" {
-  broker_fixture
-  git -C "$WS/demo" remote remove origin
-  run "$SCRIPT" pm start
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
   no_compose_call
-  git -C "$WS/demo" remote add origin ///
-  run "$SCRIPT" pm start
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
 }
 
-@test "broker config: an explicit repo needs no origin" {
+# CFG-10: the error of a missing gh_apps_token_repos and its hint
+REPOS_UNSET='[broker] gh_apps_token_repos is not set'
+REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml'
+
+@test "broker config: CFG-10 AD-80 without gh_apps_token_repos every checking command exits 1" {
   broker_fixture
-  git -C "$WS/demo" remote remove origin
-  SBXCTR_GH_APPS_TOKEN_REPOS=x run "$SCRIPT" pm start
+  # the origin of the working_dir repo is no default (WS-05)
+  write_proj '[broker]' 'enabled = "on"' '[agent]' 'working_dir = "/workspaces/demo"'
+  local c
+  for c in up start broker-restart broker-check; do
+    run --separate-stderr "$SCRIPT" "$c"
+    assert_error_hint "$REPOS_UNSET" "$REPOS_HINT" || { echo "$c" >&2; return 1; }
+  done
+  no_compose_call
+}
+
+@test "broker config: CFG-10 the broker on in the user file needs gh_apps_token_repos too" {
+  broker_fixture
+  write_proj '# no broker keys'
+  set_user_key broker enabled on
+  run --separate-stderr "$SCRIPT" pm start
+  assert_error_hint "$REPOS_UNSET" "$REPOS_HINT"
+}
+
+@test "broker config: CFG-10 gh_apps_token_repos in the user file warns and is skipped" {
+  broker_fixture
+  write_proj '[broker]' 'enabled = "on"'
+  write_conf '[broker]' 'gh_apps_token_repos = "x"' 'gh_apps_client_id = "Iv1.abc"' \
+    'gh_apps_installation_id = "12345"'
+  run --separate-stderr "$SCRIPT" pm start
+  [ "$status" -eq 1 ]
+  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'gh_apps_token_repos' is a project setting; put it in the sbxctr.toml of the project"
+  stderr_has_line "sbxctr.sh: $REPOS_UNSET"
+  no_compose_call
+}
+
+@test "broker config: CFG-10 RV-12 gh_apps_token_repos has no environment variable" {
+  broker_fixture
+  export SBXCTR_GH_APPS_TOKEN_REPOS=x SBXCTR_BROKER_GH_APPS_TOKEN_REPOS=x none=x
+  run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
+  [[ $(env_of_compose) == *$'\nSBXI_GH_APPS_TOKEN_REPOS=widgets\n'* ]]
+  write_proj '[broker]' 'enabled = "on"'
+  run --separate-stderr "$SCRIPT" pm start
+  assert_error_hint "$REPOS_UNSET" "$REPOS_HINT"
 }
 
-@test "broker config: host identity needs user.name and user.email (CFG-12)" {
+@test "broker config: CFG-10 stop, down, and ps work without gh_apps_token_repos" {
   broker_fixture
-  git -C "$WS/demo" config --unset user.email
-  HOME=$TMP/nohome GIT_CONFIG_NOSYSTEM=1 run "$SCRIPT" pm start
-  [ "$status" -eq 1 ]
-  [[ "$output" == *user.email* ]]
-  no_compose_call
-}
-
-@test "broker config: app identity needs a name and an email" {
-  broker_fixture
-  export SBXCTR_GIT_AUTHOR=app
-  run "$SCRIPT" pm start
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'git_app_name is not set; git_author = "app" needs it'* ]]
-  SBXCTR_GIT_APP_NAME=bot run "$SCRIPT" pm start
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'git_app_email is not set; git_author = "app" needs it'* ]]
-  no_compose_call
+  write_proj '[broker]' 'enabled = "on"'
+  local c
+  for c in stop down ps; do
+    run "$SCRIPT" pm "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $output" >&2; return 1; }
+    [[ "$(compose_var COMPOSE_FILE)" == *compose.broker.yaml* ]]
+  done
 }
 
 # --- checks before up, start, and broker-restart (CFG-21, PRX-07) ---
@@ -359,7 +350,7 @@ expect_config_error() {
   broker_fixture
   custom_image
   write_conf '[broker]' 'gh_apps_installation_id = "bad"'
-  git -C "$WS/demo" config --unset user.name
+  set_key broker gh_apps_token_repos 'a b'
   local c
   for c in stop down ps proxy-restart; do
     run "$SCRIPT" pm "$c"
@@ -741,12 +732,12 @@ expect_config_error() {
   output_has_error_start "broker_refresh '5' is invalid"
 }
 
-@test "config validate: no origin reports exactly one error with the hint (CF-56)" {
+@test "config validate: no gh_apps_token_repos is one error line with its fix (CFG-10 CF-56)" {
   broker_fixture
-  git -C "$WS/demo" remote remove origin
+  write_proj '[broker]' 'enabled = "on"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
+  output_has_status "settings Error $REPOS_UNSET; $REPOS_HINT"
   [ "$(error_count)" -eq 1 ]
 }
 
@@ -767,7 +758,7 @@ expect_config_error() {
 @test "config validate: broker problems do not stop the other checks (D3)" {
   broker_fixture
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
-  write_proj '[broker]' 'enabled = "on"' 'bogus_key = "x"'
+  write_broker_proj 'bogus_key = "x"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   [[ "$output" == *bogus_key* ]]
@@ -788,14 +779,14 @@ expect_config_error() {
   no_compose_call
 }
 
-@test "broker on: no origin and invalid permissions are both reported (D3)" {
+@test "broker on: no gh_apps_token_repos and invalid permissions are both reported (D3)" {
   broker_fixture
-  git -C "$WS/demo" remote remove origin
+  write_proj '[broker]' 'enabled = "on"'
   SBXCTR_GH_APPS_TOKEN_PERMS='contents:owner' run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"set gh_apps_token_repos in [broker]"* ]]
+  [[ "$output" == *"$REPOS_UNSET"$'\n'"hint: $REPOS_HINT"* ]]
   [[ "$output" == *"gh_apps_token_perms entry 'contents:owner' is invalid"* ]]
-  [ "$(grep -c 'gh_apps_token_repos' <<<"$output")" -eq 1 ]
+  [ "$(grep -c "gh_apps_token_repos is not set" <<<"$output")" -eq 1 ]
 }
 
 @test "config validate: complete broker settings print broker settings OK (CF-57)" {
@@ -1233,7 +1224,7 @@ assert_broker_wait_failed() {
 
 @test "config validate: proxy_timeout and broker problems are reported in one run" {
   broker_fixture
-  write_proj '[broker]' 'enabled = "on"' '[proxy]' 'proxy_timeout = "1"'
+  write_broker_proj '[proxy]' 'proxy_timeout = "1"'
   rm "$HOME/.config/sbxctr/gh-app.pem.age"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
@@ -1901,7 +1892,7 @@ check_precedence() {
   expect_export "$var" "$def"
   write_conf '[broker]' "$key = \"${v[0]}\"" "${app[@]}"
   expect_export "$var" "${v[0]}"
-  write_proj '[broker]' 'enabled = "on"' "$key = \"${v[1]}\""
+  write_broker_proj "$key = \"${v[1]}\""
   expect_export "$var" "${v[1]}"
   export "$env=${v[2]}"
   expect_export "$var" "${v[2]}"
@@ -1924,7 +1915,7 @@ check_precedence() {
   write_conf '[broker]' "${app[@]}"
   # the resolver is shared with CFG-23: spot checks show each source is wired
   expect_export SBXI_BROKER_REVOKE_GRACE 600
-  write_proj '[broker]' 'enabled = "on"' 'broker_revoke_grace = "104"'
+  write_broker_proj 'broker_revoke_grace = "104"'
   expect_export SBXI_BROKER_REVOKE_GRACE 104
   export SBXCTR_BROKER_REVOKE_GRACE=106
   expect_export SBXI_BROKER_REVOKE_GRACE 106
@@ -2088,7 +2079,8 @@ check_precedence() {
 
 @test "broker-check: passes the repositories of gh_apps_token_repos" {
   broker_fixture
-  export STUB_BROKER_STATE=serving SBXCTR_GH_APPS_TOKEN_REPOS=a,b.c
+  set_key broker gh_apps_token_repos a,b.c
+  export STUB_BROKER_STATE=serving
   run_sbx pm broker-check
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(log_count '^docker-compose exec -T agent gh-token-client check a,b\.c$')" -eq 1 ]

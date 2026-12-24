@@ -1305,23 +1305,21 @@ run_in_tty() {
 }
 
 # Turns the broker on for the fixture (S13): app keys in [broker] of the
-# user file, [broker] enabled in the project file, and a key file; the repo
-# of [agent] working_dir already has an origin and a git identity, and the
-# base squid.conf has the broker listener (PRX-07)
+# user file, the keys of write_broker_proj in the project file, and a key
+# file; the base squid.conf has the broker listener (PRX-07)
 broker_fixture() {
   mkdir -p "$HOME/.config/sbxctr"
   printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
   write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"'
-  write_proj '[broker]' 'enabled = "on"'
-  use_demo_repo
+  write_broker_proj ''
 }
 
-# Sets [agent] working_dir, which has no default (WS-02), to the fixture's
-# repo, where the broker finds the origin and the git identity; as env, so
-# that a later write_proj does not drop it
-use_demo_repo() {
-  export SBXCTR_AGENT_WORKING_DIR=/workspaces/demo
+# Writes the project file with the broker on and gh_apps_token_repos, which
+# is required and allowed only there (CFG-10); the arguments are more lines
+# of [broker], then of other sections
+write_broker_proj() {
+  write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "widgets"' "$@"
 }
 
 # Prints the stub log without the compose environment. load_broker_key runs

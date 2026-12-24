@@ -118,7 +118,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | `app` | runs `git config --global` in the agent with `git_app_name` and `git_app_email` |
 
   - after the agent has started: `docker-compose exec -T agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
-  - your own Git config wins: when something is mounted in the agent at `/home/vscode/.gitconfig`, `/home/vscode/.config`, `/home/vscode/.config/git`, or below it, `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
+  - your own Git config wins: when something is mounted in the agent at `/home/vscode/.gitconfig`, `/home/vscode/.config`, or `/home/vscode/.config/git`, or below the last one (a mount such as `.config/gh` does not count), `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
     - the mounts come from the merged Compose config that IV-01 reads, so a mount in any compose file counts, in short and long syntax (RV-18)
     - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
   - an identity in a repo's own `.git/config` wins over the one `up` sets
