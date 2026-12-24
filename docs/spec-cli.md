@@ -1104,8 +1104,9 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 ## PA – folder paths from the user
 
 - PA-01 `--install-dir`, and the keys `install_dir` and `code_dir` from the user file or the environment: repeated slashes become one, and slashes at the end are removed (`/` stays `/`)
+  - the completion folders of `install` and `completion --write` (`BASH_COMPLETION_USER_DIR`, `XDG_DATA_HOME`, or `HOME`) follow the same rule
   - only the text changes: symlinks and `..` stay as they are
-  - so no path that `sbxctr` prints or writes holds `//`
+  - so no target that `init`, `install`, or `completion --write` prints holds `//`
 
 ## Not in scope
 

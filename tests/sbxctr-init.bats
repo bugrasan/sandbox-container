@@ -883,6 +883,34 @@ Next steps:
   [ ! -e "$TMP/fromfile" ]
 }
 
+@test "PA-01 init: repeated and trailing slashes of code_dir are removed" {
+  local want=$TMP/a/b
+  # the environment variable, then the user file
+  export SBXCTR_CODE_DIR=$TMP//a///b//
+  run_init --name one --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "Project folder: $want/one"
+  [ -f "$want/one/sbxctr.toml" ]
+  [[ $output$stderr != *"$TMP//"* && $output$stderr != */b//* ]]
+  unset SBXCTR_CODE_DIR
+  write_conf '[user]' "code_dir = \"$TMP//a///b//\""
+  run_init --name two --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "Project folder: $want/two"
+  [ -f "$want/two/sbxctr.toml" ]
+}
+
+@test "PA-01 init: only the text of code_dir changes; / stays /, and .. and symlinks stay" {
+  mkdir -p "$TMP/real"
+  ln -s real "$TMP/link"
+  SBXCTR_CODE_DIR=$TMP/link/../link// run_init_input n --interactive --name demo --repo "$REPO"
+  output_has_line "Project folder: $TMP/link/../link/demo"
+  # the answer n stops init before any change
+  SBXCTR_CODE_DIR=// run_init_input n --interactive --name sbxctr-test-none --repo "$REPO"
+  [ "$status" -eq 1 ]
+  output_has_line "Project folder: /sbxctr-test-none"
+}
+
 @test "S13.1 code_dir in [project] warns that it belongs in [user] and is skipped" {
   unset SBXCTR_CODE_DIR
   write_conf '[project]' "code_dir = \"$TMP/fromfile\""

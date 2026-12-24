@@ -1257,6 +1257,53 @@ add this line to ~/.zshrc before compinit:
   [ -f "$HOME/c/sbxctr.sh" ]
 }
 
+# Runs install with args $@ into $TMP/i/bin, whose text has extra slashes, and
+# fails when a printed path or a link differs from the clean path (PA-01)
+clean_install() {
+  local d=$TMP/i/bin
+  run --separate-stderr "$SCRIPT" install --aliases=sc "$@"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "$d/sbxctr.sh Installed
+$d/sbxctr Linked
+$d/sc Linked" ] || { echo "$output" >&2; return 1; }
+  [[ $stderr == *"warning: $d is not on PATH"* && $stderr != *//* ]] ||
+    { echo "$stderr" >&2; return 1; }
+  rm -r "$TMP/i"
+}
+
+@test "PA-01 install: a trailing slash and double slashes are removed from every source" {
+  plain_version
+  local v
+  for v in "$TMP/i/bin/" "$TMP/i/bin//" "$TMP//i///bin"; do
+    clean_install --no-completion --install-dir "$v"
+    SBXCTR_INSTALL_DIR=$v clean_install --no-completion
+    write_conf '[user]' "install_dir = \"$v\""
+    clean_install --no-completion
+    rm "$CONF"
+  done
+}
+
+@test "PA-01 install: the completion folders have no double slashes" {
+  plain_version
+  XDG_DATA_HOME=$TMP/x// run --separate-stderr "$SCRIPT" install --install-dir "$TMP/i/bin" --completion bash,zsh
+  [ "$status" -eq 0 ]
+  output_has_line "$TMP/x/bash-completion/completions/sbxctr.sh Written"
+  output_has_line "$TMP/x/zsh/site-functions/_sbxctr Written"
+  [ -f "$TMP/x/zsh/site-functions/_sbxctr" ]
+  [[ $output != *//* ]]
+}
+
+@test "PA-01 install: the slashes are removed after ~/ is expanded, also in the default" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --no-completion --install-dir '~//a/'
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/a/sbxctr.sh Installed" ]
+  # HOME with a trailing slash gives the default folder
+  HOME=$HOME/ run --separate-stderr "$SCRIPT" install --no-completion
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.local/bin/sbxctr.sh Installed" ]
+}
+
 @test "IM-09 install: an existing copy needs --force and is replaced atomically" {
   plain_version
   mkdir -p "$TMP/ibin"

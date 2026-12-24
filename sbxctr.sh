@@ -2366,6 +2366,15 @@ file_value() {
   return 1
 }
 
+# PA-01: makes repeated slashes in the path of variable $1 one slash and
+# removes slashes at the end (/ stays /), so no message shows //. Only the
+# text changes: realpath would also resolve symlinks and ..
+clean_slashes() {
+  local -n _path=$1
+  _path=${_path//+(\/)/\/}
+  [ "$_path" = / ] || _path=${_path%/}
+}
+
 # Expands a leading ~ of default $1 to $HOME
 expand_home() {
   if [[ $1 == '~' ]]; then echo "$HOME"
@@ -4282,11 +4291,14 @@ init_target() {
     [ -d "$parent" ] || die "$parent missing; create it first"
   else
     if opt_set --code-dir; then code_dir=$(realpath -m -- "${OPTS[--code-dir]}")
-    else code_dir=$(setting code_dir "$HOME/code")
+    else
+      code_dir=$(setting code_dir "$HOME/code")
+      clean_slashes code_dir
     fi
     [ -n "$INIT_NAME" ] || init_ask_name
     init_check_name
-    INIT_DIR=$code_dir/$INIT_NAME
+    # / is the only folder that ends with a slash
+    INIT_DIR=${code_dir%/}/$INIT_NAME
   fi
   init_check_new_dir
 }
@@ -4914,11 +4926,14 @@ plan_completion() {
     dir=${BASH_COMPLETION_USER_DIR:-}
     dir=${dir%%:*}
     [ -n "$dir" ] || dir=${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion
+    clean_slashes dir
     dir+=/completions
     plan_add bash "$dir/sbxctr.sh" emit_bash
     for n in "${NAMES[@]:1}"; do plan_add link "$dir/$n" sbxctr.sh; done
   else
-    plan_add zsh "${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr" emit_zsh_file
+    dir=${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions
+    clean_slashes dir
+    plan_add zsh "$dir/_sbxctr" emit_zsh_file
   fi
 }
 
@@ -4948,7 +4963,8 @@ run_plan() {
   done
   for i in "${!PLAN_PATH[@]}"; do
     t=${PLAN_PATH[i]} dir=${t%/*}
-    mkdir -p "$dir"
+    # the folder part of a target in / is empty
+    mkdir -p "${dir:-/}"
     PLAN_TMP=$(mktemp "$dir/.${t##*/}.XXXXXX")
     case ${PLAN_KIND[i]} in
       copy) cp "${PLAN_ARG[i]}" "$PLAN_TMP"; chmod 755 "$PLAN_TMP" ;;
@@ -5205,6 +5221,7 @@ install_main() {
   [ -n "$dir" ] || dir=$(setting install_dir "$HOME/.local/bin")
   if [[ $dir == '~' ]]; then dir=$HOME
   elif [[ $dir == \~/* ]]; then dir=$HOME/${dir#\~/}
+  clean_slashes dir
   fi
   aliases_from_setting
   if ! opt_set --completion && ! opt_set --no-completion; then
@@ -5216,9 +5233,10 @@ install_main() {
     esac
   fi
   src=$(readlink -f "${BASH_SOURCE[0]}")
-  plan_add copy "$dir/sbxctr.sh" "$src"
-  plan_add link "$dir/sbxctr" sbxctr.sh
-  for item in ${ALIASES[@]+"${ALIASES[@]}"}; do plan_add link "$dir/$item" sbxctr.sh; done
+  # / is the only folder that ends with a slash
+  plan_add copy "${dir%/}/sbxctr.sh" "$src"
+  plan_add link "${dir%/}/sbxctr" sbxctr.sh
+  for item in ${ALIASES[@]+"${ALIASES[@]}"}; do plan_add link "${dir%/}/$item" sbxctr.sh; done
   for item in ${shells[@]+"${shells[@]}"}; do plan_completion "$item"; done
   run_plan "$force"
   abs=$(cd "$dir" && pwd -P)
