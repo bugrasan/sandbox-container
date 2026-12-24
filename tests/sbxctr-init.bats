@@ -169,7 +169,7 @@ opt_line() {
   grep -q -- '^  --no-relative-worktrees ' <<<"$output"
   [[ $output != *--base-source* ]]
   output_has_line "$(opt_line '--interactive' 'ask for missing values and confirm the inputs')"
-  output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')"
+  output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')"
   output_has_line "$(opt_line '-h, --help' 'show this help')"
   [ -z "$(tail -n 2 <<<"$output" | head -n 1)" ]
   [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
@@ -206,7 +206,7 @@ opt_line() {
 
 @test "V7-14 OUT-01 the Outdated line has the warning glyph in the tty form" {
   fake_git_version 2.47.3
-  run_init --name demo --repo "$REPO" --progress tty
+  run_init --name demo --repo "$REPO" --console tty
   [ "$status" -eq 0 ]
   grep -Eq "^ ! git +Outdated +2\.47\.3 is older than 2\.48; 'up' cannot set worktree\.useRelativePaths\$" <<<"$output" ||
     { echo "$output" >&2; return 1; }
@@ -770,7 +770,7 @@ Next steps:
 }
 
 @test "V7-14 OUT-01 the error line has the glyph in the tty form" {
-  run_init --name demo --repo "$TMP/repos/nope.git" --progress tty
+  run_init --name demo --repo "$TMP/repos/nope.git" --console tty
   [ "$status" -eq 1 ]
   grep -Eq '^ ✘ mnt-workspaces/nope/ +Error +[^ ]' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
@@ -1203,8 +1203,8 @@ Next steps:
   done <<<"$output"
 }
 
-@test "V7-14 OUT-01 --progress tty: glyphs and aligned object and status columns" {
-  run_here --repo "$REPO" --progress tty
+@test "V7-14 OUT-01 --console tty: glyphs and aligned object and status columns" {
+  run_here --repo "$REPO" --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local t
   t=$(tty_lines)
@@ -1216,8 +1216,8 @@ Next steps:
   no_color_codes
 }
 
-@test "V7-14 OUT-01 OUT-04 SBXCTR_PROGRESS=tty selects the tty form" {
-  export SBXCTR_PROGRESS=tty
+@test "V7-14 OUT-01 OUT-04 SBXCTR_CONSOLE=tty selects the tty form" {
+  export SBXCTR_CONSOLE=tty
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   grep -Eq '^ ✔ mnt-home/ +Created *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
@@ -1226,7 +1226,7 @@ Next steps:
 
 @test "V7-14 OUT-01 an existing item gets the skipped glyph or done glyph and Exists in the tty form" {
   mkdir -p "$HERE/mnt-home"
-  run_here --progress tty
+  run_here --console tty
   [ "$status" -eq 0 ]
   grep -Eq '^ (✔|-) mnt-home/ +Exists *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   grep -Eq '^ - mnt-workspaces/ +Skipped +no --repo *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
@@ -1234,7 +1234,7 @@ Next steps:
 
 @test "V7-14 OUT-01 captured tty output has no color even without NO_COLOR" {
   unset NO_COLOR
-  run_here --repo "$REPO" --progress tty
+  run_here --repo "$REPO" --console tty
   [ "$status" -eq 0 ]
   [[ $output == *"✔"* ]]
   no_color_codes
@@ -1270,7 +1270,7 @@ Next steps:
 }
 
 @test "V7-14 OUT-03 tty: the working line has no newline and is erased by the status line" {
-  run_here --repo "$REPO" --progress tty
+  run_here --repo "$REPO" --console tty
   [ "$status" -eq 0 ]
   local re
   re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v8"$'\n'
@@ -1289,50 +1289,50 @@ STUB
   chmod +x "$TMP/stubs/mktemp"
   cd "$HERE" || return 1
   # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" init --here --progress tty </dev/null
+  run "$SCRIPT" init --here --console tty </dev/null
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline before the note; the status line follows
   local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
-@test "OUT-04 --progress beats SBXCTR_PROGRESS" {
-  export SBXCTR_PROGRESS=tty
-  run_here --repo "$REPO" --progress plain
+@test "OUT-04 --console beats SBXCTR_CONSOLE" {
+  export SBXCTR_CONSOLE=tty
+  run_here --repo "$REPO" --console plain
   [ "$status" -eq 0 ]
   output_has_line "mnt-home/ Created"
   [[ $output != *"✔"* ]]
   [[ $output != *$'\r'* ]]
 }
 
-@test "OUT-04 --progress auto with captured stdout is plain; --progress=value works" {
-  run_here --repo "$REPO" --progress=auto
+@test "OUT-04 --console auto with captured stdout is plain; --console=value works" {
+  run_here --repo "$REPO" --console=auto
   [ "$status" -eq 0 ]
   output_has_line "mnt-home/ Created"
   [[ $output != *"✔"* ]]
 }
 
-@test "OUT-04 ER-01 an invalid --progress value is a usage error and changes nothing" {
-  run_here --repo "$REPO" --progress fancy
-  assert_usage_error 'init: --progress takes auto, plain, or tty' init
+@test "OUT-04 ER-01 an invalid --console value is a usage error and changes nothing" {
+  run_here --repo "$REPO" --console fancy
+  assert_usage_error 'init: --console takes auto, tty, or plain' init
   [ -z "$(ls -A "$HERE")" ]
-  run_init --name demo --repo "$REPO" --progress ''
+  run_init --name demo --repo "$REPO" --console ''
   [ "$status" -eq 2 ]
   [ ! -e "$PROJ" ]
 }
 
-@test "OUT-04 an invalid SBXCTR_PROGRESS warns and uses auto" {
-  export SBXCTR_PROGRESS=fancy
+@test "OUT-04 an invalid SBXCTR_CONSOLE warns and uses auto" {
+  export SBXCTR_CONSOLE=fancy
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'fancy'; using auto"
-  [ "$(grep -c "SBXCTR_PROGRESS is 'fancy'" <<<"$stderr")" -eq 1 ]
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'fancy'; using auto"
+  [ "$(grep -c "SBXCTR_CONSOLE is 'fancy'" <<<"$stderr")" -eq 1 ]
   output_has_line "mnt-home/ Created"
 }
 
-@test "OP-08 --progress given twice exits 2" {
-  run_here --progress plain --progress tty
-  assert_usage_error 'init: --progress given twice' init
+@test "OP-08 --console given twice exits 2" {
+  run_here --console plain --console tty
+  assert_usage_error 'init: --console given twice' init
 }
 
 @test "OUT-05 the label lines align their values after the colon" {
@@ -1619,4 +1619,41 @@ Next steps:
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "local files OK 0 mounts, 0 shadows"
+}
+
+# --- width of the tty form (OUT-11 to OUT-13, AD-82) ---
+
+@test "OUT-12 OUT-13 init on a terminal: long clone and fetch details are cut, the hint follows the last status line" {
+  command -v script >/dev/null || skip "script not installed"
+  local cmd last hint long=$TMP/repos/a-long-folder-name-for-the-repo-of-this-test/and-one-more-folder
+  mkdir -p "$long"
+  cp -a "$REPO" "$long/demo.git"
+  printf -v cmd 'cd %q && %q init --here --repo %q </dev/null' "$HERE" "$SCRIPT" "$long/demo.git"
+  run run_in_cols 80 "$cmd"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # the label line of the folder is never cut (OUT-14)
+  output=$(tty_lines | grep -v '^Project folder: ' | sed '/^Next steps:/,$d')
+  max_columns 80
+  grep -Eq '^ ✔ mnt-workspaces/demo/ +Cloned +\.\.\..*/demo\.git$' <<<"$output"
+  last=$(grep -n '^ ✔ ' <<<"$output" | tail -n 1 | cut -d: -f1)
+  hint=$(grep -n "^hint: use '--console plain' to see the full content\$" <<<"$output" | cut -d: -f1)
+  [ "$hint" -eq $((last + 1)) ] || { echo "$output" >&2; return 1; }
+}
+
+@test "OUT-13 a cut working line that the status line erases gives no hint" {
+  local long=$TMP/repos/a-long-folder-name-for-the-base-of-this-test/with-one-more-folder/and-one-more-folder-after-it
+  mkdir -p "$long"
+  cp -a "$BASE_REPO" "$long/base.git"
+  run_here --base-repo "$long/base.git" --console tty
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $output == *" … sbx-base/"*"..."*$'\r\e[2K'* ]] || { printf '%q\n' "$output" >&2; return 1; }
+  [[ $output != *"hint: use '--console plain'"* ]]
+}
+
+@test "V7-14 OUT-14 a failed fetch of init is one Error line and one hint also when stderr has the tty form" {
+  run_here --base-ref nope --console tty
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^ ✘ sbx-base/ ' <<<"$(tty_lines)")" -eq 1 ]
+  [[ $stderr != *'error: '*'error: '* ]]
+  [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 1 ] || { echo "$stderr" >&2; return 1; }
 }

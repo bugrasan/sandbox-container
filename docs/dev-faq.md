@@ -211,14 +211,15 @@ Statements marked "unverified" or "untested" have not been run.
 - Scripts and tests that parse the diff direction must follow it
 
 **How does `sbxctr.sh` decide whether to color a diff or a status line?**
-- Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
-- The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
+- Color is on only when the stream has the terminal form (`--console`, OUT-04), is a terminal (`[ -t 1 ]` or `[ -t 2 ]`), and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
+- One function, `con_color <1|2>`, answers this for stdout and for stderr
+- For a diff, the script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
 - So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
 - The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
 - One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
 - The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
-- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same test: their glyph is colored only in the tty form, with stdout a terminal and `NO_COLOR` unset; `✔` is green, `!` yellow, `✘` red, and `-` plain
-- `--progress tty` in a pipe gives glyphs and columns, but no color
+- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same function; `✔` is green, `!` yellow, `✘` red, and `-` plain
+- `--console tty` in a pipe gives glyphs, columns, and the width limit of 120 columns, but no color; `--console plain` on a terminal gives no color either
 - Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` on stderr is cyan under the same test for stderr
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 

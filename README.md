@@ -140,7 +140,7 @@ Next steps:
 
 Every command that changes or checks files prints such status lines.
 On a terminal they have glyphs and aligned columns; in a pipe or a file they are plain lines such as `sbx-base/ Fetched v8`.
-`--progress auto|plain|tty` or `SBXCTR_PROGRESS` picks the form; see `INSTRUCTIONS.md`, "Output".
+`--console auto|tty|plain` or `SBXCTR_CONSOLE` picks the form; the terminal form cuts long cells to the width of the terminal (80 to 120 columns), and `plain` shows them in full; see `INSTRUCTIONS.md`, "Output".
 Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
 The `cd` line appears only when you are not in the project folder already.
 

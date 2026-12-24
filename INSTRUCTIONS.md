@@ -213,7 +213,7 @@ On a terminal, a status line holds a glyph, the object, a status word, and optio
 - The status word is a capitalized past tense or state, for example `Created`, `Exists`, `Skipped`, `Fetched`, `Up to date`, `Written`, `OK`, `Missing`, or `Error`
 - The objects and the status words of one command line up in columns
 - A slow step (a clone, a fetch, an image pull) first shows a working line such as ` … sbx-base/  Fetching  <repo> at <ref>`; the status line replaces it
-- Colors follow the rule of diffs: only on a terminal and with `NO_COLOR` unset
+- Colors follow the rule of diffs: only in the terminal form, on a terminal, and with `NO_COLOR` unset
 - Lines are only appended; the terminal form rewrites only the working line of the current step
 
 In a pipe or a file, the plain form prints the same lines with single spaces, no glyph, no color, and the working line as a line of its own:
@@ -225,16 +225,23 @@ squid.conf Changed
 squid.conf Stale see 'sbxctr diff squid.conf'
 ```
 
-`--progress <mode>` or `SBXCTR_PROGRESS` picks the form, as in BuildKit:
-- `auto` (default): the terminal form when stdout is a terminal, else the plain form
-- `plain`: the plain form, also on a terminal
+`--console <form>` or `SBXCTR_CONSOLE` picks the form of all output, also of errors, warnings, and hints:
 - `tty`: the terminal form, also in a pipe
-- The option beats the environment variable; an invalid option value is a usage error (exit code 2), and an invalid `SBXCTR_PROGRESS` warns `SBXCTR_PROGRESS is '<v>'; using auto`
-- Output of other tools, such as `docker-compose`, `podman`, and `git diff`, passes through unchanged; the commands that run them take no `--progress`
+- `plain`: the plain form, also on a terminal
+- `auto` (default) picks one of the two: the terminal form when the stream is a terminal and `TERM` is not `dumb`, else the plain form; stdout and stderr pick for themselves
+- Every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the environment variable works for all commands
+- The option beats the environment variable; an invalid option value is a usage error (exit code 2), and an invalid `SBXCTR_CONSOLE` warns `SBXCTR_CONSOLE is '<v>'; using auto`
+- Output of other tools, such as `docker-compose`, `podman`, and `git diff`, passes through unchanged
+
+The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
+- A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr.sh`, other text at its end
+- After a table with a cut cell, one line `hint: use '--console plain' to see the full content` follows
+- The details of `!` and `✘` lines, and errors, warnings, and hints on stderr, wrap at blanks instead; on stderr, text in single quotes, such as a command, stays in one line
+- Label lines, command blocks, diffs, generated files, and help are never cut or wrapped
 
 Label lines such as `Project folder:` and `Project name:` align their values after the colon, as `git log` does.
 Errors, warnings, and hints stay on stderr with the prefix `sbxctr: error:`, `sbxctr: warning:`, or `hint:`; status lines never carry the `sbxctr:` prefix.
-Scripts that parse the output should use `--progress plain`.
+Scripts that parse the output should use `--console plain`.
 
 ### Hints
 
@@ -1180,7 +1187,7 @@ Completed words:
 | `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
-- The commands with status lines (section 1, "Output") also complete `--progress`, and after it `auto`, `plain`, and `tty`
+- The commands that take `--console` (section 1, "Output") also complete it, and after it `auto`, `tty`, and `plain`
 - `--write` for bash writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr.sh`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr.sh`
   - bash-completion loads these files by command name, so `sbxctr` and each alias get a symlink with the value `sbxctr.sh` in the same folder
 - `--write` for zsh writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`

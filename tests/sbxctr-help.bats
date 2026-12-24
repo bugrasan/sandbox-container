@@ -723,8 +723,8 @@ check_cmd_help() {
   done
 }
 
-# Option line of --progress (OUT-04)
-PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
+# Option line of --console (OUT-04)
+CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
 
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
@@ -738,10 +738,10 @@ PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
     '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
-    '--interactive|ask for missing values and confirm the inputs' "$PROGRESS_OPT"
+    '--interactive|ask for missing values and confirm the inputs' "$CONSOLE_OPT"
   check_cmd_help update 'update [--dry-run]' \
     'Fetch the base snapshot again and list the shadows that became stale.' \
-    '--dry-run|update: change nothing; gen: print to stdout' "$PROGRESS_OPT"
+    '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
     '--service <name>|service: agent (default), proxy, or broker' \
@@ -783,7 +783,7 @@ Options:
   --aliases <list>          extra command names, comma-separated (key aliases)
   --write                   install into the user completion folder
   --force                   allow tagged builds and replace existing targets
-  --progress <mode>         progress output: auto, plain, or tty
+  --console <form>          output form: auto, tty, or plain
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -806,7 +806,7 @@ Options:
   --completion <list>       shells for completion, comma-separated: bash, zsh
   --no-completion           install no shell completion
   --force                   allow tagged builds and replace existing targets
-  --progress <mode>         progress output: auto, plain, or tty
+  --console <form>          output form: auto, tty, or plain
   -h, --help                show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -841,44 +841,88 @@ EOF
 @test "H-08 H-09 H-10 V7-06 help of the config commands" {
   local user='--user|use the user file' project='--project|use the project file'
   check_cmd_help 'config show' 'config show [--user|--project]' \
-    'Show effective values and where each one comes from.' "$user" "$project"
+    'Show effective values and where each one comes from.' "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config path' 'config path [--user|--project]' \
-    'Print the config file paths.' "$user" "$project"
+    'Print the config file paths.' "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config gen' \
     'config gen --user|--project [--dry-run|--diff|--force]' \
     'Write a commented config template.' "$user" "$project" \
     '--dry-run|update: change nothing; gen: print to stdout' \
     '--diff|print a diff; write nothing' \
-    '--force|overwrite an existing target; keep a backup' "$PROGRESS_OPT"
+    '--force|overwrite an existing target; keep a backup' "$CONSOLE_OPT"
   check_cmd_help 'config keys' 'config keys' \
-    'List every key with sections, default, and explanation.'
+    'List every key with sections, default, and explanation.' "$CONSOLE_OPT"
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
     'Check the config files; in a project also base, shadows, and mounts.' \
-    "$user" "$project" "$PROGRESS_OPT"
+    "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
     '--update|merge new mount folders into the file (default)' \
     '--force|overwrite an existing target; keep a backup' \
-    '--diff|print a diff; write nothing' "$PROGRESS_OPT"
+    '--diff|print a diff; write nothing' "$CONSOLE_OPT"
 }
 
-@test "OUT-04 H-10 every command with status lines lists --progress; the others do not" {
+@test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
   local want words
-  want=$(printf '  %-26s%s' '--progress <mode>' 'progress output: auto, plain, or tty')
+  want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
   for words in init update shadow "config mounts" "config gen" "config validate" \
-    "images lock" "images update" install completion doctor; do
+    "images lock" "images update" install completion doctor "config show" \
+    "config path" "config keys" build up ps stop start down proxy-restart \
+    broker-restart broker-check "pm test" "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
     [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | tail -n 2 | head -n 1)" = \
       "$(printf '  %-26s%s' '-h, --help' 'show this help')" ] || { echo "help $words: -h not last" >&2; return 1; }
   done
-  for words in diff exec "config show" "config path" "config keys" "pm up" up build \
-    ps "pm down" "pm test" help; do
+  for words in diff exec dk help; do
     # shellcheck disable=SC2086
     run_help help $words
-    [[ $output != *--progress* ]] || { echo "help $words lists --progress" >&2; return 1; }
+    [[ $output != *--console* ]] || { echo "help $words lists --console" >&2; return 1; }
   done
+}
+
+@test "OUT-04 every command refuses an invalid --console value, before it looks for a project" {
+  local words topic
+  cd "$PLAIN"
+  for words in init update shadow "config mounts" "config validate" "images lock" \
+    "images update" install doctor "config show" "config path" "config keys" \
+    build up ps stop start down proxy-restart broker-restart broker-check test \
+    "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
+    "pm broker-restart" "pm broker-check" "pm test"; do
+    topic=${words%% *}
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" $words --console always
+    assert_usage_error "$words: --console takes auto, tty, or plain" "$topic" ||
+      { echo "$words" >&2; return 1; }
+  done
+}
+
+@test "OUT-04 the old option --progress and the exempt commands with --console are unknown options" {
+  local c
+  cd "$PLAIN"
+  for c in init update up "config show"; do
+    # shellcheck disable=SC2086
+    run --separate-stderr "$SCRIPT" $c --progress plain
+    assert_usage_error "$c: unknown option '--progress'" "${c%% *}"
+  done
+  for c in exec diff help; do
+    run --separate-stderr "$SCRIPT" $c --console plain
+    [ "$status" -eq 2 ]
+    [[ $stderr == "sbxctr.sh: error: $c: unknown option '--console'"* ]]
+  done
+}
+
+@test "OUT-04 an invalid SBXCTR_CONSOLE warns once before an early usage error" {
+  export SBXCTR_CONSOLE=loud
+  run --separate-stderr "$SCRIPT" bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
+sbxctr.sh: error: unknown command 'bogus'
+see 'sbxctr.sh help'" ]
+  run --separate-stderr "$SCRIPT" config keys
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto" ]
 }
 
 # Option lines of H-10 for the broker run options
@@ -887,7 +931,7 @@ GRACE_OPT='--revoke-grace <sec>|seconds to keep the old token, this run only'
 NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 
 # Checks the help of broker-check (H-08, H-09): usage $2, two description
-# lines, no option but -h, and the exit code footer; $1: the typed words
+# lines, no option but --console and -h, and the exit code footer; $1: the typed words
 check_broker_check_help() {
   local form
   for form in "$1 -h" "$1 --help" "help $1"; do
@@ -895,7 +939,8 @@ check_broker_check_help() {
     [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr $2" ] || { echo "$form: $output" >&2; return 1; }
     output_has_line 'Check the broker, the token, and gh in the agent (needs [broker] enabled).'
     output_has_line 'Report only; exit 1 if a check fails.'
-    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 1 ]
+    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 2 ]
+    output_has_line '  --console <form>          output form: auto, tty, or plain'
     output_has_line '  -h, --help                show this help'
     [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
   done
@@ -912,42 +957,42 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
 @test "H-08 H-09 H-10 V7-06 help of the pm commands" {
   # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
   check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images'
+    '--pull|pull newer base images' "$CONSOLE_OPT"
   check_cmd_help 'pm up' 'pm up [--build] [--unsafe] [options]' 'Start the sandbox.' \
-    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help 'pm ps' 'pm ps' 'List the containers.'
-  check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.'
+    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
+  check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm start' 'pm start [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
+    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
-    "$NOW_OPT"
+    "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
-    'Check squid.conf with squid and restart the proxy.'
+    'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
   check_cmd_help 'pm broker-restart' \
     'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
-    "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.'
+    "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
   check_cmd_help build 'build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images'
+    '--pull|pull newer base images' "$CONSOLE_OPT"
   check_cmd_help up 'up [--build] [--unsafe] [options]' 'Start the sandbox.' \
-    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help ps ps 'List the containers.'
-  check_cmd_help stop stop 'Stop the containers.'
+    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
+  check_cmd_help stop stop 'Stop the containers.' "$CONSOLE_OPT"
   check_cmd_help start 'start [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT"
+    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
-    "$NOW_OPT"
+    "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help proxy-restart proxy-restart \
-    'Check squid.conf with squid and restart the proxy.'
+    'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
   check_cmd_help broker-restart \
     'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
     'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
-    "$RT_OPT" "$GRACE_OPT"
-  check_cmd_help test test 'Run the acceptance tests.'
+    "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help test test 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-09 aliases are shown as config and pm in the command help" {

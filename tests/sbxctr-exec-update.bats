@@ -386,7 +386,7 @@ Fetch the base snapshot again and list the shadows that became stale.
 
 Options:
 $(opt_line '--dry-run' 'update: change nothing; gen: print to stdout')
-$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')
+$(opt_line '--console <form>' 'output form: auto, tty, or plain')
 $(opt_line '-h, --help' 'show this help')
 
 Exit codes: 0 ok, 1 error, 2 usage"
@@ -401,8 +401,8 @@ Exit codes: 0 ok, 1 error, 2 usage"
 sbx-base/ Up to date v8" ]
 }
 
-@test "OUT-01 OUT-04 update --progress tty: the done glyph, and the working line erased" {
-  run --separate-stderr "$SCRIPT" update --progress tty
+@test "OUT-01 OUT-04 update --console tty: the done glyph, and the working line erased" {
+  run --separate-stderr "$SCRIPT" update --console tty
   [ "$status" -eq 0 ]
   local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v8\$"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
@@ -419,14 +419,14 @@ sbx-base/ Up to date v8" ]
   [[ $output != *"changed:"* ]]
 }
 
-@test "OUT-04 update: an invalid --progress is a usage error; an invalid env warns" {
-  run "$SCRIPT" update --progress maybe
+@test "OUT-04 update: an invalid --console is a usage error; an invalid env warns" {
+  run "$SCRIPT" update --console maybe
   [ "$status" -eq 2 ]
-  assert_usage_output 'update: --progress takes auto, plain, or tty' update
-  export SBXCTR_PROGRESS=maybe
+  assert_usage_output 'update: --console takes auto, tty, or plain' update
+  export SBXCTR_CONSOLE=maybe
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'maybe'; using auto"
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'maybe'; using auto"
   output_has_status "sbx-base/ Up to date v8"
 }
 
@@ -610,6 +610,17 @@ first_line() {
   run ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
 }
 
+@test "UP-09 OUT-04 --rebuild passes an explicit --console on to pm down and pm up" {
+  # each run of the script warns about the env value; an explicit form does not
+  export SBXCTR_CONSOLE=loud
+  run --separate-stderr "$SCRIPT" update --rebuild --console plain
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$stderr" = "$WARNING" ]
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "SBXCTR_CONSOLE is 'loud'" <<<"$stderr")" -eq 3 ]
+}
+
 @test "UP-09 V7-16 CM-05 --rebuild builds the services with a build key and pulls the others" {
   mkdir -p "$LOCAL/images/agent"
   printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
@@ -697,10 +708,10 @@ first_line() {
   output_has_line "sbx-base/ Fetching $BASE_REPO at v9"
 }
 
-@test "CM-05 OUT-03 --rebuild --progress tty: the warning never lands in the working line" {
+@test "CM-05 OUT-03 --rebuild --console tty: the warning never lands in the working line" {
   release_v9_squid
   # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" update --rebuild --progress tty
+  run "$SCRIPT" update --rebuild --console tty
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline, then the warning; the Updated line
   # comes after pm down and the swap

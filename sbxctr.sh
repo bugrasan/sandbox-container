@@ -66,6 +66,124 @@ CANDIDATES=() ENTRY_SRC=() ENTRY_TGT=() ENTRY_MODE=() LOOSE_TGT=()
 PROBLEMS=() RESULT=()
 INIT_FAILED=0
 
+# --- console form, width, and color (OUT-04, OUT-11 to OUT-14, AD-82) ---
+
+# Form (plain or tty) and width W of stdout [1] and stderr [2]. console_mode
+# sets them once, in the script's own shell, as $(...) would hide a terminal
+CON_FORM=() CON_W=()
+# 1 after con_cut cut a cell, 2 after cut_hint told the user (OUT-13)
+CON_CUT=0
+# Results of con_cut and con_wrap
+CUT='' WRAP=''
+
+# OUT-04, OUT-11: sets CON_FORM and CON_W from the option --console, else
+# SBXCTR_CONSOLE. An invalid option is a usage error, an invalid env value
+# warns; both print after the forms are set, as printing needs them
+console_mode() {
+  local v=${SBXCTR_CONSOLE:-auto} bad=0 fd size
+  ! opt_set --console || v=${OPTS[--console]}
+  if [[ $v != @(auto|tty|plain) ]]; then bad=1 v=auto; fi
+  for fd in 1 2; do
+    CON_FORM[fd]=$v CON_W[fd]=120
+    if [ "$v" = auto ]; then
+      if [ -t "$fd" ] && [ "${TERM-}" != dumb ]; then CON_FORM[fd]='tty'
+      else CON_FORM[fd]='plain'; fi
+    fi
+    if [ "${CON_FORM[fd]}" = plain ] || [ ! -t "$fd" ]; then continue; fi
+    # stty asks its stdin; the size is "<rows> <columns>", 0 when unknown
+    { size=$(stty size 2>/dev/null) || size=''; } <&"$fd"
+    size=${size##* }
+    [[ $size =~ ^[1-9][0-9]*$ ]] || continue
+    CON_W[fd]=$((size < 80 ? 80 : size > 120 ? 120 : size))
+  done
+  ((bad)) || return 0
+  ! opt_set --console || uerr "--console takes auto, tty, or plain"
+  warn "SBXCTR_CONSOLE is '$SBXCTR_CONSOLE'; using auto"
+}
+
+# Succeeds when stream $1 (1 or 2) has the tty form; an early usage error
+# comes before parse_opts has set the forms
+con_tty() {
+  ((${#CON_FORM[@]})) || console_mode
+  [ "${CON_FORM[$1]}" = tty ]
+}
+
+# OUT-04: succeeds when stream $1 (1 or 2) gets color
+con_color() { con_tty "$1" && [ -t "$1" ] && [ -z "${NO_COLOR+set}" ]; }
+
+# Prints line $3 on stream $1, in color $2 (SGR code) if the stream gets color
+con_put() {
+  local s=$3
+  if con_color "$1"; then s=$'\e['$2'm'$s$'\e[0m'; fi
+  printf '%s\n' "$s" >&"$1"
+}
+
+# OUT-14: prints message $1 on stderr, wrapped in the tty form, in color $2
+# if given; the codes go around the wrapped text, so no length counts them
+con_err() {
+  # con_tty can warn, and so set WRAP, on its first call
+  if con_tty 2; then con_wrap "$1" "${CON_W[2]}" 2; else WRAP=$1; fi
+  if [ -n "${2-}" ]; then con_put 2 "$2" "$WRAP"; else printf '%s\n' "$WRAP" >&2; fi
+}
+
+# OUT-12: sets CUT to table cell $1; in the tty form cut to $2 columns: a path
+# at its start, as its end tells paths apart, other text at its end
+con_cut() {
+  CUT=$1
+  { con_tty 1 && ((${#1} > $2)); } || return 0
+  ((CON_CUT)) || CON_CUT=1
+  if [[ $1 == [/~]* || ( $1 == */* && $1 != *[[:blank:]]* ) ]]; then
+    CUT=...${1:${#1}-$2+3}
+  else
+    CUT=${1:0:$2-3}...
+  fi
+}
+
+# OUT-13: prints the one hint about cut cells, below the table; commands
+# call it after their last table line and before every exit after a table
+cut_hint() {
+  { ((CON_CUT == 1)) && hints_on; } || return 0
+  CON_CUT=2
+  con_put 1 36 "hint: use '--console plain' to see the full content"
+}
+
+# OUT-14: sets WRAP to text $1 with its first line wrapped at blanks to $2
+# columns; new lines start with $3 spaces. Text in single quotes stays in one
+# line, also when it is longer; only a table cell ($3 = 0), which must not be
+# wider than the table, breaks it then
+con_wrap() {
+  local rest=${1%%$'\n'*} tail pad w p unit='' line='' out='' open=0 more=1 first=1
+  # a quote opens after a blank, '(', or the line start, and closes before a
+  # blank, punctuation, or the line end; others are apostrophes
+  local opens="(^|\\()'(.*)\$" closes="'([],.;:!?) ]|\$)"
+  local -a parts
+  WRAP=$1
+  ((${#rest} > $2)) || return 0
+  tail=${1#"$rest"}
+  printf -v pad '%*s' "$3" ''
+  while ((more)); do
+    w=${rest%% *}
+    if [ "$w" = "$rest" ]; then more=0 rest=''; else rest=${rest#* }; fi
+    if ((open)); then
+      [[ ! $w =~ $closes ]] || open=0
+    # an unclosed quote is plain text
+    elif [[ $w =~ $opens && ! ${BASH_REMATCH[2]} =~ $closes && $rest =~ $closes ]]; then
+      open=1
+    fi
+    unit+=$w
+    if ((open)); then unit+=' '; continue; fi
+    parts=("$unit") unit=''
+    if (($3 == 0 && ${#parts[0]} > $2)); then read -ra parts <<<"${parts[0]}"; fi
+    for p in "${parts[@]}"; do
+      if ((first)); then line=$p first=0
+      elif ((${#line} + 1 + ${#p} <= $2)); then line+=" $p"
+      else out+=$line$'\n' line=$pad$p
+      fi
+    done
+  done
+  WRAP=$out$line$tail
+}
+
 # --- help and option parsing ---
 
 # Words and topic that uerr prints; parse_opts and the group dispatchers set them
@@ -73,12 +191,12 @@ CMD_NAME='' SEE=''
 
 # Prints the error $* in the one form of all error lines (O106); the program
 # name tells it apart from the output of podman, Compose, and Git
-err_line() { echo "$PROG: error: $*" >&2; }
+err_line() { con_err "$PROG: error: $*"; }
 
 # Usage error: two lines on stderr, no usage text, exit 2
 uerr() {
   err_line "${CMD_NAME:+$CMD_NAME: }$*"
-  echo "see '$PROG help${SEE:+ $SEE}'" >&2
+  con_err "see '$PROG help${SEE:+ $SEE}'"
   exit 2
 }
 
@@ -223,8 +341,8 @@ cmd_info() {
   local diff='--diff|print a diff; write nothing'
   local rt='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
   local grace='--revoke-grace <sec>|seconds to keep the old token, this run only'
-  # OUT-04: the commands with status lines
-  local prog='--progress <mode>|progress output: auto, plain, or tty'
+  # OUT-04: every command except help, dk, exec, and diff
+  local con='--console <form>|output form: auto, tty, or plain'
   CI_OPTS=()
   case $1 in
     init)
@@ -238,26 +356,26 @@ cmd_info() {
         '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
         "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
-        '--interactive|ask for missing values and confirm the inputs' "$prog") ;;
+        '--interactive|ask for missing values and confirm the inputs' "$con") ;;
     update)
       CI_USAGE='update [--dry-run]'
       CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
-      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout' "$prog") ;;
+      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout' "$con") ;;
     shadow)
       CI_USAGE='shadow [--ack] <file>'
       CI_DESC='Copy a base file to sbx-local/ to edit it, or accept a changed base.'
-      CI_OPTS=('--ack|accept the current base file as the new ancestor' "$prog") ;;
+      CI_OPTS=('--ack|accept the current base file as the new ancestor' "$con") ;;
     diff)
       CI_USAGE='diff <file>'
       CI_DESC='Show a 3-way merge of the shadow, its ancestor, and the base file.' ;;
     'images lock')
       CI_USAGE='images lock'
       CI_DESC='Pull the published images and write their digests to the lock.'
-      CI_OPTS=("$prog") ;;
+      CI_OPTS=("$con") ;;
     'images update')
       CI_USAGE='images update'
       CI_DESC='Pull the images again and rewrite the lock.'
-      CI_OPTS=("$prog") ;;
+      CI_OPTS=("$con") ;;
     exec)
       CI_USAGE='exec [--service agent|proxy|broker] [--] [<command>...]'
       CI_DESC='Run a command in a running container of this project (default: bash).'
@@ -268,7 +386,7 @@ cmd_info() {
       CI_DESC='Print the shell completion script, or install it with --write.'
       CI_OPTS=('--aliases <list>|extra command names, comma-separated (key aliases)'
         '--write|install into the user completion folder'
-        '--force|allow tagged builds and replace existing targets' "$prog") ;;
+        '--force|allow tagged builds and replace existing targets' "$con") ;;
     install)
       CI_USAGE='install [--install-dir <dir>] [--aliases <list>] [options]'
       CI_DESC='Install sbxctr.sh, the sbxctr and alias links, and shell completion.'
@@ -276,7 +394,7 @@ cmd_info() {
         '--aliases <list>|extra command names, comma-separated (key aliases)'
         '--completion <list>|shells for completion, comma-separated: bash, zsh'
         '--no-completion|install no shell completion'
-        '--force|allow tagged builds and replace existing targets' "$prog") ;;
+        '--force|allow tagged builds and replace existing targets' "$con") ;;
     help)
       CI_USAGE='help [<group> | <command>]'
       CI_DESC='Show the short help, or help for a group or command.' ;;
@@ -284,66 +402,69 @@ cmd_info() {
       CI_USAGE=doctor
       CI_DESC='Check the tools and settings on this host; starts nothing.
 Exit 1 if a required check fails.'
-      CI_OPTS=("$prog") ;;
+      CI_OPTS=("$con") ;;
     dk)
       CI_USAGE=dk
       CI_DESC='Docker runtime; not implemented yet.' ;;
     'config show')
       CI_USAGE='config show [--user|--project]'
       CI_DESC='Show effective values and where each one comes from.'
-      CI_OPTS=("$user" "$project") ;;
+      CI_OPTS=("$user" "$project" "$con") ;;
     'config path')
       CI_USAGE='config path [--user|--project]'
       CI_DESC='Print the config file paths.'
-      CI_OPTS=("$user" "$project") ;;
+      CI_OPTS=("$user" "$project" "$con") ;;
     'config gen')
       CI_USAGE='config gen --user|--project [--dry-run|--diff|--force]'
       CI_DESC='Write a commented config template.'
       CI_OPTS=("$user" "$project"
         '--dry-run|update: change nothing; gen: print to stdout' "$diff"
-        "--force|$force" "$prog") ;;
+        "--force|$force" "$con") ;;
     'config keys')
       CI_USAGE='config keys'
-      CI_DESC='List every key with sections, default, and explanation.' ;;
+      CI_DESC='List every key with sections, default, and explanation.'
+      CI_OPTS=("$con") ;;
     'config validate')
       CI_USAGE='config validate [--user|--project]'
       CI_DESC='Check the config files; in a project also base, shadows, and mounts.'
-      CI_OPTS=("$user" "$project" "$prog") ;;
+      CI_OPTS=("$user" "$project" "$con") ;;
     'config mounts')
       CI_USAGE='config mounts [--update|--force] [--diff]'
       CI_DESC='Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
       CI_OPTS=('--update|merge new mount folders into the file (default)'
-        "--force|$force" "$diff" "$prog") ;;
+        "--force|$force" "$diff" "$con") ;;
     build | 'pm build')
       CI_USAGE="$1 [--pull]"
       CI_DESC='Build the local images.'
-      CI_OPTS=('--pull|pull newer base images') ;;
+      CI_OPTS=('--pull|pull newer base images' "$con") ;;
     up | 'pm up')
       CI_USAGE="$1 [--build] [--unsafe] [options]"
       CI_DESC='Start the sandbox.'
       CI_OPTS=('--build|build the images first'
-        '--unsafe|start despite failed invariant checks' "$rt" "$grace") ;;
-    ps | 'pm ps') CI_USAGE=$1 CI_DESC='List the containers.' ;;
-    stop | 'pm stop') CI_USAGE=$1 CI_DESC='Stop the containers.' ;;
+        '--unsafe|start despite failed invariant checks' "$rt" "$grace" "$con") ;;
+    ps | 'pm ps') CI_USAGE=$1 CI_DESC='List the containers.' CI_OPTS=("$con") ;;
+    stop | 'pm stop') CI_USAGE=$1 CI_DESC='Stop the containers.' CI_OPTS=("$con") ;;
     start | 'pm start')
       CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
       CI_DESC='Start stopped containers.'
-      CI_OPTS=("$rt" "$grace") ;;
+      CI_OPTS=("$rt" "$grace" "$con") ;;
     down | 'pm down')
       CI_USAGE="$1 [--now]"
       CI_DESC='Remove the containers and their volumes.'
-      CI_OPTS=('--now|stop fast; per-container timeout, default 3 s') ;;
+      CI_OPTS=('--now|stop fast; per-container timeout, default 3 s' "$con") ;;
     proxy-restart | 'pm proxy-restart')
-      CI_USAGE=$1 CI_DESC='Check squid.conf with squid and restart the proxy.' ;;
+      CI_USAGE=$1 CI_DESC='Check squid.conf with squid and restart the proxy.'
+      CI_OPTS=("$con") ;;
     broker-restart | 'pm broker-restart')
       CI_USAGE="$1 [--max-runtime <dur>] [--revoke-grace <sec>]"
       CI_DESC='Restart the token broker and load the GitHub App key (needs [broker] enabled).'
-      CI_OPTS=("$rt" "$grace") ;;
+      CI_OPTS=("$rt" "$grace" "$con") ;;
     broker-check | 'pm broker-check')
       CI_USAGE=$1
       CI_DESC='Check the broker, the token, and gh in the agent (needs [broker] enabled).
-Report only; exit 1 if a check fails.' ;;
-    test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' ;;
+Report only; exit 1 if a check fails.'
+      CI_OPTS=("$con") ;;
+    test | 'pm test') CI_USAGE=$1 CI_DESC='Run the acceptance tests.' CI_OPTS=("$con") ;;
     *) die "internal error: no help for '$1'" ;;
   esac
 }
@@ -442,6 +563,12 @@ parse_opts() {
   esac
   case $display in
     up | start | broker-restart | 'pm up' | 'pm start' | 'pm broker-restart') check_run_opts ;;
+  esac
+  # OUT-04: an invalid --console is a usage error before any change; help
+  # never needs the form, and completion takes the option only with --write
+  case $display in
+    help | completion) ;;
+    *) console_mode ;;
   esac
 }
 
@@ -543,15 +670,11 @@ hints_on() {
 }
 
 # Prints hint $1 (HN-01: "hint: " and its first line; later lines come
-# indented) on stderr, cyan on a terminal without NO_COLOR (HN-06);
-# nothing for an empty hint or with hints off
+# indented) on stderr, cyan by the rule of con_color (HN-06); nothing for an
+# empty hint or with hints off
 print_hint() {
   { [ -n "$1" ] && hints_on; } || return 0
-  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[36m%s\e[0m\n' "hint: $1" >&2
-  else
-    printf '%s\n' "hint: $1" >&2
-  fi
+  con_err "hint: $1" 36
 }
 
 # HN-03: splits message $1 at its last '; run', '; use', or '; see' into
@@ -599,7 +722,7 @@ die() {
 # lines (OUT-08): "<file>:<line>: <text>" has the subject <file>:<line>
 WARN_AS=warning WARN_COUNT=0
 warn() {
-  local line="$PROG: $WARN_AS: $*"
+  local line="$PROG: warning: $*"
   WARN_COUNT=$((WARN_COUNT + 1))
   if [ "$WARN_AS" = status ]; then
     line=$*
@@ -612,51 +735,26 @@ warn() {
   fi
   # OUT-03: a warning never lands in an open tty working line
   st_close
-  if [ "$WARN_AS" = warning ] && [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[38;5;208m%s\e[0m\n' "$line" >&2
-  else
-    printf '%s\n' "$line" >&2
-  fi
+  con_err "$line" '38;5;208'
 }
 
 # --- status lines (OUT-01 to OUT-05 of docs/spec-cli.md, AD-77) ---
 
-# Progress mode (OUT-04): plain or tty, empty until progress_mode sets it;
-# ST_COLOR is 1 when the tty glyphs get colors (CF-09)
-ST_MODE='' ST_COLOR=0
 # Widths of the object and status columns of the tty form (OUT-01); they only
 # grow: st_cols declares the objects and words a command knows up front
 ST_OW=0 ST_SW=0
+# 1 when a line known so far has details; they need a part of the width
+ST_DETS=0
 # Hold mode buffers tty lines until st_flush, so a command whose objects are
 # known only at its end still lines up its columns; plain lines never wait
 ST_HOLD=0 ST_BUF=()
-# The DRY-RUN MODE prefix (OUT-10, CM-05); an open tty working line (OUT-03);
+# The DRY-RUN MODE prefix (OUT-10, CM-05); an open tty working line (OUT-03),
+# and whether it has a cut cell, which counts only when the line stays;
 # ST_MUTE=1 drops status lines (a --diff run changes nothing)
-ST_DRY='' ST_WORK=0 ST_MUTE=0
-# The details with indented later lines, that st_det sets
-ST_DET=''
-
-# OUT-04: sets ST_MODE from the option --progress of OPTS, else env
-# SBXCTR_PROGRESS; auto is tty when stdout is a terminal. An invalid option is
-# a usage error; an invalid env value warns and counts as auto
-progress_mode() {
-  local v
-  if opt_set --progress; then
-    v=${OPTS[--progress]}
-    [[ $v == @(auto|plain|tty) ]] || uerr "--progress takes auto, plain, or tty"
-  else
-    v=${SBXCTR_PROGRESS:-auto}
-    if [[ $v != @(auto|plain|tty) ]]; then
-      warn "SBXCTR_PROGRESS is '$v'; using auto"
-      v=auto
-    fi
-  fi
-  if [ "$v" = auto ]; then
-    if [ -t 1 ]; then v='tty'; else v='plain'; fi
-  fi
-  ST_MODE=$v ST_COLOR=0
-  if [ "$v" = tty ] && [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then ST_COLOR=1; fi
-}
+ST_DRY='' ST_WORK=0 ST_WORK_CUT=0 ST_MUTE=0
+# The details with indented later lines, that st_det sets, and the line of
+# st_row
+ST_DET='' ST_ROW=''
 
 # Widens the tty columns for objects $@; the words after '--' are status words
 st_cols() {
@@ -672,25 +770,49 @@ st_cols() {
   done
 }
 
+# OUT-01, OUT-12: sets ST_ROW to the tty line of kind $1 (ok, skip, warn,
+# err) with glyph $2, object $3 (with its prefix), word $4, and details $5,
+# at most W columns wide: the object leaves at least 40 columns for details;
+# the details of warn and err wrap, as they say what to do, others are cut
+st_row() {
+  local g=$2 ow col max l out=''
+  local -a ls
+  [ -z "$5" ] || ST_DETS=1
+  ((${#3} <= ST_OW)) || ST_OW=${#3}
+  ((${#4} <= ST_SW)) || ST_SW=${#4}
+  # a line is ' <glyph> ', the object, 2 blanks, the word, 2 blanks, details
+  ow=$((CON_W[1] - ST_SW - (ST_DETS ? 47 : 5)))
+  ((ow < ST_OW)) || ow=$ST_OW
+  con_cut "${3#"$ST_DRY"}" $((ow - ${#ST_DRY}))
+  CUT=$ST_DRY$CUT
+  printf -v ST_ROW ' %s %s%*s  %s' "$g" "$CUT" $((ow - ${#CUT})) '' "$4"
+  [ -n "$5" ] || return 0
+  col=$((ow + ST_SW + 7)) max=$((CON_W[1] - ow - ST_SW - 7))
+  mapfile -t ls <<<"$5"
+  for l in "${ls[@]}"; do
+    case $1 in
+      warn | err) con_wrap "$l" "$max" 0; out+=$'\n'$WRAP ;;
+      *) con_cut "$l" "$max"; out+=$'\n'$CUT ;;
+    esac
+  done
+  st_det "${out#$'\n'}" "$col"
+  printf -v ST_ROW '%s%*s  %s' "$ST_ROW" $((ST_SW - ${#4})) '' "$ST_DET"
+}
+
 # Prints the tty status line of kind $1 (ok, skip, warn, err), object $2
 # (with its prefix), word $3, and details $4; it erases an open working line
 st_tty() {
-  local g c o=$2 line
+  local g c
   case $1 in
     ok) g=✔ c=32 ;;
     warn) g=! c=33 ;;
     err) g=✘ c=31 ;;
     *) g=- c='' ;;
   esac
-  if ((ST_COLOR)) && [ -n "$c" ]; then g=$'\e['$c'm'$g$'\e[0m'; fi
-  ((${#o} <= ST_OW)) || ST_OW=${#o}
-  ((${#3} <= ST_SW)) || ST_SW=${#3}
-  printf -v line ' %s %s%*s  %s' "$g" "$o" $((ST_OW - ${#o})) '' "$3"
-  # the details column starts after ' <glyph> ', the object, 2, the word, 2
-  st_det "${4-}" $((ST_OW + ST_SW + 7))
-  [ -z "$4" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#3})) '' "$ST_DET"
-  if ((ST_WORK)); then line=$'\r\e[2K'$line ST_WORK=0; fi
-  printf '%s\n' "$line"
+  if [ -n "$c" ] && con_color 1; then g=$'\e['$c'm'$g$'\e[0m'; fi
+  st_row "$1" "$g" "$2" "$3" "$4"
+  if ((ST_WORK)); then ST_ROW=$'\r\e[2K'$ST_ROW ST_WORK=0; fi
+  printf '%s\n' "$ST_ROW"
 }
 
 # OUT-01: one status line of kind $1 (ok, skip, warn, err) for object $2 with
@@ -698,8 +820,7 @@ st_tty() {
 st_line() {
   local o=$ST_DRY$2
   ((!ST_MUTE)) || return 0
-  [ -n "$ST_MODE" ] || progress_mode
-  if [ "$ST_MODE" = plain ]; then
+  if ! con_tty 1; then
     # later lines of the details start under the details, as in the tty form
     st_det "${4-}" $((${#o} + ${#3} + 2))
     printf '%s %s%s\n' "$o" "$3" "${4:+ $ST_DET}"
@@ -720,8 +841,7 @@ st_det() {
 
 # A line of other text among status lines (a title), in order in hold mode
 st_text() {
-  [ -n "$ST_MODE" ] || progress_mode
-  if [ "$ST_MODE" = tty ] && ((ST_HOLD)); then
+  if con_tty 1 && ((ST_HOLD)); then
     ST_BUF+=(text$'\x1f'"$1")
   else
     printf '%s\n' "$1"
@@ -750,7 +870,9 @@ st_flush() {
   ((${#ST_BUF[@]})) || return 0
   for e in "${ST_BUF[@]}"; do
     st_split "$e"
-    [ "$k" = text ] || st_cols "${o#"$ST_DRY"}" -- "$w"
+    [ "$k" != text ] || continue
+    st_cols "${o#"$ST_DRY"}" -- "$w"
+    [ -z "$d" ] || ST_DETS=1
   done
   for e in "${ST_BUF[@]}"; do
     st_split "$e"
@@ -763,19 +885,18 @@ st_flush() {
 # $3; plain prints a line, tty leaves it open for the status line to erase
 # TODO: a later --verbose or --debug could show the elapsed time (O77)
 st_work() {
-  local o=$ST_DRY$1 line
-  [ -n "$ST_MODE" ] || progress_mode
-  if [ "$ST_MODE" = plain ]; then
+  local o=$ST_DRY$1 cut=$CON_CUT
+  if ! con_tty 1; then
     printf '%s %s%s\n' "$o" "$2" "${3:+ $3}"
     return
   fi
   # held lines come first, then hold mode goes on
   ((${#ST_BUF[@]} == 0)) || { st_flush; ST_HOLD=1; }
   st_cols "$1" -- "$2"
-  printf -v line ' … %s%*s  %s' "$o" $((ST_OW - ${#o})) '' "$2"
-  [ -z "${3-}" ] || printf -v line '%s%*s  %s' "$line" $((ST_SW - ${#2})) '' "$3"
-  printf '%s' "$line"
-  ST_WORK=1
+  CON_CUT=0
+  st_row work … "$o" "$2" "${3-}"
+  printf '%s' "$ST_ROW"
+  ST_WORK=1 ST_WORK_CUT=$CON_CUT CON_CUT=$cut
 }
 
 # OUT-03: ends an open tty working line before any other output, in the
@@ -785,14 +906,18 @@ st_close() {
   ((ST_WORK)) && [ "$BASHPID" = "$$" ] || return 0
   printf '\n'
   ST_WORK=0
+  ((CON_CUT)) || CON_CUT=$ST_WORK_CUT
 }
 
+# Ends the status lines of a command: the held ones, then the hint of OUT-13
+st_end() { st_flush; cut_hint; }
+
 # Before an error exit in the script's own shell: ends an open working line
-# and prints the held lines, so that they come before the error
+# and the status lines, so that they come before the error
 st_abort() {
   [ "$BASHPID" = "$$" ] || return 0
   st_close
-  st_flush
+  st_end
 }
 
 # OUT-05: label lines "<Label>: <value>" for the pairs $1 $2 ...; the values
@@ -1165,7 +1290,6 @@ one_file_operand() {
 shadow_main() {
   local f
   parse_opts shadow shadow "$@"
-  progress_mode
   one_file_operand
   f=${ARGS[0]}
   load_config
@@ -1174,6 +1298,7 @@ shadow_main() {
   if ! opt_set --ack; then
     require_base_file "$f"
     make_shadow "$f"
+    cut_hint
     # OUT-06, OUT-10 SH-02: the next step as a command block
     printf '\nNext steps:\n  # edit sbx-local/%s, then:\n  %s up\n' "$f" "$RUN"
     return
@@ -2162,13 +2287,21 @@ validate_project() {
   return "$VRC"
 }
 
-show_line() { printf '%-13s%s\n' "$1" "$2"; }
+# Prints value $3 with label $2, which gets $1 columns; in the tty form both
+# are cut to fit in W (OUT-12), but mark $4 after the value stays whole
+show_line() {
+  local label
+  con_cut "$2" $(($1 - 1))
+  label=$CUT
+  con_cut "$3" $((CON_W[1] - $1 - ${#4}))
+  printf '%-*s%s%s\n' "$1" "$label" "$CUT" "$4"
+}
 
 # CF-09: decide once, in the script's own shell, so $(...) cannot hide the tty
 DIFF_COLOR=0
 set_diff_color() {
   DIFF_COLOR=0
-  if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then DIFF_COLOR=1; fi
+  if con_color 1; then DIFF_COLOR=1; fi
 }
 
 # CF-08, CF-09: diff -u old new with two labels; returns the diff status
@@ -2302,7 +2435,6 @@ cf_mounts() {
   local force=0 update=0 diff=0 f=compose.mounts.yaml
   parse_opts 'config mounts' config "$@"
   excl '--update --force'
-  progress_mode
   # the sources are known only after the merge, so tty lines wait (st_hold)
   st_hold
   ! opt_set --force || force=1
@@ -2336,21 +2468,23 @@ cf_mounts() {
   printf '%s\n' "${RESULT[@]}" >"$MOUNTS_YAML"
   check_mounts_file "$MOUNTS_YAML"
   st_line ok "$f" Written "${#ENTRY_SRC[@]} mounts"
-  st_flush
+  st_end
 }
 
 cf_path() {
   parse_opts 'config path' config "$@"
   excl '--user --project'
   if opt_set --user; then
-    user_config_path
+    con_cut "$(user_config_path)" "${CON_W[1]}"
+    echo "$CUT"
   elif opt_set --project; then
     find_root
-    echo "$PROJECT_DIR/sbxctr.toml"
+    con_cut "$PROJECT_DIR/sbxctr.toml" "${CON_W[1]}"
+    echo "$CUT"
   else
-    printf '%-9s%s\n' user: "$(user_config_path)"
-    if find_root_quiet; then printf '%-9s%s\n' project: "$PROJECT_DIR/sbxctr.toml"
-    else printf '%-9s%s\n' project: '(none)'
+    show_line 9 user: "$(user_config_path)" ''
+    if find_root_quiet; then show_line 9 project: "$PROJECT_DIR/sbxctr.toml" ''
+    else show_line 9 project: '(none)' ''
     fi
   fi
 }
@@ -2386,31 +2520,32 @@ expand_home() {
 # CM-08: one line per base file with the file that applies and its state,
 # then the base version; reads only, so a broken snapshot shows less
 show_base_files() {
-  local f w=13 val
+  local f w=13 val mark
   local -a rows=()
   BASE_DIR=$PROJECT_DIR/sbx-base LOCAL_DIR=$PROJECT_DIR/sbx-local
   list_base_files
   read_shadows
   for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"}; do
-    if [ ! -f "$LOCAL_DIR/$f" ]; then val=sbx-base/$f
-    elif [ -z "${SH_REC[$f]+x}" ]; then val="sbx-local/$f   [override, untracked]"
-    elif is_stale "$f"; then val="sbx-local/$f   [shadow, stale]"
-    else val="sbx-local/$f   [shadow]"
+    val=sbx-local/$f
+    if [ ! -f "$LOCAL_DIR/$f" ]; then val=sbx-base/$f mark=''
+    elif [ -z "${SH_REC[$f]+x}" ]; then mark='   [override, untracked]'
+    elif is_stale "$f"; then mark='   [shadow, stale]'
+    else mark='   [shadow]'
     fi
-    rows+=("$f:"$'\t'"$val")
+    rows+=("$f:" "$val" "$mark")
     ((${#f} + 2 < w)) || w=$((${#f} + 2))
   done
   if [ -f "$BASE_DIR/MANIFEST" ] &&
     read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST 2>/dev/null; then
-    rows+=("base:"$'\t'"$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})")
+    rows+=(base: "$M_VERSION ($M_SOURCE, ${M_COMMIT:0:7})" '')
   fi
-  for f in ${rows[@]+"${rows[@]}"}; do
-    printf '%-*s%s\n' "$w" "${f%%$'\t'*}" "${f#*$'\t'}"
-  done
+  # OUT-12: a long file name leaves 40 columns for its value and mark
+  if con_tty 1 && ((w > CON_W[1] - 40)); then w=$((CON_W[1] - 40)); fi
+  for ((f = 0; f < ${#rows[@]}; f += 3)); do show_line "$w" "${rows[@]:f:3}"; done
 }
 
 cf_show() {
-  local scope=both row key sec def help val origin w1=3 w2=5 mark
+  local scope=both row key sec def help val origin w1=3 w2=5 w3=0 mark
   local -a rows=()
   parse_opts 'config show' config "$@"
   excl '--user --project'
@@ -2424,14 +2559,14 @@ cf_show() {
   if [ "$scope" != project ]; then
     mark=''
     [ -f "$(user_config_path)" ] || mark='   [missing]'
-    show_line user: "$(user_config_path)$mark"
+    show_line 13 user: "$(user_config_path)" "$mark"
   fi
   if [ "$scope" != user ]; then
     if find_root_quiet; then
-      show_line project: "$PROJECT_DIR/sbxctr.toml"
+      show_line 13 project: "$PROJECT_DIR/sbxctr.toml" ''
       show_base_files
     else
-      show_line project: '(none)'
+      show_line 13 project: '(none)' ''
     fi
   fi
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
@@ -2458,11 +2593,15 @@ cf_show() {
     IFS=$'\x1f' read -r key val origin <<<"$row"
     ((${#key} + 2 <= w1)) || w1=$((${#key} + 2))
     ((${#val} + 2 <= w2)) || w2=$((${#val} + 2))
+    ((${#origin} <= w3)) || w3=${#origin}
   done
+  # OUT-12: VALUE shrinks until KEY and SCOPE fit
+  if con_tty 1 && ((w1 + w2 + w3 > CON_W[1])); then w2=$((CON_W[1] - w1 - w3)); fi
   echo
   for row in "${rows[@]}"; do
     IFS=$'\x1f' read -r key val origin <<<"$row"
-    printf '%-*s%-*s%s\n' "$w1" "$key" "$w2" "$val" "$origin"
+    con_cut "$val" $((w2 - 2))
+    printf '%-*s%-*s%s\n' "$w1" "$key" "$w2" "$CUT" "$origin"
   done
 }
 
@@ -2475,8 +2614,17 @@ cf_keys() {
     ((first)) || echo
     first=0
     [ -n "$def" ] || def='""'
-    printf '%s\n  env:       %s\n  files:     %s\n  section:   %s\n  default:   %s\n  %s\n' \
-      "$key" "$(key_env "$key" "$sec")" "${files//,/, }" "$sec" "$def" "$help"
+    echo "$key"
+    show_line 13 '  env:' "$(key_env "$key" "$sec")" ''
+    show_line 13 '  files:' "${files//,/, }" ''
+    show_line 13 '  section:' "$sec" ''
+    show_line 13 '  default:' "$def" ''
+    # OUT-12: the explanation wraps under itself
+    if con_tty 1; then
+      con_wrap "$help" $((CON_W[1] - 2)) 0
+      help=${WRAP//$'\n'/$'\n  '}
+    fi
+    echo "  $help"
   done
 }
 
@@ -2493,7 +2641,6 @@ cf_gen() {
   parse_opts 'config gen' config "$@"
   excl '--user --project' '--dry-run --diff' '--dry-run --force' '--diff --force'
   opt_set --user || opt_set --project || uerr "--user or --project required"
-  progress_mode
   if opt_set --user; then
     tpl=(user_template) target=$(user_config_path)
   else
@@ -2530,7 +2677,7 @@ cf_gen() {
   mkdir -p "$(dirname "$target")"
   "${tpl[@]}" >"$target"
   st_line ok "$target" Written
-  st_flush
+  st_end
 }
 
 # Reports every problem of the settings that up and start check (proxy, and
@@ -2556,7 +2703,6 @@ cf_validate() {
   local -a files=() scopes=()
   parse_opts 'config validate' config "$@"
   excl '--user --project'
-  progress_mode
   # OUT-08: every check is a status line; the subjects of the error lines are
   # known only when they fail, so tty lines wait for st_flush (or die)
   st_hold
@@ -2589,7 +2735,7 @@ cf_validate() {
     load_context lax
     validate_project || rc=1
   fi
-  st_flush
+  st_end
   exit "$rc"
 }
 
@@ -2910,7 +3056,7 @@ build_services() {
   if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
   err_line "$CMD_NAME: nothing to build"
   print_hint "set build in [agent], [proxy], or [broker] of sbxctr.toml"
-  echo "see '$PROG help${SEE:+ $SEE}'" >&2
+  con_err "see '$PROG help${SEE:+ $SEE}'"
   exit 2
 }
 
@@ -2937,7 +3083,6 @@ images_lock_main() {
   local -A new=()
   shift
   parse_opts "images $verb" images "$@"
-  progress_mode
   load_config
   load_context
   if [ "$verb" = lock ]; then
@@ -2997,6 +3142,7 @@ images_lock_main() {
   mv -f "$tmp" "$LOCK_FILE"
   # OUT-01: the lock is written; now the status lines are true
   for ((i = 0; i < ${#lines[@]}; i += 4)); do st_line "${lines[@]:i:4}"; done
+  cut_hint
 }
 
 # The repository of image reference $1: without its tag or digest
@@ -3304,7 +3450,7 @@ release_lock() {
   [ "$(cat "$dir/pid" 2>/dev/null || true)" = "$$" ] || return 0
   rm -f "$dir/pid"
   rmdir "$dir" 2>/dev/null ||
-    echo "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")" >&2
+    con_err "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")"
 }
 
 # Removes the compose override (BI-03) and releases the lock, at exit
@@ -4184,6 +4330,7 @@ init_fail() {
 # and reason $2, and its hint, then stops init: the later steps need it
 init_stop() {
   st_line err "$1" Error "$2"
+  cut_hint
   print_hint "check that you can write to $INIT_DIR, then run '$RUN init --here' in it"
   exit 1
 }
@@ -4378,6 +4525,8 @@ init_fetch() {
   st_work sbx-base/ Fetching "$INIT_BASE_REPO at $INIT_BASE_REF"
   if out=$({
     FETCH_TAIL=1
+    # the error is read below, line by line, so it must not wrap
+    CON_FORM[2]='plain'
     check_base_source "$INIT_BASE_REPO" "$INIT_BASE_REF"
     fetch_base
     swap_base
@@ -4468,8 +4617,6 @@ init_main() {
   local dir norel=0 inter=0 here=0 answer version p item clone
   parse_opts init init "$@"
   excl '--here --dir' '--here --code-dir' '--code-dir --dir'
-  # OUT-04: an invalid --progress is a usage error before any change
-  progress_mode
   INIT_NAME=${OPTS[--name]-} INIT_REPO=${OPTS[--repo]-}
   ! opt_set --no-relative-worktrees || norel=1
   ! opt_set --interactive || inter=1
@@ -4566,6 +4713,7 @@ init_main() {
   else
     init_fetch
   fi
+  cut_hint
   init_next_steps
   exit "$INIT_FAILED"
 }
@@ -4686,13 +4834,13 @@ _sbxctr_pick() {
     esac
     prev=$1; shift
   done
-  # OUT-04: the value of --progress; only the commands that take it offer it
-  if [[ $prev == --progress ]]; then
-    case "$sub $verb" in
-      'init '*|'update '*|'shadow '*|'completion '*|'install '*|'doctor '*|\
-        'images lock'|'images update'|'cf gen'|'cf validate'|'cf mounts'|\
-        'config gen'|'config validate'|'config mounts')
-        _sbxctr_K=words; _sbxctr_R='auto plain tty'; return 0 ;;
+  # OUT-04: the value of --console; only the commands that take it offer it
+  if [[ $prev == --console ]]; then
+    f=$sub
+    case $sub in images|pm|podman|cf|config) f="group $verb" ;; esac
+    case $f in
+      help|dk|docker|exec|diff|'group '|'group -'*) ;;
+      *) _sbxctr_K=words; _sbxctr_R='auto tty plain'; return 0 ;;
     esac
   fi
   case $sub in
@@ -4706,18 +4854,18 @@ _sbxctr_pick() {
       _sbxctr_opt --name
       _sbxctr_opt --dir --here --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --progress --help; do
+      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --console --help; do
         _sbxctr_opt $f
       done ;;
-    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --progress; _sbxctr_opt --help ;;
+    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --console; _sbxctr_opt --help ;;
     shadow)
-      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --progress; _sbxctr_opt --help
+      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --console; _sbxctr_opt --help
       _sbxctr_base_files ;;
     diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
     images)
       _sbxctr_K=words
       case $verb in
-        lock|update) _sbxctr_opt --progress; _sbxctr_opt --help ;;
+        lock|update) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then _sbxctr_R='lock update --help'; else _sbxctr_K=none; fi ;;
       esac ;;
     exec)
@@ -4733,7 +4881,7 @@ _sbxctr_pick() {
       fi
       _sbxctr_opt --aliases
       _sbxctr_opt --write
-      if [[ $_sbxctr_used == *" --write "* ]]; then _sbxctr_opt --force; _sbxctr_opt --progress; fi
+      if [[ $_sbxctr_used == *" --write "* ]]; then _sbxctr_opt --force; _sbxctr_opt --console; fi
       _sbxctr_opt --help ;;
     install)
       [[ $prev == --install-dir ]] && { _sbxctr_K=dirs; return 0; }
@@ -4745,28 +4893,28 @@ _sbxctr_pick() {
       _sbxctr_opt --completion --no-completion
       _sbxctr_opt --no-completion --completion
       _sbxctr_opt --force
-      _sbxctr_opt --progress
+      _sbxctr_opt --console
       _sbxctr_opt --help ;;
     up|start|broker-restart)
       case $prev in --max-runtime|--revoke-grace) return 0 ;; esac
       _sbxctr_K=words
       if [[ $sub == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
-      _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
-    doctor) _sbxctr_K=words; _sbxctr_opt --progress; _sbxctr_opt --help ;;
-    down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --help ;;
-    build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --help ;;
+      _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    doctor) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
     ps|stop|proxy-restart|broker-check|test)
-      _sbxctr_K=words; _sbxctr_opt --help ;;
+      _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
         up|start|broker-restart)
           case $prev in --max-runtime|--revoke-grace) _sbxctr_K=none; return 0 ;; esac
           if [[ $verb == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
-          _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --help ;;
-        down) _sbxctr_opt --now; _sbxctr_opt --help ;;
-        build) _sbxctr_opt --pull; _sbxctr_opt --help ;;
-        ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --help ;;
+          _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        build) _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
            else _sbxctr_K=none; fi ;;
@@ -4776,19 +4924,19 @@ _sbxctr_pick() {
       case $verb in
         show|path|validate)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
-          [[ $verb != validate ]] || _sbxctr_opt --progress
+          _sbxctr_opt --console
           _sbxctr_opt --help ;;
         gen)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
           _sbxctr_opt --dry-run --diff --force
           _sbxctr_opt --diff --dry-run --force
           _sbxctr_opt --force --dry-run --diff
-          _sbxctr_opt --progress
+          _sbxctr_opt --console
           _sbxctr_opt --help ;;
-        keys) _sbxctr_opt --help ;;
+        keys) _sbxctr_opt --console; _sbxctr_opt --help ;;
         mounts)
           _sbxctr_opt --update --force; _sbxctr_opt --force --update
-          _sbxctr_opt --diff; _sbxctr_opt --progress; _sbxctr_opt --help ;;
+          _sbxctr_opt --diff; _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='show path gen keys validate mounts --help'
            else _sbxctr_K=none; fi ;;
@@ -4977,6 +5125,8 @@ run_plan() {
       link) st_line ok "$t" Linked ;;
       *) st_line ok "$t" Written ;;
     esac
+    # OUT-13: before the block below when this is the last status line
+    ((i + 1 < ${#PLAN_PATH[@]})) || cut_hint
     if [ "${PLAN_KIND[i]}" = zsh ]; then
       # OUT-06: a blank line before a titled block
       printf '\nadd this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
@@ -5124,7 +5274,6 @@ swap_info() {
 doctor_main() {
   local rc=0 have
   parse_opts doctor doctor "$@"
-  progress_mode
   echo "$PROG version $VERSION"
   # one column layout for the status lines of all sections (OUT-01)
   st_hold
@@ -5164,7 +5313,7 @@ doctor_main() {
   doctor_gnu_timeout
   st_text info
   st_text "swap: $(swap_info)"
-  st_flush
+  st_end
   return "$rc"
 }
 
@@ -5190,6 +5339,8 @@ dk_main() {
   case ${1:-} in
     -h | --help) CMD_NAME=dk SEE=dk; print_cmd_help dk; return ;;
   esac
+  # OUT-04: dk parses no options, so the forms are set here, before die
+  con_tty 2 || true
   # IM-03: the message stays whole, as the e2e of spec-gh-test matches it;
   # the hint ends with "is not implemented", which that e2e also accepts
   die "dk (Docker) is not implemented yet; see INSTRUCTIONS.md" \
@@ -5201,7 +5352,6 @@ install_main() {
   local -a path_dirs shells=()
   parse_opts install install "$@"
   excl '--completion --no-completion'
-  progress_mode
   ! opt_set --force || force=1
   if opt_set --completion; then
     split_list "${OPTS[--completion]}"
@@ -5300,21 +5450,18 @@ rebuild_warning() {
   local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
   # OUT-03: the open working line of the fetch ends first, as a line of its own
   st_close
-  if [ -t 2 ] && [ -z "${NO_COLOR+set}" ]; then
-    printf '\e[38;5;208m%s\e[0m\n' "$w" >&2
-  else
-    printf '%s\n' "$w" >&2
-  fi
+  con_err "$w" '38;5;208'
 }
 
 update_main() {
   local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
   local h diff=0
   local -A old_files=()
-  local -a changed=() stale=() pull=() build=()
+  local -a changed=() stale=() pull=() build=() con=()
   parse_opts update update "$@"
+  # OUT-04: the pm commands of --rebuild read the env themselves
+  ! opt_set --console || con=(--console "${OPTS[--console]}")
   excl '--rebuild --dry-run'
-  progress_mode
   ! opt_set --dry-run || dry=1
   # OUT-10 CM-05: every line of a dry run starts with the prefix
   ((!dry)) || ST_DRY='DRY-RUN MODE - '
@@ -5422,7 +5569,7 @@ update_main() {
       # CM-05: down with the old compose files, so that a service the new
       # base removes or renames goes too; pm down takes the lock itself
       release_lock
-      "$self" pm down || exit 1
+      "$self" pm down ${con[@]+"${con[@]}"} || exit 1
       acquire_lock
       trap 'cleanup_fetch; on_exit' EXIT
     fi
@@ -5453,7 +5600,7 @@ update_main() {
   ((${#build[@]} == 0)) || docker-compose build "${build[@]}" || exit 1
   docker-compose pull "${pull[@]}" || exit 1
   # no exec: the override of this run is removed at exit
-  "$self" pm up
+  "$self" pm up ${con[@]+"${con[@]}"}
 }
 
 # OUT-10 CM-05: the status lines of update, with the locals of update_main:
@@ -5475,7 +5622,7 @@ update_report() {
     done
   fi
   for f in ${stale[@]+"${stale[@]}"}; do st_line warn "$f" Stale "see '$RUN diff $f'"; done
-  st_flush
+  st_end
 }
 
 completion_main() {
@@ -5490,8 +5637,8 @@ completion_main() {
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"
   # OUT-04: only the install form prints status lines
-  ((write)) || ! opt_set --progress || uerr "--progress needs --write"
-  ((!write)) || progress_mode
+  ((write)) || ! opt_set --console || uerr "--console needs --write"
+  console_mode
   aliases_from_opt
   ((!write || force)) || check_tagged completion
   load_config
@@ -5556,3 +5703,5 @@ main() {
 }
 
 main "$@"
+# OUT-13: for the commands without an own end of their table
+cut_hint

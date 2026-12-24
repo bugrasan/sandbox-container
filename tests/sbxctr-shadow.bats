@@ -102,29 +102,29 @@ Next steps:
   no_prog_prefix
 }
 
-@test "SH-02 OUT-01 shadow --progress tty prints the done glyph" {
-  sbx shadow --progress tty squid.conf
+@test "SH-02 OUT-01 shadow --console tty prints the done glyph" {
+  sbx shadow --console tty squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ ${lines[0]} =~ ^\ ✔\ squid\.conf\ \ +Shadowed\ \ +sbx-local/squid\.conf$ ]] ||
     { echo "$output" >&2; return 1; }
   no_color_codes
 }
 
-@test "OUT-04 shadow takes --progress plain; an invalid value is a usage error" {
-  export SBXCTR_PROGRESS=tty
-  sbx shadow --progress plain squid.conf
+@test "OUT-04 shadow takes --console plain; an invalid value is a usage error" {
+  export SBXCTR_CONSOLE=tty
+  sbx shadow --console plain squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
-  sbx shadow --progress bogus compose.yaml
-  assert_usage_error 'shadow: --progress takes auto, plain, or tty' shadow
+  sbx shadow --console bogus compose.yaml
+  assert_usage_error 'shadow: --console takes auto, tty, or plain' shadow
   [ ! -e "$LOCAL/compose.yaml" ]
 }
 
-@test "OUT-04 an invalid SBXCTR_PROGRESS warns once on shadow and uses auto" {
-  export SBXCTR_PROGRESS=yes
+@test "OUT-04 an invalid SBXCTR_CONSOLE warns once on shadow and uses auto" {
+  export SBXCTR_CONSOLE=yes
   sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'yes'; using auto"
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'yes'; using auto"
   [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
 }
 
@@ -239,7 +239,7 @@ Next steps:
 @test "SH-03 OUT-01 the extra-file line has the warning glyph in the tty form" {
   make_shadow acceptance.sh
   remove_base acceptance.sh
-  sbx shadow --ack --progress tty acceptance.sh
+  sbx shadow --ack --console tty acceptance.sh
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output =~ ^\ !\ acceptance\.sh\ \ +Extra\ \ +no\ longer\ in\ the\ base$ ]] ||
     { echo "$output" >&2; return 1; }

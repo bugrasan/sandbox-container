@@ -365,43 +365,39 @@ expected_gen() {
   output_has_line "$(opt_line '--force' 'overwrite an existing target; keep a backup')"
 }
 
-@test "OUT-04 H-10 gen, mounts, and validate list --progress; show, path, and keys do not" {
+@test "OUT-04 H-10 every config command lists --console" {
   local v
-  for v in gen mounts validate; do
+  for v in show path gen keys validate mounts; do
     run "$SCRIPT" config "$v" -h
-    output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')" ||
+    output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')" ||
       { echo "config $v: $output" >&2; return 1; }
-  done
-  for v in show path keys; do
-    run "$SCRIPT" config "$v" -h
-    [[ $output != *--progress* ]] || { echo "config $v: $output" >&2; return 1; }
   done
 }
 
 # --- output conventions of the config commands (OUT-01, OUT-04, OUT-08) ---
 
-@test "OUT-04 config gen, mounts, and validate refuse an invalid --progress value" {
+@test "OUT-04 config gen, mounts, and validate refuse an invalid --console value" {
   local v
   for v in "gen --user" mounts validate; do
     # shellcheck disable=SC2086
-    run --separate-stderr "$SCRIPT" config $v --progress always
-    usage_err_is "config ${v%% *}: --progress takes auto, plain, or tty" config ||
+    run --separate-stderr "$SCRIPT" config $v --console always
+    usage_err_is "config ${v%% *}: --console takes auto, tty, or plain" config ||
       { echo "config $v" >&2; return 1; }
   done
   [ ! -e "$USER_CFG" ]
   [ ! -e "$MOUNTS_FILE" ]
 }
 
-@test "OUT-01 OUT-10 config gen --progress tty prints the Written line with the done glyph" {
-  run --separate-stderr "$SCRIPT" config gen --user --progress tty
+@test "OUT-01 OUT-10 config gen --console tty prints the Written line with the done glyph" {
+  run --separate-stderr "$SCRIPT" config gen --user --console tty
   [ "$status" -eq 0 ]
   [[ $output =~ ^\ ✔\ $(ere "$USER_CFG")\ \ +Written\ *$ ]] || { echo "$output" >&2; return 1; }
   no_color_codes
 }
 
-@test "OUT-01 OUT-10 config mounts --progress tty: Shadowed and Written lines line up" {
+@test "OUT-01 OUT-10 config mounts --console tty: Shadowed and Written lines line up" {
   mkdir "$DEMO/mnt-home/.claude"
-  run --separate-stderr "$SCRIPT" config mounts --progress tty
+  run --separate-stderr "$SCRIPT" config mounts --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq '^ ✔ compose\.mounts\.yaml +Shadowed +sbx-local/compose\.mounts\.yaml$' <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
@@ -409,16 +405,16 @@ expected_gen() {
   assert_tty_columns
 }
 
-@test "OUT-10 config mounts with SBXCTR_PROGRESS=plain prints plain status lines" {
-  export SBXCTR_PROGRESS=plain
+@test "OUT-10 config mounts with SBXCTR_CONSOLE=plain prints plain status lines" {
+  export SBXCTR_CONSOLE=plain
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "compose.mounts.yaml Written 0 mounts"
   no_prog_prefix
 }
 
-@test "OUT-08 CM-09 validate --progress tty: OK lines with the done glyph, aligned" {
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+@test "OUT-08 CM-09 validate --console tty: OK lines with the done glyph, aligned" {
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 0 ]
   local t
   t=$(tty_lines)
@@ -430,7 +426,7 @@ expected_gen() {
 
 @test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1, no hint" {
   write_mounts_file .nope
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
   grep -Eq '^ ✘ .+ +Error +.*source missing' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   no_hint
@@ -451,9 +447,9 @@ multiline_detail() {
   write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "one\ntwo"'
 }
 
-@test "OUT-01 OUT-08 validate --progress tty: a multi-line detail keeps its later lines, under the details column" {
+@test "OUT-01 OUT-08 validate --console tty: a multi-line detail keeps its later lines, under the details column" {
   multiline_detail
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
   local first next pre pad
   first=$(grep -E "^ ✘ settings +Error +gh_apps_token_repos 'one\$" <<<"$output") ||
@@ -461,15 +457,16 @@ multiline_detail() {
   next=$(grep -A1 -F -- "$first" <<<"$output" | tail -n 1)
   pre=${first%%gh_apps_token_repos*}
   printf -v pad '%*s' "${#pre}" ''
-  [ "$next" = "${pad}two' is invalid; use repo names separated by ','" ] ||
+  # the later line can wrap, as the user file above has a long path (OUT-12)
+  [[ $next == "${pad}two' is invalid; use repo names"* ]] ||
     { printf '%q\n' "$output" >&2; return 1; }
-  # the line after the detail is the next status line
-  grep -A2 -F -- "$first" <<<"$output" | tail -n 1 | grep -Eq '^ ✘ settings +Error +key file '
+  # the first status line after the detail
+  grep -A9 -F -- "$first" <<<"$output" | sed 1d | grep -m1 '^ [^ ]' | grep -Eq '^ ✘ settings +Error +key file'
 }
 
 @test "OUT-01 OUT-08 validate plain: a multi-line detail indents its later lines under the details" {
   multiline_detail
-  run --separate-stderr "$SCRIPT" config validate --progress plain
+  run --separate-stderr "$SCRIPT" config validate --console plain
   [ "$status" -eq 1 ]
   local want
   printf -v want '%s\n%15s%s' "settings Error gh_apps_token_repos 'one" '' \
@@ -2253,4 +2250,187 @@ section_lines() {
     [ "$(grep -c '^#broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
     ! grep -q '^broker_revoke_grace' <<<"$tpl"
   done
+}
+
+# --- console form and width (OUT-04, OUT-11 to OUT-14, AD-82) ---
+
+CUT_HINT="hint: use '--console plain' to see the full content"
+
+# Moves the user config to a path of more than 120 columns
+long_config_home() {
+  local d=$TMP/a-very-long-folder-name-to-fill-the-line
+  d+=/another-very-long-folder-name-to-fill-the-line/and-one-more-folder
+  export XDG_CONFIG_HOME=$d
+  USER_CFG=$d/sbxctr/config.toml
+  mkdir -p "${USER_CFG%/*}"
+}
+
+# Runs function $1 of the script with the arguments $2..., then prints
+# variable WRAP; only the functions are loaded, not the main program
+wrap_text() {
+  bash -c 'eval "$(sed -n "/^con_wrap() {/,/^}/p" "$1")"; shift; con_wrap "$@"; printf "%s\n" "$WRAP"' \
+    _ "$SCRIPT" "$@"
+}
+
+@test "OUT-04 auto: TERM=dumb takes the plain form on a terminal; tty beats it" {
+  command -v script >/dev/null || skip "script missing"
+  run_tty_clean "TERM=dumb '$SCRIPT' config validate"
+  output_has_line "$PROJ_CFG OK"
+  no_escape "$output"
+  run_tty_clean "TERM=dumb '$SCRIPT' config validate --console tty"
+  grep -q '^ .*✔' <<<"$output"
+}
+
+@test "OUT-04 auto: stdout and stderr each pick by their own stream" {
+  command -v script >/dev/null || skip "script missing"
+  unset NO_COLOR
+  mkdir -p "${USER_CFG%/*}"
+  printf '[nope]\n' >"$USER_CFG"
+  # stdout is a file: plain; stderr is the terminal: color
+  run_tty_clean "'$SCRIPT' config gen --user --force >'$TMP/out'; '$SCRIPT' bogus"
+  no_escape "$(<"$TMP/out")"
+  grep -q '^.* Written$' "$TMP/out"
+  printf '[nope]\n' >"$USER_CFG"
+  run_tty_clean "'$SCRIPT' config show 2>&1 >'$TMP/out'"
+  [[ $output == *$'\e[38;5;208m'* ]]
+  # stderr is a file: plain and one line; stdout is the terminal: glyphs
+  run_tty_clean "'$SCRIPT' config gen --user --force 2>'$TMP/err'"
+  [[ $output == *✔* ]]
+  long_config_home
+  printf '[nope]\n' >"$USER_CFG"
+  run_tty_clean "'$SCRIPT' config keys >/dev/null; '$SCRIPT' config show 2>'$TMP/err'"
+  no_escape "$(<"$TMP/err")"
+  [ "$(wc -l <"$TMP/err")" -eq 1 ]
+}
+
+@test "OUT-11 OUT-12 config show on a terminal: W is the width, from 80 to 120" {
+  command -v script >/dev/null || skip "script missing"
+  long_config_home
+  local c w
+  for c in 60:80 100:100 200:120 0:120; do
+    w=${c#*:}
+    run run_in_cols "${c%:*}" "'$SCRIPT' config show"
+    [ "$status" -eq 0 ]
+    max_columns "$w"
+    # the header line is exactly W wide, so W is not smaller
+    [ "$(tty_lines | awk '/^user:/ { print length($0) }')" -eq "$w" ] ||
+      { echo "$c: $output" >&2; return 1; }
+    # the path keeps its end and its mark, KEY and SCOPE stay whole
+    tty_lines | grep -Eq '^user: +\.\.\..*/sbxctr/config\.toml   \[missing\]$'
+    tty_lines | grep -Eq '^broker\.gh_apps_token_perms +contents:write.*\.\.\. +default$' ||
+      [ "$w" -eq 120 ]
+    [ "$(tty_lines | grep -Fxc "$CUT_HINT")" -eq 1 ]
+    [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+  done
+}
+
+@test "OUT-11 OUT-12 --console tty in a pipe has 120 columns; plain has no limit" {
+  long_config_home
+  run --separate-stderr "$SCRIPT" config show --console tty
+  max_columns 120
+  output_has_line "$CUT_HINT"
+  run --separate-stderr "$SCRIPT" config show
+  output_has_line "user:        $USER_CFG   [missing]"
+  [[ $output != *"$CUT_HINT"* ]]
+}
+
+@test "OUT-13 no cut hint with hints off, and none when nothing is cut" {
+  long_config_home
+  SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" config show --console tty
+  [[ $output == *"user:        ..."* ]]
+  [[ $output != *hint:* ]]
+  export XDG_CONFIG_HOME=$HOME/c
+  mkdir -p "$HOME/c/sbxctr"
+  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$HOME/c/sbxctr/config.toml"
+  run --separate-stderr "$SCRIPT" config show --user --console tty
+  output_has_line "user:        $HOME/c/sbxctr/config.toml"
+  [[ $output != *hint:* ]]
+}
+
+@test "OUT-12 OUT-13 config path cuts paths at the start" {
+  long_config_home
+  run --separate-stderr "$SCRIPT" config path --console tty
+  max_columns 120
+  grep -Eq '^user:    \.\.\..*/config\.toml$' <<<"$output"
+  [ "${lines[-1]}" = "$CUT_HINT" ]
+  run --separate-stderr "$SCRIPT" config path --user --console tty
+  [[ ${lines[0]} == ...*/config.toml ]]
+  [ "${#lines[0]}" -eq 120 ]
+  # captured, as in $(sbxctr config path --user), it is whole
+  [ "$("$SCRIPT" config path --user)" = "$USER_CFG" ]
+}
+
+@test "OUT-12 config keys: the explanation wraps under itself, a long default is cut" {
+  command -v script >/dev/null || skip "script missing"
+  run run_in_cols 80 "'$SCRIPT' config keys"
+  max_columns 80
+  tty_lines | grep -Eq '^  default:   contents:write.*\.\.\.$'
+  tty_lines | grep -A1 '^  Git repo of sbx-base/' | tail -n 1 | grep -Eq '^  [^ ]'
+  [ "$(tty_lines | tr -s ' \n' ' ' | grep -c 'https:// or ssh:// URL, git@host:path, or path')" -eq 1 ]
+  [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+}
+
+@test "OUT-12 OUT-13 validate: no line over W, error details wrap, the hint is last" {
+  command -v script >/dev/null || skip "script missing"
+  long_config_home
+  printf '[user]\n' >"$USER_CFG"
+  write_mounts_file .nope
+  run run_in_cols 80 "'$SCRIPT' config validate"
+  [ "$status" -eq 1 ]
+  max_columns 80
+  tty_lines | grep -Eq '^ ✔ \.\.\..*/config\.toml +OK$'
+  # the whole text of the error is there, on two lines
+  [[ $(tty_lines | tr -s ' \n' ' ') == *"source missing: mnt-home/.nope; create it, or remove the entry"* ]]
+  ! tty_lines | grep -q 'source missing.*the entry$'
+  [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+  [ "$(tty_lines | grep -Fc "$CUT_HINT")" -eq 1 ]
+}
+
+@test "OUT-12 validate: a wrapped detail goes on under the details column" {
+  write_mounts_file .nope-with-a-long-name/and-more .nope
+  command -v script >/dev/null || skip "script missing"
+  run run_in_cols 80 "'$SCRIPT' config validate"
+  local first next pre
+  first=$(tty_lines | grep -m1 'source missing')
+  next=$(tty_lines | grep -m1 -A1 'source missing' | tail -n 1)
+  pre=${first%%source missing*} pre=${pre/✘/x}
+  [[ $next =~ ^(\ +)[^\ ] ]]
+  [ "${#BASH_REMATCH[1]}" -eq "${#pre}" ] || { echo "$output" >&2; return 1; }
+}
+
+@test "OUT-13 the cut hint comes before the error of a command that fails later" {
+  long_config_home
+  printf '[user]\n' >"$USER_CFG"
+  rm -rf "$BASE"
+  run "$SCRIPT" config validate --console tty
+  [ "$status" -eq 1 ]
+  [ "$(grep -Fc "$CUT_HINT" <<<"$output")" -eq 1 ]
+  [ "$(grep -Fn "$CUT_HINT" <<<"$output" | cut -d: -f1)" -lt \
+    "$(grep -n 'error: ' <<<"$output" | cut -d: -f1)" ]
+}
+
+@test "OUT-14 an error and its hint wrap on a terminal, inside one color" {
+  command -v script >/dev/null || skip "script missing"
+  unset NO_COLOR
+  mkdir -p "$TMP/no-project"
+  cd "$TMP/no-project"
+  run run_in_cols 80 "'$SCRIPT' config path --project"
+  [ "$status" -eq 1 ]
+  max_columns 80
+  tty_lines | grep -Eq '^sbxctr\.sh: error: no project root found: '
+  [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
+  tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
+  [[ $output == *"'sbxctr.sh init --here'"* ]]
+}
+
+@test "OUT-14 wrapping: quoted text is never broken, apostrophes and unclosed quotes are plain" {
+  [ "$(wrap_text "run 'one two three' now" 12 2)" = $'run\n  \'one two three\'\n  now' ]
+  [ "$(wrap_text "use it ('one two three'), then go" 12 2)" = $'use it\n  (\'one two three\'),\n  then go' ]
+  [ "$(wrap_text "the agent's old file isn't here" 12 2)" = $'the agent\'s\n  old file\n  isn\'t here' ]
+  [ "$(wrap_text "an 'open quote goes on" 12 2)" = $'an \'open\n  quote goes\n  on' ]
+  [ "$(wrap_text "a verylongwordhere b" 8 2)" = $'a\n  verylongwordhere\n  b' ]
+  # only the first line wraps; the later ones are commands
+  [ "$(wrap_text $'one two three\n  a command that is long' 9 2)" = $'one two\n  three\n  a command that is long' ]
+  # a table cell breaks a quote that is wider than the cell
+  [ "$(wrap_text "run 'one two three' now" 12 0)" = $'run \'one two\nthree\' now' ]
 }

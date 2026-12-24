@@ -986,9 +986,9 @@ tag_version() {
 $TMP/ibin/sbxctr Linked" ]
 }
 
-@test "OUT-01 OUT-10 install --progress tty: done glyphs and aligned columns" {
+@test "OUT-01 OUT-10 install --console tty: done glyphs and aligned columns" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress tty
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr.sh") +Installed *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr") +Linked *\$" <<<"$(tty_lines)"
@@ -996,10 +996,21 @@ $TMP/ibin/sbxctr Linked" ]
   no_color_codes
 }
 
-@test "OUT-04 install: an invalid --progress is a usage error and installs nothing" {
+@test "OUT-12 OUT-13 install: two long targets that differ at the end stay distinguishable" {
+  local d=$TMP/a-long-install-folder-name-for-this-test/with-another-long-folder-name/and-one-more
+  run --separate-stderr "$SCRIPT" install --install-dir "$d" --aliases sc --no-completion --console tty
+  [ "$status" -eq 0 ]
+  max_columns 120
+  grep -Eq '^ ✔ \.\.\..*/sbxctr\.sh +Installed$' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ \.\.\..*/sbxctr +Linked$' <<<"$output"
+  grep -Eq '^ ✔ \.\.\..*/sc +Linked$' <<<"$output"
+  [ "$(tail -n 1 <<<"$output")" = "hint: use '--console plain' to see the full content" ]
+}
+
+@test "OUT-04 install: an invalid --console is a usage error and installs nothing" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress x
-  assert_usage_error 'install: --progress takes auto, plain, or tty' install
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --console x
+  assert_usage_error 'install: --console takes auto, tty, or plain' install
   [ ! -e "$TMP/ibin" ]
 }
 

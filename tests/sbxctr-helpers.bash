@@ -97,6 +97,8 @@ setup_fixture() {
   # install detects the completion shell from SHELL (IM-07); a neutral value
   # keeps tests from writing completion files unless they ask for it
   export SHELL=/bin/sh
+  # OUT-04: auto takes the plain form on a dumb terminal
+  export TERM=xterm
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
     SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
     SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_ALIASES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
@@ -122,7 +124,7 @@ setup_fixture() {
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
     STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
-    SBXCTR_PROGRESS STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
+    SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -1310,6 +1312,21 @@ run_in_tty() {
   else
     script -q /dev/null bash -c "$1"
   fi
+}
+
+# Like run_in_tty, for command $2 on a terminal that is $1 columns wide (OUT-11)
+run_in_cols() { run_in_tty "stty cols $1; $2"; }
+
+# Fails unless every line of $output, as the terminal shows it, has at most $1
+# columns; color codes do not count
+max_columns() {
+  local l re=$'\e\\[[0-9;]*m'
+  while IFS= read -r l; do
+    while [[ $l =~ $re ]]; do l=${l/"${BASH_REMATCH[0]}"/}; done
+    # one character each, also in a C locale, where ${#l} counts bytes
+    l=${l/@(✔|✘|…)/x}
+    ((${#l} <= $1)) || { echo "${#l} columns, not $1: '$l'" >&2; return 1; }
+  done < <(tty_lines)
 }
 
 # Turns the broker on for the fixture (S13): app keys in [broker] of the

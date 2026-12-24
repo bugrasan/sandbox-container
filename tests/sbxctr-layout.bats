@@ -890,7 +890,7 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8; run '$RUN_HINT update'"
   output_has_status "local files OK 0 mounts, 0 shadows"
   [ -z "$stderr" ]
-  sbx config validate --progress tty
+  sbx config validate --console tty
   grep -Eq '^ ! sbx-base/ +Outdated +v6 is older' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
@@ -1072,7 +1072,7 @@ no_container_action() {
   make_shadow squid.conf
   release_v9_squid
   set_key project base_ref v9
-  sbx update --progress tty
+  sbx update --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^ ! squid\.conf +Stale +see '$RUN_HINT diff squid\.conf'\$" <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
@@ -2214,11 +2214,11 @@ EOF
     { echo "$got" >&2; return 1; }
 }
 
-@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --progress, and the base file names" {
+@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --console, and the base file names" {
   gen_completion
   # shellcheck disable=SC2086
-  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --progress $BASE_FILES)" ]
-  [ "$(bash_complete sbxctr shadow --progress '')" = "$(words auto plain tty)" ]
+  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --console $BASE_FILES)" ]
+  [ "$(bash_complete sbxctr shadow --console '')" = "$(words auto tty plain)" ]
 }
 
 @test "V7-15 completion: diff offers --help and the shadowed file names" {

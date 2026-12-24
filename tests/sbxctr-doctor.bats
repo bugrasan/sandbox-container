@@ -226,11 +226,11 @@ dm_entry() {
   no_prog_prefix
 }
 
-@test "OUT-01 OUT-08 doctor --progress tty: glyphs per status and aligned columns" {
+@test "OUT-01 OUT-08 doctor --console tty: glyphs per status and aligned columns" {
   stub_tool git 'git version 2.47.3'
   rm -f "$TMP/stubs/bats"
   hide_command bats
-  run --separate-stderr "$SCRIPT" doctor --progress tty
+  run --separate-stderr "$SCRIPT" doctor --console tty
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   t=$(tty_lines)
@@ -242,7 +242,7 @@ dm_entry() {
 }
 
 @test "OUT-08 doctor: a missing required tool is an error line with the error glyph and exit 1" {
-  (hide_command jq; run --separate-stderr "$SCRIPT" doctor --progress tty
+  (hide_command jq; run --separate-stderr "$SCRIPT" doctor --console tty
     echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out"; printf '%s\n' "$stderr" >"$TMP/err")
   [ "$(cat "$TMP/rc")" -eq 1 ]
   grep -Eq '^ ✘ jq +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
@@ -260,16 +260,16 @@ dm_entry() {
   lacks_line_re ' (Missing|Error)( |$)'
 }
 
-@test "OUT-04 doctor takes --progress; an invalid value is a usage error" {
-  run --separate-stderr "$SCRIPT" doctor --progress plain
+@test "OUT-04 doctor takes --console; an invalid value is a usage error" {
+  run --separate-stderr "$SCRIPT" doctor --console plain
   [ "$status" -eq 0 ]
   grep -Eq '^jq OK 1\.7\.1( |$)' <<<"$output"
-  run --separate-stderr "$SCRIPT" doctor --progress loud
-  assert_usage_error 'doctor: --progress takes auto, plain, or tty' doctor
+  run --separate-stderr "$SCRIPT" doctor --console loud
+  assert_usage_error 'doctor: --console takes auto, tty, or plain' doctor
 }
 
-@test "OUT-04 doctor with SBXCTR_PROGRESS=tty prints glyphs" {
-  export SBXCTR_PROGRESS=tty
+@test "OUT-04 doctor with SBXCTR_CONSOLE=tty prints glyphs" {
+  export SBXCTR_CONSOLE=tty
   run --separate-stderr "$SCRIPT" doctor
   [ "$status" -eq 0 ]
   grep -Eq '^ ✔ jq +OK +1\.7\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
