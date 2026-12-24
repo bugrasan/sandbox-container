@@ -1029,7 +1029,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
   - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
 
-## OUT – output conventions (version 8, AD-77)
+## OUT – output conventions (AD-77, AD-82, AD-83)
 
 These rules hold for every `sbxctr` command; they replace the message texts that the rules listed in OUT-10 quote.
 They follow Docker Compose: a glyph, the object, then a capitalized status word ([compose](https://github.com/docker/compose): `cmd/display/tty_layout.go`, `cmd/display/plain.go`, `pkg/api/event.go`).
@@ -1039,25 +1039,42 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - plain form: `<object> <Status> <details>`, with single spaces and no glyph
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
-  - color in the tty form, by the rule of CF-09: `✔` green, `!` yellow, `✘` red, `-` plain
+  - color by the rule of OUT-04: `✔` green, `!` yellow, `✘` red, `-` plain
 - OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it
   - plain: the working line is a line of its own, before the status line
   - no line shows an elapsed time (O77, replaces O59), so the output of two equal runs is equal; a `TODO` comment in the code notes that a later `--verbose` or `--debug` option could show it
-- OUT-04 Progress mode: option `--progress <mode>` and env `SBXCTR_PROGRESS`, with `auto` (default), `plain`, or `tty`, as in BuildKit
-  - `auto` is `tty` when stdout is a terminal, else `plain`
-  - the option beats the env; an invalid option value is a usage error, `<cmd>: --progress takes auto, plain, or tty`, exit 2; an invalid env value warns `SBXCTR_PROGRESS is '<v>'; using auto` (O60)
-  - help lists `--progress <mode>` with the text `progress output: auto, plain, or tty`; completion offers `--progress` and, after it, `auto plain tty`
-  - commands with status lines take the option: `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `images lock`, `images update`, `install`, `completion` (its install form), and `doctor`; commands whose output comes from `docker-compose` do not
+- OUT-04 Console form (AD-82): option `--console <form>` and env `SBXCTR_CONSOLE`, with `auto` (default), `tty`, or `plain`
+  - `tty` and `plain` are the two forms; `auto` only picks one of them: `tty` when the stream is a terminal and `TERM` is not `dumb`, else `plain`
+  - with `auto`, stdout and stderr each pick by their own stream; an explicit form holds for both
+  - the option beats the env; an invalid option value is a usage error, `<cmd>: --console takes auto, tty, or plain`, exit 2; an invalid env value warns `SBXCTR_CONSOLE is '<v>'; using auto` (O60) with the hint `set SBXCTR_CONSOLE to auto, tty, or plain`
+  - help lists `--console <form>` with the text `output form: auto, tty, or plain`; completion offers `--console` and, after it, `auto tty plain`
+  - every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the env holds for all commands
+  - color needs the `tty` form, a terminal, and an unset `NO_COLOR`, on each stream for itself; `NO_COLOR` removes only the color
 - OUT-05 Label lines: `<Label>: <value>`, padded after the colon to the longest label of the block plus one space, as `git log` writes `Date:   ` next to `Author: `
 - OUT-06 Command blocks: a blank line (O67), `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
 - OUT-07 Diagnostics stay on stderr: `<PROG>: error: ...` for every error, with exit 1 and 2 (O106), `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); the program name shows who speaks between the lines of podman, Compose, and Git; status lines never carry the `<PROG>:` prefix (O62)
-- OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
-  - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set in <root>/sbxctr.toml; add name = "app" under [project]`
-  - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr
+  - the hints of status lines (OUT-08) and the hint of OUT-13 belong to the table, so they go to stdout
+- OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed
+  - every status line with `!` or `✘`, of any command, has a hint (AD-83): the details say what is wrong, and a line `hint: <step>` below says what to do; with hints off, only this line is gone
+  - tty form: the hint starts in the details column, cyan by the color rule of OUT-04; plain form: a line of its own, without indentation
+  - consecutive status lines with the same hint print it once, below the last of them (HN-07)
+  - a warning without a specific word uses `Warning`, with its text as details (O69), for example `<file>:<n>  Warning  line not checked: <line>`; other commands keep these warnings on stderr
+  - the failed steps of `init` keep their hint on stderr, after the output of Git (V7-14)
 - OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
+- OUT-11 Width (AD-82): the `tty` form uses the width W of the terminal, at least 80 and at most 120 columns, and 120 when it is unknown; the `plain` form has no limit and never cuts or wraps
+- OUT-12 A table is the status lines of a command, or the lines of `config show`, `config path`, and `config keys`; in the `tty` form no line of a table is wider than W
+  - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr.sh`, because its end tells paths apart
+  - status lines: when a line has details, the object column leaves at least 40 columns for them; else it leaves room for the status word only
+  - the details of `!` and `✘` lines, and all hints, are not cut but wrap at blanks, with later lines under the details column; a single longer word stays whole
+  - `config show`: the VALUE column shrinks until KEY and SCOPE fit; the marks `[missing]`, `[shadow]`, and the like stay whole
+  - lengths count characters, never escape codes
+- OUT-13 When a cell was cut, one line `hint: use '--console plain' to see the full content` follows the last line of the table on stdout, also before an error exit; not with hints off
+- OUT-14 Errors, warnings, and hints on stderr wrap at blanks to W in the `tty` form, with later lines indented by two spaces
+  - text in single quotes, such as a command, is never broken, and neither is a word; such a line may be wider than W
+  - never cut or wrapped: the label lines (OUT-05), the command blocks (OUT-06), and the later lines of a hint block, because they are there to be copied; the output of other tools (OUT-09), diffs, generated files, completion scripts, and help texts (H-03)
 - OUT-10 Message map: the new lines replace these texts
 
   | Rule | Old text | New status line |
@@ -1077,12 +1094,18 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>`, printed like IM-06 only after `IMAGES.lock` is written |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
   | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>`, `sbx-base/  Fetched  <version>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |
-  | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  see '<PROG> diff <f>'`, with the warning glyph |
+  | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  base changed since the shadow`, with the warning glyph and the hint `run '<PROG> diff <f>'` |
   | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line and working line starts with `DRY-RUN MODE - `, in the tty form after the glyph, as in Docker Compose (`cmd/display/dryrun.go`) |
   | V7-13 | `added: <source>`, `enabled: <source>`, `disabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled`, `<source>  Disabled` on stdout |
   | CM-05 | `changed:` and the indented file list | after the `Updated` line, one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
+
+## PA – folder paths from the user
+
+- PA-01 `--install-dir`, and the keys `install_dir` and `code_dir` from the user file or the environment: repeated slashes become one, and slashes at the end are removed (`/` stays `/`)
+  - only the text changes: symlinks and `..` stay as they are
+  - so no path that `sbxctr` prints or writes holds `//`
 
 ## Not in scope
 

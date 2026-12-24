@@ -263,7 +263,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
 - IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
-- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: error line with the hint in its text, O99)
+- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: an error status line with this hint)
   - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
 - IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
 
@@ -356,12 +356,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CM-09 `config validate` (F3), project part, in this order; each check prints one status line on stdout (OUT-01 and OUT-08 of `docs/spec-cli.md`): `OK`, a warning with `!`, or an error with `✘` and the problem text; the exit status is 1 when any error was printed:
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`; then the version check (MF-06)
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
-  3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
+  3. stale shadows as warnings (OUT-10 of `docs/spec-cli.md`)
   4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), and `git_author` (WS-08)
   5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
   6. the start check (CF-56 of `docs/spec-cli.md`), which includes all broker keys, then IV-01
   - each key is reported in one step only
-  - fix texts for O99, added after `;` where the texts above name none (RV-20):
+  - hint texts (OUT-08 of `docs/spec-cli.md`) where the texts above name none (RV-20):
 
     | Problem | Fix |
     |---|---|
@@ -378,11 +378,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     | step 5: duplicate or nested entries | `remove one of them` |
     | step 6: `docker-compose` not found | `install it; '<PROG> doctor' lists the required tools` |
     | step 6: a permission is listed twice | `remove one of them` |
-    | the config file: an unknown section or key | `remove it, or see '<PROG> config keys'` |
+    | the config file: an unknown section or key | HN-08 |
     | the config file: a duplicate section or key | `remove one of them` |
     | step 6: a failed invariant (IV-02) | `fix the compose files in sbx-local/` |
 
-  - an error text that states the rule it breaks, such as `value must be quoted` or `expected 'key = value'`, needs no further fix
+  - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
@@ -429,14 +429,16 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 ## HN – hints on errors (T1, T5, AD-68)
 
-- HN-01 Every error that exits 1 prints, right after its error line, one line `hint: <next step>` on stderr
+- HN-01 Every error that exits 1 and every warning prints, right after its line, one line `hint: <next step>` on stderr (AD-83)
   - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
-  - warnings get no hint line; a warning that names a step keeps it in its text
-  - `config validate` (CM-09) and `doctor` report problems as status lines on stdout (OUT-08 of `docs/spec-cli.md`) and print no `hint:` lines; each keeps its step in its text
+  - each warning has a hint of its own that says what to do in that case; the general hint of HN-04 is never used for a warning
+  - a hint names only what to do now, never what an earlier version did
+  - status lines, such as those of `config validate` (CM-09) and `doctor`, print their hints on stdout (OUT-08 of `docs/spec-cli.md`)
   - `init` prints a failed step as a status line, followed by its hint (V7-14 of `docs/spec-cli.md`)
 - HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
-  - `off` drops only the `hint:` lines; the error line and the exit status do not change
-  - an invalid value prints `warning: hints '<v>' is invalid; use on or off` once and counts as `on`
+  - `off` drops every `hint:` line, on stderr and in tables; the other lines and the exit status do not change
+  - an invalid value prints `warning: hints '<v>' is invalid; using on` once, with its hint, and counts as `on`
+  - the warnings of a config file are printed after the whole file is read, so its own `hints` key already holds for them
 - HN-03 Message split: an error line says what failed; the next step goes to the hint line
   - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
   - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
@@ -451,7 +453,14 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     # base_ref = "<branch>"
   ```
 
-- HN-06 `hint:` is cyan (`\e[36m`) when stderr is a terminal and `NO_COLOR` is unset; captured output has no escape codes
+- HN-06 `hint:` is cyan (`\e[36m`) by the color rule of OUT-04 (`docs/spec-cli.md`); captured output has no escape codes
+- HN-07 Messages that are collected before they print (the warnings of one config or mounts file, the setting and mount problems, status lines) print a hint once when consecutive messages have the same one, below the last of them; two different errors in a row each keep their own hint
+- HN-08 Unknown sections of one config file are one warning, and so are its unknown keys:
+  - one: `<file>:<n>: unknown section [<s>]; skipping its keys`, `<file>:<n>: unknown key '<k>'`
+  - more: `<file>: unknown sections [<s>] (line <n>), [<s>] (line <n>); skipping their keys`, `<file>: unknown keys '<k>' (line <n>), '<k>' (line <n>)`
+  - hint for sections: `move the keys you need to a section listed by '<PROG> config keys', then remove the unknown sections` (one: `the unknown section`)
+  - hint for keys: `see '<PROG> config keys' for the valid keys, or remove the unknown keys` (one: `the unknown key`)
+  - `config validate` shows the same as an error status line, with the subject `<file>:<n>` or `<file>`
 
 ## Not in scope
 

@@ -1177,6 +1177,7 @@ Context:
 Decision:
 - Every error that exits 1 prints one `hint:` line with the next step; errors without a specific step get a default hint
 - The key `hints` (`on` by default) turns the hint lines off
+- Warnings and check commands got hint lines later (AD-83)
 - An error line says what failed, and the hint says what to do: messages that carry `; run ...` today are split
 
 Consequences:
@@ -1304,7 +1305,7 @@ Context:
 Decision:
 - Each command prints one status line per object when its step ends (OUT-01 to OUT-03 of `docs/spec-cli.md`), in the form of Docker Compose: a glyph (`✔`, `-`, `!`, `✘`), the object, a capitalized status word, and details
   - elapsed times were part of the first version and are removed (O77): they differ between runs and rarely help
-- Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, `--progress` and `SBXCTR_PROGRESS`, as in BuildKit)
+- Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, AD-82)
 - `init` prints no plan; `--interactive` shows the inputs and asks before any change; a failed step that later steps need stops `init`
 - Diagnostics stay on stderr as `<PROG>: error: ...` and `<PROG>: warning: ...` (O106)
   - container tools have no common form: podman (`Error:`) and buildx (`ERROR:`) mark errors but do not name themselves, while docker and Compose mostly print the bare text
@@ -1391,3 +1392,51 @@ Alternatives:
 Consequences:
 - Nothing to maintain: tag and `VERSION` are equal by RL-01
 - An outdated snapshot from a branch or a fork that does not make Compose fail stays unnoticed
+
+## AD-82 – `--console` picks the output form, and the terminal form has a maximum width
+
+Context:
+- `--progress` named only one part of what it controls, and only commands with status lines took it
+- Tables had no width limit: `config show` and `config validate` had lines of more than 120 characters
+
+Decision (OUT-04, OUT-11 to OUT-14 of `docs/spec-cli.md`):
+- `--console auto|tty|plain` and `SBXCTR_CONSOLE` replace `--progress` and `SBXCTR_PROGRESS`, without an alias
+- The `tty` form uses the terminal width, from 80 to 120 columns; cells that do not fit are cut and marked with `...`, and one hint names `--console plain`, which shows everything
+- Errors, warnings, and hints wrap instead, because a failed step may not fail the same way again
+- A path is cut at its start: `sbxctr.sh`, `sbxctr`, and an alias in one long folder would look equal when cut at the end
+
+Alternatives:
+- `--color`, as in Git: names only the color
+- `--output`: reads as a file or a data format
+- A second option for cut cells, such as `--no-trunc` of Docker or `--full` of systemd: two options for one question
+- `--console` is the name that [Gradle](https://raw.githubusercontent.com/gradle/gradle/v8.10.0/platforms/documentation/docs/src/docs/userguide/reference/command_line_interface.adoc) uses for the whole output style
+
+Consequences:
+- Scripts that pass `--progress` fail with a usage error; a leftover `SBXCTR_PROGRESS` has no effect
+- `SBXCTR_CONSOLE=tty` in a shell profile also cuts output that a script captures; that is the choice of the user
+
+## AD-83 – every warning has a hint, and `hints = "off"` drops it everywhere
+
+Context:
+- Warnings had no hint line, and `config validate` and `doctor` had the fix in their text, so the key `hints` changed nothing there
+
+Decision (HN-01, HN-02, HN-07, and HN-08 of `docs/spec-layout-v2.md`; OUT-08 of `docs/spec-cli.md`):
+- Every warning and every status line with `!` or `✘` has a hint line, directly below it
+- One hint covers consecutive collected messages with the same fix, and unknown sections or keys of one file are one warning
+- Hints never mention what an earlier version did: there is no backward compatibility, so only the current state counts
+- Supersedes the parts of AD-68 and AD-77 that kept warnings and check commands without hint lines
+
+Consequences:
+- With hints off, a check says only what is wrong
+- The warnings of a config file wait until the file is read; printing them earlier would need the `hints` key while that key is still being read
+
+## AD-84 – `init` passes its values to the generator of the project file
+
+Context:
+- `init` replaced lines of the generated text by their exact start, such as `# base_repo = `, so any change of the template dropped its values without a message
+
+Decision:
+- The generator takes the values and writes these keys active; keys that stay commented out start with `#` without a blank (S13.5 of `docs/spec-toml-config.md`)
+
+Alternatives:
+- `yq`: adds the key as a new line and keeps the commented one; Homebrew and Debian ship two different tools under this name; and it accepts a duplicate key without a message
