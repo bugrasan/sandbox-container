@@ -1286,7 +1286,7 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[agent]\nworking_dir = "/workspaces/nowhere"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "mnt-workspaces/nowhere missing"
+  output_has_error "mnt-workspaces/nowhere missing; clone the repo there, or set [agent] working_dir in sbxctr.toml"
   [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
 }
 

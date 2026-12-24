@@ -17,10 +17,12 @@ setup() {
   setup_fixture
   PLAIN=$TMP/plain
   mkdir -p "$PLAIN"
-  # podman records its argv as one line: podman|<arg>|<arg>...
+  # podman records its argv as one line: podman|<arg>|<arg>...; the lookup of
+  # CM-11 (ps) finds no containers
   cat >"$TMP/stubs/podman" <<'STUB'
 #!/usr/bin/env bash
 { printf 'podman'; printf '|%s' "$@"; printf '\n'; } >>"$STUB_LOG"
+[ "${1-}" != ps ] || exit 0
 exit "${PODMAN_RC:-0}"
 STUB
   chmod +x "$TMP/stubs/podman"
@@ -40,10 +42,11 @@ make_project() {
   printf '# test marker\n' | with_name "${2-proj}" >"$1/sbxctr.toml"
 }
 
-# Fails unless the stub log holds exactly one podman call, equal to $1
+# Fails unless the stub log holds exactly one podman call, equal to $1, not
+# counting the container lookup of CM-11
 assert_podman_call() {
   local calls
-  calls=$(grep '^podman|' "$STUB_LOG" || true)
+  calls=$(grep '^podman|' "$STUB_LOG" | grep -v '^podman|ps|' || true)
   [ "$calls" = "$1" ] || { echo "podman calls: $calls" >&2; return 1; }
 }
 

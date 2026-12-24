@@ -853,6 +853,148 @@ refused_writable() {
   no_compose_call
 }
 
+# --- version check (MF-06, AD-81) ---
+
+# The source record of the default base repo (SY-02)
+readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
+
+@test "MF-06 up warns about an older and a newer release tag before any Compose call" {
+  rewrite_manifest v6 "$DEFAULT_SOURCE"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; run '$RUN_HINT update'"
+  rewrite_manifest v10 "$DEFAULT_SOURCE"
+  : >"$STUB_LOG"
+  STUB_UP_BROKER_RC=1 STUB_CONFIG_RC=1 sbx up
+  [ "$status" -eq 1 ]
+  [ "$(head -n 1 <<<"$stderr")" = \
+    "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 7; install a newer sbxctr" ] ||
+    { echo "$stderr" >&2; return 1; }
+}
+
+@test "MF-06 with another base_ref the text names the ref to set" {
+  rewrite_manifest v6 "$DEFAULT_SOURCE"
+  set_key project base_ref v6
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; set base_ref = \"v7\" or remove it, then run '$RUN_HINT update'"
+  set_key project base_ref v7
+  sbx up
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; run '$RUN_HINT update'"
+}
+
+@test "MF-06 config validate prints an Outdated warning line and exits 0" {
+  rewrite_manifest v6 "$DEFAULT_SOURCE"
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
+  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 7; run '$RUN_HINT update'"
+  output_has_status "local files OK 0 mounts, 0 shadows"
+  [ -z "$stderr" ]
+  sbx config validate --progress tty
+  grep -Eq '^ ! sbx-base/ +Outdated +v6 is older' <<<"$output" || { echo "$output" >&2; return 1; }
+}
+
+@test "MF-06 no warning for the same version, a branch, a commit, or another repo" {
+  local v
+  for v in v7 main+1234abc 1234abc v6-rc1; do
+    rewrite_manifest "$v" "$DEFAULT_SOURCE"
+    sbx config validate
+    lacks_line_re Outdated || return 1
+    sbx up
+    lacks_line_re 'than sbxctr' "$stderr" || return 1
+  done
+  rewrite_manifest v6 https://github.com/me/fork.git
+  sbx config validate
+  lacks_line_re Outdated
+  sbx up
+  lacks_line_re 'than sbxctr' "$stderr"
+}
+
+# --- containers of another folder (CM-11) ---
+
+# Every command that acts on containers; ps only lists them
+readonly CONTAINER_CMDS=(up start stop down proxy-restart broker-restart
+  'update --rebuild' build 'exec true' test broker-check)
+
+# The lookup of CM-11 for the project demo; the format string is the one that
+# podman accepts ('{{index .Labels ...}}' fails)
+readonly PS_CALL='podman ps -a --filter label=com.docker.compose.project=demo --format {{.Label "com.docker.compose.project.working_dir"}}'
+
+# Fails if the log shows a call that acts on containers
+no_container_action() {
+  no_compose_call || return 1
+  if grep '^podman ' "$STUB_LOG" | grep -Fvx -- "$PS_CALL" >&2; then return 1; fi
+}
+
+@test "CM-11 every command stops when another existing folder started the containers" {
+  local c
+  mkdir -p "$TMP/other"
+  export STUB_PS_DIRS=$TMP/other/sbx-base
+  for c in "${CONTAINER_CMDS[@]}"; do
+    : >"$STUB_LOG"
+    # shellcheck disable=SC2086 # words of a command
+    sbx $c
+    assert_error_hint "the name 'demo' is in use by $TMP/other" \
+      "set another [project] name in $DEMO/sbxctr.toml" || { echo "command: $c" >&2; return 1; }
+    no_container_action || { echo "command: $c" >&2; return 1; }
+    [ "$(grep -Fxc -- "$PS_CALL" "$STUB_LOG")" -eq 1 ] || { echo "command: $c" >&2; return 1; }
+  done
+  [ ! -e "$LOCAL/.lifecycle.lock" ]
+}
+
+@test "CM-11 a failing lookup stops every command" {
+  local c
+  export STUB_PS_RC=125
+  for c in "${CONTAINER_CMDS[@]}"; do
+    : >"$STUB_LOG"
+    # shellcheck disable=SC2086 # words of a command
+    sbx $c
+    assert_runtime_error "cannot list the containers of 'demo'" ||
+      { echo "command: $c" >&2; return 1; }
+    no_container_action || { echo "command: $c" >&2; return 1; }
+  done
+}
+
+@test "CM-11 containers of this folder or of a folder that is gone let up continue" {
+  local d
+  ln -s "$DEMO" "$TMP/link"
+  for d in "$BASE" "$LOCAL" "$TMP/gone/sbx-base" "$TMP/link/sbx-base" \
+    "$TMP/gone/sbx-local"$'\n\n'"$BASE"; do
+    : >"$STUB_LOG"
+    STUB_PS_DIRS=$d sbx up
+    [ "$status" -eq 0 ] || { printf '%s\n' "$d" "$stderr" >&2; return 1; }
+    log_has 'docker-compose up' || return 1
+  done
+}
+
+@test "CM-11 one container of another existing folder is enough to stop" {
+  mkdir -p "$TMP/other"
+  export STUB_PS_DIRS=$BASE$'\n'$TMP/gone/sbx-base$'\n'$TMP/other/sbx-local
+  sbx down
+  assert_error_hint "the name 'demo' is in use by $TMP/other" \
+    "set another [project] name in $DEMO/sbxctr.toml"
+  no_container_action
+}
+
+@test "CM-11 ps, update, and config validate do not check the containers" {
+  mkdir -p "$TMP/other"
+  export STUB_PS_DIRS=$TMP/other/sbx-base
+  local c
+  for c in ps update 'config validate'; do
+    # shellcheck disable=SC2086 # words of a command
+    sbx $c
+    [ "$status" -eq 0 ] || { printf '%s\n' "$c" "$stderr" >&2; return 1; }
+  done
+  log_lacks 'podman ps'
+}
+
+@test "CM-11 MAC-06 on macOS a stopped podman machine is named before the lookup" {
+  export STUB_UNAME=Darwin STUB_MACHINE_STATE=stopped STUB_PS_RC=125
+  sbx down
+  [ "$status" -eq 1 ]
+  [[ $stderr == "sbxctr.sh: podman machine is not running"* ]] || { echo "$stderr" >&2; return 1; }
+}
+
 # --- update (CM-05) ---
 
 @test "CM-05 update with the same commit and files is up to date" {
@@ -1149,7 +1291,7 @@ refused_writable() {
   set_key agent working_dir /workspaces/demo
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "mnt-workspaces/demo missing"
+  output_has_error "mnt-workspaces/demo missing; clone the repo there, or set [agent] working_dir in sbxctr.toml"
   no_hint
 }
 
@@ -2247,7 +2389,7 @@ EOF2
   [ "$status" -eq 1 ]
   output_has_error "source missing: mnt-home/.gone"
   output_has_error "duplicate source '.dup'"
-  output_has_error "mnt-workspaces/nowhere missing"
+  output_has_error_start "mnt-workspaces/nowhere missing; clone the repo there"
   output_has_error_start "stale_shadow 'maybe' is invalid"
   output_has_error_start "[project] relative_worktrees is 'no'"
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"

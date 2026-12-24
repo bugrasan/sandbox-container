@@ -453,14 +453,14 @@ Next steps:
   edit_base squid.conf '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST)"
+  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST); run '$RUN_HINT update'"
 }
 
 @test "CM-09 a missing base file is an error" {
   remove_base acceptance.sh
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/acceptance.sh missing"
+  output_has_error "sbx-base/acceptance.sh missing; run '$RUN_HINT update'"
 }
 
 @test "CM-09 a base file without a record in MANIFEST is an error" {
@@ -469,7 +469,7 @@ Next steps:
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/extra.conf is not in MANIFEST"
+  output_has_error "sbx-base/extra.conf is not in MANIFEST; run '$RUN_HINT update'"
 }
 
 @test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
@@ -486,7 +486,7 @@ Next steps:
   rm "$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing"
+  output_has_error "SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing; run '$RUN_HINT shadow --ack squid.conf'"
 }
 
 @test "CM-09 an ancestor that does not match its record is an error" {
@@ -494,14 +494,14 @@ Next steps:
   printf 'x\n' >>"$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash"
+  output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash; run '$RUN_HINT shadow --ack squid.conf'"
 }
 
 @test "CM-09 MF-01 an edited file below sbx-base/images/ is an error" {
   edit_base images/agent/Dockerfile '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)"
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); run '$RUN_HINT update'"
 }
 
 @test "CM-09 MF-01 a file below sbx-base/images/ without a record is an error" {
@@ -510,7 +510,7 @@ Next steps:
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST"
+  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST; run '$RUN_HINT update'"
 }
 
 @test "CM-09 a stale shadow is a warning" {
@@ -601,7 +601,7 @@ Next steps:
   agent_cap_add '[NET_ADMIN, SYS_PTRACE]'
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE\$" <<<"$output" ||
+  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE; fix the compose files in sbx-local/\$" <<<"$output" ||
     { echo "$output" >&2; return 1; }
 }
 
@@ -705,25 +705,57 @@ Next steps:
   agent_network_host
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "agent network_mode is 'host', not none" 2>/dev/null ||
-    output_has_error "invariant: agent network_mode is 'host', not none"
+  output_has_status "invariants Error agent network_mode is 'host', not none; fix the compose files in sbx-local/"
 }
 
-@test "IV-05 a failing docker-compose config stops up" {
+# Makes docker-compose config fail with two lines of error output; the last
+# one holds '; run', which must not be split into the hint
+config_fails() {
   export STUB_CONFIG_RC=1
+  export STUB_CONFIG_ERR='time=x level=warning msg="ignored"
+service "agent": variable X is missing; run it with X set'
+  CONFIG_ERR_LINE='docker-compose config failed: service "agent": variable X is missing; run it with X set'
+}
+readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT update'"
+
+@test "IV-05 a failing docker-compose config stops up with Compose's last error line" {
+  config_fails
   sbx up
   [ "$status" -eq 1 ]
-  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: docker-compose config failed
-hint: run it with COMPOSE_FILE set to see why" ]
+  [ "$stderr" = "sbxctr.sh: $CONFIG_ERR_LINE
+hint: $OLD_BASE_HINT" ] || { echo "$stderr" >&2; return 1; }
   log_lacks 'docker-compose up'
 }
 
-@test "IV-05 config validate reports a failing docker-compose config" {
-  export STUB_CONFIG_RC=1
+@test "IV-05 a failing docker-compose config stops proxy-restart the same way" {
+  config_fails
+  sbx proxy-restart
+  assert_error_hint "$CONFIG_ERR_LINE" "$OLD_BASE_HINT"
+  log_lacks 'docker-compose up'
+}
+
+@test "IV-05 a docker-compose config that fails without a message has no empty details" {
+  export STUB_CONFIG_RC=1 STUB_CONFIG_ERR=''
+  sbx up
+  assert_error_hint "docker-compose config failed" "$OLD_BASE_HINT"
+}
+
+@test "IV-05 O99 config validate reports a failing docker-compose config with the hint" {
+  config_fails
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Eq 'docker-compose.* Error .*failed| Error .*docker-compose config failed' <<<"$output" ||
-    { echo "$output" >&2; return 1; }
+  output_has_status "invariants Error $CONFIG_ERR_LINE; $OLD_BASE_HINT"
+  [ -z "$stderr" ] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "IV-05 the message names a variable that sbxctr does not export" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  make_shadow compose.yaml
+  printf 'x-new: ${SBX_NEW_VARIABLE:?}\n' >>"$LOCAL/compose.yaml"
+  sbx up
+  [ "$status" -eq 1 ]
+  grep -q '^sbxctr\.sh: docker-compose config failed: .*SBX_NEW_VARIABLE' <<<"$stderr" ||
+    { echo "$stderr" >&2; return 1; }
 }
 
 @test "IV-06 with the broker off the check gets the broker placeholders" {

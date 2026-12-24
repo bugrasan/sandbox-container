@@ -866,6 +866,27 @@ load_context() {
   [ "${1-}" = lax ] || load_manifest
 }
 
+# CM-11: a copied project folder has the same project name, so its commands
+# would hit the containers of the original. Each container remembers the folder
+# it was started from: if that is another folder that still exists, stop. If
+# that folder is gone, the project was moved, and the containers are its own.
+check_container_folder() {
+  local dirs dir
+  command -v podman >/dev/null || die "podman not found"
+  # macOS: a stopped Podman machine gets its own message, not a failed lookup
+  [ "$OS" != Darwin ] || machine_socket
+  dirs=$(podman ps -a --filter "label=com.docker.compose.project=$NAME" \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}') ||
+    die "cannot list the containers of '$NAME'"
+  while IFS= read -r dir; do
+    # the label holds <project folder>/sbx-base or <project folder>/sbx-local
+    dir=${dir%/*}
+    [[ ! -d $dir || $dir -ef $PROJECT_DIR ]] ||
+      die "the name '$NAME' is in use by $dir" \
+        "set another [project] name in $PROJECT_DIR/sbxctr.toml"
+  done <<<"$dirs"
+}
+
 # --- base snapshot (MF, SY) and shadows (SH) ---
 
 # Names that are never base files and never shadows (LY-04)
@@ -944,6 +965,31 @@ M_NAMES=()
 # Reads sbx-base/MANIFEST or dies (CM-02, MF-02)
 load_manifest() {
   read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST || die "$M_ERR"
+}
+
+# MF-06: prints how the base version of the read MANIFEST differs from
+# VERSION, with the step to take; nothing when they match or have no order
+# (only a release tag of the default repo has the numbers of sbxctr)
+base_version_text() {
+  local v fix="run '$RUN update'"
+  [ "$M_SOURCE" = "$(base_url "$DEFAULT_BASE_REPO")" ] || return 0
+  [[ $M_VERSION =~ ^v[0-9]+$ ]] || return 0
+  v=$((10#${M_VERSION#v}))
+  if ((v > VERSION)); then
+    echo "$M_VERSION is newer than sbxctr $VERSION; install a newer sbxctr"
+  elif ((v < VERSION)); then
+    # update fetches base_ref, so another ref would keep the old version
+    [ "$(setting base_ref "v$VERSION")" = "v$VERSION" ] ||
+      fix="set base_ref = \"v$VERSION\" or remove it, then $fix"
+    echo "$M_VERSION is older than sbxctr $VERSION; $fix"
+  fi
+}
+
+# MF-06: up warns about another base version and goes on
+warn_base_version() {
+  local t
+  t=$(base_version_text)
+  [ -z "$t" ] || warn "sbx-base/ $t"
 }
 
 # Sets BASE_FILES to the base files in sbx-base/: the regular files
@@ -1637,12 +1683,12 @@ warn_broker_mounts() {
 
 # How a failed check reports: die (up, start) or report (config validate,
 # which prints every problem as an error line and sets VRC); $2 is the hint
-# of die, which a report line does not print
+# of die, which a report line holds after its text (O99)
 # CHECK_SUBJ is the subject of the error status line (OUT-08) of a report
 CHECK_MODE=die VRC=0 CHECK_SUBJ=settings
 problem() {
   [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
-  st_line err "$CHECK_SUBJ" Error "$1"
+  st_line err "$CHECK_SUBJ" Error "$1${2:+; $2}"
   VRC=1
 }
 
@@ -1709,7 +1755,7 @@ git_author_mode() {
 check_name_key() {
   local CHECK_SUBJ=sbxctr.toml
   read_name && return 0
-  problem "$NAME_ERR${NAME_FIX:+; $NAME_FIX}"
+  problem "$NAME_ERR" "$NAME_FIX"
   NAME=unnamed
   return 1
 }
@@ -1744,9 +1790,11 @@ check_shadow_files() {
     done
     for n in ${SH_NAMES[@]+"${SH_NAMES[@]}"}; do
       if [ ! -f "$LOCAL_DIR/.ancestor/$n" ]; then
-        problem "SHADOWS lists $n, but sbx-local/.ancestor/$n is missing"
+        problem "SHADOWS lists $n, but sbx-local/.ancestor/$n is missing" \
+          "run '$RUN shadow --ack $n'"
       elif [ "$(sha256_of "$LOCAL_DIR/.ancestor/$n")" != "$(shadow_hash "$n")" ]; then
-        problem "sbx-local/.ancestor/$n does not match its SHADOWS hash"
+        problem "sbx-local/.ancestor/$n does not match its SHADOWS hash" \
+          "run '$RUN shadow --ack $n'"
       fi
       [ -f "$LOCAL_DIR/$n" ] ||
         st_line warn "sbx-local/$n" Missing 'listed in SHADOWS; the base file applies'
@@ -1920,6 +1968,22 @@ check_mounts() {
   fi
 }
 
+# IV-05: prints the merged Compose config as JSON; the error output goes to a
+# file in the override folder, which config_error reads after a failure
+compose_config() {
+  docker-compose config --format json 2>"$OVERRIDE_DIR/config.err"
+}
+
+# IV-05: prints the error of a failed compose_config with the last line that
+# Compose wrote; CONFIG_HINT is its hint
+readonly CONFIG_HINT="sbx-base/ may be older than this sbxctr; run '$RUN update'"
+config_error() {
+  local e
+  e=$(<"$OVERRIDE_DIR/config.err")
+  e=${e##*$'\n'}
+  echo "docker-compose config failed${e:+: $e}"
+}
+
 # IV-01, IV-02: runs docker-compose config with the effective files and sets
 # INVARIANTS to the failed checks; fails when config fails (IV-05). With the
 # broker off, or $1 = placeholders, the broker values are placeholders (IV-06);
@@ -1932,7 +1996,7 @@ check_invariants() {
   json=$(
     if [ "$BROKER" != on ] || [ "${1-}" = placeholders ]; then broker_placeholders; fi
     export_broker_env
-    docker-compose config --format json 2>/dev/null
+    compose_config
   ) || return 1
   v=$(jq -r '.services.agent.network_mode // ""' <<<"$json")
   [ "$v" = none ] || INVARIANTS+=("agent network_mode is '$v', not none")
@@ -1967,12 +2031,10 @@ check_invariants() {
   done < <(jq -r '.services.agent.volumes[]? | select(.type == "bind") | .source' <<<"$json")
 }
 
-readonly CONFIG_FAILED='docker-compose config failed; run it with COMPOSE_FILE set to see why'
-
 # IV-03, IV-04: up refuses on a failed invariant, or warns with --unsafe
 up_invariants() {
   local t
-  check_invariants || die "$CONFIG_FAILED"
+  check_invariants || die "$(config_error)" "$CONFIG_HINT"
   ((${#INVARIANTS[@]})) || return 0
   if opt_set --unsafe; then
     for t in "${INVARIANTS[@]}"; do warn "invariant: $t"; done
@@ -1985,7 +2047,7 @@ up_invariants() {
 
 # The project part of config validate, steps 1 to 6 of CM-09, in report mode
 validate_project() {
-  local f t
+  local f t fix="run '$RUN update'"
   CHECK_MODE=report VRC=0
   # step 1: MANIFEST against sbx-base/; each step names the subject of its
   # error lines (OUT-08)
@@ -1993,16 +2055,18 @@ validate_project() {
   if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
-        problem "sbx-base/$f missing"
+        problem "sbx-base/$f missing" "$fix"
       elif [ "$(sha256_of "$BASE_DIR/$f")" != "${M_FILES[$f]}" ]; then
-        problem "sbx-base/$f was edited (hash differs from MANIFEST)"
+        problem "sbx-base/$f was edited (hash differs from MANIFEST)" "$fix"
       fi
     done
     list_base_files
     list_image_files
     for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"} ${IMAGE_FILES[@]+"${IMAGE_FILES[@]}"}; do
-      [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST"
+      [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST" "$fix"
     done
+    t=$(base_version_text)
+    [ -z "$t" ] || st_line warn sbx-base/ Outdated "$t"
   else
     problem "$M_ERR"
   fi
@@ -2033,10 +2097,12 @@ validate_project() {
   else
     compose_env
     if check_invariants placeholders; then
-      for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do problem "$t"; done
+      for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do
+        problem "$t" 'fix the compose files in sbx-local/'
+      done
       warn_git_identity
     else
-      problem "$CONFIG_FAILED"
+      problem "$(config_error)" "$CONFIG_HINT"
     fi
   fi
   CHECK_MODE=die CHECK_SUBJ=settings
@@ -2782,7 +2848,7 @@ build_services() {
 compose_image() {
   local json
   command -v jq >/dev/null || die "jq not found"
-  json=$(docker-compose config --format json 2>/dev/null) || die "$CONFIG_FAILED"
+  json=$(compose_config) || die "$(config_error)" "$CONFIG_HINT"
   jq -r --arg s "$1" '.services[$s].image // ""' <<<"$json"
 }
 
@@ -3566,6 +3632,8 @@ pm_exec() {
   # the project is known: the lock comes before any preflight, also with the
   # broker off, so that such a command cannot race a broker-on one
   case $cmd in up | start | broker-restart | stop | down) acquire_lock ;; esac
+  # CM-11: before any change; ps only lists the containers
+  [ "$cmd" = ps ] || check_container_folder
   BROKER=off
   # checked before any Compose command; plain down ignores the setting
   if [ "$cmd" = down ] && opt_set --now; then
@@ -3597,6 +3665,7 @@ pm_exec() {
   fi
   case $cmd in
     up)
+      warn_base_version
       # the keys and files of layout v2, before the settings checks
       check_working_dir_host
       stale_mode
@@ -5105,7 +5174,7 @@ exec_main() {
     broker_is_on || die "the broker is off; set [broker] enabled = \"on\" in sbxctr.toml or config.toml"
   fi
   project_name
-  command -v podman >/dev/null || die "podman not found"
+  check_container_folder
   if [ -t 0 ] && [ -t 1 ]; then flags+=(-t); fi
   ((${#ARGS[@]})) || ARGS=(bash)
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
@@ -5171,6 +5240,7 @@ update_main() {
     # CM-05: the checks of up come before any change; only the rebuild acts
     # on containers and needs the name (WS-07)
     project_name
+    check_container_folder
     check_working_dir
     check_working_dir_host
     BROKER=off

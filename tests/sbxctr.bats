@@ -493,7 +493,7 @@ installed_copy() {
   remove_base squid.conf
   run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update'"
-  log_lacks podman
+  log_lacks 'podman run'
   no_compose_call
 }
 

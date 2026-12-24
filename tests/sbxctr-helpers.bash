@@ -122,7 +122,7 @@ setup_fixture() {
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
     STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
-    SBXCTR_PROGRESS
+    SBXCTR_PROGRESS STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -584,7 +584,8 @@ assert_tty_columns() {
 #                       arguments and environment (IV-01, IM-05 read its
 #                       JSON); it writes the SBXI_* environment of the call to
 #                       $STUB_LOG.env.config; STUB_CONFIG_RC makes it fail
-#                       with that status instead (IV-05)
+#                       with that status and the error output
+#                       $STUB_CONFIG_ERR instead (IV-05)
 #   docker-compose build  logs like every call and exits $STUB_BUILD_RC
 #                       (default 0); `pull` exits $STUB_COMPOSE_PULL_RC
 #   override (BI-03)    every logged call copies the last file of
@@ -592,6 +593,10 @@ assert_tty_columns() {
 #                       $STUB_LOG.override and $STUB_LOG.override.<subcommand>,
 #                       as the script removes it at exit (see ovr); the log
 #                       line also shows DOCKER_BUILDKIT
+#   podman ps           the lookup of CM-11: prints $STUB_PS_DIRS, the label
+#                       com.docker.compose.project.working_dir of each
+#                       container, one per line (default: no containers), and
+#                       exits $STUB_PS_RC (default 0)
 #   podman pull         exits $STUB_PULL_RC (default 0)
 #   podman image inspect --format '{{.Digest}}' <ref>  prints the fake digest
 #                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> (see
@@ -733,7 +738,7 @@ if [ "$sub" = config ]; then
   log_call "$@"
   { echo; env | grep -E '^SBXI_' | LC_ALL=C sort; } >"$STUB_LOG.env.config"
   if [ "${STUB_CONFIG_RC:-0}" != 0 ]; then
-    echo 'stub: docker-compose config failed' >&2
+    printf '%s\n' "${STUB_CONFIG_ERR-stub: bad compose file}" >&2
     exit "$STUB_CONFIG_RC"
   fi
   [ -n "$REAL_COMPOSE" ] || { echo 'stub: no real docker-compose' >&2; exit 98; }
@@ -891,6 +896,9 @@ STUB
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
 case ${1-} in
+  ps)
+    [ -z "${STUB_PS_DIRS-}" ] || printf '%s\n' "$STUB_PS_DIRS"
+    exit "${STUB_PS_RC:-0}" ;;
   pull) exit "${STUB_PULL_RC:-0}" ;;
   image)
     case ${2-} in
@@ -1335,12 +1343,13 @@ stub_log() {
 }
 
 # Prints the stub log lines for docker-compose, age, without the Git check
-# and without the broker probes, proxy health checks, ps -q lookups, and the
-# config call of the invariant checks
+# and without the broker probes, proxy health checks, ps -q lookups, the
+# config call of the invariant checks, and the container lookup of CM-11
 call_log() {
   stub_log | awk '
     /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
     /^docker-compose config/ { next }
+    /^podman ps -a --filter label=com\.docker\.compose\.project=/ { next }
     /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
     /^(broker-probe|proxy-health): / { next }
     /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }
