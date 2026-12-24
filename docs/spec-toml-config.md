@@ -352,7 +352,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
   - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`
-  - `name` has no env name: an exported variable could point every command at the containers of another project
+  - `name` has no env name; the reason is in WS-07 of `docs/spec-layout-v2.md`
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 
 ### S13.4 Precedence

@@ -1325,7 +1325,8 @@ Decision:
 - The name follows the Compose rule, with at most 31 characters, so that `<name>.` in a container name has at most 32
 - New project folders have no `_`; nothing is stripped from a folder name
 - `init --repo` clones into `mnt-workspaces/<repo>/` and sets `[agent] working_dir` to it after a successful clone; without `working_dir` the container keeps the working directory of its image (WS-02, V7-14)
-- Before containers are started, stopped, or removed, `sbxctr` compares the folder they were started from with the current one (CM-11)
+- The name has no environment variable: an exported one, left over in a shell, would point `up` or `down` in every project at the containers of one
+- Before a command acts on containers, `sbxctr` compares the folder they were started from with the current one (CM-11)
 
 Consequences:
 - A project can be moved, renamed, or published without losing its name
@@ -1342,6 +1343,7 @@ Context:
 
 Decision (WS-08):
 - `host` or `app`: `up` runs `git config --global` in the agent
+  - for `host`, the values are what `git config --global` answers on the host; a missing value is a warning, not an error
 - You mount your own Git config: `sbxctr` leaves it alone and prints `Skipped`, because that file is then the place for your identity
 - `none`, the default: `sbxctr` does not touch the agent's Git config; switching from `host` or `app` to `none` takes effect after `down` and `up`
 

@@ -103,7 +103,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - every other mounts rule of v6 stays (one line per entry, modes, checks, `~/` itself never a mount)
 - WS-07 The project name is the key `[project] name` in `sbxctr.toml`, and only there (O92, AD-78)
   - it matches `^[a-z0-9][a-z0-9_-]{0,30}$` (O80): the characters are the Compose rule for project names, and 31 characters plus the dot of `<name>.agent` make a container name prefix of at most 32
-  - `init` always writes it; there is no fallback to the folder name and no env name, so a moved, renamed, or published project keeps its name
+  - `init` always writes it; there is no fallback to the folder name, so a moved, renamed, or published project keeps its name
+  - it has no environment variable, unlike the other keys: the name decides which containers a command acts on, so an exported variable, left over in a shell, would point `up` or `down` in every project at the containers of one
   - missing: `[project] name is not set in <root>/sbxctr.toml` with the hint `add name = "<suggestion>" under [project]`, exit 1; the suggestion is the folder name, turned into a valid name
   - invalid: `[project] name '<v>' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`, exit 1
   - `config validate` checks it as an error line; `update`, `config show`, `config path`, `config gen`, and `config keys` work without a valid name
@@ -121,10 +122,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
   - an identity in a repo's own `.git/config` wins over the one `up` sets
   - the identity survives a restart of the container, and a new container gets it from `up`; changing `host` or `app` to `none` takes effect after `down` and `up`
-  - `host` reads `git config --global --includes user.name` and `user.email` in `/` on the host, never the config of a repo in `mnt-workspaces/`; a missing value: `git user.name is not set in your global Git config` (or `user.email`) with the hint `run 'git config --global user.name "<name>"', or set [agent] git_author = "none"`, exit 1 before any Compose call
+  - `host` runs `git config --global user.name` and `git config --global user.email` on the host and takes what Git answers, without any logic of its own
+    - so it never uses the identity of a repo in `mnt-workspaces/`, nor one that your global config only pulls in with `[include]`: with `--global`, Git does not follow includes
+    - a value Git does not have is a warning, and `up` goes on without it: `git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name "<name>"' and 'up' again` (or `user.email`)
   - `app` without `git_app_name` or `git_app_email`: `git_author is app, but git_app_name is not set` with the hint `set it in [agent]`, exit 1 before any Compose call
   - any other value: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1
-  - `config validate` reports the same three errors; they do not apply to `host` and `app` when your own Git config is mounted
+  - `config validate` reports the missing `host` value as a warning (`git identity  Warning  ...`) and the other two as errors; none of them applies when your own Git config is mounted, except the invalid value
   - a failing `git config` in the agent is a warning and never changes the exit status
 
 ## MF – MANIFEST
@@ -345,7 +348,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
-- CM-11 A project name belongs to one folder at a time (O93, AD-78). Before a command starts, stops, or removes containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
+- CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
 
   | The containers were started from | `sbxctr` |
   |---|---|
@@ -355,7 +358,9 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   - how: Compose stores the folder of the first compose file on each container, in the label `com.docker.compose.project.working_dir`; that is `<root>/sbx-base` or `<root>/sbx-local`, so its parent is the project folder
   - lookup: `podman ps -a --filter label=com.docker.compose.project=<name>`, which also finds stopped containers
-  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, and `update --rebuild`; the check runs before any change
+  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, `update --rebuild`, `exec`, `test`, and `broker-check`; the check runs before any change
+    - without it, `exec` in a copied project folder would open a shell in the agent of the original
+    - `ps` only lists containers and has no check
   - refusal: `the name '<name>' is in use by <other folder>` with the hint `set another [project] name in <root>/sbxctr.toml`, exit 1
   - a failing lookup stops the command: `cannot list the containers of '<name>'`, exit 1; it never counts as "no containers"
 
