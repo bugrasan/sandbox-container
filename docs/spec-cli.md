@@ -412,11 +412,11 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   - env origin: the variable `SBXCTR_<KEY>` is set and not empty; its value is shown
 - CF-13 Example: replaced by CF-15
 - CF-14 `show` no longer prints name, repo, worktrees, or the mount list (replaced `cf show`); `validate` checks the mounts
-- CF-15 Example (both scopes, `HOME=/home/u`, project `/home/u/code/_demo`, `SBXCTR_RUNTIME=docker` in env, `install_dir` and `aliases` set in the user file):
+- CF-15 Example (both scopes, `HOME=/home/u`, project `/home/u/code/demo`, `SBXCTR_RUNTIME=docker` in env, `install_dir` and `aliases` set in the user file):
 
   ```text
   user:        /home/u/.config/sbxctr/config.toml
-  project:     /home/u/code/_demo/sbxctr.toml
+  project:     /home/u/code/demo/sbxctr.toml
   squid.conf:  sandbox/local/squid.conf
   mounts file: sandbox/local/compose.mounts.yaml
 
@@ -678,7 +678,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - the command words are passed unchanged
 - EX-08 `exec` replaces the shell, so the exit status is the one of `podman exec` and so of the command; it may be larger than 2
   - a container that is not running yields the podman error and its status; the script adds no message
-- EX-09 No config key is read except `runtime`-independent behavior: `exec` always uses `podman`, whatever the `runtime` key says
+- EX-09 No config key is read except `[project] name` (EX-05) and `runtime`-independent behavior: `exec` always uses `podman`, whatever the `runtime` key says
 
 ## UP – `update`
 
@@ -932,7 +932,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   | `--unsafe` | pm up, up | `start despite failed invariant checks` |
 
   - `--sandbox-url` is removed; `--force` and `--diff` no longer list `config policy`
-  - `--repo <url>` reads `repo to clone into mnt-workspaces/<name>`
+  - `--repo <url>` reads `repo to clone into mnt-workspaces/<repo>`
 - V7-08 Changes H-11: the topics add `shadow`, `diff`, `images`, `images lock`, and `images update`; `config policy` is no longer a topic
 - V7-09 Changes CF-02, CF-05, and CF-06: there is no `policy` verb (`config: unknown command 'policy'`, exit 2); `mounts` needs a project and the checks of `load_context` (`docs/spec-layout-v2.md`, CM-02) and runs from `<root>`
 - V7-10 Replaces CF-08 and CF-09 for `config mounts --diff`: the labels are `a/sbx-local/compose.mounts.yaml` and `b/sbx-local/compose.mounts.yaml`; the rows `config policy` and `update` are gone; color rules stay
@@ -943,7 +943,12 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - folder and name (O74, O92, O95, AD-78):
     - `--here`: the current folder (`pwd -P`); the name is `--name`, else the folder name
     - `--dir <path>`: that folder, which must not exist yet, while its parent must; the name is `--name`, else the folder name
-    - otherwise: the folder is `<code_dir>/<name>`, and the name is `--name`, else it comes from the repo URL
+    - otherwise: the folder is `<code_dir>/<name>`, which must not exist yet, and the name is `--name`, else it comes from the repo URL
+    - a name from a URL and every suggestion follow one rule (RV-15): take `<repo>` (below) or the folder name, in lowercase; replace each other character than `a-z`, `0-9`, `-`, and `_` with `-`; merge repeated `-`; drop leading characters that are no letter or digit; cut to 31 characters; drop a trailing `-`; example: `My.App` gives `my-app`
+      - nothing left: `init: no name can be derived from '<url>'; give --name`, exit 2; a hint then shows `<name>` as a placeholder
+    - an existing folder: `<dir> exists`, exit 1, before any change, with one of these hints:
+      - it holds `mnt-workspaces/` but no `sbxctr.toml`, so an earlier `init` was interrupted (RV-16): `to continue, run 'cd <dir>' and '<PROG> init --here'`
+      - else: `choose another name with --name, or another folder with --dir`
     - `--here`, `--dir`, and `--code-dir` exclude each other; `--name` goes with each of them
     - a name must follow WS-07 of `docs/spec-layout-v2.md`; nothing is stripped from a folder name, so `_foo` is not valid
     - an invalid name dies before any change, exit 1: `invalid project name '<n>': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`; with `--here` or `--dir` the hint suggests a valid one, for example `choose a name: <PROG> init --here --name <suggestion>`

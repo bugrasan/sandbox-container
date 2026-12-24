@@ -84,7 +84,7 @@ The value is a whole number of seconds from 10 through 600; `up`, `start`, and `
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
 - A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `<user file>` is the real path of the user file
-  - example: `sbxctr: warning: /home/u/code/_demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
+  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
   - `config validate` reports the same text as an error (`docs/spec-cli.md`, CF-55)
 - The checks run in this order, and only the first failed one warns: unknown key, file scope, section
 - The env variable (S5) still overrides every key; the file scope limits only the files
@@ -352,7 +352,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
   - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`
-  - `name` has no env name; the reason is in WS-07 of `docs/spec-layout-v2.md`
+  - `name` and `gh_apps_token_repos` have no env name: an exported variable would apply to every project, but they belong to exactly one (WS-07 of `docs/spec-layout-v2.md`, CFG-10 of `docs/spec-gh-token-broker.md`); `config keys` prints `env:       none` for them
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 
 ### S13.4 Precedence
@@ -392,4 +392,5 @@ The headers of S9 stay. User body (`config gen --user`), each key commented out 
 ```
 
 Project body (`config gen --project` and `init`): `[project]` (with an active `name = "<name>"` line), `[agent]` (with `# working_dir = "/workspaces/<repo>"`), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
+The `name` line of `config gen --project` keeps the current valid name (RV-13), also with `--force`; without one it holds the suggestion of WS-07, and without a suggestion it stays commented out.
 

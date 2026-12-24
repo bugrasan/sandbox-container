@@ -169,7 +169,7 @@ http_access allow from_broker
 TOML config files of `docs/spec-toml-config.md` (AD-20, AD-28): the user file `config.toml` and the project file `sbxctr.toml`; sections, env names, and precedence follow its S13; empty counts as unset.
 Every broker key is allowed in both files (`user,project`).
 The keys `gh_apps_key_file` and `age_identity` take a path: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file; an absolute path stays as is.
-Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXCTR_BROKER_REFRESH`; `enabled` is `SBXCTR_BROKER_ENABLED`.
+Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXCTR_BROKER_REFRESH`; `enabled` is `SBXCTR_BROKER_ENABLED`.
 
 | Key | Files | Section | Default | Check |
 |---|---|---|---|---|
@@ -192,6 +192,7 @@ Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXC
 - **CFG-10** `gh_apps_token_repos` is required with the broker on and is allowed only in the project file, so a token never covers repos that nobody chose for this project (AD-80)
   - missing: `[broker] gh_apps_token_repos is not set` with the hint `list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml`; every command that checks the broker settings stops with exit 1, and `config validate` reports it as an error line
   - in the user file it warns and is skipped, like every project-only key (S13.2 of `docs/spec-toml-config.md`)
+  - it has no environment variable (RV-12): an exported one would give the token of every project the same repos
 - **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
 - **CFG-12** Moved to WS-08 of `docs/spec-layout-v2.md`: the Git identity of the agent does not depend on the broker
 - **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, and `SBXI_BROKER_REVOKE_GRACE` (internal compose variables, spec-toml-config S7), and adds `sbx-base/compose.broker.yaml` to `COMPOSE_FILE` (BR-60)

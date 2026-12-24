@@ -1364,7 +1364,7 @@ Context:
 - A value in the user file applied to every project, so a new project could get a token for unrelated repos without a message
 
 Decision:
-- With the broker on, `gh_apps_token_repos` is required and allowed only in the project file (CFG-10 of `docs/spec-gh-token-broker.md`)
+- With the broker on, `gh_apps_token_repos` is required and allowed only in the project file, without an environment variable (CFG-10 of `docs/spec-gh-token-broker.md`)
 - The other broker keys stay in both files: the App keys usually belong to one App, and `gh_apps_token_perms` is a policy with a default
 
 Consequences:

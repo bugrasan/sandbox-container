@@ -118,7 +118,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | `app` | runs `git config --global` in the agent with `git_app_name` and `git_app_email` |
 
   - after the agent has started: `docker-compose exec -T agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
-  - your own Git config wins: with a mount target `.gitconfig`, `.config`, `.config/git`, or a path below `.config/git/`, `up` leaves the agent's Git config alone and prints `git identity  Skipped  mnt-home/<source> is mounted; set user.name and user.email there`
+  - your own Git config wins: when something is mounted in the agent at `/home/vscode/.gitconfig`, `/home/vscode/.config`, `/home/vscode/.config/git`, or below it, `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
+    - the mounts come from the merged Compose config that IV-01 reads, so a mount in any compose file counts, in short and long syntax (RV-18)
     - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
   - an identity in a repo's own `.git/config` wins over the one `up` sets
   - the identity survives a restart of the container, and a new container gets it from `up`; changing `host` or `app` to `none` takes effect after `down` and `up`
@@ -126,6 +127,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     - so it never uses the identity of a repo in `mnt-workspaces/`, nor one that your global config only pulls in with `[include]`: with `--global`, Git does not follow includes
     - a value Git does not have is a warning, and `up` goes on without it: `git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name "<name>"' and 'up' again` (or `user.email`)
   - `app` without `git_app_name` or `git_app_email` is a warning too, and `up` goes on without that value (O96): `git_author is app, but git_app_name is not set; the agent gets no user.name; set it in [agent]` (or `git_app_email` and `user.email`)
+  - with `host` and `app`, `up` removes a value it does not have from the agent (`git config --global --unset-all user.name` or `user.email`), so nothing is left of an earlier setting (RV-10)
   - any other value of `git_author` is the only error: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1 before any Compose call
   - `config validate` reports a missing value of `host` or `app` as a warning (`git identity  Warning  ...`), unless your own Git config is mounted, and an invalid `git_author` as an error
   - a failing `git config` in the agent is a warning and never changes the exit status
@@ -166,8 +168,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   | Case | `sbx-base/  Outdated` |
   |---|---|
-  | older, `base_ref` is the default | `v7 is older than sbxctr 8; run '<PROG> update'` |
-  | older, `base_ref` is set | `v7 is older than sbxctr 8; set base_ref = "v8" or remove it, then run '<PROG> update'` |
+  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8; run '<PROG> update'` |
+  | older, `base_ref` is something else | `v7 is older than sbxctr 8; set base_ref = "v8" or remove it, then run '<PROG> update'` |
   | newer | `v8 is newer than sbxctr 7; install a newer sbxctr` |
 
   - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, before any Compose call
@@ -305,7 +307,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the build context is the `build` folder, except for a folder below `sbx-base/images/`, whose context is `sbx-base/` because those Dockerfiles copy `images/broker/...` (O17, O44)
   - examples: `[agent] build = "sbx-base/images/agent"` builds the fetched agent image; `[agent] build = "sbx-local/images/agent"` builds a custom image (D26 as changed by AD-64)
 - BI-02 With `build` set and no `image`, the image is `localhost/sbx-<image>:<name>-<version>` (O31); `<version>` is the first line of `VERSION` in the `build` folder, without that file `custom`
-  - so two projects on one machine never share a local image
+  - so two projects with different names never share a local image; CM-11 covers a copy with the same name while the original has containers
 - BI-03 `sbxctr` writes a Compose override and adds it as the last file of `COMPOSE_FILE` (RS-04); every Compose command sees it
   - it sets `image` (IM-04) and `pull_policy` (IM-03) of each service, and `build` (`context`, `dockerfile`, `args`) of each service with a `build` key
   - it sets `working_dir` of the agent when `[agent] working_dir` is set (RS-07)
@@ -355,9 +357,17 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`; then the version check (MF-06)
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
-  4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), `git_author` (WS-08), and, with the broker on, `gh_apps_token_repos`
+  4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), and `git_author` (WS-08)
   5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
-  6. the start check (CF-56 of `docs/spec-cli.md`), then IV-01
+  6. the start check (CF-56 of `docs/spec-cli.md`), which includes all broker keys, then IV-01
+  - each key is reported in one step only
+  - fix texts for O99, added after `;` where the texts above name none (RV-20):
+
+    | Problem | Fix |
+    |---|---|
+    | step 1: a base file is edited, missing, or not in `MANIFEST` | `run '<PROG> update'` |
+    | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
+    | step 6: a failed invariant (IV-02) | `fix the compose files in sbx-local/` |
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
@@ -370,11 +380,13 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   - how: Compose stores the folder of the first compose file on each container, in the label `com.docker.compose.project.working_dir`; that is `<root>/sbx-base` or `<root>/sbx-local`, so its parent is the project folder
   - lookup: `podman ps -a --filter label=com.docker.compose.project=<name>`, which also finds stopped containers
-  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, `update --rebuild`, `exec`, `test`, and `broker-check`; the check runs before any change
+  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, `update --rebuild`, `build`, `exec`, `test`, and `broker-check`; the check runs before any change
+    - without it, `build` in a copied project folder would replace the local images of the original (RV-17)
     - without it, `exec` in a copied project folder would open a shell in the agent of the original
     - `ps` only lists containers and has no check
   - refusal: `the name '<name>' is in use by <other folder>` with the hint `set another [project] name in <root>/sbxctr.toml`, exit 1
   - a failing lookup stops the command: `cannot list the containers of '<name>'`, exit 1; it never counts as "no containers"
+  - accepted limits: TD-22 in `docs/tech-debt.md`
 
 ## RL – releases and images in CI
 
