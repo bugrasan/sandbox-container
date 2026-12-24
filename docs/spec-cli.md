@@ -239,7 +239,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   |---|---|---|
   | `--here` | init | `use the current folder as the project folder` |
   | `--name <name>` | init | `project name; new folder: <code-dir>/<name>` |
-  | `--dir <path>` | init | `project folder; name is its basename` |
+  | `--dir <path>` | init | `new project folder; the name is --name, else its basename` |
   | `--repo <url>` | init | `repo to clone (required unless --here)` |
   | `--code-dir <path>` | init | `folder that holds projects; excludes --dir` |
   | `--sandbox-url <url>` | init | `sandbox repo to clone` |
@@ -908,7 +908,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   | words | `<usage>` | `<description>` |
   |---|---|---|
-  | `init` | `init [--here] [--name <n>\|--dir <p>] [--repo <url>] [options]` | `Create a project folder with the base snapshot and the repo.` |
+  | `init` | `init [--here\|--dir <p>] [--name <n>] [--repo <url>] [options]` | `Create a project folder with the base snapshot and the repo.` |
   | `update` | `update [--dry-run]` | `Fetch the base snapshot again and list the shadows that became stale.` |
   | `shadow` | `shadow [--ack] <file>` | `Copy a base file to sbx-local/ to edit it, or accept a changed base.` |
   | `diff` | `diff <file>` | `Show a 3-way merge of the shadow, its ancestor, and the base file.` |
@@ -940,13 +940,13 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-12 Replaces CF-60 to CF-63 (`config policy`): removed
 - V7-13 Changes CF-70 to CF-75 (`config mounts`): the file is `sbx-local/compose.mounts.yaml` (SH-07); `--update` without the file shadows `compose.mounts.yaml` first (SH-02) and then merges; `--force` regenerates from `sbx-base/compose.mounts.yaml`
 - V7-14 Replaces IN-01 to IN-12 (`init`). Options: `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--base-repo`, `--base-ref`, `--no-relative-worktrees`, `--interactive`
-  - folder and name (O74, O92, AD-78):
+  - folder and name (O74, O92, O95, AD-78):
     - `--here`: the current folder (`pwd -P`); the name is `--name`, else the folder name
-    - `--dir <path>`: that folder; the name is the folder name
+    - `--dir <path>`: that folder, which must not exist yet, while its parent must; the name is `--name`, else the folder name
     - otherwise: the folder is `<code_dir>/<name>`, and the name is `--name`, else it comes from the repo URL
-    - `--here` excludes `--dir` and `--code-dir`, but not `--name`; `--name` and `--dir` still exclude each other
+    - `--here`, `--dir`, and `--code-dir` exclude each other; `--name` goes with each of them
     - a name must follow WS-07 of `docs/spec-layout-v2.md`; nothing is stripped from a folder name, so `_foo` is not valid
-    - an invalid name dies before any change, exit 1: `invalid project name '<n>': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`; with `--here` the hint suggests a valid one: `choose a name: <PROG> init --here --name <suggestion>`
+    - an invalid name dies before any change, exit 1: `invalid project name '<n>': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`; with `--here` or `--dir` the hint suggests a valid one, for example `choose a name: <PROG> init --here --name <suggestion>`
     - `init` always writes the name into `sbxctr.toml` as `[project] name`
   - repo (O71): `--repo <url>` is cloned into `mnt-workspaces/<repo>/`; `<repo>` is the last part of the URL after `/` or `:`, without a trailing `/` and `.git`, in its original case
     - `<repo>` matches `^[A-Za-z0-9._][A-Za-z0-9._-]*$` and is not `.`, `..`, or `worktrees`; else `init: --repo: '<repo>' cannot be a folder in mnt-workspaces/`, exit 2, before any change
@@ -1010,7 +1010,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
       - `# fix base_repo ...` and `sbxctr update`: only after a failed fetch
       - the clone and `working_dir` lines: only without `--repo` or after a failed clone; after a failed clone the comment reads `# clone the repo into mnt-workspaces/:`, and the command and the path hold the real URL and `<repo>` (a relative local path is printed as an absolute one)
     - without `--repo`, `<repo-url>` and `<repo>` stay these literal texts; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
-- V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, and `--here` hides only `--dir` and `--code-dir`; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
+- V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=7`; `-v` prints `<PROG> version 7`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`

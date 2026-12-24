@@ -125,9 +125,9 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `host` runs `git config --global user.name` and `git config --global user.email` on the host and takes what Git answers, without any logic of its own
     - so it never uses the identity of a repo in `mnt-workspaces/`, nor one that your global config only pulls in with `[include]`: with `--global`, Git does not follow includes
     - a value Git does not have is a warning, and `up` goes on without it: `git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name "<name>"' and 'up' again` (or `user.email`)
-  - `app` without `git_app_name` or `git_app_email`: `git_author is app, but git_app_name is not set` with the hint `set it in [agent]`, exit 1 before any Compose call
-  - any other value: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1
-  - `config validate` reports the missing `host` value as a warning (`git identity  Warning  ...`) and the other two as errors; none of them applies when your own Git config is mounted, except the invalid value
+  - `app` without `git_app_name` or `git_app_email` is a warning too, and `up` goes on without that value (O96): `git_author is app, but git_app_name is not set; the agent gets no user.name; set it in [agent]` (or `git_app_email` and `user.email`)
+  - any other value of `git_author` is the only error: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1 before any Compose call
+  - `config validate` reports a missing value of `host` or `app` as a warning (`git identity  Warning  ...`), unless your own Git config is mounted, and an invalid `git_author` as an error
   - a failing `git config` in the agent is a warning and never changes the exit status
 
 ## MF – MANIFEST

@@ -1343,7 +1343,7 @@ Context:
 
 Decision (WS-08):
 - `host` or `app`: `up` runs `git config --global` in the agent
-  - for `host`, the values are what `git config --global` answers on the host; a missing value is a warning, not an error
+  - for `host`, the values are what `git config --global` answers on the host; for both, a missing value is a warning, not an error
 - You mount your own Git config: `sbxctr` leaves it alone and prints `Skipped`, because that file is then the place for your identity
 - `none`, the default: `sbxctr` does not touch the agent's Git config; switching from `host` or `app` to `none` takes effect after `down` and `up`
 

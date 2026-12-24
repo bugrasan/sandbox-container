@@ -185,8 +185,8 @@ Each key also has the environment name `SBXCTR_<KEY>` (S13.3), for example `SBXC
 | `age_identity` | user,project | broker | empty (passphrase) | readable file when set; `~/` expands; relative path rule above |
 | `broker_key_timeout` | user,project | broker | `120` | integer 10 to 600 |
 | `git_author` | user,project | agent | `none` | `none`, `host`, or `app` (WS-08 of `docs/spec-layout-v2.md`); not a broker setting |
-| `git_app_name` | user,project | agent | – | required when `git_author = "app"` |
-| `git_app_email` | user,project | agent | – | required when `git_author = "app"` |
+| `git_app_name` | user,project | agent | – | used when `git_author = "app"`; missing is a warning |
+| `git_app_email` | user,project | agent | – | used when `git_author = "app"`; missing is a warning |
 
 - **CFG-01** All keys go into `CONF_KEYS` with their sections and a one-line explanation, so `config gen`, `config keys`, `config show`, `config validate`, and `init` list and check them; the key table marks every broker key with the files `user,project`
 - **CFG-10** `gh_apps_token_repos` is required with the broker on and is allowed only in the project file, so a token never covers repos that nobody chose for this project (AD-80)
