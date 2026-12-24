@@ -1518,6 +1518,20 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   output_has_status 'git identity Set host'
 }
 
+@test "WS-08 BUG-21 a volume or a tmpfs at the home folder does not count" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  # an anonymous volume and a tmpfs hold no file of the user
+  local v
+  for v in '- /home/vscode' '- {type: tmpfs, target: /home/vscode}'; do
+    agent_volumes "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    output_has_status 'git identity Set host'
+  done
+}
+
 @test "WS-08 none prints nothing about a mounted git config" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   : >"$DEMO/mnt-home/.gitconfig"

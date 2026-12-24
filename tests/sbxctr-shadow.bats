@@ -523,7 +523,7 @@ Next steps:
   edit_base images/agent/Dockerfile '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); copy the folder to sbx-local/images/agent, set build to it, and run '$RUN_HINT update'"
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); copy the file away, run '$RUN_HINT update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
 }
 
 @test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {

@@ -2038,12 +2038,13 @@ check_invariants() {
   # AD-75: an added capability would undo cap_drop ALL, so cap_add stays empty
   v=$(jq -r '(.services.agent.cap_add // []) | join(", ")' <<<"$json")
   [ -z "$v" ] || INVARIANTS+=("agent cap_add adds $v")
-  # WS-08: the first mount at the agent's home folder itself, or at its Git
-  # config or below that; a mount without a source, such as a tmpfs, counts
-  # by its type
+  # WS-08: the first host file or folder mounted at the agent's home folder
+  # itself, or at its Git config or below that; a volume or a tmpfs holds no
+  # file of the user, so it does not count
   GIT_MOUNT=$(jq -r 'first(.services.agent.volumes[]?
-    | select(.target | sub("/+$"; "") | test("^/home/vscode(/\\.config|/(\\.gitconfig|\\.config/git)(/.*)?)?$"))
-    | .source // .type)' <<<"$json")
+    | select(.type == "bind" and
+        (.target | sub("/+$"; "") | test("^/home/vscode(/\\.config|/(\\.gitconfig|\\.config/git)(/.*)?)?$")))
+    | .source)' <<<"$json")
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
   toml=$(realpath -m -- "$PROJECT_DIR/sbxctr.toml")
@@ -2080,14 +2081,13 @@ up_invariants() {
 }
 
 # O99: prints how to go on with the edited base file $1: update alone would
-# drop the edits. A file below images/ is never shadowed, so its image folder
-# is copied instead
+# drop the edits. A file below images/ is never shadowed, and a copied image
+# folder does not build, so the changes belong into an image of your own
 edited_fix() {
-  local img=${1#images/}
-  if [ "$img" = "$1" ]; then
+  if [[ $1 != images/* ]]; then
     echo "to keep the edits, copy the file away, run '$RUN update', then '$RUN shadow $1', and reapply them"
   else
-    echo "copy the folder to sbx-local/images/${img%%/*}, set build to it, and run '$RUN update'"
+    echo "copy the file away, run '$RUN update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
   fi
 }
 
