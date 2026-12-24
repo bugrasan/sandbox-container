@@ -1,7 +1,7 @@
 # Spec: GitHub token broker sidecar (phase A)
 
 Version 7 note: the broker switch is `[broker] enabled`, all broker keys live in the section `[broker]`, the `git_*` keys in `[agent]`, and `proxy_timeout` in `[proxy]`; there is no section fallback (`docs/spec-toml-config.md`, S13; AD-74).
-This spec uses the version 7 names; messages say `[broker] enabled = "on"`.
+This spec uses the version 8 names; messages say `[broker] enabled = "on"`.
 
 - Status: v4 specification, 2026-12-02, branch `feat/gh-auth-token`, version `5-toml_conf_broker`
 - Scope: phase A – rootless Podman on Linux and macOS, through docker-compose and `sbxctr.sh`

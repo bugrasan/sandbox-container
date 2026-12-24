@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 7 shadows: shadow, shadow --ack, stale
+# Tests of sbxctr.sh version 8 shadows: shadow, shadow --ack, stale
 # detection, diff, stale shadows on up, config validate of the project part,
 # and the invariant checks on the merged compose config. Rule IDs come from
 # docs/spec-layout-v2.md (SH, DF, ST, CM-09, IV, HN); the invariant tests
@@ -213,12 +213,12 @@ Next steps:
   make_shadow squid.conf
   printf '# mine\n' >>"$LOCAL/squid.conf"
   cp "$LOCAL/squid.conf" "$TMP/mine"
-  release_v8_squid
+  release_v9_squid
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   sbx shadow --ack squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "squid.conf Acknowledged v8" ]
+  [ "$output" = "squid.conf Acknowledged v9" ]
   cmp "$LOCAL/.ancestor/squid.conf" "$BASE/squid.conf"
   [ "$(shadow_records)" = "squid.conf	$(manifest_value source)	$NEW_SHA	$(sha_of "$BASE/squid.conf")" ]
   cmp "$LOCAL/squid.conf" "$TMP/mine"
@@ -255,7 +255,7 @@ Next steps:
 @test "SH-04 ST-02 AC5 refuse: up lists the stale shadow and runs no compose command" {
   make_shadow squid.conf
   make_shadow compose.podman.yaml
-  release_v8_squid
+  release_v9_squid
   sbx update
   [ "$status" -eq 0 ]
   : >"$STUB_LOG"
@@ -298,7 +298,7 @@ Next steps:
 @test "ST-03 AC5 update never refuses for stale shadows and lists them" {
   make_shadow squid.conf
   set_key project stale_shadow refuse
-  release_v8_squid
+  release_v9_squid
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "squid.conf Stale see '$RUN_HINT diff squid.conf'"

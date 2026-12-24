@@ -1,8 +1,8 @@
-# Spec – layout v2: base snapshot, local shadows, workspaces, published images (version `7`)
+# Spec – layout v2: base snapshot, local shadows, workspaces, published images (version `8`)
 
 Message texts quoted here follow the output conventions OUT-01 to OUT-10 of `docs/spec-cli.md` (AD-77); where a rule quotes an older text, the message map OUT-10 holds.
 
-This spec is the single source of truth for the project layout of `sbxctr.sh` version `7`.
+This spec is the single source of truth for the project layout of `sbxctr.sh` version `8`.
 It is a hard break: there is no migration from the v6 layout and no support for it.
 A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
@@ -180,7 +180,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `base_repo`: the Git repo, as SY-02 describes; the default is `bugrasan/sandbox-container`
   - `base_ref`: a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`, so script and base come from the same release
   - a partial hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`, exit 1
-  - examples: `base_ref = "v7"`, `base_ref = "claude/practical-johnson-wgp6ol"`, `base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"`
+  - examples: `base_ref = "v8"`, `base_ref = "claude/practical-johnson-wgp6ol"`, `base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"`
 - SY-02 `base_repo` takes, checked in this order:
   1. a shorthand `<owner>/<name>` (exactly one `/`, no scheme, no leading `/` or `~`): `https://github.com/<owner>/<name>.git` (GitHub when the host is omitted)
   2. a URL with the scheme `https://` or `ssh://`, or the SSH form `git@<host>:<path>`: used as it is

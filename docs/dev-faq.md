@@ -356,19 +356,19 @@ Statements marked "unverified" or "untested" have not been run.
 ## Testing `sbxctr.sh`
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- The repository script has the plain version `7`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- The repository script has the plain version `8`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
 - `--force` also skips the existing-target check (`<target> exists; use --force to replace it`); the bats tests cover that check and the install paths without `--force` on a copy pinned to `VERSION=5` (`plain_version` in `tests/sbxctr.bats`, `setup` in `tests/sbxctr-completion.bats`, `plain_installed` in `tests/sbxctr-help.bats`), so they do not depend on the repository version
 - Only the VE-05 tests in `tests/sbxctr.bats` and `tests/sbxctr-completion.bats` run `install` and `completion bash --write` on the repository version
 - To test the tagged guard, patch the version in a copy, never in the repository script (`tag_version` in `tests/sbxctr.bats` does this):
   ```bash
   mkdir -p "$TMP/src"
-  sed 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' sbxctr.sh > "$TMP/src/sbxctr.sh"
+  sed 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' sbxctr.sh > "$TMP/src/sbxctr.sh"
   chmod +x "$TMP/src/sbxctr.sh"
   HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
   ```
 - The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
-- Use a tagged value such as `7-my_tag` to test the refusal and the forced install; version 7 has no warning about an older copy, since a project holds no copy of the script
+- Use a tagged value such as `8-my_tag` to test the refusal and the forced install; there is no warning about an older copy, because a project holds no copy of the script
 - Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
 - The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
 - Without `--force`, the tagged guard runs before config is read, so the refusal does not depend on any config file

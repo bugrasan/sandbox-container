@@ -1,6 +1,6 @@
 # Fixture and assertion helpers for the sbxctr*.bats files (plain bats, no
 # bats-assert); $output, $stderr, and $status are set by bats `run`
-# Layout v2 (docs/spec-layout-v2.md, version 7); there is no v6 fixture
+# Layout v2 (docs/spec-layout-v2.md, version 8); there is no v6 fixture
 # shellcheck shell=bash disable=SC2034,SC2154
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
@@ -23,7 +23,7 @@ fixture_template() {
 
 # The git and file part of fixture_template, in folder $1; $2 is the final
 # template folder. base.git is a bare clone of the checkout commit with the
-# annotated tag v7 (VERSION 7, the default base_ref of SY-01) and the branch
+# annotated tag v8 (VERSION 7, the default base_ref of SY-01) and the branch
 # dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
 build_template() {
   local wip=$1 tpl=$2 sha p demo
@@ -37,7 +37,7 @@ build_template() {
   echo "$sha" >"$wip/commit"
   make_repo "$wip/repos/project.git"
   git clone -q --bare "$wip/checkout" "$wip/base.git"
-  git -C "$wip/base.git" "${who[@]}" tag -a -m v7 v7 "$sha"
+  git -C "$wip/base.git" "${who[@]}" tag -a -m v8 v8 "$sha"
   git -C "$wip/base.git" branch dev "$sha"
 
   # The LY-01 project; base modes (LY-06) are set per test in setup_fixture
@@ -47,7 +47,7 @@ build_template() {
   printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
   printf '# sbxctr shadows\n' >"$p/sbx-local/SHADOWS"
   copy_base "$wip/checkout" "$p/sbx-base"
-  write_manifest "$p/sbx-base" v7 "$tpl/base.git" v7 "$sha"
+  write_manifest "$p/sbx-base" v8 "$tpl/base.git" v8 "$sha"
   demo=$p/mnt-workspaces/demo
   make_workspace_repo "$demo" https://github.com/acme/widgets.git \
     'Test User' test@example.com
@@ -339,13 +339,13 @@ base_tag() {
   git -C "$BASE_REPO" tag "$1" "${2:-$NEW_SHA}"
 }
 
-# Tag v8 of the base repo: main plus a line '# v8' in sbx-base/squid.conf,
-# selected with env SBXCTR_BASE_REF=v8 (the default ref is v7); NEW_SHA is
+# Tag v9 of the base repo: main plus a line '# v9' in sbx-base/squid.conf,
+# selected with env SBXCTR_BASE_REF=v9 (the default ref is v8); NEW_SHA is
 # its commit
-release_v8_squid() {
-  base_change main 'printf "# v8\n" >>sbx-base/squid.conf'
-  base_tag v8
-  export SBXCTR_BASE_REF=v8
+release_v9_squid() {
+  base_change main 'printf "# v9\n" >>sbx-base/squid.conf'
+  base_tag v9
+  export SBXCTR_BASE_REF=v9
 }
 
 # A 40-hex fake commit sha derived from $1
@@ -602,7 +602,7 @@ assert_tty_columns() {
 #                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> (see
 #                       stub_digest); change STUB_DIGEST_SALT to make a pull
 #                       return a new digest
-# There is no curl stub: version 7 fetches with Git only (SY-03)
+# There is no curl stub: version 8 fetches with Git only (SY-03)
 write_stubs() {
   local real_sleep real_date real_compose
   real_sleep=$(command -v sleep)

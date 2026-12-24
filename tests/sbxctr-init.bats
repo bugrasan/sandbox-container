@@ -137,7 +137,7 @@ opt_line() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"$PROJ"* ]]
   [[ "$output" == *"$REPO"* ]]
-  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
   [[ "$output" != *"Git on this machine"* ]]
   [[ "$output" != *"Result:"* ]]
   [[ "$output" != *"[ok]"* ]]
@@ -164,7 +164,7 @@ opt_line() {
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
   output_has_line "$(opt_line '--code-dir <path>' 'folder that holds projects; excludes --dir')"
   output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
-  grep -Fxq -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v7)')" \
+  grep -Fxq -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v8)')" \
     -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')" <<<"$output"
   grep -q -- '^  --no-relative-worktrees ' <<<"$output"
   [[ $output != *--base-source* ]]
@@ -364,7 +364,7 @@ see 'sbxctr.sh help init'" ]
   assert_usage_error 'init: --interactive given twice' init
   run_init --name demo --repo "$REPO" --no-relative-worktrees --no-relative-worktrees
   assert_usage_error 'init: --no-relative-worktrees given twice' init
-  run_init --name demo --repo "$REPO" --base-ref v7 --base-ref v7
+  run_init --name demo --repo "$REPO" --base-ref v8 --base-ref v8
   assert_usage_error 'init: --base-ref given twice' init
   run_init --name demo --repo "$REPO" --base-repo "$BASE_REPO" --base-repo "$BASE_REPO"
   assert_usage_error 'init: --base-repo given twice' init
@@ -395,7 +395,7 @@ see 'sbxctr.sh help init'" ]
 @test "V7-07 ER-02 --sandbox-url and --base-source are unknown options" {
   run_init --name demo --repo "$REPO" --sandbox-url "$REPO"
   assert_usage_error "init: unknown option '--sandbox-url'" init
-  run_init --name demo --repo "$REPO" --base-source tag:v7
+  run_init --name demo --repo "$REPO" --base-source tag:v8
   assert_usage_error "init: unknown option '--base-source'" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
@@ -412,7 +412,7 @@ see 'sbxctr.sh help init'" ]
   assert_usage_error "init: unknown option '--nam'" init
   run_init --name demo --rep "$REPO"
   assert_usage_error "init: unknown option '--rep'" init
-  run_init --name demo --repo "$REPO" --base v7
+  run_init --name demo --repo "$REPO" --base v8
   assert_usage_error "init: unknown option '--base'" init
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
@@ -594,7 +594,7 @@ Next steps:
   [ -d "$PROJ/mnt-workspaces/project/.git" ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
   output_has_line "Clone:          $REPO into mnt-workspaces/project/"
-  output_has_line "Base:           $BASE_REPO at v7"
+  output_has_line "Base:           $BASE_REPO at v8"
 }
 
 @test "V7-14 IN-08 --interactive prompts only for what is missing" {
@@ -668,8 +668,8 @@ Next steps:
   [ "$status" -eq 1 ]
   grep -Eq '^mnt-workspaces/nope/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   # the run continues: the fetch runs after the failed clone
-  output_has_status "sbx-base/ Fetched v7"
-  assert_status_order "mnt-workspaces/nope/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v7"
+  output_has_status "sbx-base/ Fetched v8"
+  assert_status_order "mnt-workspaces/nope/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v8"
   # HN-01: the hint follows on stderr; no error line repeats the status line
   grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
   lacks_line_re '^sbxctr\.sh: error:' "$stderr"
@@ -845,21 +845,21 @@ Next steps:
   [ "$output" = "base_repo = \"$BASE_REPO\"" ]
 }
 
-@test "V7-14 SBXCTR_BASE_REF=v7 (the default) leaves base_ref commented" {
-  export SBXCTR_BASE_REF=v7
+@test "V7-14 SBXCTR_BASE_REF=v8 (the default) leaves base_ref commented" {
+  export SBXCTR_BASE_REF=v8
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
-  grep -q '^# base_ref = "v7"$' "$PROJ/sbxctr.toml"
+  grep -q '^# base_ref = "v8"$' "$PROJ/sbxctr.toml"
 }
 
 @test "V7-14 S13 --base-ref beats SBXCTR_BASE_REF" {
   export SBXCTR_BASE_REF=v99
-  run_init --name demo --repo "$REPO" --base-ref v7
+  run_init --name demo --repo "$REPO" --base-ref v8
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
-  [ "$(manifest_value version "$PROJ/sbx-base")" = v7 ]
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
+  [ "$(manifest_value version "$PROJ/sbx-base")" = v8 ]
   [[ "$output$stderr" != *v99* ]]
 }
 
@@ -1128,8 +1128,8 @@ sbx-local/SHADOWS Created
 mnt-workspaces/project/ Cloning $REPO
 mnt-workspaces/project/ Cloned $REPO
 sbxctr.toml Created
-sbx-base/ Fetching $BASE_REPO at v7
-sbx-base/ Fetched v7
+sbx-base/ Fetching $BASE_REPO at v8
+sbx-base/ Fetched v8
 
 Next steps:
   # put home mount sources in mnt-home/, then:
@@ -1157,7 +1157,7 @@ Next steps:
   t=$(tty_lines)
   grep -Eq '^ ✔ mnt-home/ +Created *$' <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ✔ sbxctr\.toml +Created *$' <<<"$t"
-  grep -Eq "^ ✔ sbx-base/ +Fetched +v7\$" <<<"$t"
+  grep -Eq "^ ✔ sbx-base/ +Fetched +v8\$" <<<"$t"
   assert_tty_columns
   # captured with NO_COLOR set: glyphs, but no color
   no_color_codes
@@ -1212,7 +1212,7 @@ Next steps:
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   assert_status_order "mnt-workspaces/project/ Cloning $REPO" "mnt-workspaces/project/ Cloned $REPO"
-  assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8"
   [[ $output != *$'\r'* ]]
 }
 
@@ -1220,7 +1220,7 @@ Next steps:
   run_here --repo "$REPO" --progress tty
   [ "$status" -eq 0 ]
   local re
-  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7"$'\n'
+  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   re=" … mnt-workspaces/project/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/project/ +Cloned +$(ere "$REPO")"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
@@ -1239,7 +1239,7 @@ STUB
   run "$SCRIPT" init --here --progress tty </dev/null
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline before the note; the status line follows
-  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v7"$'\n'
+  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1317,7 +1317,7 @@ STUB
   [ "${lines[0]}" = "Project folder: $HERE" ]
   [ "${lines[1]}" = "Project name:   proj" ]
   [ "${lines[2]}" = "Clone:          $REPO into mnt-workspaces/project/" ]
-  [ "${lines[3]}" = "Base:           $BASE_REPO at v7" ]
+  [ "${lines[3]}" = "Base:           $BASE_REPO at v8" ]
   [[ "$stderr" == *"Proceed? [y/N]"* ]]
   output_has_status "mnt-home/ Created"
 }

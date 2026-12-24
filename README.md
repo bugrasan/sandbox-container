@@ -7,7 +7,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 7; needs util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` fetches the base snapshot again and lists stale shadows; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `images` locks the image digests; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `sbxctr.sh` | Sandbox control (version 8; needs util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` fetches the base snapshot again and lists stale shadows; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `images` locks the image digests; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy` and `agent` (published images `ghcr.io/bugrasan/sbx-proxy:1` and `ghcr.io/bugrasan/sbx-agent:1`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `sbx-base/compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
@@ -20,7 +20,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `images/broker/` | `Dockerfile` and `VERSION` of `sbx-broker`: `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015; also the broker scripts: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), `broker-health` (health check), and `gh-token-client` (agent side: git credential helper, `gh` shim, and `check` for `broker-check`) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `release.yaml` (release of a tag `v<n>`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
-| `docs/` | `spec-layout-v2.md` (project layout of version 7), `spec-cli.md`, `spec-toml-config.md`, `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `spec-gh-test.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
+| `docs/` | `spec-layout-v2.md` (project layout of version 8), `spec-cli.md`, `spec-toml-config.md`, `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `spec-gh-test.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
 | `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
 | `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
 | `tests/broker.bats`, `tests/mock-github-api.py` | Tests of the broker scripts against a mock GitHub API; no container engine needed |
@@ -129,7 +129,7 @@ Project name:   demo
  ✔ .hidden                    Created
  ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git
  ✔ sbxctr.toml                Created
- ✔ sbx-base/                  Fetched   v7
+ ✔ sbx-base/                  Fetched   v8
 
 Next steps:
   cd /home/u/code/demo
@@ -139,7 +139,7 @@ Next steps:
 ```
 
 Every command that changes or checks files prints such status lines.
-On a terminal they have glyphs and aligned columns; in a pipe or a file they are plain lines such as `sbx-base/ Fetched v7`.
+On a terminal they have glyphs and aligned columns; in a pipe or a file they are plain lines such as `sbx-base/ Fetched v8`.
 `--progress auto|plain|tty` or `SBXCTR_PROGRESS` picks the form; see `INSTRUCTIONS.md`, "Output".
 Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
 The `cd` line appears only when you are not in the project folder already.
@@ -167,7 +167,7 @@ A project file `sbxctr.toml` overrides the defaults for one project:
 ```toml
 [project]
 name = "demo"
-base_ref = "v7"
+base_ref = "v8"
 
 [agent]
 working_dir = "/workspaces/api"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 7, layout v2: init, sources, MANIFEST, update,
+# Tests of sbxctr.sh version 8, layout v2: init, sources, MANIFEST, update,
 # resolution, workspaces, mounts, config show, test, doctor, help, and
 # completion. Rule IDs come from docs/spec-layout-v2.md (LY, RS, WS, MF, SY,
 # CM, HN), docs/spec-cli.md (V7), and docs/spec-toml-config.md (S13);
@@ -159,13 +159,13 @@ log_git() {
   [ "$(manifest_value source "$TMP/w/proj/sbx-base")" = "$BASE_REPO" ]
 }
 
-@test "V7-14 AC1 SY-01 init with the default base_ref fetches tag v7" {
+@test "V7-14 AC1 SY-01 init with the default base_ref fetches tag v8" {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_layout "$PROJ" project
-  [ "$(manifest_value version "$PROJ/sbx-base")" = v7 ]
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = v7 ]
+  [ "$(manifest_value version "$PROJ/sbx-base")" = v8 ]
+  [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
   [ "$(manifest_value source "$PROJ/sbx-base")" = "$BASE_REPO" ]
   [ "$(manifest_value commit "$PROJ/sbx-base")" = "$FIX_COMMIT" ]
   local f
@@ -232,7 +232,7 @@ log_git() {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v7"'
+  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
   file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
@@ -256,8 +256,8 @@ log_git() {
   # one status line per step, in step order (V7-14)
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
     "sbx-local/SHADOWS Created" ".hidden Created" \
-    "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v7"
-  output_has_status "sbx-base/ Fetched v7"
+    "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v8"
+  output_has_status "sbx-base/ Fetched v8"
   [ "${lines[2]}" = "mnt-home/ Created" ]
   file_has_line "$d/sbxctr.toml" '# working_dir = "/workspaces/<repo>"'
   output_has_line "Next steps:"
@@ -279,7 +279,7 @@ log_git() {
     "sbx-local/SHADOWS Created" ".hidden Created" \
     "mnt-workspaces/project/ Cloning $REPO" "mnt-workspaces/project/ Cloned $REPO" \
     "sbxctr.toml Created" \
-    "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
+    "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8"
   lacks_line_re '^ ?(✔|✘|!|-|…) '
 }
 
@@ -324,7 +324,7 @@ log_git() {
   output_has_status "mnt-home/ Exists"
   output_has_status "mnt-workspaces/worktrees/ Exists"
   output_has_status "sbx-local/SHADOWS Exists"
-  output_has_status "sbx-base/ Exists v7"
+  output_has_status "sbx-base/ Exists v8"
   output_has_status ".hidden Created"
   [[ $output != *Fetching* ]]
   file_has_line "$d/sbx-base/MANIFEST" '# kept'
@@ -414,9 +414,9 @@ log_git() {
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbx-base/ Fetching $BASE_REPO at v7"
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = v7 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v7"'
+  output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
+  [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
+  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
 }
 
 @test "V7-14 S13 init reads base_repo and base_ref from [project] of the user file" {
@@ -459,19 +459,19 @@ log_git() {
 }
 
 @test "SY-03 MF-03 a tag ref fetches the tag and records version, ref, and commit" {
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = v8 ]
-  [ "$(manifest_value ref)" = v8 ]
+  [ "$(manifest_value version)" = v9 ]
+  [ "$(manifest_value ref)" = v9 ]
   [ "$(manifest_value source)" = "$BASE_REPO" ]
   [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(tail -n 1 "$BASE/squid.conf")" = '# v8' ]
+  [ "$(tail -n 1 "$BASE/squid.conf")" = '# v9' ]
 }
 
 @test "SY-03 an annotated tag is peeled to its commit" {
-  set_key project base_ref v7
+  set_key project base_ref v8
   chmod -R u+w "$BASE"
   rm -rf "$BASE"
   sbx update
@@ -600,23 +600,23 @@ log_git() {
   set_base_repo "$TMP/nothing.git"
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ cannot\ fetch\ v7\ from\ $(re_escape "$TMP/nothing.git"):\ [^$'\n']+$ ]] ||
+  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ cannot\ fetch\ v8\ from\ $(re_escape "$TMP/nothing.git"):\ [^$'\n']+$ ]] ||
     { echo "$stderr" >&2; return 1; }
   fetch_hint "$DEMO" | diff - <(tail -n +2 <<<"$stderr")
 }
 
 @test "SY-05 the default base_ref of a version without a tag is not found" {
   private_base_repo
-  git -C "$BASE_REPO" tag -d v7 >/dev/null
+  git -C "$BASE_REPO" tag -d v8 >/dev/null
   sbx update
-  assert_fetch_error "ref 'v7' not found in $BASE_REPO"
+  assert_fetch_error "ref 'v8' not found in $BASE_REPO"
 }
 
 @test "SY-02 a shorthand <owner>/<name> expands to a GitHub https URL" {
   set_base_repo acme/sbx
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v7 from https://github.com/acme/sbx.git: "* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v8 from https://github.com/acme/sbx.git: "* ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -626,7 +626,7 @@ log_git() {
     set_base_repo "$v"
     sbx update
     [ "$status" -eq 1 ]
-    [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v7 from $v: "* ]] ||
+    [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v8 from $v: "* ]] ||
       { echo "$v: $stderr" >&2; return 1; }
   done
 }
@@ -752,9 +752,9 @@ refused_writable() {
 
 @test "S13 SY-01 env SBXCTR_BASE_REF beats the project file" {
   set_key project base_ref nope
-  SBXCTR_BASE_REF=v7 sbx update
+  SBXCTR_BASE_REF=v8 sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Up to date v7"
+  output_has_status "sbx-base/ Up to date v8"
 }
 
 @test "S13 SY-01 env SBXCTR_BASE_REPO beats the project file" {
@@ -765,8 +765,8 @@ refused_writable() {
 
 @test "SY-03 the fetch takes only regular files directly in the repo folder sbx-base/" {
   base_change main 'mkdir -p sbx-base/sub && printf "x\n" >sbx-base/sub/deep.conf && printf "x\n" >top.txt'
-  base_tag v8
-  set_key project base_ref v8
+  base_tag v9
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
@@ -775,8 +775,8 @@ refused_writable() {
 }
 
 @test "SY-03 every host Git call of a fetch disables core.fsmonitor" {
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   log_git
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -789,12 +789,12 @@ refused_writable() {
 @test "SY-03 AD-75 the fetch runs no command configured in a source work tree" {
   local ck=$TMP/ck
   git clone -q "$BASE_REPO" "$ck"
-  git -C "$ck" tag v8 "$FIX_COMMIT"
+  git -C "$ck" tag v9 "$FIX_COMMIT"
   printf '#!/bin/sh\ntouch %q\n' "$TMP/fsmonitor-ran" >"$TMP/fsmon"
   chmod +x "$TMP/fsmon"
   git -C "$ck" config core.fsmonitor "$TMP/fsmon"
   set_base_repo "$ck"
-  set_key project base_ref v8
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ ! -e "$TMP/fsmonitor-ran" ]
@@ -862,13 +862,13 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; run '$RUN_HINT update'"
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; run '$RUN_HINT update'"
   rewrite_manifest v10 "$DEFAULT_SOURCE"
   : >"$STUB_LOG"
   STUB_UP_BROKER_RC=1 STUB_CONFIG_RC=1 sbx up
   [ "$status" -eq 1 ]
   [ "$(head -n 1 <<<"$stderr")" = \
-    "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 7; install a newer sbxctr" ] ||
+    "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 8; install a newer sbxctr" ] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -877,17 +877,17 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   set_key project base_ref v6
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; set base_ref = \"v7\" or remove it, then run '$RUN_HINT update'"
-  set_key project base_ref v7
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; set base_ref = \"v8\" or remove it, then run '$RUN_HINT update'"
+  set_key project base_ref v8
   sbx up
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 7; run '$RUN_HINT update'"
+  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; run '$RUN_HINT update'"
 }
 
 @test "MF-06 config validate prints an Outdated warning line and exits 0" {
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 7; run '$RUN_HINT update'"
+  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8; run '$RUN_HINT update'"
   output_has_status "local files OK 0 mounts, 0 shadows"
   [ -z "$stderr" ]
   sbx config validate --progress tty
@@ -896,7 +896,7 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
 
 @test "MF-06 no warning for the same version, a branch, a commit, or another repo" {
   local v
-  for v in v7 main+1234abc 1234abc v6-rc1; do
+  for v in v8 main+1234abc 1234abc v6-rc1; do
     rewrite_manifest "$v" "$DEFAULT_SOURCE"
     sbx config validate
     lacks_line_re Outdated || return 1
@@ -912,7 +912,7 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
 
 @test "MF-06 BUG-18 a tagged build of sbxctr compares no version in up and config validate" {
   local v
-  for v in 8-my_tag 7-rc1; do
+  for v in 9-my_tag 8-rc1; do
     sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$SCRIPT"
     rewrite_manifest v6 "$DEFAULT_SOURCE"
     sbx up
@@ -1016,50 +1016,50 @@ no_container_action() {
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # OUT-03: the fetch is a slow step; OUT-10 CM-05: the up-to-date line
-  assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Up to date v7"
+  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Up to date v8"
   [[ $output != *"is up to date"* ]]
   no_prog_prefix
-  [ "$(manifest_value version)" = v7 ]
+  [ "$(manifest_value version)" = v8 ]
 }
 
 @test "CM-05 update lists changed, added, and removed base files" {
-  base_change main 'printf "# v8\n" >>sbx-base/squid.conf; git rm -q sbx-base/acceptance.sh; printf "x\n" >sbx-base/extra.conf'
-  base_tag v8
-  set_key project base_ref v8
+  base_change main 'printf "# v9\n" >>sbx-base/squid.conf; git rm -q sbx-base/acceptance.sh; printf "x\n" >sbx-base/extra.conf'
+  base_tag v9
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # OUT-10 CM-05: the Updated line, then one Changed line per changed file
-  output_has_status "sbx-base/ Updated v7 -> v8"
-  assert_status_order "sbx-base/ Updated v7 -> v8" "squid.conf Changed"
+  output_has_status "sbx-base/ Updated v8 -> v9"
+  assert_status_order "sbx-base/ Updated v8 -> v9" "squid.conf Changed"
   [[ $output != *"updated sbx-base"* ]]
   grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Eq '^extra\.conf Changed( |$)' <<<"$output"
   output_has_line "squid.conf Changed"
   [[ $output != *"changed:"* ]]
   lacks_line_re '^  (acceptance\.sh|extra\.conf|squid\.conf)'
-  [ "$(manifest_value version)" = v8 ]
+  [ "$(manifest_value version)" = v9 ]
   [ -f "$BASE/extra.conf" ]
   [ ! -e "$BASE/acceptance.sh" ]
 }
 
 @test "CM-05 MF-01 a change below images/ updates the MANIFEST record" {
-  base_change main 'printf "# v8\n" >>images/agent/Dockerfile'
-  base_tag v8
-  set_key project base_ref v8
+  base_change main 'printf "# v9\n" >>images/agent/Dockerfile'
+  base_tag v9
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(tail -n 1 "$BASE/images/agent/Dockerfile")" = '# v8' ]
+  [ "$(tail -n 1 "$BASE/images/agent/Dockerfile")" = '# v9' ]
   grep -q $'^file\t'"$(sha_of "$BASE/images/agent/Dockerfile")"$'\timages/agent/Dockerfile$' "$BASE/MANIFEST"
 }
 
 @test "CM-05 SH-04 update lists the shadows that became stale" {
   make_shadow squid.conf
   make_shadow compose.yaml
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Updated v7 -> v8"
+  output_has_status "sbx-base/ Updated v8 -> v9"
   output_has_line "squid.conf Changed"
   [[ $output != *"changed:"* ]]
   # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
@@ -1070,23 +1070,23 @@ no_container_action() {
 
 @test "CM-05 OUT-01 the Stale line of update has the warning glyph in the tty form" {
   make_shadow squid.conf
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   sbx update --progress tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^ ! squid\.conf +Stale +see '$RUN_HINT diff squid\.conf'\$" <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
-  grep -Eq '^ ✔ sbx-base/ +Updated +v7 -> v8$' <<<"$(tty_lines)"
+  grep -Eq '^ ✔ sbx-base/ +Updated +v8 -> v9$' <<<"$(tty_lines)"
 }
 
 @test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
   make_shadow squid.conf
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   tree_sum "$DEMO" >"$TMP/before"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "DRY-RUN MODE - sbx-base/ Updated v7 -> v8"
+  output_has_status "DRY-RUN MODE - sbx-base/ Updated v8 -> v9"
   output_has_line "DRY-RUN MODE - squid.conf Changed"
   output_has_line "DRY-RUN MODE - squid.conf Stale see '$RUN_HINT diff squid.conf'"
   # no status line without the prefix, and no old words
@@ -1100,7 +1100,7 @@ no_container_action() {
   rm -rf "$BASE"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "DRY-RUN MODE - sbx-base/ Fetched v7"
+  output_has_status "DRY-RUN MODE - sbx-base/ Fetched v8"
   [[ $output != *"would fetch"* ]]
   [ ! -e "$BASE" ]
 }
@@ -1110,16 +1110,16 @@ no_container_action() {
   rm -rf "$BASE"
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = v7 ]
+  [ "$(manifest_value version)" = v8 ]
   [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
   # OUT-10 CM-05: without an old base the status line is Fetched
-  output_has_status "sbx-base/ Fetched v7"
+  output_has_status "sbx-base/ Fetched v8"
   [[ $output != *"fetched sbx-base"* ]]
 }
 
 @test "LY-06 SY-06 update leaves the new base read-only and no temp folder" {
-  release_v8_squid
-  set_key project base_ref v8
+  release_v9_squid
+  set_key project base_ref v9
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(stat -c %a "$BASE")" = 555 ]
@@ -1892,7 +1892,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
     grep -Eq "^$(re_escape "$f"): *sbx-base/$(re_escape "$f")$" <<<"$output" ||
       { echo "no line for $f: $output" >&2; return 1; }
   done
-  grep -Eq "^base: *v7 \($(re_escape "$(manifest_value source)"), ${FIX_COMMIT:0:7}\)$" <<<"$output"
+  grep -Eq "^base: *v8 \($(re_escape "$(manifest_value source)"), ${FIX_COMMIT:0:7}\)$" <<<"$output"
   [[ $output != *sandbox/local* ]]
 }
 
@@ -2155,7 +2155,7 @@ EOF
   run "$SBXCTR" help init
   output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
   # v<VERSION> of V7-07 read as the version of this script, or literally
-  output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v7)')" ||
+  output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v8)')" ||
     output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')"
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
   [[ $output != *--sandbox-url* && $output != *--base-source* ]]
@@ -2257,11 +2257,11 @@ EOF
   [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
 }
 
-@test "V7-18 -v prints version 7" {
+@test "V7-18 -v prints version 8" {
   sbx -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 7" ]
-  grep -qx 'readonly VERSION=7' "$SCRIPT"
+  [ "$output" = "sbxctr.sh version 8" ]
+  grep -qx 'readonly VERSION=8' "$SCRIPT"
 }
 
 # --- keys and sections (S13, V7-21) ---
@@ -2383,7 +2383,7 @@ EOF
   sed -n '/^\[proxy\]$/,/^\[broker\]$/p' <<<"$output" >"$TMP/proxy"
   sed -n '/^\[broker\]$/,$p' <<<"$output" >"$TMP/broker"
   local l
-  for l in '# base_repo = "bugrasan/sandbox-container"' '# base_ref = "v7"' \
+  for l in '# base_repo = "bugrasan/sandbox-container"' '# base_ref = "v8"' \
     '# stale_shadow = "refuse"' '# relative_worktrees = "on"' '# runtime = "podman"' \
     '# down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }

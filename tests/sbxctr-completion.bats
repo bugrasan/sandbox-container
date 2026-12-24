@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v7 `completion` (spec-cli CO-02, CO-05, CO-06,
+# Tests of sbxctr.sh v8 `completion` (spec-cli CO-02, CO-05, CO-06,
 # CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), the
 # completed words of the command set, and the sourcing guard (PR-01,
 # PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
@@ -154,7 +154,7 @@ completion_help() {
 # Makes the script a tagged build, which install and completion --write refuse
 # without --force
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SCRIPT"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' "$SCRIPT"
 }
 
 # Prints the bash completion folder of the fixture (XDG_DATA_HOME set)
@@ -524,7 +524,7 @@ bash_names() {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
     --dir --code-dir --repo --base-repo --base-ref --progress --help
-  check_line "init --base-ref v7 " --here --name --dir --code-dir \
+  check_line "init --base-ref v8 " --here --name --dir --code-dir \
     --repo --base-repo --no-relative-worktrees --interactive --progress --help
 }
 
@@ -960,7 +960,7 @@ EOF
   # Restores the repository VERSION line that setup pins to 5
   line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
   sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
-  grep -qx 'readonly VERSION=7' "$SCRIPT"
+  grep -qx 'readonly VERSION=8' "$SCRIPT"
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
   output_has_line "$dir/sbxctr.sh Written"
@@ -1153,7 +1153,7 @@ $dir/sbx Linked" ]
   tag_version
   for s in bash zsh; do
     run --separate-stderr "$SCRIPT" completion $s --write
-    assert_error_hint "completion: version 7-my_tag is a tagged build" \
+    assert_error_hint "completion: version 8-my_tag is a tagged build" \
       "use --force to continue"
   done
   [ ! -e "$XDG_DATA_HOME" ]
@@ -1173,7 +1173,7 @@ $dir/sbx Linked" ]
   echo old >"$dir/sbxctr.sh"
   tag_version
   run --separate-stderr "$SCRIPT" completion bash --write
-  assert_error_hint "completion: version 7-my_tag is a tagged build" \
+  assert_error_hint "completion: version 8-my_tag is a tagged build" \
     "use --force to continue"
   [ "$(cat "$dir/sbxctr.sh")" = old ]
 }
@@ -1348,7 +1348,7 @@ $dir/sbx Linked" ]
   write_conf '[user]' 'bogus = "1"'
   for s in bash zsh; do
     run --separate-stderr "$SCRIPT" completion $s --write --aliases=sx
-    assert_error_hint "completion: version 7-my_tag is a tagged build" \
+    assert_error_hint "completion: version 8-my_tag is a tagged build" \
       "use --force to continue"
     [ -z "$output" ]
   done

@@ -56,7 +56,7 @@ dm_entry() {
 @test "doctor: all tools present exits 0 with OK status lines and the label" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == *"version 7"* ]]
+  [[ "${lines[0]}" == *"version 8"* ]]
   # OUT-10 CM-10: <tool> OK <version>
   local l
   for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'jq OK 1\.7\.1' 'age OK 1\.2\.1' \

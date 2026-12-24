@@ -250,7 +250,7 @@ installed_copy() {
 @test "V7-18 CM-01 context: an installed copy of any version runs without a version warning" {
   installed_copy
   local v
-  for v in 5 8 7-my_tag; do
+  for v in 5 9 8-my_tag; do
     sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$INSTALLED"
     cd "$DEMO/mnt-home"
     run --separate-stderr "$INSTALLED" pm ps
@@ -264,10 +264,10 @@ installed_copy() {
   tag_version
   run "$SCRIPT" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 7-my_tag" ]
+  [ "$output" = "sbxctr.sh version 8-my_tag" ]
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 7-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
+  [[ "$output" == *"install: version 8-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
 }
 
 @test "context: a symlink to the script works from a project folder" {
@@ -741,7 +741,7 @@ plain_version() {
 
 # Makes the script a tagged build, whatever the repository version is
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=7-my_tag/' "$SCRIPT"
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' "$SCRIPT"
 }
 
 @test "S13.1 config: every section header is accepted without a warning" {
@@ -943,7 +943,7 @@ tag_version() {
   tag_version
   run "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ "$output" == *"install: version 7-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
+  [[ "$output" == *"install: version 8-my_tag is a tagged build"$'\n'"hint: use --force to continue"* ]]
   [ ! -e "$HOME/.local/bin" ]
   run "$SCRIPT" install --install-dir "$TMP/opt"
   [ "$status" -eq 1 ]
@@ -962,7 +962,7 @@ tag_version() {
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  grep -qx 'readonly VERSION=7' "$HOME/.local/bin/sbxctr.sh"
+  grep -qx 'readonly VERSION=8' "$HOME/.local/bin/sbxctr.sh"
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {
@@ -1420,7 +1420,7 @@ add this line to ~/.zshrc before compinit:
   [ "$(head -n 1 "$zd/_sbxctr")" = "#compdef sbxctr.sh sbxctr sc" ]
   run "$bin/sbxctr" -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr version 7-my_tag" ]
+  [ "$output" = "sbxctr version 8-my_tag" ]
 }
 
 @test "ISSUE-13 IM-09 install: --force on a tagged build replaces every existing target" {
@@ -1455,7 +1455,7 @@ add this line to ~/.zshrc before compinit:
   local before
   before=$(tree_sum "$TMP")
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=bash,zsh
-  assert_error_hint "install: version 7-my_tag is a tagged build" "use --force to continue"
+  assert_error_hint "install: version 8-my_tag is a tagged build" "use --force to continue"
   [ -z "$output" ]
   [ "$(tree_sum "$TMP")" = "$before" ]
 }

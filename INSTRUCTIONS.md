@@ -121,7 +121,7 @@ Example project file:
 ```toml
 [project]
 name = "demo"
-base_ref = "v7"
+base_ref = "v8"
 runtime = "docker"
 
 [agent]
@@ -198,7 +198,7 @@ These commands are `init`, `update`, `shadow`, `config mounts`, `config gen`, `c
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
- ✔ sbx-base/   Updated   v7 -> v8
+ ✔ sbx-base/   Updated   v8 -> v9
  ✔ squid.conf  Changed
  ! squid.conf  Stale     see 'sbxctr diff squid.conf'
 ```
@@ -219,8 +219,8 @@ On a terminal, a status line holds a glyph, the object, a status word, and optio
 In a pipe or a file, the plain form prints the same lines with single spaces, no glyph, no color, and the working line as a line of its own:
 
 ```text
-sbx-base/ Fetching bugrasan/sandbox-container at v8
-sbx-base/ Updated v7 -> v8
+sbx-base/ Fetching bugrasan/sandbox-container at v9
+sbx-base/ Updated v8 -> v9
 squid.conf Changed
 squid.conf Stale see 'sbxctr diff squid.conf'
 ```
@@ -255,7 +255,7 @@ Version 7 has no migration: a project folder of version 6 or older is created ag
 sbxctr init --repo <git URL or path>
 sbxctr init --here [--name <name>] [--repo <git URL or path>]
 sbxctr init --name <name> --repo <git URL or path>
-sbxctr init --dir ~/work/<folder> [--name <name>] --repo <git URL or path> --base-ref v7
+sbxctr init --dir ~/work/<folder> [--name <name>] --repo <git URL or path> --base-ref v8
 sbxctr init --code-dir ~/work --repo <git URL or path>
 sbxctr init --repo <git URL or path> --base-repo ~/code/sandbox-container --base-ref <branch>
 sbxctr init --interactive
@@ -288,7 +288,7 @@ sbxctr init --interactive
 Project folder: /home/u/code/demo
 Project name:   demo
 Clone:          https://github.com/acme/demo.git into mnt-workspaces/demo/
-Base:           bugrasan/sandbox-container at v7
+Base:           bugrasan/sandbox-container at v8
 Proceed? [y/N]
 ```
 
@@ -339,7 +339,7 @@ Project name:   demo
  ✔ .hidden                    Created
  ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git
  ✔ sbxctr.toml                Created
- ✔ sbx-base/                  Fetched   v7
+ ✔ sbx-base/                  Fetched   v8
 
 Next steps:
   cd /home/u/code/demo
@@ -388,7 +388,7 @@ Project name:   demo
  ✔ .hidden                    Created
  - mnt-workspaces/            Skipped   no --repo
  ✔ sbxctr.toml                Created
- ✘ sbx-base/                  Error     ref 'v7' not found in https://github.com/bugrasan/sandbox-container.git
+ ✘ sbx-base/                  Error     ref 'v8' not found in https://github.com/bugrasan/sandbox-container.git
 hint: check base_repo and base_ref in /home/u/code/demo/sbxctr.toml (or --base-repo and --base-ref of init), then run 'sbxctr update'
   # a local checkout works as well:
   # base_repo = "/path/to/sandbox-container"
@@ -762,7 +762,7 @@ For example, with no user file, a stale shadow, and a missing working folder (ex
 compose.yaml:        sbx-base/compose.yaml
 compose.mounts.yaml: sbx-local/compose.mounts.yaml   [shadow]
 squid.conf:          sbx-local/squid.conf   [shadow, stale]
-base:                v7 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
+base:                v8 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
 ```
 
 A file in `sbx-local/` without a record shows as `[override, untracked]`.
@@ -1087,13 +1087,13 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
 - With the same commit and the same files, it prints `sbx-base/  Up to date  <version>`
 - Otherwise it prints `sbx-base/  Updated  <old> -> <new>`, then a `Changed` line per changed base file and a `Stale` warning line per shadow that is stale against the new base (example below); an added or removed base file gets the details `added` or `removed`
 - When `sbx-base/` is missing, for example after a failed fetch in `init`, it prints `sbx-base/  Fetched  <version>`
-- `--dry-run` fetches into a temporary folder, prints the same lines with the prefix `DRY-RUN MODE - ` before the object, as Docker Compose does, and writes nothing; for example `✔ DRY-RUN MODE - sbx-base/  Updated  v7 -> v8`
+- `--dry-run` fetches into a temporary folder, prints the same lines with the prefix `DRY-RUN MODE - ` before the object, as Docker Compose does, and writes nothing; for example `✔ DRY-RUN MODE - sbx-base/  Updated  v8 -> v9`
 - It never edits `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
 - Apply the new files afterwards: `sbxctr up` for compose files, `sbxctr proxy-restart` for `squid.conf`
 - It changes neither the images nor the script: `up` keeps an image that exists (see section 7, "Images"), and a new `sbxctr.sh` comes from a release (section 7, "Install a copy and run it from any folder")
 
 ```text
- ✔ sbx-base/     Updated   v7 -> v8
+ ✔ sbx-base/     Updated   v8 -> v9
  ✔ compose.yaml  Changed
  ✔ squid.conf    Changed
  ! squid.conf    Stale     see 'sbxctr diff squid.conf'
@@ -1106,7 +1106,7 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
  ! sbx-base/  Outdated  v7 is older than sbxctr 8; run 'sbxctr update'
 ```
 
-- When `base_ref` names another version, the text says to set `base_ref = "v8"` or remove it first
+- When `base_ref` names another version, the text says to set `base_ref = "v9"` or remove it first
 - When `sbx-base/` is newer, the text says to install a newer `sbxctr`
 - A snapshot from a branch, a commit hash, or a fork has no comparable version, so there is no warning
 
@@ -1593,7 +1593,7 @@ It prints one status line per check under the headings `required`, `optional`, a
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
 
 ```text
-sbxctr version 7
+sbxctr version 8
 required
  ✔ bash                OK       5.2 (needs 4.3 or later)
  ✔ podman              OK       5.4.0

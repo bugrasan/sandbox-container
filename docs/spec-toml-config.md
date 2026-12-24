@@ -1,7 +1,7 @@
 # Spec – TOML config files (sbxctr.sh version `5-toml_conf`)
 
 This spec is the single source of truth for the switch from `KEY=value` config files to TOML.
-For version 7, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
+For version 8, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
 It is a hard break: there is no migration and no support for the old format or the old file names.
 The command line (verbs, options, help, messages) is specified in `docs/spec-cli.md`.
 
@@ -200,7 +200,7 @@ User body (after the header, each section preceded by a blank line); it holds ev
 # Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path
 # base_repo = "bugrasan/sandbox-container"
 # branch, tag, or full commit hash of base_repo (default: the tag of this sbxctr.sh)
-# base_ref = "v7"
+# base_ref = "v8"
 # print a hint line after each error: on or off
 # hints = "on"
 # extra command names for install and completion, comma-separated
@@ -226,7 +226,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 # Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path
 # base_repo = "bugrasan/sandbox-container"
 # branch, tag, or full commit hash of base_repo (default: the tag of this sbxctr.sh)
-# base_ref = "v7"
+# base_ref = "v8"
 # up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off
 # relative_worktrees = "on"
 # print a hint line after each error: on or off
@@ -287,7 +287,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `base_image` is allowed in `[container.agent]` of both files; env `SBXCTR_BASE_IMAGE`; only `build` reads it
 - The project template writes `primary` as `# primary = "<name>"` with the real project name
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
-- S10 for version 7: `readonly VERSION=7`; the project-copy check is removed
+- S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check
 
 ## S13 – version 7: sections by scope (T10, AD-74)

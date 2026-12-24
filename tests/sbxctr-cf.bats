@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 7:
+# Tests of the sbxctr.sh `config` group (alias cf), version 8:
 # docs/spec-cli.md (PR, OP, ER, H, CF rules, with V7-04 and V7-09 to V7-13)
 # and docs/spec-toml-config.md (S1, S3, S4, S13); the group covers show,
 # path, gen, keys, validate, and mounts, plus the mount entry validation; the
@@ -72,7 +72,7 @@ KEY_TABLE=(
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
-  'base_ref|SBXCTR_BASE_REF|user,project|project|v7|branch, tag, or full commit hash of base_repo'
+  'base_ref|SBXCTR_BASE_REF|user,project|project|v8|branch, tag, or full commit hash of base_repo'
   'stale_shadow|SBXCTR_STALE_SHADOW|user,project|project|refuse|up with a stale shadow: refuse or warn'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
@@ -155,7 +155,7 @@ base_lines() {
     compose.podman.yaml compose.yaml squid.conf; do
     printf '%-21s%s\n' "$f:" "sbx-base/$f"
   done
-  printf '%-21s%s\n' base: "v7 ($(manifest_value source), ${FIX_COMMIT:0:7})"
+  printf '%-21s%s\n' base: "v8 ($(manifest_value source), ${FIX_COMMIT:0:7})"
 }
 
 # Shadows compose.mounts.yaml (SH-02) unless it is, so a test may write the
@@ -1329,7 +1329,7 @@ proj_line_error() {
   proj_line_error "unknown section [nope]; skipping its keys; $see" \
     '[project]' 'name = "demo"' '[nope]'
   proj_line_error "duplicate key 'base_ref' in [project]; the first value stays; $one" \
-    '[project]' 'base_ref = "v7"' 'base_ref = "v7"'
+    '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
   proj_line_error "section [agent] appears twice; $one" '[agent]' '# x' '[agent]'
 }
 

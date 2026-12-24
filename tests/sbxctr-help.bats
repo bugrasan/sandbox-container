@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of docs/spec-cli.md: PR (program name, getopt prerequisite), OP
 # (option parsing), ER (messages and exit codes), H (help), TL (top level),
-# and VE (version), with the V7 changes of version 7; no container engine
+# and VE (version), with the V7 changes of version 8; no container engine
 # needed. Help texts are compared with an installed copy named sbxctr, so the
 # text matches the spec word for word
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154,SC2086
@@ -94,7 +94,7 @@ EOF
 
 @test "PR-02 the installed copy reports sbxctr in help, version, and errors" {
   run_help -v
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$INSTALLED" bogus
@@ -103,7 +103,7 @@ EOF
 
 @test "PR-02 the project copy reports sbxctr.sh" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 7" ]
+  [ "$output" = "sbxctr.sh version 8" ]
   run --separate-stderr "$SCRIPT" -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
@@ -113,7 +113,7 @@ EOF
 @test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
   ln -s "$SCRIPT" "$TMP/bin/sbx"
   run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 7" ]
+  [ "$output" = "sbx version 8" ]
   run --separate-stderr "$TMP/bin/sbx" bogus
   assert_usage_error "unknown command 'bogus'" "" sbx
   run --separate-stderr "$TMP/bin/sbx" config show --project
@@ -142,7 +142,7 @@ assert_getopt_failure() {
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   # HN-01 HN-03: the steps may move to a hint block; the texts stay
-  [ "${stderr%%$'\n'*}" = "$1: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
+  [ "${stderr%%$'\n'*}" = "$1: error: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
     [[ $stderr == *"Linux: install util-linux"* ]] &&
     [[ $stderr == *'macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH'* ]] ||
     { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -240,9 +240,9 @@ assert_getopt_failure() {
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
   run_help -v
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
   run_help --version
-  [ "$output" = "sbxctr version 7" ]
+  [ "$output" = "sbxctr version 8" ]
 }
 
 @test "H-02 -h, --help, -v, and --version with a word fail with unexpected argument" {
@@ -736,7 +736,7 @@ PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
     '--repo <url>|repo to clone into mnt-workspaces/<repo>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
-    '--base-ref <ref>|base branch, tag, or commit (default v7)' \
+    '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the inputs' "$PROGRESS_OPT"
   check_cmd_help update 'update [--dry-run]' \

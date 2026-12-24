@@ -1,9 +1,10 @@
-# Spec – sbxctr command line (version `7`)
+# Spec – sbxctr command line (version `8`)
 
 This spec is the single source of truth for the command-line redesign: option parsing, help, `config`, `init --here`, `completion`, `exec`, and `update`.
 Test writers and implementers work from this file and from `docs/spec-toml-config.md` (file formats, keys, precedence).
 Every rule has an ID (for example `H-03`) so tests can cite it.
 Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section V7; a V7 rule replaces every rule it names, and the named rule stays here only for its ID.
+Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT; the V7 IDs stay.
 
 ## Conventions
 
@@ -90,7 +91,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
 - ER-03 Runtime errors (exit 1) print one line `<PROG>: error: <message>` to stderr, with no `see` line
 - ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
-- ER-05 (superseded by OUT-10 for version 7) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
+- ER-05 (superseded by OUT-10 for version 8) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
   `<PROG>: error: no project root found: no sbxctr.toml in <cwd> or above; run '<RUN> init --here' in the project folder, or create a project with 'init'`
@@ -549,8 +550,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - the manual-fix hint for a missing `local/` or `templates/` names `./sbxctr.sh config policy` instead of `cf local`
   - the usage errors follow ER-01 (no usage dump)
   - `--repo` is still required without `--here` and without `--interactive`: `init: --repo required, not empty`
-- IN-02 (replaced by V7-14 for version 7) `--here` excludes `--name`, `--dir`, and `--code-dir` (OP-11)
-- IN-03 (the name rule is replaced by V7-14 for version 7) With `--here` the project folder is `pwd -P`; the name is its basename without one leading `_`
+- IN-02 (replaced by V7-14 for version 8) `--here` excludes `--name`, `--dir`, and `--code-dir` (OP-11)
+- IN-03 (the name rule is replaced by V7-14 for version 8) With `--here` the project folder is `pwd -P`; the name is its basename without one leading `_`
   - an invalid or reserved name dies as today (`invalid name '<n>': use lowercase letters, digits, and '-'; start with a letter; max 40`, `'<n>' is reserved`), exit 1
   - no `code_dir` lookup, no `mkdir` of the project folder, no name prompt
 - IN-04 With `--here`, `--repo` is optional; `--sandbox-url` and `--no-relative-worktrees` work as today
@@ -1018,17 +1019,17 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
-- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=7`; `-v` prints `<PROG> version 7`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
+- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=8`; `-v` prints `<PROG> version 8`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
-- V7-21 Config sections of version 7 (T10, `docs/spec-toml-config.md`, S13, AD-74):
+- V7-21 Config sections of version 8 (T10, `docs/spec-toml-config.md`, S13, AD-74):
   - `config show` prints each key as `<section>.<key>` in the KEY column (for example `project.base_ref`, `agent.working_dir`), and the SCOPE column as today
   - `config keys` prints the section in each block: `section: <section>` replaces the `sections:` line
   - `config gen --user` writes the user body of S13, `config gen --project` and `init` the project body of S13
   - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
   - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
 
-## OUT – output conventions (version 7, AD-77)
+## OUT – output conventions (version 8, AD-77)
 
 These rules hold for every `sbxctr` command; they replace the message texts that the rules listed in OUT-10 quote.
 They follow Docker Compose: a glyph, the object, then a capitalized status word ([compose](https://github.com/docker/compose): `cmd/display/tty_layout.go`, `cmd/display/plain.go`, `pkg/api/event.go`).

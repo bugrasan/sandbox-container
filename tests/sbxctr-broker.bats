@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of the GitHub token broker options of sbxctr.sh (spec sections 6 to
 # 10): keys, defaults, COMPOSE_FILE, command sequences, macOS; stubbed tools.
-# Layout v2 (version 7): gh_apps_token_repos is required in the project file
+# Layout v2 (version 8): gh_apps_token_repos is required in the project file
 # (CFG-10), the listener check reads the effective squid.conf (RS-02), build
 # needs a build key (BI-04), and the keys live in [broker] and [proxy] (S13)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 7 images: the image of each service (IM-04),
+# Tests of sbxctr.sh version 8 images: the image of each service (IM-04),
 # the generated Compose override (BI-03), IMAGES.lock (images lock,
 # images update), and builds (build, up --build). Rule IDs come from
 # docs/spec-layout-v2.md (IM, BI) and docs/spec-toml-config.md (S13);

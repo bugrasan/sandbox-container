@@ -572,7 +572,7 @@ STUB
 
 # A project file as init writes it (S13.5), with a build line to replace
 TOML_SECTIONS='[project]
-# base_ref = "v7"
+# base_ref = "v8"
 
 [agent]
 # folder with a Dockerfile; set, the service is built (Compose build)
