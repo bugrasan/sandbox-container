@@ -208,7 +208,7 @@ run_e2e() {
     return 0
   fi
   repo=$e2e/repo
-  root=$e2e/code/_demo
+  root=$e2e/code/demo
   e2e_status=error
   {
     rm -rf "$e2e"

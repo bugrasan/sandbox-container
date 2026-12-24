@@ -565,7 +565,7 @@ assert_tty_columns() {
 # so any probe made of sh, cat, test, and broker-health works. Waits use sleep
 # and `date +%s`, both stubbed with a fake clock ($STUB_LOG.sleep lists the
 # sleeps); loops must not use $SECONDS. docker-compose logs its arguments,
-# COMPOSE_FILE, SBX_WORKING_DIR, SBX_SQUID_CONF, the three image variables
+# COMPOSE_FILE, SBX_SQUID_CONF, the three image variables
 # (SBX_AGENT_IMAGE, SBX_PROXY_IMAGE, SBX_BROKER_IMAGE; "(unset)" when unset),
 # and more, plus the exported SBXI_G* and SBXI_BROKER* variables; `exec`
 # prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC; the
@@ -704,7 +704,7 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 sub=${1-}
 log_call() {
-  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_WORKING_DIR=${SBX_WORKING_DIR-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
+  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
   # The override is the last file, outside sbx-base/ and sbx-local/ (RS-04);
   # cat, not cp, so the copies are writable; silent for read-only tests
   local ovr=${COMPOSE_FILE##*:} f
@@ -1198,7 +1198,7 @@ make_repo() {
 init_fixture() {
   REPO=$FIXTURE/repos/project.git
   export SBXCTR_CODE_DIR=$TMP/code
-  PROJ=$SBXCTR_CODE_DIR/_demo
+  PROJ=$SBXCTR_CODE_DIR/demo
 }
 
 # Runs `sbxctr.sh init <args>` from $TMP with stdin from /dev/null
@@ -1314,6 +1314,14 @@ broker_fixture() {
   write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
     'gh_apps_installation_id = "12345"'
   write_proj '[broker]' 'enabled = "on"'
+  use_demo_repo
+}
+
+# Sets [agent] working_dir, which has no default (WS-02), to the fixture's
+# repo, where the broker finds the origin and the git identity; as env, so
+# that a later write_proj does not drop it
+use_demo_repo() {
+  export SBXCTR_AGENT_WORKING_DIR=/workspaces/demo
 }
 
 # Prints the stub log without the compose environment. load_broker_key runs

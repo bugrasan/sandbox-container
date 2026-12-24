@@ -514,7 +514,7 @@ EOF
   output_has_line "target=/home/vscode/.copilot"
 }
 
-@test "acceptance: refuses to run without SBXI_NAME" {
+@test "CM-07 acceptance: refuses to run without SBXI_NAME" {
   COMPOSE_FILE=x SBX_NAME=demo run bash "$BASE/acceptance.sh"
   [ "$status" -eq 2 ]
   [[ "$output" == *"run through 'sbxctr test'"* ]]
@@ -1215,6 +1215,7 @@ $h/.local/share/bash-completion/completions/sbxctr.sh Written
 $h/.local/share/bash-completion/completions/sbxctr Linked
 $h/.local/share/bash-completion/completions/sc Linked
 $h/.local/share/zsh/site-functions/_sbxctr Written
+
 add this line to ~/.zshrc before compinit:
   fpath=($h/.local/share/zsh/site-functions \$fpath)" ]
   [[ "$stderr" == *"sbxctr.sh: warning: $h/bin is not on PATH"* ]]
@@ -1566,7 +1567,7 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 # Runs `docker-compose config --format json` with the env pm sets up
 compose_config() {
   cd "$BASE" || return 1
-  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo SBX_WORKING_DIR=/workspaces/demo \
+  run --separate-stderr env -u DOCKER_HOST SBXI_NAME=demo \
     SBX_SQUID_CONF="$BASE/squid.conf" \
     COMPOSE_FILE="$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" \
     "$REAL_COMPOSE" config --format json
@@ -1582,7 +1583,7 @@ compose_config() {
       <<<"$output")" = "[\"$BASE/squid.conf\",true]" ]
   [ "$(jq -r '.services.agent.volumes[] | select(.target == "/workspaces")
       | .source' <<<"$output")" = "$WS" ]
-  [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = /workspaces/demo ]
+  [ "$(jq -r '.services.agent.working_dir' <<<"$output")" = null ]
   [ "$(jq -r '.services.agent.environment.HOME' <<<"$output")" = /home/vscode ]
   [ "$(jq '[.services.agent.volumes[] | select(.target | startswith("/home/"))]
       | length' <<<"$output")" -eq 0 ]
@@ -1591,7 +1592,7 @@ compose_config() {
 @test "compose: config without SBXI_NAME fails with the hint" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   cd "$BASE"
-  run env -u SBXI_NAME SBX_NAME=demo SBX_WORKING_DIR=/workspaces/demo \
+  run env -u SBXI_NAME SBX_NAME=demo \
     SBX_SQUID_CONF="$BASE/squid.conf" "$REAL_COMPOSE" -f compose.yaml config
   [ "$status" -ne 0 ]
   [[ "$output" == *"run through sbxctr.sh or set SBXI_NAME"* ]]

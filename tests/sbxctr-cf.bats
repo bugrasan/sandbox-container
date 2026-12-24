@@ -76,7 +76,7 @@ KEY_TABLE=(
   'stale_shadow|SBXCTR_STALE_SHADOW|user,project|project|refuse|up with a stale shadow: refuse or warn'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
-  "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent|/workspaces/<name>|the agent's working directory, inside /workspaces"
+  "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
   'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|host|git author in the agent: host (your git identity) or app'
   'git_app_name|SBXCTR_GIT_APP_NAME|user,project|agent||git author name when git_author is app'
   'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
@@ -105,15 +105,15 @@ KEY_TABLE=(
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table
-# order; ~ is the test home, <name> is $1 (default: demo, the fixture, whose
-# project file sets project.name); a required key without a value is ""
+# order; ~ is the test home; project.name is that of the fixture, or the
+# default with any $1 (outside a project); a required key without a value
+# is ""
 default_rows() {
   local row name env files sec def help
   ROWS=()
   for row in "${KEY_TABLE[@]}"; do
     IFS='|' read -r name env files sec def help <<<"$row"
     def=${def/#\~/$HOME}
-    def=${def//<name>/${1-demo}}
     [ "$def" != 'none, required' ] || def=''
     ROWS+=("$sec.$name|${def:-\"\"}|default")
   done
@@ -141,7 +141,9 @@ gen_body() {
       printf '# %s\nname = "demo"\n' "$help"
       continue
     fi
-    printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/demo}"
+    # S13.5: an example value, as the default is empty
+    [ "$name" != working_dir ] || def='/workspaces/<repo>'
+    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
   done
 }
 
@@ -446,6 +448,7 @@ expected_gen() {
 # Sets up a validate run whose error has a two-line detail: a repo list with
 # a newline ("one", "two")
 multiline_detail() {
+  use_demo_repo
   export SBXCTR_BROKER_ENABLED=on SBXCTR_GH_APPS_TOKEN_REPOS=$'one\ntwo'
 }
 
@@ -659,7 +662,7 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting; put it in the sbxctr.toml of the project" ]
-  grep -Eq '^agent\.working_dir +/workspaces/demo +default$' <<<"$output"
+  grep -Eq '^agent\.working_dir +"" +default$' <<<"$output"
 }
 
 @test "CF-16 S13 show --project lists only keys whose file scope includes the project" {
@@ -836,9 +839,7 @@ multiline_detail() {
     [ "${lines[i * 7 + 1]}" = "  env:       ${envs[i]}" ] || { echo "$k: ${lines[i * 7 + 1]}" >&2; return 1; }
     [ "${lines[i * 7 + 2]}" = "  files:     ${files[i]}" ]
     [ "${lines[i * 7 + 3]}" = "  section:   ${secs[i]}" ] || { echo "$k: ${lines[i * 7 + 3]}" >&2; return 1; }
-    # default, with <name> read as the project name of the fixture
     [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]}" ] ||
-      [ "${lines[i * 7 + 4]}" = "  default:   ${defs[i]//<name>/demo}" ] ||
       { echo "$k: ${lines[i * 7 + 4]}" >&2; return 1; }
     [ "${lines[i * 7 + 5]}" = "  ${helps[i]}" ] || { echo "$k: ${lines[i * 7 + 5]}" >&2; return 1; }
     if ((i < ${#want[@]} - 1)); then [ -z "${lines[i * 7 + 6]}" ]; fi
@@ -854,13 +855,13 @@ multiline_detail() {
   grep -Eq '^project\.name +demo +project$' <<<"$output"
 }
 
-@test "WS-07 config show without a name prints an empty value and keeps <name>" {
+@test "WS-07 WS-02 config show without a name prints an empty name and working_dir" {
   : >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   grep -Eq '^project\.name +"" +default$' <<<"$output"
-  grep -Eq '^agent\.working_dir +/workspaces/<name> +default$' <<<"$output"
+  grep -Eq '^agent\.working_dir +"" +default$' <<<"$output"
 }
 
 @test "CF-43 keys no longer prints section.key lines" {
@@ -943,7 +944,7 @@ multiline_detail() {
     grep -q "^# $k = " "$USER_CFG"
     file_lacks "$PROJ_CFG" "# $k = "
   done
-  file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/demo"'
+  file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/<repo>"'
   file_lacks "$USER_CFG" '# working_dir = '
   file_has_line "$PROJ_CFG" '# runtime = "podman"'
   file_has_line "$USER_CFG" '# runtime = "podman"'
@@ -984,7 +985,7 @@ multiline_detail() {
   run "$SCRIPT" config gen --project --force
   [ "$status" -eq 0 ]
   file_has_line sbxctr.toml 'name = "0my_app"'
-  file_has_line sbxctr.toml '# working_dir = "/workspaces/0my_app"'
+  file_has_line sbxctr.toml '# working_dir = "/workspaces/<repo>"'
 }
 
 @test "WS-07 S13.5 gen --project without a valid name writes the suggestion" {
@@ -1008,7 +1009,7 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   output_has_line '# project name, used for the containers'
   output_has_line '# name = ""'
-  output_has_line '# working_dir = "/workspaces/<name>"'
+  output_has_line '# working_dir = "/workspaces/<repo>"'
   lacks_line_re '^name'
 }
 

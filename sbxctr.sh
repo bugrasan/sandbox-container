@@ -224,12 +224,12 @@ cmd_info() {
   CI_OPTS=()
   case $1 in
     init)
-      CI_USAGE='init [--here|--name <n>|--dir <p>] [--repo <url>] [options]'
+      CI_USAGE='init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]'
       CI_DESC='Create a project folder with the base snapshot and the repo.'
       CI_OPTS=('--here|use the current folder as the project folder'
-        '--name <name>|project name; folder is <code-dir>/_<name>'
-        '--dir <path>|project folder; name is its basename'
-        '--repo <url>|repo to clone into mnt-workspaces/<name>'
+        '--name <name>|project name; new folder: <code-dir>/<name>'
+        '--dir <path>|new project folder; name: --name, else its basename'
+        '--repo <url>|repo to clone into mnt-workspaces/<repo>'
         '--code-dir <path>|folder that holds projects; excludes --dir'
         '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path'
         "--base-ref <ref>|base branch, tag, or commit (default v$VERSION)"
@@ -1105,7 +1105,7 @@ shadow_main() {
     require_base_file "$f"
     make_shadow "$f"
     # OUT-06, OUT-10 SH-02: the next step as a command block
-    printf 'Next steps:\n  # edit sbx-local/%s, then:\n  %s up\n' "$f" "$RUN"
+    printf '\nNext steps:\n  # edit sbx-local/%s, then:\n  %s up\n' "$f" "$RUN"
     return
   fi
   { plain_name "$f" && [ -n "${SH_REC[$f]+x}" ]; } || die "$f is not shadowed"
@@ -1653,13 +1653,13 @@ check_warn() {
   if [ "$CHECK_MODE" = report ]; then st_line warn "$1" Warning "$2"; else warn "$3"; fi
 }
 
-# WS-02: sets WORKING_DIR from [agent] working_dir (default:
-# /workspaces/<name>) and WORK_REL to its host folder below the root;
-# $1 = lax (stop, down, ps) takes the value unchecked
+# WS-02: sets WORKING_DIR from [agent] working_dir, empty when unset, and
+# WORK_REL to its host folder below the root
+WORKING_DIR='' WORK_REL=''
 check_working_dir() {
-  WORKING_DIR=$(setting working_dir "/workspaces/$NAME" agent)
+  WORKING_DIR=$(setting working_dir '' agent) WORK_REL=''
+  [ -n "$WORKING_DIR" ] || return 0
   WORK_REL=mnt-workspaces/${WORKING_DIR#/workspaces/}
-  [ "${1-}" != lax ] || return 0
   if [[ ! $WORKING_DIR =~ ^/workspaces/[^/]+(/[^/]+)*$ ||
     /$WORKING_DIR/ == */./* || /$WORKING_DIR/ == */../* ]]; then
     problem "[agent] working_dir '$WORKING_DIR' is invalid: use /workspaces/<repo>[/<path>]"
@@ -1667,9 +1667,9 @@ check_working_dir() {
   fi
 }
 
-# WS-02: up, start, and validate need the host folder of working_dir
+# WS-02: up, start, and validate need the host folder of a set working_dir
 check_working_dir_host() {
-  [ -d "$PROJECT_DIR/$WORK_REL" ] ||
+  [ -z "$WORK_REL" ] || [ -d "$PROJECT_DIR/$WORK_REL" ] ||
     problem "$WORK_REL missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
 }
 
@@ -1705,8 +1705,8 @@ check_name_key() {
 
 # Step 4 of CM-09: the keys of layout v2 and the working_dir folder
 check_keys() {
-  local p repo named=1
-  check_name_key || named=0
+  local p repo
+  check_name_key || true
   # SY-01, SY-02, AD-75: values the next update would refuse; each key is
   # checked on its own, so validate reports both
   repo=$(setting base_repo "$DEFAULT_BASE_REPO")
@@ -1715,10 +1715,7 @@ check_keys() {
   [ -z "$p" ] || problem "$p"
   p=$(base_ref_problem "$(setting base_ref "v$VERSION")")
   [ -z "$p" ] || problem "$p"
-  # without a name the default /workspaces/<name> is unknown: nothing to check
-  if ((!named)) && [ -z "$(setting working_dir '' agent)" ]; then check_working_dir lax
-  elif check_working_dir; then check_working_dir_host
-  fi
+  ! check_working_dir || check_working_dir_host
   stale_mode
   relative_worktrees_mode
   # IM-03, IM-05: the image keys and IMAGES.lock
@@ -2199,7 +2196,7 @@ show_base_files() {
 }
 
 cf_show() {
-  local scope=both row key sec def help val origin w1=3 w2=5 mark name
+  local scope=both row key sec def help val origin w1=3 w2=5 mark
   local -a rows=()
   parse_opts 'config show' config "$@"
   excl '--user --project'
@@ -2223,8 +2220,6 @@ cf_show() {
       show_line project: '(none)'
     fi
   fi
-  # without a name (WS-07) a default shows the placeholder <name>
-  name=${PCONF[project.name]:-<name>}
   rows=("KEY"$'\x1f'"VALUE"$'\x1f'"SCOPE")
   # one row per key and section, named <section>.<key> (V7-21)
   for row in "${CONF_KEYS[@]}"; do
@@ -2240,7 +2235,6 @@ cf_show() {
         else val=$def origin=default
           [ "$val" != "$REQUIRED" ] || val=''
           [[ $PATH_KEYS != *" $key "* ]] || val=$(expand_home "$val")
-          val=${val//<name>/"$name"}
         fi ;;
     esac
     [ -n "$val" ] || val='""'
@@ -2448,12 +2442,11 @@ missing_compose_file() {
 
 # Exports what the compose files interpolate without an engine: the names,
 # the effective files (RS-04, RS-05) with the generated override last
-# (BI-03), the working_dir (RS-07), and the images (IM-08)
+# (BI-03), and the images (IM-08)
 compose_env() {
   local f list='' pair
   unset COMPOSE_PROJECT_NAME
-  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000 \
-    SBX_WORKING_DIR=$WORKING_DIR
+  export SBXI_NAME=$NAME AGENT_UID=1000 AGENT_GID=1000
   for f in $(compose_names "$BROKER"); do
     resolve "$f"
     list+=${list:+:}$EFF
@@ -2624,8 +2617,8 @@ resolve_images() {
 }
 
 # BI-03: writes the Compose override of the services to OVERRIDE in a temp
-# folder, removed at exit; image and pull_policy of each service, build of
-# a service with a build key; the broker only when $1 = on. The file is JSON
+# folder, removed at exit: image, pull_policy, and build of each service, and
+# working_dir of the agent when set; the broker only when $1 = on. It is JSON
 # (valid YAML) built with jq; $ is doubled, as Compose interpolates. A
 # failure dies, or leaves OVERRIDE empty with OVERRIDE_LAX (override_failed)
 OVERRIDE='' OVERRIDE_DIR='' OVERRIDE_LAX=0
@@ -2651,14 +2644,15 @@ write_override() {
     svcs=$(jq -n --argjson s "$svcs" --arg n "$img" \
       --arg image "${SVC_IMAGE[$img]}" --arg pull "${SVC_PULL[$img]}" \
       --arg step "${SVC_STEP[$img]}" --arg ctx "${SVC_CTX[$img]}" \
-      --arg df "${SVC_DF[$img]}" --arg base "$base_image" '
+      --arg df "${SVC_DF[$img]}" --arg base "$base_image" --arg wd "$WORKING_DIR" '
       def esc: gsub("\\$"; "$$");
       def args: {AGENT_UID: "1000", AGENT_GID: "1000"} +
         if $base == "" then {} else {BASE_IMAGE: ($base | esc)} end;
       def build: {context: ($ctx | esc), dockerfile: ($df | esc)} +
         if $n == "agent" then {args: args} else {} end;
       $s + {($n): ({image: ($image | esc), pull_policy: ($pull | esc)} +
-        if $step == "build" then {build: build} else {} end)}') ||
+        if $step == "build" then {build: build} else {} end +
+        if $n == "agent" and $wd != "" then {working_dir: ($wd | esc)} else {} end)}') ||
       { override_failed "cannot build the compose override"; return 0; }
   done
   jq -n --argjson s "$svcs" '{services: $s}' >"$OVERRIDE" ||
@@ -2821,18 +2815,19 @@ broker_is_on() {
   esac
 }
 
-# Prints the repo name of the origin of the working_dir repo (WS-05): the part
-# after the last '/' or ':', without a trailing '/' and '.git'
+# Runs git in the working_dir repo; prints nothing without one, as Git would
+# then answer for a repo around the project
+work_git() {
+  [ -z "$WORK_REL" ] || git -C "$PROJECT_DIR/$WORK_REL" "$@" || true
+}
+
+# Prints the repo name of the origin of the working_dir repo
 default_broker_repo() {
   local url
-  url=$(git -C "$PROJECT_DIR/$WORK_REL" remote get-url origin 2>/dev/null) || url=
-  url=${url%%+(/)}
-  url=${url%.git}
-  url=${url%%+(/)}
-  url=${url##*/}
-  url=${url##*:}
+  url=$(work_git remote get-url origin 2>/dev/null)
+  url=$(repo_basename "$url")
   [ -n "$url" ] ||
-    die "cannot read the repo name from the origin of $PROJECT_DIR/$WORK_REL; set gh_apps_token_repos in [broker]"
+    die "cannot read the repo name from the origin of $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set gh_apps_token_repos in [broker]"
   echo "$url"
 }
 
@@ -2951,12 +2946,12 @@ load_broker_settings() {
   v=$(setting git_author host agent)
   case $v in
     host)
-      BR_GIT_NAME=$(git -C "$PROJECT_DIR/$WORK_REL" config user.name || true)
+      BR_GIT_NAME=$(work_git config user.name)
       [ -n "$BR_GIT_NAME" ] ||
-        br_problem "git user.name is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\""
-      BR_GIT_EMAIL=$(git -C "$PROJECT_DIR/$WORK_REL" config user.email || true)
+        br_problem "git user.name is not set in $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set it, or use git_author = \"app\""
+      BR_GIT_EMAIL=$(work_git config user.email)
       [ -n "$BR_GIT_EMAIL" ] ||
-        br_problem "git user.email is not set in $PROJECT_DIR/$WORK_REL; set it, or use git_author = \"app\"" ;;
+        br_problem "git user.email is not set in $PROJECT_DIR/${WORK_REL:-mnt-workspaces}; set it, or use git_author = \"app\"" ;;
     app)
       BR_GIT_NAME=$(setting git_app_name '' agent)
       [ -n "$BR_GIT_NAME" ] || br_problem "git_app_name is not set; git_author = \"app\" needs it"
@@ -3476,7 +3471,8 @@ run_acceptance() {
   for target in "${ENTRY_TGT[@]}"; do
     SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
-  export SBXI_MOUNT_TARGETS COMPOSE=docker-compose
+  # RS-07: SBX_WORKING_DIR is empty when [agent] working_dir is unset
+  export SBXI_MOUNT_TARGETS COMPOSE=docker-compose SBX_WORKING_DIR=$WORKING_DIR
   [ "$BROKER" != on ] || export SBXI_BROKER=on
   resolve acceptance.sh
   # no exec: the tests use COMPOSE_FILE, whose override is removed at exit
@@ -3503,9 +3499,9 @@ pm_exec() {
   load_context
   command -v docker-compose >/dev/null || die "docker-compose not found"
   case $cmd in
-    # these must work with a broken config: the raw values, unchecked, and
-    # no override when it cannot be written (BI-03)
-    stop | down | ps) check_working_dir lax; OVERRIDE_LAX=1 ;;
+    # these must work with a broken config: they ignore working_dir (WS-02)
+    # and run without an override that cannot be written (BI-03)
+    stop | down | ps) OVERRIDE_LAX=1 ;;
     *) check_working_dir ;;
   esac
   # the project is known: the lock comes before any preflight, also with the
@@ -3645,7 +3641,7 @@ readonly REQUIRED='none, required'
 
 # The key table (S13.2) in table order: name|files (user, project, or
 # user,project)|section|default|explanation; a key of several sections has
-# one row per section; <name> in a default is the project name
+# one row per section
 CONF_KEYS=(
   "code_dir|user|user|~/code|folder that holds the project folders"
   "install_dir|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
@@ -3658,7 +3654,7 @@ CONF_KEYS=(
   "stale_shadow|user,project|project|refuse|up with a stale shadow: refuse or warn"
   "relative_worktrees|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off"
   "down_now_timeout|user,project|project|3|seconds per container for down --now, 1 to 3600"
-  "working_dir|project|agent|/workspaces/<name>|the agent's working directory, inside /workspaces"
+  "working_dir|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
   "git_author|user,project|agent|host|git author in the agent: host (your git identity) or app"
   "git_app_name|user,project|agent||git author name when git_author is app"
   "git_app_email|user,project|agent||git author email when git_author is app"
@@ -3927,8 +3923,9 @@ conf_body() {
     for row in "${CONF_KEYS[@]}"; do
       IFS='|' read -r name files ksec def help <<<"$row"
       [[ $ksec == "$sec" && ",$files," == *",$1,"* ]] || continue
-      if [ "$name" != name ]; then
-        printf '# %s\n# %s = "%s"\n' "$help" "$name" "${def//<name>/${2:-<name>}}"
+      # S13.5: working_dir has no default, so its line shows the form
+      [ "$name" != working_dir ] || def='/workspaces/<repo>'
+      if [ "$name" != name ]; then printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
       elif [ -n "${2-}" ]; then printf '# %s\nname = "%s"\n' "$help" "$2"
       else printf '# %s\n# name = ""\n' "$help"
       fi
@@ -3966,7 +3963,7 @@ init_fail() {
   INIT_FAILED=1
 }
 
-# V7-14 O52: a failed step 1 to 3 prints the error status line of object $1
+# V7-14 O52: a failed step 1, 2, or 4 prints the error status line of object $1
 # and reason $2, and its hint, then stops init: the later steps need it
 init_stop() {
   st_line err "$1" Error "$2"
@@ -3974,7 +3971,7 @@ init_stop() {
   exit 1
 }
 
-# Runs command $2... of step 1 to 3 for object $1; on a failure its stderr,
+# Runs command $2... of step 1, 2, or 4 for object $1; on a failure its stderr,
 # after the last ': ' (such as "Permission denied"), is the reason of init_stop
 init_try() {
   local obj=$1 err
@@ -3984,6 +3981,9 @@ init_try() {
   init_stop "$obj" "${err:-failed}"
 }
 
+# Prints $1 as one shell word, so a printed command can be pasted (AD-70)
+sh_word() { printf '%q\n' "$1"; }
+
 # Runs command $2... with stdout to file $1 (a file that init writes)
 init_put() {
   local f=$1
@@ -3991,19 +3991,104 @@ init_put() {
   "$@" >"$f"
 }
 
-# Prints a name derived from the last part of repo URL or path $1, without
-# .git (RV-15); prints nothing if none fits
-derive_name() {
-  local s=$1
-  s=${s%%+(/)}
+# O71: prints the last part of repo URL or path $1 after '/' or ':', without
+# a trailing '/' and '.git', in its original case
+repo_basename() {
+  local s=${1%%+(/)}
   s=${s%.git}
   s=${s%%+(/)}
   s=${s##*/}
-  suggest_name "${s##*:}"
+  echo "${s##*:}"
 }
 
-check_name() {
-  [[ $1 =~ $NAME_RE ]] || die "invalid project name '$1': $NAME_HINT"
+# The project of init (V7-14): its folder and name, the repo URL (empty: no
+# --repo), the repo folder in mnt-workspaces/, and [agent] working_dir, set
+# once that folder exists (O72); INIT_CLONE_FAILED=1 changes the next steps
+INIT_DIR='' INIT_NAME='' INIT_REPO='' INIT_REPO_DIR='' INIT_WORKING_DIR=''
+INIT_CLONE_FAILED=0
+
+# O71: sets INIT_REPO_DIR from INIT_REPO; a name that cannot be a folder in
+# mnt-workspaces/ is a usage error before any change
+init_repo_dir() {
+  INIT_REPO_DIR=$(repo_basename "$INIT_REPO")
+  [[ $INIT_REPO_DIR =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ &&
+    ! $INIT_REPO_DIR =~ ^(\.|\.\.|worktrees)$ ]] ||
+    uerr "--repo: '$INIT_REPO_DIR' cannot be a folder in mnt-workspaces/"
+}
+
+# RV-15: sets INIT_NAME to the name derived from INIT_REPO; none is a usage
+# error
+init_derive_name() {
+  INIT_NAME=$(suggest_name "$INIT_REPO_DIR")
+  [ -n "$INIT_NAME" ] ||
+    uerr "no name can be derived from '$INIT_REPO'; give --name"
+}
+
+# WS-07: dies when INIT_NAME is not valid; $1 (--here or --dir) is the option
+# that set INIT_DIR: the hint then suggests a name made from the folder name
+init_check_name() {
+  local hint='' n
+  [[ ! $INIT_NAME =~ $NAME_RE ]] || return 0
+  if [ -n "${1-}" ]; then
+    n=$(suggest_name "${INIT_DIR##*/}")
+    hint="choose a name: $RUN init $1"
+    [ "$1" != --dir ] || hint+=" $(sh_word "$INIT_DIR")"
+    hint+=" --name ${n:-<name>}"
+  fi
+  die "invalid project name '$INIT_NAME': $NAME_HINT" "$hint"
+}
+
+# V7-14: a new project folder must not exist; RV-16: one with mnt-workspaces/
+# and no sbxctr.toml is left from an interrupted init, which --here continues
+init_check_new_dir() {
+  local d=$INIT_DIR
+  [[ -e $d || -L $d ]] || return 0
+  if [ -d "$d/mnt-workspaces" ] && [ ! -e "$d/sbxctr.toml" ]; then
+    die "$d exists" "to continue, run 'cd $(sh_word "$d")' and '$RUN init --here'"
+  fi
+  die "$d exists" 'choose another name with --name, or another folder with --dir'
+}
+
+# --interactive asks for the name; an empty answer takes the derived one
+init_ask_name() {
+  local derived name=''
+  derived=$(suggest_name "$INIT_REPO_DIR")
+  if [ -t 0 ]; then
+    read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
+  else
+    ask name "Sandbox name [$derived]: "
+  fi
+  INIT_NAME=$name
+  [ -n "$name" ] || init_derive_name
+}
+
+# V7-14: sets INIT_DIR and INIT_NAME for --here ($1 = 1), --dir, or
+# <code_dir>/<name>, and dies when the name or the folder does not fit
+init_target() {
+  local code_dir parent
+  if (($1)); then
+    INIT_DIR=$(pwd -P)
+    [[ ! -e $INIT_DIR/sbxctr.toml && ! -L $INIT_DIR/sbxctr.toml ]] ||
+      die "$INIT_DIR/sbxctr.toml exists; init --here never overwrites it"
+    INIT_NAME=${INIT_NAME:-${INIT_DIR##*/}}
+    init_check_name --here
+    return
+  fi
+  if [ -n "${OPTS[--dir]-}" ]; then
+    INIT_DIR=$(realpath -m -- "${OPTS[--dir]}")
+    INIT_NAME=${INIT_NAME:-${INIT_DIR##*/}}
+    init_check_name --dir
+    parent=$(dirname "$INIT_DIR")
+    [ -d "$parent" ] || die "$parent missing; create it first"
+  else
+    if opt_set --code-dir; then code_dir=$(realpath -m -- "${OPTS[--code-dir]}")
+    else code_dir=$(setting code_dir "$HOME/code")
+    fi
+    [ -n "$INIT_NAME" ] || init_ask_name
+    init_check_name
+    INIT_DIR=$code_dir/$INIT_NAME
+  fi
+  init_check_new_dir
 }
 
 # Dies when item $1 of the project folder exists and is not a folder (V7-14)
@@ -4048,9 +4133,10 @@ toml_string() {
   printf '"%s"\n' "$v"
 }
 
-# Prints the project file of init for project name $1 (V7-14 step 3):
-# the template, with base_repo and base_ref uncommented when they are set,
-# and relative_worktrees = "off" when $2 is 1 (--no-relative-worktrees, WS-04)
+# Prints the project file of init for project name $1 (V7-14 step 4): the
+# template, with base_repo, base_ref, and working_dir uncommented when they
+# are set, and relative_worktrees = "off" when $2 is 1
+# (--no-relative-worktrees, WS-04)
 init_toml() {
   local line
   while IFS= read -r line; do
@@ -4061,6 +4147,8 @@ init_toml() {
         [ -z "$INIT_WRITE_REF" ] || line="base_ref = $(toml_string "$INIT_WRITE_REF")" ;;
       '# relative_worktrees = '*)
         [ "${2:-0}" != 1 ] || line='relative_worktrees = "off"' ;;
+      '# working_dir = '*)
+        [ -z "$INIT_WORKING_DIR" ] || line="working_dir = \"$INIT_WORKING_DIR\"" ;;
     esac
     printf '%s\n' "$line"
   done < <(project_template "$1")
@@ -4107,15 +4195,71 @@ init_fetch() {
   fi
 }
 
+# Step 3 of V7-14, a slow step: clones INIT_REPO unless its folder exists.
+# Git's output is hidden; on a failure its last lines follow the error line
+# (O54). AD-69: init sets no worktree.useRelativePaths
+init_clone() {
+  local ws=mnt-workspaces/$INIT_REPO_DIR out reason
+  if [ -z "$INIT_REPO" ]; then
+    st_line skip "$ws" Skipped 'no --repo'
+    return
+  fi
+  if [ -d "$INIT_DIR/$ws" ]; then st_line ok "$ws/" Exists
+  else
+    st_work "$ws/" Cloning "$INIT_REPO"
+    if ! out=$(git clone -- "$INIT_REPO" "$INIT_DIR/$ws" 2>&1); then
+      # O68: the reason is Git's last line without its 'fatal: ' or 'error: '
+      reason=$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)
+      reason=${reason#fatal: } reason=${reason#error: }
+      INIT_CLONE_FAILED=1
+      init_fail "$ws/" "${reason:-git clone failed}" \
+        'check the repo and your access to it, then clone it as shown in the next steps' \
+        "$(git_tail <<<"$out")"
+      return
+    fi
+    st_line ok "$ws/" Cloned "$INIT_REPO"
+  fi
+  INIT_WORKING_DIR=/workspaces/$INIT_REPO_DIR
+}
+
+# Prints repo $1 for a command that runs in another folder: a relative local
+# path as an absolute one, a URL (also <host>:<path>) as it is
+portable_repo() {
+  if [[ $1 == /* || $1 == *://* || $1 =~ ^[^/]+: ]]; then echo "$1"
+  else realpath -ms -- "$1"
+  fi
+}
+
+# V7-14 O70, OUT-06: the one block of next steps; each part only when needed.
+# T3: commands have no prefix, so they can be pasted; text is a '# ' comment
+init_next_steps() {
+  local url='<repo-url>' dir='<repo>' title='# clone your repos into mnt-workspaces/, for example:'
+  printf '\nNext steps:\n'
+  [ "$(pwd -P)" = "$(realpath -m -- "$INIT_DIR")" ] || echo "  cd $(sh_word "$INIT_DIR")"
+  # HN-03, HN-05: a failed fetch puts its next step first
+  if ((INIT_FETCH_FAILED)); then
+    echo '  # fix base_repo or base_ref in sbxctr.toml, then:'
+    echo "  $RUN update"
+  fi
+  if ((INIT_CLONE_FAILED)); then
+    url=$(sh_word "$(portable_repo "$INIT_REPO")") dir=$INIT_REPO_DIR
+    title='# clone the repo into mnt-workspaces/:'
+  fi
+  if [ -z "$INIT_WORKING_DIR" ]; then
+    printf '  %s\n' "$title" "git clone -- $url mnt-workspaces/$dir" \
+      '# optional: set the working directory of the agent container in sbxctr.toml:' \
+      '#   [agent]' "#   working_dir = \"/workspaces/$dir\""
+  fi
+  printf '  %s\n' '# put home mount sources in mnt-home/, then:' "$RUN config mounts" "$RUN up"
+}
+
 init_main() {
-  local name='' dir='' repo='' cdir='' norel=0 inter=0 here=0 answer version p
-  local ws item clone out reason
+  local dir norel=0 inter=0 here=0 answer version p item clone
   parse_opts init init "$@"
-  excl '--here --name' '--here --dir' '--here --code-dir' '--name --dir' '--code-dir --dir'
+  excl '--here --dir' '--here --code-dir' '--code-dir --dir'
   # OUT-04: an invalid --progress is a usage error before any change
   progress_mode
-  name=${OPTS[--name]-} dir=${OPTS[--dir]-} repo=${OPTS[--repo]-}
-  cdir=${OPTS[--code-dir]-}
+  INIT_NAME=${OPTS[--name]-} INIT_REPO=${OPTS[--repo]-}
   ! opt_set --no-relative-worktrees || norel=1
   ! opt_set --interactive || inter=1
   ! opt_set --here || here=1
@@ -4128,56 +4272,23 @@ init_main() {
     p=$(base_ref_problem "${OPTS[--base-ref]}" --base-ref)
     [ -z "$p" ] || uerr "$p"
   fi
-  if ((!inter && !here)); then
-    [ -n "$repo" ] || uerr "--repo required, not empty"
-    if [[ -z $name && -z $dir ]]; then
-      name=$(derive_name "$repo")
-      [ -n "$name" ] || uerr "no name can be derived from '$repo'; give --name"
-    fi
+  [ -n "$INIT_REPO" ] || ((inter || here)) || uerr "--repo required, not empty"
+  [ -z "$INIT_REPO" ] || init_repo_dir
+  if ((!inter && !here)) && [[ -z $INIT_NAME && -z ${OPTS[--dir]-} ]]; then
+    init_derive_name
   fi
   # V7-14: a project file above the current folder is never read, so the
   # base of a new project never comes from another project
   PCONF_LOADED=1
   load_config
-  local code_dir
-  if [ -n "$cdir" ]; then code_dir=$(realpath -m -- "$cdir")
-  else code_dir=$(setting code_dir "$HOME/code")
-  fi
   init_base_source
-  if ((here)); then
-    dir=$(pwd -P)
-    name=${dir##*/}
-    name=${name#_}
-    check_name "$name"
-    [[ ! -e $dir/sbxctr.toml && ! -L $dir/sbxctr.toml ]] ||
-      die "$dir/sbxctr.toml exists; init --here never overwrites it"
-  else
-    [ -n "$repo" ] || ask repo 'Repository (git URL or path): '
-    [ -n "$repo" ] || die "no repository given"
-    if [ -n "$dir" ]; then
-      dir=$(realpath -m -- "$dir")
-      local base=${dir##*/}
-      name=${base#_}
-      check_name "$name"
-      [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") missing; create it first"
-    else
-      if [ -z "$name" ]; then
-        local derived
-        derived=$(derive_name "$repo")
-        if [ -t 0 ]; then
-          read -e -r -i "$derived" -p "Sandbox name [$derived]: " name || true
-        else
-          ask name "Sandbox name [$derived]: "
-          name=${name:-$derived}
-        fi
-      fi
-      check_name "$name"
-      dir=$code_dir/_$name
-    fi
-    [[ ! -e $dir && ! -L $dir ]] || die "$dir exists; choose another name or remove it"
+  if ((inter && !here)) && [ -z "$INIT_REPO" ]; then
+    ask INIT_REPO 'Repository (git URL or path): '
+    [ -n "$INIT_REPO" ] || die "no repository given"
+    init_repo_dir
   fi
-  INIT_DIR=$dir
-  ws=mnt-workspaces/$name
+  init_target "$here"
+  dir=$INIT_DIR
 
   # Every check that can fail runs before the first line (V7-14)
   for item in mnt-home mnt-workspaces mnt-workspaces/worktrees sbx-local; do
@@ -4191,12 +4302,13 @@ init_main() {
   # OUT-01: the objects and status words are known up front, so the tty
   # columns are set before the first status line
   st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml \
-    "$ws/" sbx-base/ git -- Created Exists Skipped Cloning Cloned Fetching Fetched \
-    Outdated Error
+    "mnt-workspaces/${INIT_REPO_DIR:+$INIT_REPO_DIR/}" sbx-base/ git -- Created \
+    Exists Skipped Cloning Cloned Fetching Fetched Outdated Error
   # OUT-05: the label lines; --interactive adds what it will clone and fetch
-  local -a labels=('Project folder' "$dir" 'Project name' "$name")
+  local -a labels=('Project folder' "$dir" 'Project name' "$INIT_NAME")
   if ((inter)); then
-    if [ -n "$repo" ]; then clone="$repo into $ws/"; else clone='none (no --repo)'; fi
+    clone='none (no --repo)'
+    [ -z "$INIT_REPO" ] || clone="$INIT_REPO into mnt-workspaces/$INIT_REPO_DIR/"
     labels+=(Clone "$clone" Base "$INIT_BASE_REPO at $INIT_BASE_REF")
   fi
   st_labels "${labels[@]}"
@@ -4212,7 +4324,7 @@ init_main() {
     case ${answer,,} in y | yes) ;; *) die aborted ;; esac
   fi
 
-  # Steps 1 to 3 of V7-14: one status line per item; a failure stops init
+  # Steps 1 and 2 of V7-14: one status line per item; a failure stops init
   for item in mnt-home mnt-workspaces/worktrees; do
     if [ -d "$dir/$item" ]; then st_line ok "$item/" Exists
     else
@@ -4231,24 +4343,11 @@ init_main() {
     init_try .hidden init_put "$dir/.hidden" printf 'mnt-home\nsbx-base\nsbx-local\n'
     st_line ok .hidden Created
   fi
-  init_try sbxctr.toml init_put "$dir/sbxctr.toml" init_toml "$name" "$norel"
+  init_clone
+  # Step 4 comes after the clone (O85): an interrupted clone leaves no
+  # sbxctr.toml, so init --here can run again
+  init_try sbxctr.toml init_put "$dir/sbxctr.toml" init_toml "$INIT_NAME" "$norel"
   st_line ok sbxctr.toml Created
-  # Step 4, a slow step: Git's output is hidden, on a failure its last lines
-  # follow the error line (O54). AD-69: init sets no worktree.useRelativePaths
-  if [ -d "$dir/$ws" ]; then st_line ok "$ws/" Exists
-  elif [ -z "$repo" ]; then st_line skip "$ws/" Skipped 'no --repo'
-  else
-    st_work "$ws/" Cloning "$repo"
-    if out=$(git clone -- "$repo" "$dir/$ws" 2>&1); then st_line ok "$ws/" Cloned "$repo"
-    else
-      # O68: the reason is Git's last line without its 'fatal: ' or 'error: '
-      reason=$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)
-      reason=${reason#fatal: } reason=${reason#error: }
-      init_fail "$ws/" "${reason:-git clone failed}" \
-        "check the repo and your access to it, then clone it:"$'\n'"  git clone -- $repo $dir/$ws" \
-        "$(git_tail <<<"$out")"
-    fi
-  fi
   # Step 5: the fetch, or the version of the snapshot that is kept
   if [ -f "$dir/sbx-base/MANIFEST" ]; then
     read_manifest "$dir/sbx-base/MANIFEST" sbx-base/MANIFEST || true
@@ -4256,21 +4355,7 @@ init_main() {
   else
     init_fetch
   fi
-  # Command blocks (T3, OUT-06): commands unprefixed, text as '# ' comments;
-  # a blank line ends the clone block
-  if [ -z "$repo" ] && [ ! -d "$dir/$ws" ]; then
-    printf 'Clone the repo later:\n  git clone -- <repo-url> %s\n\n' "$dir/$ws"
-  fi
-  echo "Next steps:"
-  [ "$(pwd -P)" = "$(realpath -m -- "$dir")" ] || echo "  cd $dir"
-  # HN-03, HN-05: a failed fetch puts its next step first
-  if ((INIT_FETCH_FAILED)); then
-    echo "  # fix base_repo or base_ref in sbxctr.toml, then:"
-    echo "  $RUN update"
-  fi
-  echo "  # put home mount sources in mnt-home/, then:"
-  echo "  $RUN config mounts"
-  echo "  $RUN up"
+  init_next_steps
   exit "$INIT_FAILED"
 }
 
@@ -4406,9 +4491,9 @@ _sbxctr_pick() {
         --name|--repo|--base-repo|--base-ref) return 0 ;;
       esac
       _sbxctr_K=words
-      _sbxctr_opt --here --name --dir --code-dir
-      _sbxctr_opt --name --here --dir
-      _sbxctr_opt --dir --here --name --code-dir
+      _sbxctr_opt --here --dir --code-dir
+      _sbxctr_opt --name
+      _sbxctr_opt --dir --here --code-dir
       _sbxctr_opt --code-dir --here --dir
       for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --progress --help; do
         _sbxctr_opt $f
@@ -4678,7 +4763,8 @@ run_plan() {
       *) st_line ok "$t" Written ;;
     esac
     if [ "${PLAN_KIND[i]}" = zsh ]; then
-      printf 'add this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
+      # OUT-06: a blank line before a titled block
+      printf '\nadd this line to ~/.zshrc before compinit:\n  fpath=(%q $fpath)\n' "$dir"
     fi
   done
   trap - EXIT

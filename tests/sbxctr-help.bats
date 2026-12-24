@@ -575,17 +575,17 @@ plain_installed() {
   assert_usage_error "config gen: --dry-run and --diff exclude each other" config
   run --separate-stderr "$SCRIPT" config mounts --update --force
   assert_usage_error "config mounts: --update and --force exclude each other" config
-  run --separate-stderr "$SCRIPT" init --here --name x
-  assert_usage_error "init: --here and --name exclude each other" init
+  run --separate-stderr "$SCRIPT" init --here --code-dir x
+  assert_usage_error "init: --here and --code-dir exclude each other" init
   run --separate-stderr "$SCRIPT" init --dir d --code-dir c
   assert_usage_error "init: --dir and --code-dir exclude each other" init
 }
 
 @test "OP-11 with three exclusive options the first two given in order are named" {
-  run --separate-stderr "$SCRIPT" init --here --dir d --name n
+  run --separate-stderr "$SCRIPT" init --here --dir d --code-dir c
   assert_usage_error "init: --here and --dir exclude each other" init
-  run --separate-stderr "$SCRIPT" init --name n --here --dir d
-  assert_usage_error "init: --name and --here exclude each other" init
+  run --separate-stderr "$SCRIPT" init --name n --code-dir c --here --dir d
+  assert_usage_error "init: --code-dir and --here exclude each other" init
   run --separate-stderr "$SCRIPT" config gen --user --force --diff --dry-run
   assert_usage_error "config gen: --force and --diff exclude each other" config
 }
@@ -728,12 +728,12 @@ PROGRESS_OPT='--progress <mode>|progress output: auto, plain, or tty'
 
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
-    'init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' \
+    'init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' \
     'Create a project folder with the base snapshot and the repo.' \
     '--here|use the current folder as the project folder' \
-    '--name <name>|project name; folder is <code-dir>/_<name>' \
-    '--dir <path>|project folder; name is its basename' \
-    '--repo <url>|repo to clone into mnt-workspaces/<name>' \
+    '--name <name>|project name; new folder: <code-dir>/<name>' \
+    '--dir <path>|new project folder; name: --name, else its basename' \
+    '--repo <url>|repo to clone into mnt-workspaces/<repo>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
     '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
     '--base-ref <ref>|base branch, tag, or commit (default v7)' \

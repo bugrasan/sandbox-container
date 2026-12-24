@@ -549,7 +549,7 @@ meta_val() {
 
 # e2e_stub <toml> [case arms]: writes a stub $src/sbxctr.sh that logs
 # "<cwd>|<args>" per call to $BATS_TEST_TMPDIR/calls; init creates the
-# project <code-dir>/_demo with sbxctr.toml holding <toml>
+# project <code-dir>/demo with sbxctr.toml holding <toml>
 e2e_stub() {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"
@@ -560,8 +560,8 @@ printf '%s|%s\\n' "\$PWD" "\$*" >>"$BATS_TEST_TMPDIR/calls"
 case "\$1 \${2:-}" in
   "init "*)
     while [ \$# -gt 0 ]; do [ "\$1" = --code-dir ] && code=\$2; shift; done
-    mkdir -p "\$code/_demo"
-    cp "$BATS_TEST_TMPDIR/toml" "\$code/_demo/sbxctr.toml"
+    mkdir -p "\$code/demo"
+    cp "$BATS_TEST_TMPDIR/toml" "\$code/demo/sbxctr.toml"
     ;;
   ${2:-}
 esac
@@ -591,7 +591,7 @@ build = "elsewhere"
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
   [ "$(meta_val e2e)" = pass ]
   [ "$(meta_val status)" = pass ]
-  local t=$BATS_TEST_TMPDIR root=$BATS_TEST_TMPDIR/e2e/code/_demo
+  local t=$BATS_TEST_TMPDIR root=$BATS_TEST_TMPDIR/e2e/code/demo
   # init may run from any folder; the other steps from the project root
   printf '%s\n' \
     "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-repo $t/src --base-ref $(git -C "$t/src" rev-parse HEAD)" \
@@ -604,7 +604,7 @@ build = "elsewhere"
   e2e_stub "$TOML_SECTIONS"
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ]
-  local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
+  local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -c '^[[:space:]]*build[[:space:]]*=')" -eq 1 ]
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -qx 'build = "sbx-base/images/agent"'
   sed -n '/^\[proxy\]$/,/^\[broker\]$/p' "$f" | grep -qx 'build = "sbx-base/images/proxy"'
@@ -617,7 +617,7 @@ build = "elsewhere"
   e2e_stub $'[project]\nfoo = "x"\n'
   run_cell podman 'exit 1'
   [ "$status" -eq 0 ]
-  local f=$BATS_TEST_TMPDIR/e2e/code/_demo/sbxctr.toml
+  local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
   [ "$(sed -n '/^\[proxy\]$/{n;p}' "$f")" = 'build = "sbx-base/images/proxy"' ]
   [ "$(head -n 2 "$f")" = $'[project]\nfoo = "x"' ]
@@ -660,6 +660,6 @@ build = "elsewhere"
   run_cell podman 'exit 1'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = error ]
-  grep -q '^project folder .*/e2e/code/_demo missing$' \
+  grep -q '^project folder .*/e2e/code/demo missing$' \
     "$BATS_TEST_TMPDIR/out/e2e.log"
 }

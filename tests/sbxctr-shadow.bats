@@ -93,10 +93,11 @@ agent_cap_add() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
   local want
-  want="Next steps:
+  want="
+Next steps:
   # edit sbx-local/squid.conf, then:
   $RUN_HINT up"
-  [ "$(tail -n 3 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
+  [ "$(tail -n 4 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
   [[ $output != *"edit sbx-local/squid.conf:"* ]]
   no_prog_prefix
 }

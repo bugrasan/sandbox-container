@@ -17,11 +17,12 @@ setup_file() {
 setup() {
   setup_fixture
   init_fixture
-  HERE=$TMP/here/_proj
+  HERE=$TMP/here/proj
   mkdir -p "$HERE"
 }
 
 teardown() {
+  cleanup_held
   teardown_fixture
 }
 
@@ -40,6 +41,9 @@ run_here_input() {
   run --separate-stderr bash -c 'printf "%s\n" "$1" | "$2" init --here "${@:3}"' _ "$input" "$SCRIPT" "$@"
 }
 
+# The rule of WS-07 in the invalid name errors
+NAME_RULE="use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+
 # Option help line as H-08 lays it out: description starts in column 29
 opt_line() {
   printf '  %-26s%s\n' "$1" "$2"
@@ -56,7 +60,8 @@ opt_line() {
   file_has_line "$PROJ/sbxctr.toml" '[project]'
   file_has_line "$PROJ/sbxctr.toml" '# container runtime for top-level commands: podman or docker'
   file_has_line "$PROJ/sbxctr.toml" '# runtime = "podman"'
-  [ "$(git -C "$PROJ/mnt-workspaces/demo" log --format=%s)" = init ]
+  file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
+  [ "$(git -C "$PROJ/mnt-workspaces/project" log --format=%s)" = init ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
   output_has_status "sbxctr.toml Created"
 }
@@ -98,20 +103,22 @@ opt_line() {
   cd "$PROJ"
   sbx config gen --project --dry-run
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | assert_file_is "$PROJ/sbxctr.toml"
+  # init sets working_dir to the cloned repo (O72)
+  sed 's|^# working_dir = "/workspaces/<repo>"$|working_dir = "/workspaces/project"|' <<<"$output" |
+    assert_file_is "$PROJ/sbxctr.toml"
 }
 
 @test "V7-14 creates a missing code dir" {
   export SBXCTR_CODE_DIR=$TMP/a/b/code
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/a/b/code/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/a/b/code/demo/mnt-workspaces/project/.git" ]
 }
 
 @test "OP-05 init options work in any order" {
   run_init --repo "$REPO" --no-relative-worktrees --name demo
   [ "$status" -eq 0 ]
-  [ -d "$PROJ/mnt-workspaces/demo/.git" ]
+  [ -d "$PROJ/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 CM-09 a new project passes config validate" {
@@ -147,14 +154,14 @@ opt_line() {
   sbx init -h
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here|--name <n>|--dir <p>] [--repo <url>] [options]' ]
+  [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' ]
   [ -z "$(sed -n 2p <<<"$output")" ]
   [ "$(sed -n 3p <<<"$output")" = 'Create a project folder with the base snapshot and the repo.' ]
   output_has_line "Options:"
   output_has_line "$(opt_line '--here' 'use the current folder as the project folder')"
-  output_has_line "$(opt_line '--name <name>' 'project name; folder is <code-dir>/_<name>')"
-  output_has_line "$(opt_line '--dir <path>' 'project folder; name is its basename')"
-  output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<name>')"
+  output_has_line "$(opt_line '--name <name>' 'project name; new folder: <code-dir>/<name>')"
+  output_has_line "$(opt_line '--dir <path>' 'new project folder; name: --name, else its basename')"
+  output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
   output_has_line "$(opt_line '--code-dir <path>' 'folder that holds projects; excludes --dir')"
   output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
   grep -Fxq -e "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v7)')" \
@@ -216,12 +223,13 @@ opt_line() {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   local want
-  want="Next steps:
+  want="
+Next steps:
   cd $PROJ
   # put home mount sources in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
-  [ "$(tail -n 5 <<<"$output")" = "$want" ]
+  [ "$(tail -n 6 <<<"$output")" = "$want" ]
   [[ "$output" != *"./sbxctr.sh"* ]]
 }
 
@@ -229,33 +237,33 @@ opt_line() {
 
 @test "V7-14 --dir creates the project there and ignores SBXCTR_CODE_DIR" {
   mkdir "$TMP/work"
-  run_init --dir "$TMP/work/_proj" --repo "$REPO"
+  run_init --dir "$TMP/work/proj" --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/work/_proj/mnt-workspaces/proj/.git" ]
-  [ -f "$TMP/work/_proj/sbx-base/MANIFEST" ]
+  [ -d "$TMP/work/proj/mnt-workspaces/project/.git" ]
+  [ -f "$TMP/work/proj/sbx-base/MANIFEST" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
 @test "V7-14 a relative --dir is made absolute" {
   mkdir "$TMP/work"
   cd "$TMP/work"
-  run "$SCRIPT" init --dir ./_rel --repo "$REPO" </dev/null
+  run "$SCRIPT" init --dir ./rel --repo "$REPO" </dev/null
   [ "$status" -eq 0 ]
-  [ -d "$TMP/work/_rel/mnt-workspaces/rel/.git" ]
-  [[ "$output" == *"cd $TMP/work/_rel"* ]]
+  [ -d "$TMP/work/rel/mnt-workspaces/project/.git" ]
+  [[ "$output" == *"cd $TMP/work/rel"* ]]
 }
 
 @test "V7-14 --dir with a missing parent exits 1 and creates nothing" {
-  run_init --dir "$TMP/nope/_demo" --repo "$REPO"
+  run_init --dir "$TMP/nope/demo" --repo "$REPO"
   assert_runtime_error "$TMP/nope missing; create it first"
   [ ! -e "$TMP/nope" ]
 }
 
-@test "V7-14 --dir without a leading underscore uses the folder name as the name" {
+@test "V7-14 --dir uses the folder name as the name" {
   mkdir -p "$TMP/work"
   run_init --dir "$TMP/work/proj" --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/work/proj/mnt-workspaces/proj/.git" ]
+  [ -d "$TMP/work/proj/mnt-workspaces/project/.git" ]
   [ -f "$TMP/work/proj/sbxctr.toml" ]
   cd "$TMP/work/proj/mnt-workspaces"
   sbx config path --project
@@ -265,36 +273,57 @@ opt_line() {
 
 @test "V7-14 --dir with an invalid name exits 1" {
   run_init --dir "$TMP/Bad_Name" --repo "$REPO"
-  [ "$status" -eq 1 ]
-  [[ "$stderr" == *"invalid project name 'Bad_Name'"* ]]
+  assert_error_hint "invalid project name 'Bad_Name': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --dir $TMP/Bad_Name --name bad_name"
   [ ! -e "$TMP/Bad_Name" ]
 }
 
 @test "S1 a project made by init is found from its folders by sbxctr.toml" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  cd "$PROJ/mnt-workspaces/demo"
+  cd "$PROJ/mnt-workspaces/project"
   sbx config path --project
   [ "$status" -eq 0 ]
   [ "$output" = "$PROJ/sbxctr.toml" ]
 }
 
 @test "WS-07 init --dir accepts worktrees as a project name" {
-  run_init --dir "$TMP/_worktrees" --repo "$REPO"
+  run_init --dir "$TMP/worktrees" --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  file_has_line "$TMP/_worktrees/sbxctr.toml" 'name = "worktrees"'
+  file_has_line "$TMP/worktrees/sbxctr.toml" 'name = "worktrees"'
+}
+
+@test "V7-14 AD-78 --name goes with --here, --dir, and --code-dir" {
+  run_here --name other --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "Project folder: $HERE"
+  output_has_line "Project name:   other"
+  file_has_line "$HERE/sbxctr.toml" 'name = "other"'
+  # the folder name need not be a valid name
+  run_init --dir "$TMP/My App" --name my-app --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "Project folder: $TMP/My App"
+  file_has_line "$TMP/My App/sbxctr.toml" 'name = "my-app"'
+  # AD-70: the line can be pasted as it is
+  output_has_line "  cd ${TMP}/My\\ App"
+  run_init --code-dir "$TMP/c" --name x1 --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -f "$TMP/c/x1/sbxctr.toml" ]
+}
+
+@test "V7-14 RV-15 an invalid --name with --dir or --here gets a hint with the folder name" {
+  run_init --dir "$TMP/My.App" --name Bad --repo "$REPO"
+  assert_error_hint "invalid project name 'Bad': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --dir $TMP/My.App --name my-app"
+  HERE=$TMP/here/___
+  mkdir -p "$HERE"
+  run_here
+  assert_error_hint "invalid project name '___': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --here --name <name>"
+  [ -z "$(ls -A "$HERE")" ]
 }
 
 # --- init: usage errors ---
-
-@test "OP-11 ER-01 --name with --dir exits 2 without a usage dump" {
-  run_init --name demo --dir "$TMP/_demo2" --repo "$REPO"
-  assert_usage_error 'init: --name and --dir exclude each other' init
-  [ ! -e "$PROJ" ]
-  [ ! -e "$TMP/_demo2" ]
-  run_init --dir "$TMP/_demo2" --name demo --repo "$REPO"
-  assert_usage_error 'init: --dir and --name exclude each other' init
-}
 
 @test "V7-14 ER-01 missing --repo exits 2 without prompting" {
   cd "$TMP"
@@ -386,8 +415,8 @@ see 'sbxctr.sh help init'" ]
 @test "OP-03 long options accept --opt=value" {
   run_init --name=demo --repo="$REPO" --base-ref=dev --base-repo="$BASE_REPO" --code-dir="$TMP/eq"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/eq/_demo/mnt-workspaces/demo/.git" ]
-  [ "$(manifest_value ref "$TMP/eq/_demo/sbx-base")" = dev ]
+  [ -d "$TMP/eq/demo/mnt-workspaces/project/.git" ]
+  [ "$(manifest_value ref "$TMP/eq/demo/sbx-base")" = dev ]
 }
 
 @test "OP-03 ER-02 an unknown --opt=value reports the token without the value" {
@@ -432,14 +461,15 @@ see 'sbxctr.sh help init'" ]
   for n in worktrees 1abc a_b; do
     run_init --name "$n" --repo "$REPO"
     [ "$status" -eq 0 ] || { echo "$n: $stderr" >&2; return 1; }
-    file_has_line "$SBXCTR_CODE_DIR/_$n/sbxctr.toml" "name = \"$n\"" || return 1
+    file_has_line "$SBXCTR_CODE_DIR/$n/sbxctr.toml" "name = \"$n\"" || return 1
   done
 }
 
 @test "V7-14 an existing project folder exits 1" {
   mkdir -p "$PROJ"
   run_init --name demo --repo "$REPO"
-  assert_runtime_error "$PROJ exists; choose another name or remove it"
+  assert_runtime_error "$PROJ exists" "" \
+    "choose another name with --name, or another folder with --dir"
   [ -z "$(ls -A "$PROJ")" ]
 }
 
@@ -447,8 +477,108 @@ see 'sbxctr.sh help init'" ]
   mkdir -p "$SBXCTR_CODE_DIR"
   ln -s nowhere "$PROJ"
   run_init --name demo --repo "$REPO"
-  assert_runtime_error "$PROJ exists; choose another name or remove it"
+  assert_runtime_error "$PROJ exists" "" \
+    "choose another name with --name, or another folder with --dir"
   [ "$(readlink "$PROJ")" = nowhere ]
+}
+
+@test "V7-14 RV-16 a folder of an interrupted init gets the hint to continue with --here" {
+  mkdir -p "$PROJ/mnt-workspaces/worktrees"
+  run_init --name demo --repo "$REPO"
+  assert_error_hint "$PROJ exists" "to continue, run 'cd $PROJ' and 'sbxctr.sh init --here'"
+  # with an sbxctr.toml the project is complete
+  : >"$PROJ/sbxctr.toml"
+  run_init --name demo --repo "$REPO"
+  assert_error_hint "$PROJ exists" \
+    "choose another name with --name, or another folder with --dir"
+  mkdir -p "$TMP/int/mnt-workspaces"
+  run_init --dir "$TMP/int" --repo "$REPO"
+  assert_error_hint "$TMP/int exists" "to continue, run 'cd $TMP/int' and 'sbxctr.sh init --here'"
+}
+
+# --- init: the repo folder (O71) ---
+
+@test "V7-14 O71 the repo folder is the last part of the URL in its original case" {
+  local r
+  local -A cases=(
+    ["https://example.invalid/o/Some.Repo.git"]=Some.Repo
+    ["https://example.invalid/o/tool/"]=tool
+    ["git@example.invalid:My_Repo.git"]=My_Repo
+    ["$TMP/none/_x.git/"]=_x
+  )
+  for r in "${!cases[@]}"; do
+    run_init_input n --interactive --name demo --repo "$r"
+    output_has_line "Clone:          $r into mnt-workspaces/${cases[$r]}/" ||
+      { echo "$r: $output" >&2; return 1; }
+  done
+}
+
+@test "V7-14 O71 a repo folder that is not valid exits 2 before any change" {
+  local r
+  for r in /srv/worktrees /srv/worktrees.git /srv/.. /srv/-x /srv/a+b "/srv/a b"; do
+    run_init --name demo --repo "$r"
+    r=${r##*/} r=${r%.git}
+    assert_usage_error "init: --repo: '$r' cannot be a folder in mnt-workspaces/" init || return 1
+  done
+  run_init --name demo --repo /
+  assert_usage_error "init: --repo: '' cannot be a folder in mnt-workspaces/" init
+  [ ! -e "$SBXCTR_CODE_DIR" ]
+  run_here --repo /srv/worktrees
+  assert_usage_error "init: --repo: 'worktrees' cannot be a folder in mnt-workspaces/" init
+  [ -z "$(ls -A "$HERE")" ]
+}
+
+@test "V7-14 O72 a failed clone leaves working_dir commented out" {
+  run_init --name demo --repo "$TMP/repos/nope.git"
+  [ "$status" -eq 1 ]
+  file_has_line "$PROJ/sbxctr.toml" '# working_dir = "/workspaces/<repo>"'
+  lacks_line_re '^working_dir' "$(cat "$PROJ/sbxctr.toml")"
+}
+
+@test "V7-14 O70 after a failed clone the next steps hold the real URL and repo folder" {
+  run_init --name demo --repo "$TMP/repos/nope.git"
+  [ "$status" -eq 1 ]
+  local want
+  want="
+Next steps:
+  cd $PROJ
+  # clone the repo into mnt-workspaces/:
+  git clone -- $TMP/repos/nope.git mnt-workspaces/nope
+  # optional: set the working directory of the agent container in sbxctr.toml:
+  #   [agent]
+  #   working_dir = \"/workspaces/nope\"
+  # put home mount sources in mnt-home/, then:
+  sbxctr.sh config mounts
+  sbxctr.sh up"
+  [ "$(tail -n 11 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
+  # a relative local path would not work after the cd
+  run_init --name rel --repo repos/nope.git
+  [ "$status" -eq 1 ]
+  output_has_line "  git clone -- $TMP/repos/nope.git mnt-workspaces/nope"
+}
+
+@test "V7-14 O85 an interrupted clone leaves no sbxctr.toml, and init --here continues" {
+  mkdir -p "$TMP/fakegit"
+  # a clone that hangs until Ctrl-C, which reaches the whole process group
+  printf '#!/usr/bin/env bash\n[ "$1" != clone ] || { : >%q; exec sleep 60; }\nexec %q "$@"\n' \
+    "$TMP/held" "$REAL_GIT" >"$TMP/fakegit/git"
+  chmod +x "$TMP/fakegit/git"
+  rm -f "$TMP/stubs/sleep"
+  PATH=$TMP/fakegit:$PATH spawn_session "$TMP/int.out" init --name demo --repo "$REPO"
+  HELD_PID=$SPAWN_PID HELD_OUT=$TMP/int.out
+  local i
+  for ((i = 0; i < 200; i++)); do [ ! -e "$TMP/held" ] || break; sleep 0.05; done
+  signal_held INT
+  wait_held
+  [ "$HELD_STATUS" -ne 0 ]
+  [ -d "$PROJ/mnt-workspaces/worktrees" ]
+  [ ! -e "$PROJ/sbxctr.toml" ]
+  HERE=$PROJ
+  run_here --repo "$REPO"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "mnt-home/ Exists"
+  output_has_status "mnt-workspaces/project/ Cloned $REPO"
+  file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
 }
 
 # --- init --interactive ---
@@ -456,33 +586,33 @@ see 'sbxctr.sh help init'" ]
 @test "V7-14 IN-08 --interactive prompts for name and repo, y proceeds" {
   run_init_input "$REPO"$'\ndemo\ny' --interactive
   [ "$status" -eq 0 ]
-  [ -d "$PROJ/mnt-workspaces/demo/.git" ]
+  [ -d "$PROJ/mnt-workspaces/project/.git" ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
-  output_has_line "Clone:          $REPO into mnt-workspaces/demo/"
+  output_has_line "Clone:          $REPO into mnt-workspaces/project/"
   output_has_line "Base:           $BASE_REPO at v7"
 }
 
 @test "V7-14 IN-08 --interactive prompts only for what is missing" {
   run_init_input "$REPO"$'\nYES' --interactive --name demo
   [ "$status" -eq 0 ]
-  [ -d "$PROJ/mnt-workspaces/demo/.git" ]
-  run_init_input "y" --interactive --dir "$TMP/_other" --repo "$REPO"
+  [ -d "$PROJ/mnt-workspaces/project/.git" ]
+  run_init_input "y" --interactive --dir "$TMP/other" --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/_other/mnt-workspaces/other/.git" ]
+  [ -d "$TMP/other/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 IN-08 --interactive prompts for an empty --name and --repo" {
   run_init_input "$REPO"$'\ndemo\ny' --interactive --name "" --repo ""
   [ "$status" -eq 0 ]
   [[ "$output" == *"Repository (git URL or path): "*"Sandbox name [project]: "* ]]
-  [ -d "$PROJ/mnt-workspaces/demo/.git" ]
+  [ -d "$PROJ/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 IN-08 --interactive n aborts without creating the folder" {
   run_init_input n --interactive --name demo --repo "$REPO"
   [ "$status" -eq 1 ]
   [[ "$output" == *aborted* ]]
-  output_has_line "Clone:          $REPO into mnt-workspaces/demo/"
+  output_has_line "Clone:          $REPO into mnt-workspaces/project/"
   [[ "$output" != *Created* ]]
   [ ! -e "$PROJ" ]
   log_lacks curl
@@ -500,7 +630,7 @@ see 'sbxctr.sh help init'" ]
   mkdir -p "$PROJ"
   run_init_input "$REPO"$'\ndemo\ny' --interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$PROJ exists; choose another name or remove it"* ]]
+  [[ "$output" == *"$PROJ exists"$'\n'"hint: choose another name with --name, or another folder with --dir"* ]]
   [[ "$output" != *"Clone:"* ]]
   [[ "$output" != *"Proceed?"* ]]
   [ -z "$(ls -A "$PROJ")" ]
@@ -510,14 +640,14 @@ see 'sbxctr.sh help init'" ]
   run_init_input "$REPO"$'\nBad\ny' --interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *Bad* ]]
-  [ ! -e "$SBXCTR_CODE_DIR/_Bad" ]
+  [ ! -e "$SBXCTR_CODE_DIR/Bad" ]
 }
 
 @test "V7-14 IN-08 --interactive an empty answer takes the derived name" {
   run_init_input "$REPO"$'\n\ny' --interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"Sandbox name [project]: "* ]]
-  [ -d "$SBXCTR_CODE_DIR/_project/mnt-workspaces/project/.git" ]
+  [ -d "$SBXCTR_CODE_DIR/project/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 IN-08 --interactive no name prompt when --name or --dir is given" {
@@ -531,15 +661,15 @@ see 'sbxctr.sh help init'" ]
   local bad=$TMP/repos/nope.git
   run_init --name demo --repo "$bad"
   [ "$status" -eq 1 ]
-  grep -Eq '^mnt-workspaces/demo/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -Eq '^mnt-workspaces/nope/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   # the run continues: the fetch runs after the failed clone
   output_has_status "sbx-base/ Fetched v7"
-  assert_status_order "mnt-workspaces/demo/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v7"
+  assert_status_order "mnt-workspaces/nope/ Cloning $bad" "sbx-base/ Fetching $BASE_REPO at v7"
   # HN-01: the hint follows on stderr; no error line repeats the status line
   grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
   lacks_line_re '^sbxctr\.sh: error:' "$stderr"
   lacks_line_re '^error: ' "$stderr"
-  [ ! -e "$PROJ/mnt-workspaces/demo" ]
+  [ ! -e "$PROJ/mnt-workspaces/nope" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
   [ -f "$PROJ/sbx-local/SHADOWS" ]
@@ -549,7 +679,7 @@ see 'sbxctr.sh help init'" ]
 @test "V7-14 O54 O68 Git's output of a failed clone follows on stderr, last 5 lines, indented by 4 spaces, then the hint" {
   run_init_errfile --name demo --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  errfile_tail_then_hint 'check the repo and your access to it, then clone it:'
+  errfile_tail_then_hint 'check the repo and your access to it, then clone it as shown in the next steps'
   grep -q '^    .*nope\.git' "$ERR_FILE" || { cat "$ERR_FILE" >&2; return 1; }
   # Git's lines appear only indented, never as they are
   lacks_line_re '^(fatal|error|Cloning into)' "$(cat "$ERR_FILE")"
@@ -563,7 +693,7 @@ see 'sbxctr.sh help init'" ]
   run bash -c '"$1" init "${@:2}" 2>&1 </dev/null' _ "$SCRIPT" --name demo --repo "$bad"
   [ "$status" -eq 1 ]
   local e g h
-  e=$(grep -n '^mnt-workspaces/demo/ Error ' <<<"$output" | head -n 1 | cut -d: -f1)
+  e=$(grep -n '^mnt-workspaces/nope/ Error ' <<<"$output" | head -n 1 | cut -d: -f1)
   g=$(grep -n "^    .*nope\.git" <<<"$output" | head -n 1 | cut -d: -f1)
   h=$(grep -n '^hint: check the repo' <<<"$output" | head -n 1 | cut -d: -f1)
   [[ -n $e && -n $g && -n $h && $e -lt $g && $g -lt $h ]] || { echo "$output" >&2; return 1; }
@@ -573,7 +703,7 @@ see 'sbxctr.sh help init'" ]
   local bad=$TMP/repos/nope.git
   run_init --name demo --repo "$bad"
   [ "$status" -eq 1 ]
-  output_has_status "mnt-workspaces/demo/ Error repository '$bad' does not exist"
+  output_has_status "mnt-workspaces/nope/ Error repository '$bad' does not exist"
 }
 
 @test "V7-14 O54 Git's output of a good clone and fetch is hidden" {
@@ -588,7 +718,7 @@ see 'sbxctr.sh help init'" ]
   run_init --name demo --repo "$TMP/repos/nope.git" --base-ref v99
   [ "$status" -eq 1 ]
   [ "$(grep -c ' Error ' <<<"$output")" -eq 2 ] || { echo "$output" >&2; return 1; }
-  grep -Eq '^mnt-workspaces/demo/ Error ' <<<"$output"
+  grep -Eq '^mnt-workspaces/nope/ Error ' <<<"$output"
   grep -Eq "^sbx-base/ Error ref 'v99' not found in $(ere "$BASE_REPO")( |\$)" <<<"$output" ||
     { echo "$output" >&2; return 1; }
   lacks_line_re 'error: ' "$stderr"
@@ -614,11 +744,11 @@ see 'sbxctr.sh help init'" ]
   grep -Eq '^mnt-home/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -q '^hint: ' <<<"$stderr"
   lacks_line_re '^sbxctr\.sh: error:' "$stderr"
-  lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/SHADOWS|\.hidden|sbxctr\.toml|mnt-workspaces/proj/|sbx-base/) '
+  lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/SHADOWS|\.hidden|sbxctr\.toml|mnt-workspaces/project/|sbx-base/) '
   [ -z "$(ls -A "$HERE")" ]
 }
 
-@test "V7-14 O52 a failed step 2 stops init before sbxctr.toml" {
+@test "V7-14 O52 a failed step 2 stops init before the clone and sbxctr.toml" {
   mkdir -p "$HERE/mnt-home" "$HERE/mnt-workspaces/worktrees" "$HERE/sbx-local"
   printf '# sbxctr shadows\n' >"$HERE/sbx-local/SHADOWS"
   chmod 0555 "$HERE"
@@ -629,15 +759,15 @@ see 'sbxctr.sh help init'" ]
   output_has_status "mnt-workspaces/worktrees/ Exists"
   output_has_status "sbx-local/SHADOWS Exists"
   grep -Eq '^\.hidden Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
-  lacks_line_re '^(sbxctr\.toml|mnt-workspaces/proj/|sbx-base/) '
+  lacks_line_re '^(sbxctr\.toml|mnt-workspaces/project/|sbx-base/) '
   [ ! -e "$HERE/sbxctr.toml" ]
-  [ ! -e "$HERE/mnt-workspaces/proj" ]
+  [ ! -e "$HERE/mnt-workspaces/project" ]
 }
 
 @test "V7-14 OUT-01 the error line has the glyph in the tty form" {
   run_init --name demo --repo "$TMP/repos/nope.git" --progress tty
   [ "$status" -eq 1 ]
-  grep -Eq '^ ✘ mnt-workspaces/demo/ +Error +[^ ]' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✘ mnt-workspaces/nope/ +Error +[^ ]' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 @test "V7-14 errors are plain with NO_COLOR or without a terminal" {
@@ -672,15 +802,15 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/fromfile/_demo/mnt-workspaces/demo/.git" ]
-  [ -f "$TMP/fromfile/_demo/sbx-base/MANIFEST" ]
+  [ -d "$TMP/fromfile/demo/mnt-workspaces/project/.git" ]
+  [ -f "$TMP/fromfile/demo/sbx-base/MANIFEST" ]
 }
 
 @test "S6 the environment beats config.toml" {
   write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$PROJ/mnt-workspaces/demo/.git" ]
+  [ -d "$PROJ/mnt-workspaces/project/.git" ]
   [ ! -e "$TMP/fromfile" ]
 }
 
@@ -689,7 +819,7 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/fromfile/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/fromfile/demo/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 S13 SBXCTR_BASE_REF sets the ref without --base-ref" {
@@ -740,11 +870,11 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/fromopt"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/fromopt/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/fromopt/demo/mnt-workspaces/project/.git" ]
   [ ! -e "$PROJ" ]
   run_init --name other --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$SBXCTR_CODE_DIR/_other/mnt-workspaces/other/.git" ]
+  [ -d "$SBXCTR_CODE_DIR/other/mnt-workspaces/project/.git" ]
   [ ! -e "$TMP/fromfile" ]
 }
 
@@ -785,7 +915,7 @@ see 'sbxctr.sh help init'" ]
     >"$HOME/.config/sbxctr/config.toml"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/fromhome/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/fromhome/demo/mnt-workspaces/project/.git" ]
 }
 
 @test "S4 trims spaces; basic and literal strings both work" {
@@ -794,8 +924,8 @@ see 'sbxctr.sh help init'" ]
     '[project]' "base_repo='$BASE_REPO'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ -d "$TMP/quoted dir/_demo/mnt-workspaces/demo/.git" ]
-  [ -f "$TMP/quoted dir/_demo/sbx-base/MANIFEST" ]
+  [ -d "$TMP/quoted dir/demo/mnt-workspaces/project/.git" ]
+  [ -f "$TMP/quoted dir/demo/sbx-base/MANIFEST" ]
 }
 
 @test "S4 an unquoted string value warns and is skipped" {
@@ -811,11 +941,11 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' 'code_dir = "~/projects"'
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$HOME/projects/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$HOME/projects/demo/mnt-workspaces/project/.git" ]
   write_conf '[user]' 'code_dir = "~"'
   run_init --name other --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$HOME/_other/mnt-workspaces/other/.git" ]
+  [ -d "$HOME/other/mnt-workspaces/project/.git" ]
 }
 
 @test "S4 shell syntax stays literal and never runs" {
@@ -824,7 +954,7 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' "code_dir = '$TMP/lit/$lit'"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/lit/$lit/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/lit/$lit/demo/mnt-workspaces/project/.git" ]
   [ ! -e "$TMP/marker1" ]
   [ ! -e "$TMP/marker2" ]
 }
@@ -857,7 +987,7 @@ see 'sbxctr.sh help init'" ]
     '[bogus]' 'code_dir = "/elsewhere"'
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/fromfile/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/fromfile/demo/mnt-workspaces/project/.git" ]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:6: "* ]]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:7: "* ]]
   [[ "$stderr" == *"sbxctr.sh: warning: $CONF:8: "* ]]
@@ -884,7 +1014,7 @@ see 'sbxctr.sh help init'" ]
   write_conf '[user]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/rel/../opt"
   [ "$status" -eq 0 ]
-  [ -d "$TMP/opt/_demo/mnt-workspaces/demo/.git" ]
+  [ -d "$TMP/opt/demo/mnt-workspaces/project/.git" ]
   [ ! -e "$PROJ" ]
   [ ! -e "$TMP/fromfile" ]
 }
@@ -895,9 +1025,9 @@ see 'sbxctr.sh help init'" ]
 }
 
 @test "OP-08 OP-11 --code-dir excludes --dir and cannot be given twice" {
-  run_init --dir "$TMP/_x" --repo "$REPO" --code-dir "$TMP/opt"
+  run_init --dir "$TMP/x" --repo "$REPO" --code-dir "$TMP/opt"
   assert_usage_error 'init: --dir and --code-dir exclude each other' init
-  run_init --code-dir "$TMP/opt" --repo "$REPO" --dir "$TMP/_x"
+  run_init --code-dir "$TMP/opt" --repo "$REPO" --dir "$TMP/x"
   assert_usage_error 'init: --code-dir and --dir exclude each other' init
   run_init --name demo --repo "$REPO" --code-dir a --code-dir b
   assert_usage_error 'init: --code-dir given twice' init
@@ -914,12 +1044,11 @@ see 'sbxctr.sh help init'" ]
     ["git@github.com:o/My_Repo.git"]=my_repo
     ["/srv/git/local-repo"]=local-repo
     ["/srv/git/9lives"]=9lives
-    ["/srv/git/-_My..App-.git"]=my-app
-    ["/srv/git/worktrees"]=worktrees
+    ["/srv/git/_My..App-.git"]=my-app
   )
   for r in "${!cases[@]}"; do
     run_init --repo "$r" --code-dir "$TMP/c"
-    [[ "$output" == *"Project folder: $TMP/c/_${cases[$r]}"* ]] ||
+    [[ "$output" == *"Project folder: $TMP/c/${cases[$r]}"* ]] ||
       { echo "$r: $output" >&2; return 1; }
   done
 }
@@ -935,7 +1064,7 @@ see 'sbxctr.sh help init'" ]
 
 @test "V7-14 RV-15 a long derived name is cut to 31 characters without a trailing -" {
   run_init --repo "/srv/$(printf 'a%.0s' {1..30})-bbbbbb" --code-dir "$TMP/c"
-  [[ "$output" == "Project folder: $TMP/c/_$(printf 'a%.0s' {1..30})"$'\n'* ]]
+  [[ "$output" == "Project folder: $TMP/c/$(printf 'a%.0s' {1..30})"$'\n'* ]]
 }
 
 # --- removed names ---
@@ -961,8 +1090,8 @@ see 'sbxctr.sh help init'" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbxctr.conf" ]
   [ ! -e "$HERE/.sbxctr" ]
-  [ "$(git -C "$HERE/mnt-workspaces/proj" log --format=%s)" = init ]
-  run git -C "$HERE/mnt-workspaces/proj" config --local --get worktree.useRelativePaths
+  [ "$(git -C "$HERE/mnt-workspaces/project" log --format=%s)" = init ]
+  run git -C "$HERE/mnt-workspaces/project" config --local --get worktree.useRelativePaths
   [ -z "$output" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
@@ -971,7 +1100,7 @@ see 'sbxctr.sh help init'" ]
 @test "V7-14 S9 --here writes the same sbxctr.toml as init --name" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  HERE=$TMP/here/_demo
+  HERE=$TMP/here/demo
   mkdir -p "$HERE"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
@@ -991,18 +1120,17 @@ mnt-home/ Created
 mnt-workspaces/worktrees/ Created
 sbx-local/SHADOWS Created
 .hidden Created
+mnt-workspaces/project/ Cloning $REPO
+mnt-workspaces/project/ Cloned $REPO
 sbxctr.toml Created
-mnt-workspaces/proj/ Cloning $REPO
-mnt-workspaces/proj/ Cloned $REPO
 sbx-base/ Fetching $BASE_REPO at v7
 sbx-base/ Fetched v7
+
 Next steps:
   # put home mount sources in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
-  # blank lines between blocks are not part of the rule
-  [ "$(grep -v '^$' <<<"$output")" = "$want" ] ||
-    { diff -u <(echo "$want") <(grep -v '^$' <<<"$output") >&2; return 1; }
+  [ "$output" = "$want" ] || { diff -u <(echo "$want") <(echo "$output") >&2; return 1; }
 }
 
 @test "V7-14 OUT-01 the plain form: single spaces, no glyph, no escape code" {
@@ -1043,7 +1171,7 @@ Next steps:
   run_here --progress tty
   [ "$status" -eq 0 ]
   grep -Eq '^ (✔|-) mnt-home/ +Exists *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
-  grep -Eq '^ - mnt-workspaces/proj/ +Skipped +no --repo *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ - mnt-workspaces/ +Skipped +no --repo *$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 @test "V7-14 OUT-01 captured tty output has no color even without NO_COLOR" {
@@ -1078,7 +1206,7 @@ Next steps:
 @test "V7-14 OUT-03 plain: a slow step prints its working line first, then the status line; no time on either" {
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  assert_status_order "mnt-workspaces/proj/ Cloning $REPO" "mnt-workspaces/proj/ Cloned $REPO"
+  assert_status_order "mnt-workspaces/project/ Cloning $REPO" "mnt-workspaces/project/ Cloned $REPO"
   assert_status_order "sbx-base/ Fetching $BASE_REPO at v7" "sbx-base/ Fetched v7"
   [[ $output != *$'\r'* ]]
 }
@@ -1089,7 +1217,7 @@ Next steps:
   local re
   re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v7 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v7"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  re=" … mnt-workspaces/proj/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/proj/ +Cloned +$(ere "$REPO")"$'\n'
+  re=" … mnt-workspaces/project/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/project/ +Cloned +$(ere "$REPO")"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1183,7 +1311,7 @@ STUB
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "Project folder: $HERE" ]
   [ "${lines[1]}" = "Project name:   proj" ]
-  [ "${lines[2]}" = "Clone:          $REPO into mnt-workspaces/proj/" ]
+  [ "${lines[2]}" = "Clone:          $REPO into mnt-workspaces/project/" ]
   [ "${lines[3]}" = "Base:           $BASE_REPO at v7" ]
   [[ "$stderr" == *"Proceed? [y/N]"* ]]
   output_has_status "mnt-home/ Created"
@@ -1210,17 +1338,22 @@ STUB
   [ "$status" -eq 0 ]
   [[ $output != *"relative worktrees"* ]]
   grep -qx 'relative_worktrees = "off"' "$HERE/sbxctr.toml"
-  run git -C "$HERE/mnt-workspaces/proj" config --local --get worktree.useRelativePaths
+  run git -C "$HERE/mnt-workspaces/project" config --local --get worktree.useRelativePaths
   [ "$status" -eq 1 ]
 }
 
-@test "V7-14 IN-03 the name of --here is the folder basename without a leading underscore" {
-  mkdir -p "$TMP/here/plain"
+@test "V7-14 AD-78 --here takes the folder name as it is; _foo is not valid" {
+  mkdir -p "$TMP/here/plain" "$TMP/here/_foo"
   HERE=$TMP/here/plain
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   output_has_line "Project name:   plain"
-  [ -d "$HERE/mnt-workspaces/plain/.git" ]
+  file_has_line "$HERE/sbxctr.toml" 'name = "plain"'
+  HERE=$TMP/here/_foo
+  run_here --repo "$REPO"
+  assert_error_hint "invalid project name '_foo': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --here --name foo"
+  [ -z "$(ls -A "$HERE")" ]
 }
 
 @test "V7-14 IN-03 --here follows symlinks to the physical folder" {
@@ -1239,40 +1372,46 @@ STUB
   mkdir -p "$TMP/here/Bad"
   cd "$TMP/here/Bad"
   sbx init --here --repo "$REPO" </dev/null
-  assert_runtime_error "invalid project name 'Bad': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  assert_error_hint "invalid project name 'Bad': $NAME_RULE" \
+    "choose a name: sbxctr.sh init --here --name bad"
   [ -z "$(ls -A "$TMP/here/Bad")" ]
 }
 
-@test "V7-14 IN-02 OP-11 --here excludes --name, --dir, and --code-dir" {
-  run_here --name demo
-  assert_usage_error 'init: --here and --name exclude each other' init
-  cd "$HERE"
-  sbx init --name demo --here </dev/null
-  assert_usage_error 'init: --name and --here exclude each other' init
-  run_here --dir "$TMP/_x"
+@test "V7-14 OP-11 --here, --dir, and --code-dir exclude each other" {
+  run_here --dir "$TMP/x"
   assert_usage_error 'init: --here and --dir exclude each other' init
   run_here --code-dir "$TMP/c"
   assert_usage_error 'init: --here and --code-dir exclude each other' init
   [ -z "$(ls -A "$HERE")" ]
 }
 
-@test "V7-14 AD-69 the clone block has only the clone command" {
+@test "V7-14 O70 without --repo the next steps show the clone and working_dir with placeholders" {
   run_here
   [ "$status" -eq 0 ]
-  [ "$(grep -A2 -x 'Clone the repo later:' <<<"$output")" = "Clone the repo later:
-  git clone -- <repo-url> $HERE/mnt-workspaces/proj" ] || { echo "$output" >&2; return 1; }
-  [[ "$output" != *"config worktree.useRelativePaths true"* ]]
+  local want
+  want="
+Next steps:
+  # clone your repos into mnt-workspaces/, for example:
+  git clone -- <repo-url> mnt-workspaces/<repo>
+  # optional: set the working directory of the agent container in sbxctr.toml:
+  #   [agent]
+  #   working_dir = \"/workspaces/<repo>\"
+  # put home mount sources in mnt-home/, then:
+  sbxctr.sh config mounts
+  sbxctr.sh up"
+  [ "$(tail -n 10 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
+  [[ "$output" != *"Clone the repo later"* ]]
+  [ "$(grep -c '^Next steps:$' <<<"$output")" -eq 1 ]
+  [[ "$output" != *useRelativePaths* ]]
 }
 
-@test "V7-14 IN-10 the clone commands are absent when the repo exists or --repo is given" {
+@test "V7-14 O70 with --repo and an existing repo folder no clone or working_dir line appears" {
+  git clone -q "$REPO" "$HERE/mnt-workspaces/project"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"Clone the repo later"* ]]
-  rm "$HERE/sbxctr.toml"
-  run_here
-  [ "$status" -eq 0 ]
-  output_has_status "mnt-workspaces/proj/ Exists"
-  [[ "$output" != *"Clone the repo later"* ]]
+  output_has_status "mnt-workspaces/project/ Exists"
+  file_has_line "$HERE/sbxctr.toml" 'working_dir = "/workspaces/project"'
+  lacks_line_re '^  (git clone|# optional|# clone)'
 }
 
 @test "V7-14 IN-05 --here refuses an existing sbxctr.toml and changes nothing" {
@@ -1325,14 +1464,14 @@ STUB
   printf 'custom\n' >"$HERE/.hidden"
   printf '# sbxctr shadows\n# mine\n' >"$HERE/sbx-local/SHADOWS"
   printf 'extra\n' >"$HERE/sbx-local/notes.txt"
-  git clone -q "$REPO" "$HERE/mnt-workspaces/proj"
+  git clone -q "$REPO" "$HERE/mnt-workspaces/project"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   output_has_status "mnt-home/ Exists"
   output_has_status "mnt-workspaces/worktrees/ Exists"
   output_has_status "sbx-local/SHADOWS Exists"
   output_has_status ".hidden Exists"
-  output_has_status "mnt-workspaces/proj/ Exists"
+  output_has_status "mnt-workspaces/project/ Exists"
   output_has_status "sbxctr.toml Created"
   [[ "$output$stderr" != *Cloning* ]]
   [ "$(cat "$HERE/.hidden")" = custom ]
@@ -1366,14 +1505,14 @@ STUB
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"Proceed? [y/N]"* ]]
   [ -f "$HERE/sbxctr.toml" ]
-  [ -d "$HERE/mnt-workspaces/proj/.git" ]
+  [ -d "$HERE/mnt-workspaces/project/.git" ]
 }
 
 @test "V7-14 IN-08 --here --interactive n aborts after printing the label lines" {
   run_here_input n --interactive --repo "$REPO"
   [ "$status" -eq 1 ]
   output_has_line "Project folder: $HERE"
-  output_has_line "Clone:          $REPO into mnt-workspaces/proj/"
+  output_has_line "Clone:          $REPO into mnt-workspaces/project/"
   [[ "$stderr" == *"sbxctr.sh: aborted"* ]]
   [ -z "$(ls -A "$HERE")" ]
 }
@@ -1382,7 +1521,7 @@ STUB
   run_here_input y --interactive
   [ "$status" -eq 0 ]
   [[ "$stderr" != *"Repository (git URL or path)"* ]]
-  [ ! -e "$HERE/mnt-workspaces/proj" ]
+  [ ! -e "$HERE/mnt-workspaces/project" ]
   [ -f "$HERE/sbxctr.toml" ]
 }
 
@@ -1392,9 +1531,9 @@ STUB
   # stderr in a file: Git's indented lines come first on it (O68)
   run bash -c '"$1" init --here "${@:3}" 2>"$2" </dev/null' _ "$SCRIPT" "$err" --repo "$TMP/repos/nope.git"
   [ "$status" -eq 1 ]
-  grep -q '^mnt-workspaces/proj/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -q '^mnt-workspaces/nope/ Error ' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -q '^    .*nope\.git' "$err" || { cat "$err" >&2; return 1; }
-  [ ! -e "$HERE/mnt-workspaces/proj" ]
+  [ ! -e "$HERE/mnt-workspaces/nope" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]
 }
@@ -1403,8 +1542,8 @@ STUB
   run_here --repo "$REPO" --base-ref v99
   [ "$status" -eq 1 ]
   output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
-  output_has_status "mnt-workspaces/proj/ Cloned $REPO"
-  [ -d "$HERE/mnt-workspaces/proj/.git" ]
+  output_has_status "mnt-workspaces/project/ Cloned $REPO"
+  [ -d "$HERE/mnt-workspaces/project/.git" ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbx-base" ]
   [ "$(find "$HERE" -maxdepth 1 -name '.sbx-*' | wc -l)" -eq 0 ]
@@ -1415,7 +1554,7 @@ STUB
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  cd "$HERE/mnt-workspaces/proj"
+  cd "$HERE/mnt-workspaces/project"
   sbx config path --project
   [ "$status" -eq 0 ]
   [ "$output" = "$HERE/sbxctr.toml" ]

@@ -500,23 +500,23 @@ bash_names() {
     --no-relative-worktrees --interactive --progress --help
 }
 
-@test "CO-07 V7-15 init --here hides --name, --dir, and --code-dir" {
+@test "CO-07 V7-15 init --here hides --dir and --code-dir, not --name" {
   gen_completion
-  check_line "init --here " --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --here " --name --repo --base-repo --base-ref --no-relative-worktrees \
     --interactive --progress --help
-  check_line "init --repo r --here " --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --repo r --here " --name --base-repo --base-ref --no-relative-worktrees \
     --interactive --progress --help
 }
 
-@test "CO-07 V7-15 init --name, --dir, and --code-dir hide --here" {
+@test "CO-07 V7-15 init --dir and --code-dir hide the other folder options; --name hides none" {
   gen_completion
-  check_line "init --name x " --code-dir --repo --base-repo --base-ref \
+  check_line "init --name x " --here --dir --code-dir --repo --base-repo --base-ref \
     --no-relative-worktrees --interactive --progress --help
   check_line "init --code-dir d " --name --repo --base-repo --base-ref \
     --no-relative-worktrees --interactive --progress --help
-  check_line "init --dir d " --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d " --name --repo --base-repo --base-ref --no-relative-worktrees \
     --interactive --progress --help
-  check_line "init --dir d --repo r " --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d --repo r " --name --base-repo --base-ref --no-relative-worktrees \
     --interactive --progress --help
 }
 
@@ -1192,9 +1192,11 @@ $dir/sbx Linked" ]
   run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p <<<"$output")" = "$dir/_sbxctr Written" ]
-  [ "$(sed -n 2p <<<"$output")" = \
+  # OUT-06: a blank line before the titled block
+  [ -z "$(sed -n 2p <<<"$output")" ]
+  [ "$(sed -n 3p <<<"$output")" = \
     "add this line to ~/.zshrc before compinit:" ]
-  [ "$(sed -n 3p <<<"$output")" = "  fpath=($dir \$fpath)" ]
+  [ "$(sed -n 4p <<<"$output")" = "  fpath=($dir \$fpath)" ]
   [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr" ]
   [ "$(tail -n 1 "$dir/_sbxctr")" = '_sbxctr "$@"' ]
   [ "$(ls -A "$dir")" = _sbxctr ]
