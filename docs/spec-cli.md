@@ -1049,6 +1049,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-06 Command blocks: a blank line (O67), `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
 - OUT-07 Diagnostics stay on stderr as before: `<PROG>: error: ...`, `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); status lines never carry the `<PROG>:` prefix (O62)
 - OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
+  - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set; add name = "app" under [project]`
   - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr
 - OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
 - OUT-10 Message map: the new lines replace these texts
