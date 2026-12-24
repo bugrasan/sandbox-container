@@ -239,7 +239,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   |---|---|---|
   | `--here` | init | `use the current folder as the project folder` |
   | `--name <name>` | init | `project name; new folder: <code-dir>/<name>` |
-  | `--dir <path>` | init | `new project folder; the name is --name, else its basename` |
+  | `--dir <path>` | init | `new project folder; name: --name, else its basename` |
   | `--repo <url>` | init | `repo to clone (required unless --here)` |
   | `--code-dir <path>` | init | `folder that holds projects; excludes --dir` |
   | `--sandbox-url <url>` | init | `sandbox repo to clone` |
@@ -944,10 +944,10 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     - `--here`: the current folder (`pwd -P`); the name is `--name`, else the folder name
     - `--dir <path>`: that folder, which must not exist yet, while its parent must; the name is `--name`, else the folder name
     - otherwise: the folder is `<code_dir>/<name>`, which must not exist yet, and the name is `--name`, else it comes from the repo URL
-    - a name from a URL and every suggestion follow one rule (RV-15): take `<repo>` (below) or the folder name, in lowercase; replace each other character than `a-z`, `0-9`, `-`, and `_` with `-`; merge repeated `-`; drop leading characters that are no letter or digit; cut to 31 characters; drop a trailing `-`; example: `My.App` gives `my-app`
+    - a name from a URL and every suggestion follow one rule (RV-15): take `<repo>` (below), the folder name, or the rejected `--name`, in lowercase; replace each other character than `a-z`, `0-9`, `-`, and `_` with `-`; merge repeated `-`; drop leading characters that are no letter or digit; cut to 31 characters; drop a trailing `-`; example: `My.App` gives `my-app`
       - nothing left: `init: no name can be derived from '<url>'; give --name`, exit 2; a hint then shows `<name>` as a placeholder
     - an existing folder: `<dir> exists`, exit 1, before any change, with one of these hints:
-      - it holds `mnt-workspaces/` but no `sbxctr.toml`, so an earlier `init` was interrupted (RV-16): `to continue, run 'cd <dir>' and '<PROG> init --here'`
+      - it holds `mnt-workspaces/` but no `sbxctr.toml`, so an earlier `init` was interrupted (RV-16): `to continue, run 'cd <dir>' and '<PROG> init --here' with your other options` (such as `--name` and `--repo`)
       - else: `choose another name with --name, or another folder with --dir`
     - `--here`, `--dir`, and `--code-dir` exclude each other; `--name` goes with each of them
     - a name must follow WS-07 of `docs/spec-layout-v2.md`; nothing is stripped from a folder name, so `_foo` is not valid
