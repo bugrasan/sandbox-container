@@ -790,6 +790,7 @@ STUB
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   [[ $stderr == *"sbx-local/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
+  hint_after "sbx-local/images/nope/Dockerfile missing" 'add it, or change build in [agent]'
   no_compose_call
 }
 
@@ -800,6 +801,8 @@ STUB
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   [[ $stderr == *"sbx-base/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
+  # O99: the same step as in config validate
+  hint_after "sbx-base/images/nope/Dockerfile missing" 'add it, or change build in [agent]'
   [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
   no_compose_call
   # no change: sbx-base/ as it was, no temp folder of the fetch, no lock

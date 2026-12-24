@@ -910,6 +910,21 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   lacks_line_re 'than sbxctr' "$stderr"
 }
 
+@test "MF-06 BUG-18 a tagged build of sbxctr compares no version in up and config validate" {
+  local v
+  for v in 8-my_tag 7-rc1; do
+    sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$SCRIPT"
+    rewrite_manifest v6 "$DEFAULT_SOURCE"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
+    sbx config validate
+    [ "$status" -eq 0 ] || { echo "$v: $output$stderr" >&2; return 1; }
+    [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
+    lacks_line_re Outdated || return 1
+  done
+}
+
 # --- containers of another folder (CM-11) ---
 
 # Every command that acts on containers; ps only lists them
@@ -1483,6 +1498,26 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   output_has_status "git identity Skipped $TMP/my is mounted; set user.name and user.email there"
 }
 
+@test "WS-08 BUG-16 a mount at the home folder itself counts as a git config" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  host_identity 'Host User' host@example.com
+  set_key agent git_author host
+  mkdir -p "$TMP/my"
+  local t
+  for t in /home/vscode /home/vscode/; do
+    agent_volumes "- $TMP/my:$t"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$t: $stderr" >&2; return 1; }
+    output_has_status "git identity Skipped $TMP/my is mounted; set user.name and user.email there"
+    [ -z "$(identity_calls)" ] || { echo "$t" >&2; return 1; }
+  done
+  # a mount next to or above other folders of the home does not count
+  agent_volumes "- $TMP/my:/home/vscode2" "- $TMP/my:/home/vscode/src"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status 'git identity Set host'
+}
+
 @test "WS-08 none prints nothing about a mounted git config" {
   [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   : >"$DEMO/mnt-home/.gitconfig"
@@ -1569,6 +1604,26 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   output_has_line "mnt-workspaces/later/ Set worktree.useRelativePaths"
   [[ $output$stderr != *"sbxctr.sh: set worktree"* ]]
   [[ $output$stderr != *mnt-workspaces/fine* ]]
+}
+
+@test "WS-04 BUG-19 a repo whose name starts with a dot gets relative worktrees too" {
+  git_at_least 2.48 || skip "needs a host Git 2.48 or later"
+  local r
+  for r in .github ..x; do
+    make_workspace_repo "$WS/$r" https://example.com/x.git t t@t
+    git -C "$WS/$r" config --unset worktree.useRelativePaths
+  done
+  # neither mnt-workspaces/ itself (.) nor the project (..) is such a repo
+  git init -q "$WS"
+  git init -q "$DEMO"
+  sbx config validate
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status "mnt-workspaces/.github/ Missing worktree.useRelativePaths is not true; 'up' sets it"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(relpath_calls | LC_ALL=C sort)" = "docker-compose exec -T agent git -C /workspaces/..x config worktree.useRelativePaths true
+docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelativePaths true" ] ||
+    { stub_log >&2; return 1; }
 }
 
 @test "WS-04 relative_worktrees = off sets nothing" {
@@ -1798,7 +1853,7 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   write_mounts_file .gone
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.gone"
+  output_has_error "source missing: mnt-home/.gone; create it, or remove the entry"
 }
 
 @test "WS-06 a mount entry maps mnt-home/<source> to /home/vscode/<target>" {
@@ -2387,8 +2442,8 @@ EOF2
   cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.gone"
-  output_has_error "duplicate source '.dup'"
+  output_has_error "source missing: mnt-home/.gone; create it, or remove the entry"
+  output_has_error "duplicate source '.dup'; remove one of them"
   output_has_error_start "mnt-workspaces/nowhere missing; clone the repo there"
   output_has_error_start "stale_shadow 'maybe' is invalid"
   output_has_error_start "[project] relative_worktrees is 'no'"
@@ -2396,13 +2451,27 @@ EOF2
   no_hint
 }
 
-@test "HN-01 HN-04 the same mount problem keeps its hint line in up" {
-  write_mounts_file .gone
+@test "HN-01 O99 up prints the fix of each mount problem as its hint" {
+  write_mounts_file .gone link .dup .dup .dup/sub
+  mkdir -p "$DEMO/mnt-home/.dup/sub"
+  ln -s "$TMP" "$DEMO/mnt-home/link"
   sbx up
   [ "$status" -eq 1 ]
-  hint_after "error: source missing: mnt-home/.gone" \
-    "run '$RUN_HINT config validate' to check the project, or '$RUN_HINT help up' for the command"
+  hint_after "error: source missing: mnt-home/.gone" 'create it, or remove the entry'
+  hint_after "error: source mnt-home/link is a symlink" 'use the real file or folder'
+  hint_after "error: duplicate source '.dup'" 'remove one of them'
+  hint_after "error: nested sources '.dup' and '.dup/sub'" 'remove one of them'
+  # every error has its own step, so there is no default hint
+  [[ $stderr != *"to check the project"* ]]
   no_compose_call
+}
+
+@test "HN-01 HN-04 a mount problem that states its rule keeps the default hint in up" {
+  write_mounts_file
+  entry ../x x >>"$MOUNTS_FILE"
+  sbx up
+  assert_error_hint "error: invalid source '../x': must be relative, without '..' components or '\\'" \
+    "run '$RUN_HINT config validate' to check the project, or '$RUN_HINT help up' for the command"
 }
 
 @test "HN-02 [user] hints = off drops only the hint lines" {

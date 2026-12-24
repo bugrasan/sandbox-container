@@ -370,7 +370,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update' would remove it` |
     | step 1: `MANIFEST` is not valid | `run '<PROG> update'` |
     | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
-    | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> shadow <f>' for the file it named` |
+    | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> config validate' again` (it then says how to record the file, SH-06) |
     | step 4: a record of `IMAGES.lock` is malformed | `delete the file and run '<PROG> images lock'` |
     | step 4: `<folder>/Dockerfile` is missing | `add it, or change build in [<section>]` |
     | step 5: a mount source is missing | `create it, or remove the entry` |

@@ -449,11 +449,11 @@ Next steps:
   output_has_status "local files OK 0 mounts, 1 shadows"
 }
 
-@test "CM-09 an edited base file is an error" {
+@test "CM-09 BUG-17 an edited base file is an error whose fix keeps the edits" {
   edit_base squid.conf '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST); run '$RUN_HINT update'"
+  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST); to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
 }
 
 @test "CM-09 a missing base file is an error" {
@@ -463,13 +463,13 @@ Next steps:
   output_has_error "sbx-base/acceptance.sh missing; run '$RUN_HINT update'"
 }
 
-@test "CM-09 a base file without a record in MANIFEST is an error" {
+@test "CM-09 BUG-17 a base file without a record in MANIFEST is an error whose fix keeps it" {
   base_unlock
   printf 'x\n' >"$BASE/extra.conf"
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/extra.conf is not in MANIFEST; run '$RUN_HINT update'"
+  output_has_error "sbx-base/extra.conf is not in MANIFEST; move it away; '$RUN_HINT update' would remove it"
 }
 
 @test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
@@ -479,6 +479,28 @@ Next steps:
   sbx config validate
   [ "$status" -eq 1 ]
   output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+}
+
+@test "CM-09 O99 a MANIFEST that is not valid names update as the fix, also as the hint" {
+  base_unlock
+  printf 'file\tnohash\tx.conf\n' >>"$BASE/MANIFEST"
+  base_lock
+  local e="sbx-base/MANIFEST has an invalid file record: file"$'\t'"nohash"$'\t'"x.conf"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "$e; run '$RUN_HINT update'"
+  sbx shadow squid.conf
+  assert_error_hint "$e" "run '$RUN_HINT update'"
+}
+
+@test "CM-09 O99 a line of SHADOWS that is no record is an error with its fix" {
+  make_shadow squid.conf
+  printf 'bogus line\n' >>"$LOCAL/SHADOWS"
+  local n
+  n=$(wc -l <"$LOCAL/SHADOWS")
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-local/SHADOWS:$n: not a record: bogus line; remove the line, then run '$RUN_HINT config validate' again"
 }
 
 @test "CM-09 a record whose ancestor is missing is an error" {
@@ -497,20 +519,20 @@ Next steps:
   output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash; run '$RUN_HINT shadow --ack squid.conf'"
 }
 
-@test "CM-09 MF-01 an edited file below sbx-base/images/ is an error" {
+@test "CM-09 MF-01 BUG-17 an edited file below sbx-base/images/ is an error whose fix keeps the edits" {
   edit_base images/agent/Dockerfile '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); run '$RUN_HINT update'"
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); copy the folder to sbx-local/images/agent, set build to it, and run '$RUN_HINT update'"
 }
 
-@test "CM-09 MF-01 a file below sbx-base/images/ without a record is an error" {
+@test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {
   base_unlock
   printf 'x\n' >"$BASE/images/agent/extra.sh"
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST; run '$RUN_HINT update'"
+  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST; move it away; '$RUN_HINT update' would remove it"
 }
 
 @test "CM-09 a stale shadow is a warning" {
@@ -717,6 +739,28 @@ service "agent": variable X is missing; run it with X set'
   CONFIG_ERR_LINE='docker-compose config failed: service "agent": variable X is missing; run it with X set'
 }
 readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT update'"
+
+@test "CM-09 O99 config validate without docker-compose or jq names the fix" {
+  local path=$PATH t
+  for t in docker-compose jq; do
+    PATH=$path
+    hide_command "$t"
+    sbx config validate
+    [ "$status" -eq 1 ]
+    output_has_status "invariants Error $t not found; install it; '$RUN_HINT doctor' lists the required tools" ||
+      { echo "$t: $output$stderr" >&2; return 1; }
+    [ -z "$stderr" ] || { echo "$t: $stderr" >&2; return 1; }
+  done
+}
+
+@test "IV-03 O99 the refusal of up has the fix of config validate as its hint" {
+  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  agent_network_host
+  sbx up
+  [ "$status" -eq 1 ]
+  hint_after "refusing to start; fix the compose files or pass --unsafe" \
+    "fix the compose files in sbx-local/"
+}
 
 @test "IV-05 a failing docker-compose config stops up with Compose's last error line" {
   config_fails

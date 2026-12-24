@@ -558,13 +558,29 @@ split_message() {
   [ "$ERR_MSG" = "$1" ] || ERR_HINT=${1:${#ERR_MSG}+2}
 }
 
+# O99: the fix of a required tool that is missing
+readonly TOOL_FIX="install it; '$RUN doctor' lists the required tools"
+
+# Prints problem $1 with its fix $2, if any, as one list entry: \x1f, which
+# no message holds, separates them until split_fix
+join_fix() { printf '%s\n' "$1${2:+$'\x1f'$2}"; }
+
+# Splits the entry $1 of join_fix into ERR_MSG and ERR_HINT (empty: no fix)
+split_fix() {
+  ERR_MSG=${1%$'\x1f'*} ERR_HINT=''
+  [ "$ERR_MSG" = "$1" ] || ERR_HINT=${1##*$'\x1f'}
+}
+
 # Prints error $1 and its hint, then exits 1 (HN-01): the hint is $2 (then
 # $1 stays whole), else the step split off $1 (HN-03), else the default
 # hint. With DIE_WHOLE set (a caller that captures the message) it prints
-# $1 as one line and no hint
+# $1 as one line, with $2 joined as join_fix does
 DIE_WHOLE=''
 die() {
-  if [ -n "$DIE_WHOLE" ]; then echo "$PROG: $1" >&2; exit 1; fi
+  if [ -n "$DIE_WHOLE" ]; then
+    echo "$PROG: $(join_fix "$1" "${2-}")" >&2
+    exit 1
+  fi
   st_abort
   ERR_MSG=$1 ERR_HINT=''
   [ -n "${2-}" ] || split_message "$1"
@@ -920,13 +936,14 @@ image_path() {
 
 # Reads the MANIFEST file $1 (MF-01, MF-02); $2 names it in messages. Sets
 # M_FORMAT, M_VERSION, M_SOURCE, M_REF, M_COMMIT, M_FILES (name -> sha256),
-# and M_NAMES (sorted); on a problem sets M_ERR and fails. The format is
-# checked first, since a newer format may change everything else
+# and M_NAMES (sorted); on a problem sets M_ERR and its fix M_FIX (O99) and
+# fails. The format is checked first, since a newer format may change
+# everything else; its message names its own step
 read_manifest() {
   local file=$1 label=$2 line rec a b err='' r
   local -A seen=()
   M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
-  M_FILES=() M_NAMES=()
+  M_FILES=() M_NAMES=() M_FIX="run '$RUN update'"
   while IFS= read -r line || [ -n "$line" ]; do
     [[ -z $line || $line == '#'* ]] && continue
     IFS=$'\t' read -r rec a b <<<"$line"
@@ -949,6 +966,7 @@ read_manifest() {
   [[ $M_FORMAT =~ ^[0-9]+$ ]] || { M_ERR="$label has an invalid format '$M_FORMAT'"; return 1; }
   if [ "${M_FORMAT##+(0)}" != 1 ]; then
     M_ERR="$label has format $M_FORMAT; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+    M_FIX=''
     return 1
   fi
   [ -z "$err" ] || { M_ERR=$err; return 1; }
@@ -964,14 +982,16 @@ M_NAMES=()
 
 # Reads sbx-base/MANIFEST or dies (CM-02, MF-02)
 load_manifest() {
-  read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST || die "$M_ERR"
+  read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST || die "$M_ERR" "$M_FIX"
 }
 
 # MF-06: prints how the base version of the read MANIFEST differs from
 # VERSION, with the step to take; nothing when they match or have no order
-# (only a release tag of the default repo has the numbers of sbxctr)
+# (only a release tag of the default repo has the numbers of sbxctr, and a
+# tagged build such as 8-my_tag is no number)
 base_version_text() {
   local v fix="run '$RUN update'"
+  [[ $VERSION =~ ^[0-9]+$ ]] || return 0
   [ "$M_SOURCE" = "$(base_url "$DEFAULT_BASE_REPO")" ] || return 0
   [[ $M_VERSION =~ ^v[0-9]+$ ]] || return 0
   v=$((10#${M_VERSION#v}))
@@ -1566,11 +1586,14 @@ entries_from_candidates() {
   ENTRY_MODE=() LOOSE_TGT=()
 }
 
+# Adds mount problem $1 with its fix $2 (O99), if the text names none
+mount_problem() { PROBLEMS+=("$(join_fix "$@")"); }
+
 # Adds a problem and fails if $2 is not a plain relative path; $1 names it
 check_relative() {
   local kind=$1 path=$2
   if [[ -z $path || $path == /* || /$path/ == */../* || $path == *\\* ]]; then
-    PROBLEMS+=("invalid $kind '$path': must be relative, without '..' components or '\\'")
+    mount_problem "invalid $kind '$path': must be relative, without '..' components or '\\'"
     return 1
   fi
 }
@@ -1584,25 +1607,27 @@ check_source() {
   for part in "${parts[@]}"; do
     path+=/$part
     if [ -L "$path" ]; then
-      PROBLEMS+=("source mnt-home/${path#"$MOUNTS_DIR"/} is a symlink")
+      mount_problem "source mnt-home/${path#"$MOUNTS_DIR"/} is a symlink" \
+        'use the real file or folder'
       return
     fi
   done
-  [ -e "$MOUNTS_DIR/$src" ] || PROBLEMS+=("source missing: mnt-home/$src")
+  [ -e "$MOUNTS_DIR/$src" ] ||
+    mount_problem "source missing: mnt-home/$src" 'create it, or remove the entry'
 }
 
 # Adds a problem for each duplicate or nested pair in $2...; $1 names them
 check_unique() {
-  local kind=$1 i j a b
+  local kind=$1 i j a b fix='remove one of them'
   shift
   local -a paths=("$@")
   for ((i = 0; i < ${#paths[@]}; i++)); do
     for ((j = i + 1; j < ${#paths[@]}; j++)); do
       a=${paths[i]} b=${paths[j]}
       if [[ $a == "$b" ]]; then
-        PROBLEMS+=("duplicate $kind '$a'")
+        mount_problem "duplicate $kind '$a'" "$fix"
       elif [[ $b == "$a"/* || $a == "$b"/* ]]; then
-        PROBLEMS+=("nested ${kind}s '$a' and '$b'")
+        mount_problem "nested ${kind}s '$a' and '$b'" "$fix"
       fi
     done
   done
@@ -1619,32 +1644,34 @@ validate_entries() {
     fi
     mode=${ENTRY_MODE[i]:-}
     if [[ -n $mode && ! $mode =~ $MODE_RE ]]; then
-      PROBLEMS+=("invalid mode ':$mode' of target '${ENTRY_TGT[i]}': use ro, rw, z, or Z, comma-separated")
+      mount_problem "invalid mode ':$mode' of target '${ENTRY_TGT[i]}': use ro, rw, z, or Z, comma-separated"
     fi
   done
   check_unique source "${ENTRY_SRC[@]}"
   check_unique target "${ENTRY_TGT[@]}" "${LOOSE_TGT[@]}"
 }
 
-# Prints PROBLEMS with level $1 (error or warning); exits 1 on errors,
-# after the default hint (HN-04)
+# Prints PROBLEMS as errors, each with its fix as the hint (HN-01), and exits
+# 1 if there is one; the last gets the default hint if it has no fix (HN-04)
 report_problems() {
-  local level=$1 msg
-  [ "$level" != error ] || ((${#PROBLEMS[@]} == 0)) || { st_abort; hints_on || true; }
-  for msg in "${PROBLEMS[@]}"; do
-    echo "$PROG: $level: $msg" >&2
+  local p
+  ((${#PROBLEMS[@]})) || return 0
+  st_abort
+  hints_on || true
+  for p in "${PROBLEMS[@]}"; do
+    split_fix "$p"
+    echo "$PROG: error: $ERR_MSG" >&2
+    print_hint "$ERR_HINT"
   done
-  if [ "$level" = error ] && [ ${#PROBLEMS[@]} -gt 0 ]; then
-    print_hint "$(default_hint)"
-    exit 1
-  fi
+  [ -n "$ERR_HINT" ] || print_hint "$(default_hint)"
+  exit 1
 }
 
 # Parses and validates mounts file $1; exits 1 on errors
 check_mounts_file() {
   parse_mounts_file "$1"
   validate_entries
-  report_problems error
+  report_problems
 }
 
 mount_line() { printf '%s- "../mnt-home/%s:/home/vscode/%s"' "$1" "$2" "$2"; }
@@ -1786,7 +1813,8 @@ check_shadow_files() {
   local n bad
   if [ "$CHECK_MODE" = report ]; then
     for bad in ${SH_BAD[@]+"${SH_BAD[@]}"}; do
-      problem "sbx-local/SHADOWS:${bad%%: *}: not a record: ${bad#*: }"
+      problem "sbx-local/SHADOWS:${bad%%: *}: not a record: ${bad#*: }" \
+        "remove the line, then run '$RUN config validate' again"
     done
     for n in ${SH_NAMES[@]+"${SH_NAMES[@]}"}; do
       if [ ! -f "$LOCAL_DIR/.ancestor/$n" ]; then
@@ -1833,10 +1861,11 @@ check_stale() {
 }
 
 # WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
-# worktree.useRelativePaths is not true, one name per line
+# worktree.useRelativePaths is not true, one name per line; the two dot
+# patterns add hidden folders such as .github, but not . and ..
 repos_without_relpaths() {
   local d
-  for d in "$WS_DIR"/*/; do
+  for d in "$WS_DIR"/*/ "$WS_DIR"/.[!.]*/ "$WS_DIR"/..?*/; do
     d=${d%/}
     { [ "${d##*/}" != worktrees ] && [ -e "$d/.git" ]; } || continue
     [ "$(git -C "$d" config --bool worktree.useRelativePaths 2>/dev/null)" = true ] ||
@@ -1951,15 +1980,18 @@ set_git_identity() {
 
 # Step 5 of CM-09: the effective mounts file and mnt-home/
 check_mounts() {
-  local msg
+  local p
   if [ -f "$LOCAL_DIR/compose.mounts.yaml" ] || [ -f "$BASE_DIR/compose.mounts.yaml" ]; then
     resolve compose.mounts.yaml
     parse_mounts_file "$EFF_REL"
     validate_entries
     if [ "$CHECK_MODE" = report ]; then
-      for msg in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do problem "$msg"; done
+      for p in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do
+        split_fix "$p"
+        problem "$ERR_MSG" "$ERR_HINT"
+      done
     else
-      report_problems error
+      report_problems
     fi
     warn_broker_mounts
   else
@@ -1989,10 +2021,11 @@ config_error() {
 # broker off, or $1 = placeholders, the broker values are placeholders (IV-06);
 # sets GIT_MOUNT from the same config (WS-08)
 INVARIANTS=()
+readonly INVARIANT_FIX='fix the compose files in sbx-local/'
 check_invariants() {
   local json v src real base loc toml ucd ucf in
   INVARIANTS=() GIT_MOUNT=''
-  command -v jq >/dev/null || die "jq not found"
+  command -v jq >/dev/null || die "jq not found" "$TOOL_FIX"
   json=$(
     if [ "$BROKER" != on ] || [ "${1-}" = placeholders ]; then broker_placeholders; fi
     export_broker_env
@@ -2005,10 +2038,11 @@ check_invariants() {
   # AD-75: an added capability would undo cap_drop ALL, so cap_add stays empty
   v=$(jq -r '(.services.agent.cap_add // []) | join(", ")' <<<"$json")
   [ -z "$v" ] || INVARIANTS+=("agent cap_add adds $v")
-  # WS-08: the first mount at the agent's Git config or below it; a mount
-  # without a source, such as a tmpfs, counts by its type
+  # WS-08: the first mount at the agent's home folder itself, or at its Git
+  # config or below that; a mount without a source, such as a tmpfs, counts
+  # by its type
   GIT_MOUNT=$(jq -r 'first(.services.agent.volumes[]?
-    | select(.target | sub("/+$"; "") | test("^/home/vscode/(\\.config|(\\.gitconfig|\\.config/git)(/.*)?)$"))
+    | select(.target | sub("/+$"; "") | test("^/home/vscode(/\\.config|/(\\.gitconfig|\\.config/git)(/.*)?)?$"))
     | .source // .type)' <<<"$json")
   base=$(realpath -m -- "$BASE_DIR")
   loc=$(realpath -m -- "$LOCAL_DIR")
@@ -2042,12 +2076,24 @@ up_invariants() {
     return 0
   fi
   for t in "${INVARIANTS[@]}"; do echo "$PROG: invariant: $t" >&2; done
-  die "refusing to start; fix the compose files or pass --unsafe"
+  die "refusing to start; fix the compose files or pass --unsafe" "$INVARIANT_FIX"
+}
+
+# O99: prints how to go on with the edited base file $1: update alone would
+# drop the edits. A file below images/ is never shadowed, so its image folder
+# is copied instead
+edited_fix() {
+  local img=${1#images/}
+  if [ "$img" = "$1" ]; then
+    echo "to keep the edits, copy the file away, run '$RUN update', then '$RUN shadow $1', and reapply them"
+  else
+    echo "copy the folder to sbx-local/images/${img%%/*}, set build to it, and run '$RUN update'"
+  fi
 }
 
 # The project part of config validate, steps 1 to 6 of CM-09, in report mode
 validate_project() {
-  local f t fix="run '$RUN update'"
+  local f t
   CHECK_MODE=report VRC=0
   # step 1: MANIFEST against sbx-base/; each step names the subject of its
   # error lines (OUT-08)
@@ -2055,20 +2101,21 @@ validate_project() {
   if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
-        problem "sbx-base/$f missing" "$fix"
+        problem "sbx-base/$f missing" "run '$RUN update'"
       elif [ "$(sha256_of "$BASE_DIR/$f")" != "${M_FILES[$f]}" ]; then
-        problem "sbx-base/$f was edited (hash differs from MANIFEST)" "$fix"
+        problem "sbx-base/$f was edited (hash differs from MANIFEST)" "$(edited_fix "$f")"
       fi
     done
     list_base_files
     list_image_files
     for f in ${BASE_FILES[@]+"${BASE_FILES[@]}"} ${IMAGE_FILES[@]+"${IMAGE_FILES[@]}"}; do
-      [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST" "$fix"
+      [ -n "${M_FILES[$f]+x}" ] || problem "sbx-base/$f is not in MANIFEST" \
+        "move it away; '$RUN update' would remove it"
     done
     t=$(base_version_text)
     [ -z "$t" ] || st_line warn sbx-base/ Outdated "$t"
   else
-    problem "$M_ERR"
+    problem "$M_ERR" "$M_FIX"
   fi
   # steps 2 and 3: shadows
   CHECK_SUBJ=sbx-local/
@@ -2091,14 +2138,16 @@ validate_project() {
   BROKER=off
   [ "$(setting enabled off broker)" != on ] || BROKER=on
   if ! command -v docker-compose >/dev/null; then
-    problem "docker-compose not found"
+    problem "docker-compose not found" "$TOOL_FIX"
+  elif ! command -v jq >/dev/null; then
+    problem "jq not found" "$TOOL_FIX"
   elif f=$(missing_compose_file); then
     problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update'"
   else
     compose_env
     if check_invariants placeholders; then
       for t in ${INVARIANTS[@]+"${INVARIANTS[@]}"}; do
-        problem "$t" 'fix the compose files in sbx-local/'
+        problem "$t" "$INVARIANT_FIX"
       done
       warn_git_identity
     else
@@ -2677,9 +2726,16 @@ read_lock() {
       LOCK_REF[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
       LOCK_PIN[${BASH_REMATCH[1]}]=${BASH_REMATCH[3]}
     elif [ "${1-}" = check ]; then
-      problem "$LOCK_FILE:$n: malformed record"
+      problem "$LOCK_FILE:$n: malformed record" \
+        "delete the file and run '$RUN images lock'"
     fi
   done <"$LOCK_FILE"
+}
+
+# BI-01: the problem of build folder $1 without a Dockerfile, a value of the
+# key build in section $2
+dockerfile_missing() {
+  problem "$1/Dockerfile missing" "add it, or change build in [$2]"
 }
 
 # BI-01, BI-02: sets SVC_CTX, SVC_DF, and the local tag SVC_IMAGE of service
@@ -2690,7 +2746,7 @@ build_folder() {
   [ -n "$b" ] || b=/
   if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
   if [ ! -f "$abs/Dockerfile" ]; then
-    ((!$3)) || problem "$b/Dockerfile missing"
+    ((!$3)) || dockerfile_missing "$b" "$img"
     return 1
   fi
   SVC_CTX[$img]=$abs SVC_DF[$img]=$abs/Dockerfile
@@ -2776,7 +2832,7 @@ OVERRIDE='' OVERRIDE_DIR='' OVERRIDE_LAX=0
 write_override() {
   local pair img base_image svcs='{}'
   ((IMAGES_RESOLVED)) || resolve_images
-  command -v jq >/dev/null || { override_failed "jq not found"; return 0; }
+  command -v jq >/dev/null || { override_failed "jq not found" "$TOOL_FIX"; return 0; }
   if [ -z "$OVERRIDE_DIR" ]; then
     OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") || {
       OVERRIDE_DIR=''
@@ -2812,9 +2868,10 @@ write_override() {
 
 # BI-03: an override that cannot be written dies, except with OVERRIDE_LAX
 # (stop, down, ps): they must work on a broken setup, so that a running
-# broker can be stopped; they warn and run Compose without the override
+# broker can be stopped; they warn and run Compose without the override. $2
+# is the hint of die
 override_failed() {
-  ((OVERRIDE_LAX)) || die "$1"
+  ((OVERRIDE_LAX)) || die "$1" "${2-}"
   warn "$1; running without the image override"
   OVERRIDE=''
 }
@@ -2847,7 +2904,7 @@ build_services() {
 # Prints the image reference of compose service $1 in the merged config
 compose_image() {
   local json
-  command -v jq >/dev/null || die "jq not found"
+  command -v jq >/dev/null || die "jq not found" "$TOOL_FIX"
   json=$(compose_config) || die "$(config_error)" "$CONFIG_HINT"
   jq -r --arg s "$1" '.services[$s].image // ""' <<<"$json"
 }
@@ -2978,10 +3035,10 @@ parse_perms() {
     [[ $item =~ ^([a-z_]+):(read|write|admin)$ ]] ||
       die "gh_apps_token_perms entry '$item' is invalid; use name:level with level read, write, or admin"
     [[ $seen_perm != *",${BASH_REMATCH[1]},"* ]] ||
-      die "gh_apps_token_perms lists '${BASH_REMATCH[1]}' twice"
+      die "gh_apps_token_perms lists '${BASH_REMATCH[1]}' twice" 'remove one of them'
     seen_perm+=${BASH_REMATCH[1]},
   done
-  command -v jq >/dev/null || die "jq not found"
+  command -v jq >/dev/null || die "jq not found" "$TOOL_FIX"
   jq -nc '$ARGS.positional | map(split(":") | {(.[0]): .[1]}) | add' \
     --args "${items[@]}"
 }
@@ -2998,8 +3055,8 @@ in_range() {
 BR_PROBLEMS=()
 
 # Records problem $1, the message that die would print, with its hint $2, if
-# the message does not end with the step (\x1f separates them)
-br_problem() { BR_PROBLEMS+=("$1${2:+$'\x1f'$2}"); }
+# the message does not end with the step; $1 of br_try holds both (join_fix)
+br_problem() { BR_PROBLEMS+=("$(join_fix "$@")"); }
 
 # Runs the command in a subshell, since it may die; on success its output goes
 # to BR_OUT, on failure its message (without the program name) is a problem
@@ -3135,8 +3192,8 @@ check_settings() {
   # goes to a hint line, and the last line gets the default hint if it has none
   [ -n "$label" ] || hints_on || true
   for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    hint=''
-    [[ $p != *$'\x1f'* ]] || { hint=${p##*$'\x1f'} p=${p%$'\x1f'*}; }
+    split_fix "$p"
+    p=$ERR_MSG hint=$ERR_HINT
     # config validate (OUT-08, O99): an error status line with the hint
     if [ "$label" = status ]; then
       st_line err settings Error "$p${hint:+; $hint}"
@@ -3622,7 +3679,7 @@ pm_exec() {
   local cmd=$1
   load_config
   load_context
-  command -v docker-compose >/dev/null || die "docker-compose not found"
+  command -v docker-compose >/dev/null || die "docker-compose not found" "$TOOL_FIX"
   case $cmd in
     # these must work with a broken config: they ignore working_dir (WS-02)
     # and run without an override that cannot be written (BI-03)
@@ -3922,10 +3979,18 @@ parse_value() {
   return 1
 }
 
+# Warns about line $1 of a config file; config validate adds the fix $2 to
+# its error line (O99), as other commands only warn about the file
+conf_warn() {
+  if [ "$WARN_AS" = status ]; then warn "$1; $2"; else warn "$1"; fi
+}
+
 # Parses file $1 (never sourced) into the associative array named $2;
 # $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
   local file=$1 line n=0 key sec='' rest where
+  # the fixes of CM-09 for a section or key that is unknown or there twice
+  local unknown="remove it, or see '$RUN config keys'" twice='remove one of them'
   local -A hdrs=()
   local -n out=$2
   local scope=${3:-user}
@@ -3945,10 +4010,12 @@ parse_config_file() {
           sec=SKIP
           continue
         fi
-        if [ -n "${hdrs[$sec]+x}" ]; then warn "$file:$n: section [$sec] appears twice"; fi
+        if [ -n "${hdrs[$sec]+x}" ]; then
+          conf_warn "$file:$n: section [$sec] appears twice" "$twice"
+        fi
         hdrs[$sec]=1
       else
-        warn "$file:$n: unknown section ${line%%+([[:space:]])}; skipping its keys"
+        conf_warn "$file:$n: unknown section ${line%%+([[:space:]])}; skipping its keys" "$unknown"
         sec=SKIP
       fi
       continue
@@ -3961,7 +4028,7 @@ parse_config_file() {
     [ "$sec" != SKIP ] || continue
     if [[ ! $key =~ ^[a-z][a-z0-9_]*$ ]]; then
       if [[ $key == *[.\"\']* ]]; then warn "$file:$n: dotted or quoted keys are not supported"
-      else warn "$file:$n: invalid key '$key'"
+      else conf_warn "$file:$n: invalid key '$key'" "$unknown"
       fi
       continue
     fi
@@ -3970,7 +4037,7 @@ parse_config_file() {
       continue
     fi
     if ! key_sections "$key"; then
-      warn "$file:$n: unknown key '$key'"
+      conf_warn "$file:$n: unknown key '$key'" "$unknown"
       continue
     fi
     if [ "$scope" = project ] && [[ ",$KEY_FILES," != *,project,* ]]; then
@@ -3990,7 +4057,7 @@ parse_config_file() {
       continue
     fi
     if [ -n "${out[$sec.$key]+x}" ]; then
-      warn "$file:$n: duplicate key '$key' in [$sec]; the first value stays"
+      conf_warn "$file:$n: duplicate key '$key' in [$sec]; the first value stays" "$twice"
       continue
     fi
     parse_value "$rest" || { warn "$file:$n: $REASON"; continue; }
@@ -5200,11 +5267,11 @@ check_new_build_folders() {
     abs=$(realpath -m -- "$abs")
     # sbx-base/ itself: its Dockerfile is a top-level file of the snapshot
     if [ "$abs" = "$base" ]; then
-      [ -f "$FETCH_NEW/Dockerfile" ] || problem "$b/Dockerfile missing"
+      [ -f "$FETCH_NEW/Dockerfile" ] || dockerfile_missing "$b" "$img"
       continue
     fi
     [[ $abs == "$base"/* ]] || continue
-    [ -f "$FETCH_NEW/${abs#"$base"/}/Dockerfile" ] || problem "$b/Dockerfile missing"
+    [ -f "$FETCH_NEW/${abs#"$base"/}/Dockerfile" ] || dockerfile_missing "$b" "$img"
   done
 }
 

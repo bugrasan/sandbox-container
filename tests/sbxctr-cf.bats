@@ -442,7 +442,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   no_prog_prefix
-  output_has_error "source missing: mnt-home/.nope"
+  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
 }
 
 # Sets up a validate run whose error has a two-line detail: a repo list with
@@ -1310,6 +1310,36 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error_start "$USER_CFG:1:"
 }
 
+# Runs config validate on a project file with the lines $2..., and fails unless
+# line 3 is an error with the text $1, and the only one
+proj_line_error() {
+  local want=$1
+  shift
+  write_proj "$@"
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ] || { echo "status $status" >&2; return 1; }
+  output_has_status "$PROJ_CFG:3 Error $want" || return 1
+  [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "CM-09 O99 validate names the fix of an unknown or duplicate section or key" {
+  local see="remove it, or see '$RUN_HINT config keys'" one='remove one of them'
+  proj_line_error "unknown key 'bogus'; $see" '[project]' '# x' 'bogus = "1"'
+  proj_line_error "invalid key 'Bad'; $see" '[project]' '# x' 'Bad = "1"'
+  proj_line_error "unknown section [nope]; skipping its keys; $see" \
+    '[project]' 'name = "demo"' '[nope]'
+  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays; $one" \
+    '[project]' 'base_ref = "v7"' 'base_ref = "v7"'
+  proj_line_error "section [agent] appears twice; $one" '[agent]' '# x' '[agent]'
+}
+
+@test "CM-09 O99 other commands keep the warnings of the config file as they are" {
+  write_proj '[project]' 'bogus = "1"'
+  run --separate-stderr "$SCRIPT" config show
+  [ "$status" -eq 0 ]
+  stderr_has_line "sbxctr.sh: warning: $PROJ_CFG:2: unknown key 'bogus'"
+}
+
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
   write_proj '[project]' 'code_dir = "/p"'
   run --separate-stderr "$SCRIPT" config validate
@@ -1410,7 +1440,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope"
+  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
 }
 
 @test "validation: symlink source exits 1" {
@@ -1419,7 +1449,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file link
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  [[ "$output" == *" Error "*"symlink"* ]]
+  output_has_error "source mnt-home/link is a symlink; use the real file or folder"
 }
 
 @test "validation: a symlinked parent of a source exits 1" {
@@ -1444,7 +1474,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .claude .claude
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "duplicate source '.claude'"
+  output_has_error "duplicate source '.claude'; remove one of them"
 }
 
 @test "validation: all errors are reported before exit 1" {
@@ -1452,9 +1482,9 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope1 .claude .claude .nope2
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope1"
-  output_has_error "source missing: mnt-home/.nope2"
-  output_has_error "duplicate source '.claude'"
+  output_has_error "source missing: mnt-home/.nope1; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope2; create it, or remove the entry"
+  output_has_error "duplicate source '.claude'; remove one of them"
 }
 
 @test "validation: commented entries are ignored" {
@@ -1519,7 +1549,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error_start "duplicate target 'x'"
+  output_has_error "duplicate target 'x'; remove one of them"
 }
 
 @test "validation: loose line with a duplicate target exits 1 (O69)" {
@@ -1548,7 +1578,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error_start "nested targets"
+  grep -Eq " Error nested targets '.*' and '.*'; remove one of them\$" <<<"$output"
 }
 
 # --- CF-07: TOML warnings of the other verbs ---

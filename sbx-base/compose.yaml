@@ -1,7 +1,7 @@
 # CFG-01-compose: ARC-01 as one compose file – agent without network, Squid sidecar, Unix-socket bridge
 # Base file of the sbxctr project layout (docs/spec-layout-v2.md); shadow it with 'sbxctr shadow compose.yaml'
 # Run it through sbxctr: it sets SBXI_NAME, SBX_SQUID_CONF, the image variables, and COMPOSE_FILE
-# Relative paths start at sbx-base/ or sbx-local/; ../ is the project folder _<name>
+# Relative paths start at sbx-base/ or sbx-local/; ../ is the project folder
 # The agent sees only mnt-workspaces/ and mnt-home/ entries, never sbx-base/ or sbx-local/: it could otherwise rewrite its own policy
 # Containers are named <name>.<service>; the network and volume keep compose names
 # Optional override: compose.broker.yaml adds the GitHub token broker ([broker] enabled = "on")

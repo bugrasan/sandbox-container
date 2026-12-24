@@ -381,9 +381,9 @@ installed_copy() {
 @test "pm: without docker-compose on PATH exits 1" {
   rm "$TMP/stubs/docker-compose"
   hide_command docker-compose
-  run "$SCRIPT" pm ps
-  [ "$status" -eq 1 ]
-  [[ "$output" == *docker-compose* ]]
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_error_hint "docker-compose not found" \
+    "install it; '$RUN_HINT doctor' lists the required tools"
   log_lacks systemctl
 }
 

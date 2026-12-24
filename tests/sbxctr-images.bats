@@ -358,8 +358,13 @@ ran_without_override() {
   mkdir -p "$LOCAL/images/agent"
   set_key agent build sbx-local/images/agent
   sbx up
-  assert_runtime_error "sbx-local/images/agent/Dockerfile missing"
+  assert_error_hint "sbx-local/images/agent/Dockerfile missing" \
+    "add it, or change build in [agent]"
   no_compose_call
+  # O99: config validate holds the same step in its error line
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-local/images/agent/Dockerfile missing; add it, or change build in [agent]"
 }
 
 @test "BI-03 O33 agent build args: AGENT_UID, AGENT_GID, and BASE_IMAGE only when set" {
@@ -725,17 +730,17 @@ STUB
 }
 
 @test "IM-05 AD-75 a malformed IMAGES.lock record is an error in up, images update, and config validate" {
-  local bad
+  local bad fix="delete the file and run '$RUN_HINT images lock'"
   for bad in "SBX_AGENT_IMAGE	$LOCKED_AGENT" "SBX_AGENT_IMAGE $AGENT_REF $LOCKED_AGENT" \
     "SBX_SOCKET_IMAGE	x:1	$LOCKED_AGENT" "SBX_AGENT_IMAGE	$AGENT_REF	ghcr.io/x:1"; do
     printf '# sbxctr image lock\n\n%s\n' "$bad" >"$LOCAL/IMAGES.lock"
     sbx up
-    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx images update
-    assert_runtime_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx config validate
     [ "$status" -eq 1 ]
-    output_has_error "sbx-local/IMAGES.lock:3: malformed record" || { echo "record: $bad" >&2; return 1; }
+    output_has_error "sbx-local/IMAGES.lock:3: malformed record; $fix" || { echo "record: $bad" >&2; return 1; }
   done
   log_lacks 'docker-compose up'
 }

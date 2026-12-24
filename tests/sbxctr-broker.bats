@@ -789,6 +789,16 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   [ "$(grep -c "gh_apps_token_repos is not set" <<<"$output")" -eq 1 ]
 }
 
+@test "O99 a permission listed twice has its fix in validate and as the hint of up" {
+  broker_fixture
+  export SBXCTR_GH_APPS_TOKEN_PERMS=contents:read,contents:write
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  output_has_status "settings Error gh_apps_token_perms lists 'contents' twice; remove one of them"
+  run --separate-stderr "$SCRIPT" up
+  assert_error_hint "gh_apps_token_perms lists 'contents' twice" 'remove one of them'
+}
+
 @test "config validate: complete broker settings print broker settings OK (CF-57)" {
   broker_fixture
   run "$SCRIPT" config validate
