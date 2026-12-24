@@ -347,7 +347,7 @@ Next steps:
 @test "V7-14 an empty --repo or --name exits 2 without reading stdin" {
   run_init_input $'demo\n'"$REPO"$'\ny' --name demo --repo ""
   [ "$status" -eq 2 ]
-  [ "$output" = "sbxctr.sh: init: --repo required, not empty
+  [ "$output" = "sbxctr.sh: error: init: --repo required, not empty
 see 'sbxctr.sh help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
   run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/_"
@@ -370,7 +370,7 @@ see 'sbxctr.sh help init'" ]
   assert_usage_error 'init: --base-repo given twice' init
   run_here --here
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: init: --here given twice"* ]]
+  [[ "$stderr" == "sbxctr.sh: error: init: --here given twice"* ]]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -1518,7 +1518,7 @@ Next steps:
   [ "$status" -eq 1 ]
   output_has_line "Project folder: $HERE"
   output_has_line "Clone:          $REPO into mnt-workspaces/project/"
-  [[ "$stderr" == *"sbxctr.sh: aborted"* ]]
+  [[ "$stderr" == *"sbxctr.sh: error: aborted"* ]]
   [ -z "$(ls -A "$HERE")" ]
 }
 

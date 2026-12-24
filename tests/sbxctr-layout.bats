@@ -53,7 +53,7 @@ fetch_hint() {
 # HN-05 hint block for root $2 (default $DEMO), exit 1
 assert_fetch_error() {
   local want
-  want="sbxctr.sh: $1"$'\n'"$(fetch_hint "${2:-$DEMO}")"
+  want="sbxctr.sh: error: $1"$'\n'"$(fetch_hint "${2:-$DEMO}")"
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
     printf 'stderr differs\nwant:\n%s\ngot:\n%s\n' "$want" "$stderr" >&2
@@ -616,7 +616,7 @@ log_git() {
   set_base_repo acme/sbx
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: cannot fetch v7 from https://github.com/acme/sbx.git: "* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v7 from https://github.com/acme/sbx.git: "* ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -626,7 +626,7 @@ log_git() {
     set_base_repo "$v"
     sbx update
     [ "$status" -eq 1 ]
-    [[ ${stderr%%$'\n'*} == "sbxctr.sh: cannot fetch v7 from $v: "* ]] ||
+    [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v7 from $v: "* ]] ||
       { echo "$v: $stderr" >&2; return 1; }
   done
 }
@@ -675,7 +675,7 @@ log_git() {
   set_base_repo "$TMP/ws-link/sbx.git"
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: base_repo "*" is writable by the agent" ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: base_repo "*" is writable by the agent" ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -1007,7 +1007,7 @@ no_container_action() {
   export STUB_UNAME=Darwin STUB_MACHINE_STATE=stopped STUB_PS_RC=125
   sbx down
   [ "$status" -eq 1 ]
-  [[ $stderr == "sbxctr.sh: podman machine is not running"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == "sbxctr.sh: error: podman machine is not running"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 # --- update (CM-05) ---
@@ -1199,7 +1199,7 @@ no_container_action() {
   mkdir -p "$LOCAL/images"
   sbx shadow images
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: 'images' is not a base file"* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: 'images' is not a base file"* ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -2174,7 +2174,7 @@ EOF
   done
   run --separate-stderr "$SCRIPT" help config policy
   [ "$status" -eq 2 ]
-  [[ $stderr == "sbxctr.sh: help: unknown topic "* ]]
+  [[ $stderr == "sbxctr.sh: error: help: unknown topic "* ]]
 }
 
 @test "V7-09 config policy is an unknown command" {
@@ -2492,14 +2492,14 @@ EOF2
   write_conf '[user]' 'hints = "off"'
   sbx shadow nope.conf
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: 'nope.conf' is not a base file" ]
+  [ "$stderr" = "sbxctr.sh: error: 'nope.conf' is not a base file" ]
 }
 
 @test "HN-02 S13.3 env SBXCTR_HINTS=off drops the hint lines and beats the user file" {
   write_conf '[user]' 'hints = "on"'
   SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" shadow nope.conf
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: 'nope.conf' is not a base file" ]
+  [ "$stderr" = "sbxctr.sh: error: 'nope.conf' is not a base file" ]
 }
 
 @test "HN-02 an invalid hints value warns once and counts as on" {

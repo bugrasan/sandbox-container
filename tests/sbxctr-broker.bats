@@ -245,7 +245,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   run --separate-stderr "$SCRIPT" pm start
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: warning: $CONF:2: 'gh_apps_token_repos' is a project setting; put it in the sbxctr.toml of the project"
-  stderr_has_line "sbxctr.sh: $REPOS_UNSET"
+  stderr_has_line "sbxctr.sh: error: $REPOS_UNSET"
   no_compose_call
 }
 

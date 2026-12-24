@@ -29,12 +29,12 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
 - PR-04 On failure the script prints to stderr and exits 1:
 
   ```text
-  sbxctr: util-linux getopt not found: 'getopt -T' must exit 4
+  sbxctr: error: util-linux getopt not found: 'getopt -T' must exit 4
     Linux: install util-linux
     macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH
   ```
 
-  - the first line starts with `<PROG>: `; the two hint lines are indented by two spaces and printed verbatim
+  - the first line starts with `<PROG>: error: `; the two hint lines are indented by two spaces and printed verbatim
   - reference for the macOS formula: https://formulae.brew.sh/formula/gnu-getopt (keg-only)
 - PR-05 The sourcing hint reads `load bash completion with:  eval "$(sbxctr completion bash)"` (bash) and `load zsh completion with:  eval "$(sbxctr completion zsh)"` (zsh), after the first line `<PROG>: run this file as a command with bash; do not source it`
 - PR-06 The script requires bash 4+ as today; nothing else changes about shell requirements
@@ -73,11 +73,11 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
 - ER-01 Usage errors (exit 2) print two lines to stderr and no usage text:
 
   ```text
-  sbxctr: config gen: unknown option '--bogus'
+  sbxctr: error: config gen: unknown option '--bogus'
   see 'sbxctr help config'
   ```
 
-  - line 1 is `<PROG>: <message>`
+  - line 1 is `<PROG>: error: <message>`
   - line 2 is `see '<PROG> help <topic>'`; `<topic>` is the group for commands inside a group (`config`, `pm`), the command name for other commands (`init`, `exec`), and empty at top level (`see 'sbxctr help'`)
 - ER-02 Message formats (`<cmd>` is the canonical words: `config gen`, `pm up`, `init`; aliases are never used in messages)
   - top level unknown word: `unknown command '<word>'`
@@ -88,12 +88,12 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   - extra operand: `<cmd>: unexpected argument '<arg>'`
   - exclusion: `<cmd>: <a> and <b> exclude each other`
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
-- ER-03 Runtime errors (exit 1) print one line `<PROG>: <message>` to stderr, with no `see` line
+- ER-03 Runtime errors (exit 1) print one line `<PROG>: error: <message>` to stderr, with no `see` line
 - ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
 - ER-05 (superseded by OUT-10 for version 7) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
-  `<PROG>: no project root found: no sbxctr.toml in <cwd> or above; run '<RUN> init --here' in the project folder, or create a project with 'init'`
+  `<PROG>: error: no project root found: no sbxctr.toml in <cwd> or above; run '<RUN> init --here' in the project folder, or create a project with 'init'`
   - `<cwd>` is `pwd -P`
 
 ## H – help
@@ -518,7 +518,7 @@ Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section 
   - the checks read the config only: `--max-runtime` and `--revoke-grace` do not exist for `validate`
 - CF-57 Success prints `<PROG>: broker settings OK` on stdout; with the broker off the check prints nothing
 - CF-58 `--user` skips the start check of CF-56, including `proxy_timeout`: `gh_apps_token_repos` and `squid.conf` need a project
-- CF-59 `up`, `start`, and `broker-restart` print every setting problem (`broker-restart`: broker only) from the same function as `<PROG>: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
+- CF-59 `up`, `start`, and `broker-restart` print every setting problem (`broker-restart`: broker only) from the same function as `<PROG>: error: <reason>` lines (the messages of CFG-10 to CFG-12 and CFG-21 stay) and exit 1 before any compose call; `broker-check` runs the same settings checks without the preflight
 
 ### `config policy [--force|--diff]`
 
@@ -1052,7 +1052,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - commands with status lines take the option: `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `images lock`, `images update`, `install`, `completion` (its install form), and `doctor`; commands whose output comes from `docker-compose` do not
 - OUT-05 Label lines: `<Label>: <value>`, padded after the colon to the longest label of the block plus one space, as `git log` writes `Date:   ` next to `Author: `
 - OUT-06 Command blocks: a blank line (O67), `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
-- OUT-07 Diagnostics stay on stderr as before: `<PROG>: error: ...`, `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); status lines never carry the `<PROG>:` prefix (O62)
+- OUT-07 Diagnostics stay on stderr: `<PROG>: error: ...` for every error, with exit 1 and 2 (O106), `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); the program name shows who speaks between the lines of podman, Compose, and Git; status lines never carry the `<PROG>:` prefix (O62)
 - OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
   - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set in <root>/sbxctr.toml; add name = "app" under [project]`
   - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr

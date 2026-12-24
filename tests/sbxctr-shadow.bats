@@ -261,7 +261,7 @@ Next steps:
   : >"$STUB_LOG"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   grep -Eq "$(stale_hint_re squid.conf)" <<<"$stderr"
   [[ $stderr != *"stale shadow: compose.podman.yaml"* ]]
   no_compose_call
@@ -272,7 +272,7 @@ Next steps:
   remove_base acceptance.sh
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: stale shadow: acceptance.sh (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: acceptance.sh (base changed since the shadow)"
   no_compose_call
 }
 
@@ -310,7 +310,7 @@ Next steps:
   change_base squid.conf '# changed'
   sbx up --unsafe
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   no_compose_call
 }
 
@@ -601,7 +601,7 @@ Next steps:
   agent_network_host
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent network_mode is 'host', not none"
+  stderr_has_line "sbxctr.sh: error: invariant: agent network_mode is 'host', not none"
   # IV-03 with HN-01: the refusal line, then its hint line, end stderr
   [[ $(tail -n 2 <<<"$stderr" | head -n 1) =~ ^(sbxctr\.sh:\ )?refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
     { echo "$stderr" >&2; return 1; }
@@ -614,7 +614,7 @@ Next steps:
   agent_cap_add '[NET_ADMIN]'
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent cap_add adds NET_ADMIN"
+  stderr_has_line "sbxctr.sh: error: invariant: agent cap_add adds NET_ADMIN"
   log_lacks 'docker-compose up'
 }
 
@@ -650,7 +650,7 @@ Next steps:
   agent_cap_drop_net_raw
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent cap_drop does not contain ALL"
+  stderr_has_line "sbxctr.sh: error: invariant: agent cap_drop does not contain ALL"
   log_lacks 'docker-compose up'
 }
 
@@ -659,7 +659,7 @@ Next steps:
   agent_bind ../sbx-local
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -669,7 +669,7 @@ Next steps:
   printf 'services:\n  agent:\n    volumes:\n      - "../sbx-base/squid.conf:/home/vscode/squid.conf:ro"\n' >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -679,7 +679,7 @@ Next steps:
   printf 'services:\n  agent:\n    volumes:\n      - "..:/home/vscode/proj"\n' >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -688,7 +688,7 @@ Next steps:
   agent_bind /
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -697,7 +697,7 @@ Next steps:
   agent_bind ../sbxctr.toml
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -708,7 +708,7 @@ Next steps:
   printf 'services:\n  agent:\n    volumes:\n      - "%s:/home/vscode/cfg:ro"\n' "$XDG_CONFIG_HOME/sbxctr" >"$MOUNTS_FILE"
   sbx up
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: invariant: agent mounts $XDG_CONFIG_HOME/sbxctr, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
+  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $XDG_CONFIG_HOME/sbxctr, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
   log_lacks 'docker-compose up'
 }
 
@@ -766,7 +766,7 @@ readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT 
   config_fails
   sbx up
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $CONFIG_ERR_LINE
+  [ "$stderr" = "sbxctr.sh: error: $CONFIG_ERR_LINE
 hint: $OLD_BASE_HINT" ] || { echo "$stderr" >&2; return 1; }
   log_lacks 'docker-compose up'
 }

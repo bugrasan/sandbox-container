@@ -32,7 +32,7 @@ teardown() {
 # the see line; $1 is the message, $2 the help topic; needs
 # `run --separate-stderr`
 usage_err_is() {
-  local want="sbxctr.sh: $1"$'\n'"see 'sbxctr.sh help${2:+ $2}'"
+  local want="sbxctr.sh: error: $1"$'\n'"see 'sbxctr.sh help${2:+ $2}'"
   [ "$status" -eq 2 ] || { echo "status $status" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -41,7 +41,7 @@ usage_err_is() {
 # ER-07 lines for the working folder $1 (V7-20: the hint names PROG; HN-03:
 # the next step moves to the hint line)
 no_project_msg() {
-  printf "sbxctr.sh: no project root found: no sbxctr.toml in %s or above\nhint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" "$1"
+  printf "sbxctr.sh: error: no project root found: no sbxctr.toml in %s or above\nhint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" "$1"
 }
 
 # Rows KEY|VALUE|SCOPE as the table of config show (CF-12): columns padded to
@@ -1025,14 +1025,14 @@ multiline_detail() {
   echo mine >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $USER_CFG exists
+  [ "$stderr" = "sbxctr.sh: error: $USER_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   [ "$(cat "$USER_CFG")" = mine ]
   rm "$USER_CFG"
   ln -s "$TMP/nowhere" "$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $USER_CFG exists
+  [ "$stderr" = "sbxctr.sh: error: $USER_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   [ -L "$USER_CFG" ]
 }
@@ -1040,7 +1040,7 @@ hint: use --force to replace it (a backup is kept)" ]
 @test "CF-34 gen --project without a mode flag fails: the project file exists" {
   run --separate-stderr "$SCRIPT" config gen --project
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: $PROJ_CFG exists
+  [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   cmp "$PROJ_CFG" "$FIXTURE/project/sbxctr.toml"
 }
@@ -1396,7 +1396,7 @@ proj_line_error() {
   [ "$status" -eq 1 ]
   output_has_status "$PROJ_CFG OK"
   [[ "$output" != *"local files OK"* ]]
-  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: $BASE missing
+  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: error: $BASE missing
 hint: run 'sbxctr.sh update'" ]
 }
 

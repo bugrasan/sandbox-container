@@ -232,7 +232,7 @@ ran_without_override() {
   set_key agent image 'ghcr.io/me/a b:1'
   sbx up
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
     { echo "$stderr" >&2; return 1; }
   no_compose_call
 }
@@ -458,7 +458,7 @@ ran_without_override() {
   sbx build
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
   [[ $stderr == *"set build in [agent], [proxy], or [broker] of sbxctr.toml"* ]]
   no_compose_call
 }
@@ -481,7 +481,7 @@ ran_without_override() {
 @test "BI-05 up --build without a build key is the usage error of build" {
   sbx up --build
   [ "$status" -eq 2 ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
   log_lacks 'docker-compose up'
 }
 

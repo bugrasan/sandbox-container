@@ -10,11 +10,11 @@
 # calling shell; plain POSIX syntax keeps this block parseable by bash and zsh
 # shellcheck disable=SC2317
 if [ -n "${ZSH_VERSION-}" ]; then
-  printf '%s\n' 'sbxctr.sh: run this file as a command with bash; do not source it' \
+  printf '%s\n' 'sbxctr.sh: error: run this file as a command with bash; do not source it' \
     'load zsh completion with:  eval "$(sbxctr completion zsh)"' >&2
   return 2 2>/dev/null || exit 2
 elif (return 0 2>/dev/null); then
-  printf '%s\n' 'sbxctr.sh: run this file as a command with bash; do not source it' \
+  printf '%s\n' 'sbxctr.sh: error: run this file as a command with bash; do not source it' \
     'load bash completion with:  eval "$(sbxctr completion bash)"' >&2
   return 2
 fi
@@ -41,7 +41,7 @@ unset POSIXLY_CORRECT GETOPT_COMPATIBLE
 getopt_rc=0
 getopt -T >/dev/null 2>&1 || getopt_rc=$?
 if [ "$getopt_rc" -ne 4 ]; then
-  printf '%s\n' "$PROG: util-linux getopt not found: 'getopt -T' must exit 4" \
+  printf '%s\n' "$PROG: error: util-linux getopt not found: 'getopt -T' must exit 4" \
     '  Linux: install util-linux' \
     '  macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH' >&2
   exit 1
@@ -71,9 +71,13 @@ INIT_FAILED=0
 # Words and topic that uerr prints; parse_opts and the group dispatchers set them
 CMD_NAME='' SEE=''
 
+# Prints the error $* in the one form of all error lines (O106); the program
+# name tells it apart from the output of podman, Compose, and Git
+err_line() { echo "$PROG: error: $*" >&2; }
+
 # Usage error: two lines on stderr, no usage text, exit 2
 uerr() {
-  echo "$PROG: ${CMD_NAME:+$CMD_NAME: }$*" >&2
+  err_line "${CMD_NAME:+$CMD_NAME: }$*"
   echo "see '$PROG help${SEE:+ $SEE}'" >&2
   exit 2
 }
@@ -586,7 +590,7 @@ die() {
   [ -n "${2-}" ] || split_message "$1"
   # the switch is read first, so its warning comes before the error line
   hints_on || true
-  echo "$PROG: $ERR_MSG" >&2
+  err_line "$ERR_MSG"
   print_hint "${2:-${ERR_HINT:-$(default_hint)}}"
   exit 1
 }
@@ -1660,7 +1664,7 @@ report_problems() {
   hints_on || true
   for p in "${PROBLEMS[@]}"; do
     split_fix "$p"
-    echo "$PROG: error: $ERR_MSG" >&2
+    err_line "$ERR_MSG"
     print_hint "$ERR_HINT"
   done
   [ -n "$ERR_HINT" ] || print_hint "$(default_hint)"
@@ -1853,7 +1857,7 @@ check_stale() {
   # ST-02, HN-01: the last stale line is the error line of die, and the
   # step for the first stale shadow is its hint
   for n in "${stale[@]:0:${#stale[@]}-1}"; do
-    echo "$PROG: stale shadow: $n (base changed since the shadow)" >&2
+    err_line "stale shadow: $n (base changed since the shadow)"
   done
   n=${stale[0]}
   die "stale shadow: ${stale[-1]} (base changed since the shadow)" \
@@ -2076,7 +2080,7 @@ up_invariants() {
     warn "--unsafe: starting despite failed invariant checks"
     return 0
   fi
-  for t in "${INVARIANTS[@]}"; do echo "$PROG: invariant: $t" >&2; done
+  for t in "${INVARIANTS[@]}"; do err_line "invariant: $t"; done
   die "refusing to start; fix the compose files or pass --unsafe" "$INVARIANT_FIX"
 }
 
@@ -2895,7 +2899,7 @@ build_services() {
   done
   ((${#BUILD_SVCS[@]} == 0)) || return 0
   if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
-  echo "$PROG: $CMD_NAME: nothing to build" >&2
+  err_line "$CMD_NAME: nothing to build"
   print_hint "set build in [agent], [proxy], or [broker] of sbxctr.toml"
   echo "see '$PROG help${SEE:+ $SEE}'" >&2
   exit 2
@@ -3199,9 +3203,8 @@ check_settings() {
       st_line err settings Error "$p${hint:+; $hint}"
       continue
     fi
-    if [ -n "$label" ]; then echo "$PROG: $label$p" >&2; continue; fi
     if [ -n "$hint" ]; then ERR_MSG=$p ERR_HINT=$hint; else split_message "$p"; fi
-    echo "$PROG: $ERR_MSG" >&2
+    err_line "$ERR_MSG"
     print_hint "$ERR_HINT"
   done
   if [ -z "$label" ] && ((${#BR_PROBLEMS[@]})) && [ -z "$ERR_HINT" ]; then
@@ -4381,9 +4384,9 @@ init_fetch() {
     # its hint lines follow it, Git's last lines (FETCH_TAIL) come before it.
     # Output that does not end so (no die) gives its last line as the error
     out=$'\n'$out hint=''
-    err=${out##*$'\n'"$PROG: "} pre=${out%$'\n'"$PROG: "*}
+    err=${out##*$'\n'"$PROG: error: "} pre=${out%$'\n'"$PROG: error: "*}
     if [[ $err == *$'\n'* ]]; then hint=${err#*$'\n'} err=${err%%$'\n'*}; fi
-    if [[ $out != *$'\n'"$PROG: "* || ( -n $hint && $hint != "hint: "* ) ]]; then
+    if [[ $out != *$'\n'"$PROG: error: "* || ( -n $hint && $hint != "hint: "* ) ]]; then
       err=${out##*$'\n'} hint='' pre=${out%$'\n'*}
     fi
     hint=${hint#hint: }

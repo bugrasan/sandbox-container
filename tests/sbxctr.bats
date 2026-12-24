@@ -243,7 +243,7 @@ installed_copy() {
   run "$INSTALLED" pm ps
   [ "$status" -eq 1 ]
   [[ "$output" == *"no sbxctr.toml in $TMP or above"$'\n'"hint: run 'sbxctr init --here' in the project folder"* ]]
-  [[ "$output" == "sbxctr: no project root found"* ]]
+  [[ "$output" == "sbxctr: error: no project root found"* ]]
   no_compose_call
 }
 

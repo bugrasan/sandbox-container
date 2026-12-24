@@ -1052,7 +1052,7 @@ assert_usage() {
 # line "see '<PROG> help $2'" ($2 may be empty); $3 is PROG (default sbxctr.sh)
 assert_usage_error() {
   local prog=${3:-sbxctr.sh} want
-  want="$prog: $1"$'\n'"see '$prog help${2:+ $2}'"
+  want="$prog: error: $1"$'\n'"see '$prog help${2:+ $2}'"
   [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
     printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2
@@ -1066,7 +1066,7 @@ assert_usage_error() {
 # only by lines indented two spaces (HN-03), and nothing else; $2 is PROG
 # (default sbxctr.sh); with $3 the hint line must be "hint: $3"
 assert_runtime_error() {
-  local want="${2:-sbxctr.sh}: $1" l n=0 bad=0
+  local want="${2:-sbxctr.sh}: error: $1" l n=0 bad=0
   [ "$status" -eq 1 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   while IFS= read -r l; do
     n=$((n + 1))
@@ -1094,7 +1094,7 @@ assert_error_hint() {
 # (HN-01; for errors that are not the only stderr line)
 hint_after() {
   local next
-  next=$(awk -v l="sbxctr.sh: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
+  next=$(awk -v l="sbxctr.sh: error: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
   [ "$next" = "hint: $2" ] || {
     printf 'line after "%s" is "%s", not "hint: %s"\nstderr:\n%s\n' "$1" \
       "$next" "$2" "$stderr" >&2

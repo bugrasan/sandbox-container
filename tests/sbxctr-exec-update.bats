@@ -58,7 +58,7 @@ no_podman_call() {
 # exec and update tests run without --separate-stderr
 assert_usage_output() {
   local want
-  want=$(printf 'sbxctr.sh: %s\nsee '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
+  want=$(printf 'sbxctr.sh: error: %s\nsee '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
@@ -176,7 +176,7 @@ WARNING='warning: rebuilding removes the containers and volumes; uncommitted wor
   cd "$PLAIN"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above
+  [ "$output" = "sbxctr.sh: error: no project root found: no sbxctr.toml in $PLAIN or above
 hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
   no_podman_call
 }
@@ -221,7 +221,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   hide_command podman
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "sbxctr.sh: podman not found" ]
+  [ "${lines[0]}" = "sbxctr.sh: error: podman not found" ]
   [[ ${lines[1]} == "hint: "* ]]
 }
 
@@ -444,7 +444,7 @@ sbx-base/ Up to date v7" ]
   cd "$PLAIN"
   run "$SCRIPT" update
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: no project root found: no sbxctr.toml in $PLAIN or above
+  [ "$output" = "sbxctr.sh: error: no project root found: no sbxctr.toml in $PLAIN or above
 hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
   log_lacks curl
 }
@@ -669,7 +669,7 @@ first_line() {
   export SBXCTR_BASE_REF=v99
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
-  [[ "$stderr" == "sbxctr.sh: ref 'v99' not found in "* ]]
+  [[ "$stderr" == "sbxctr.sh: error: ref 'v99' not found in "* ]]
   [[ "$stderr" != *rebuilding* ]]
   no_compose_call
 }
@@ -756,7 +756,7 @@ STUB
   run --separate-stderr "$SCRIPT" update --rebuild
   [ "$status" -eq 1 ]
   output_has_status "sbx-base/ Updated v7 -> v8"
-  stderr_has_line "sbxctr.sh: stale shadow: squid.conf (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   [ "$(manifest_value version)" = v8 ]
   no_compose_call
   [ ! -e "$LOCAL/.lifecycle.lock" ]

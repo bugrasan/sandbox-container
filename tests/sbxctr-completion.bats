@@ -1508,7 +1508,7 @@ $dir/sbx Linked" ]
 @test "PR-05 sourcing in bash prints the eval hint and returns 2" {
   run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
+  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
   output_has_line 'load bash completion with:  eval "$(sbxctr completion bash)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
@@ -1517,7 +1517,7 @@ $dir/sbx Linked" ]
 @test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
   run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: run this file as a command with bash; do not source it"
+  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
   output_has_line 'load zsh completion with:  eval "$(sbxctr completion zsh)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]

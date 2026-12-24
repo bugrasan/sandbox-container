@@ -313,7 +313,7 @@ assert_getopt_failure() {
 @test "ER-01 an unknown option prints exactly the message and the see line" {
   run --separate-stderr "$SCRIPT" config gen --bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: config gen: unknown option '--bogus'
+  [ "$stderr" = "sbxctr.sh: error: config gen: unknown option '--bogus'
 see 'sbxctr.sh help config'" ]
   [ -z "$output" ]
 }
@@ -1056,7 +1056,7 @@ CHILD
   assert_usage_error "help: unknown topic 'bogus'" ""
   run --separate-stderr "$SCRIPT" help pm bogus
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: help: unknown topic '"*"'"$'\n'"see 'sbxctr.sh help'" ]]
+  [[ "$stderr" == "sbxctr.sh: error: help: unknown topic '"*"'"$'\n'"see 'sbxctr.sh help'" ]]
   run --separate-stderr "$SCRIPT" help uc
   assert_usage_error "help: unknown topic 'uc'" ""
   run --separate-stderr "$SCRIPT" help mark

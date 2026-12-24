@@ -1306,7 +1306,10 @@ Decision:
   - elapsed times were part of the first version and are removed (O77): they differ between runs and rarely help
 - Lines are only appended, as systemd does on its console; the `tty` mode only rewrites the working line of the current slow step, and `plain` never rewrites (OUT-04, `--progress` and `SBXCTR_PROGRESS`, as in BuildKit)
 - `init` prints no plan; `--interactive` shows the inputs and asks before any change; a failed step that later steps need stops `init`
-- Diagnostics stay on stderr with the `<PROG>:` prefix; check commands report problems as status lines on stdout
+- Diagnostics stay on stderr as `<PROG>: error: ...` and `<PROG>: warning: ...` (O106)
+  - container tools have no common form: podman (`Error:`) and buildx (`ERROR:`) mark errors but do not name themselves, while docker and Compose mostly print the bare text
+  - the program name stays, because `sbxctr` output mixes with the lines of these tools
+- Check commands report problems as status lines on stdout
 - Label lines align values after the colon, as `git log` does
 
 Consequences:

@@ -241,7 +241,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - ST-01 The key `[project] stale_shadow` takes `refuse` (default) or `warn`; any other value: `stale_shadow '<v>' is invalid; use refuse or warn`, exit 1
 - ST-02 `up` checks the shadows after the settings checks and before any compose command
-  - `refuse`: prints `<PROG>: stale shadow: <f> (base changed since the shadow)` per file, then `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
+  - `refuse`: prints `<PROG>: error: stale shadow: <f> (base changed since the shadow)` per file, then `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
   - `warn`: prints `warning: stale shadow: <f>; see '<RUN> diff <f>'` per file and continues
 - ST-03 `update` never refuses for stale shadows; it lists the shadows that became stale and exits 0 (O5)
 - ST-04 `--unsafe` does not skip the stale check
@@ -256,7 +256,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     - nor a source that contains either folder or `<root>/sbxctr.toml`, or equals `<root>/sbxctr.toml` (for example `..`, `<root>`, or `/`)
     - nor a source inside or containing the user config folder `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr`, or one that equals or contains the user config file (both compared after `realpath -m`, as they may not exist), because the user config holds the same keys as `sbxctr.toml`
   - `read_only` is not checked (D7)
-- IV-02 Each failed check prints `<PROG>: invariant: <text>`:
+- IV-02 Each failed check prints `<PROG>: error: invariant: <text>`:
   - `agent network_mode is '<v>', not none`
   - `agent cap_drop does not contain ALL`
   - `agent cap_add adds <caps>` (comma-separated)

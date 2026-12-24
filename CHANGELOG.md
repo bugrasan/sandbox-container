@@ -89,6 +89,7 @@ There is no migration: a v6 project is created again with `init`, and a v6 `conf
 - `doctor` only warns about Git older than 2.48, and no longer needs `curl` or `tar`
 - Hints name the program as called, never `./sbxctr.sh`, since a project holds no copy of the script
 - Status lines replace the messages `sbxctr: wrote ...`, `installed`, `linked`, `shadowed`, `acknowledged`, `locked`, `set worktree.useRelativePaths`, `would update`, `changed:`, `stale shadows:`, `added:`, `enabled:`, and `disabled:`, and the `ok` and `failed` words of `doctor`; scripts that parse the old lines must change, and should use `--progress plain`
+- Every error line starts with `sbxctr: error:`, like the warnings with `sbxctr: warning:`
 - The release carries `sbxctr.sh` as its only asset; projects fetch the base files from Git
 - `VERSION` is `7`
 
