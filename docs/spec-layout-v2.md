@@ -8,7 +8,7 @@ A v6 project is created again with `init`.
 The command-line rules that do not change stay in `docs/spec-cli.md`; the keys are in `docs/spec-toml-config.md`.
 Every rule has an ID so tests can cite it; the decisions behind them are AD-53 to AD-75 in `docs/arch-decisions.md`.
 AD-67 to AD-71 (todos T1 to T6 from manual testing) replace the release-asset and `file:` sources and the `init` output of the first draft; AD-71 sets the source keys `base_repo` and `base_ref`; AD-72 to AD-75 (todos T7, T9, T10, and Copilot findings) set the image keys, the config sections, and `working_dir`.
-AD-78 to AD-80 set the project name, the optional `working_dir`, the Git identity of the agent, and the explicit repo list of the broker token.
+AD-78 to AD-81 set the project name, the optional `working_dir`, the Git identity of the agent, the explicit repo list of the broker token, and the check for an outdated snapshot.
 Keys are named with their section, as `[agent] working_dir`; the sections are in `docs/spec-toml-config.md`, S13.
 
 ## Conventions
@@ -160,6 +160,17 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - MF-04 `init` and `update` hash every fetched file and write `MANIFEST` with all six record types; there is no release `MANIFEST` (AD-67)
 - MF-05 A fetch fails, and writes nothing, when the fetched commit has no base file: `base snapshot check failed: no base files in <repo> at <ref>`, exit 1 (T9, AD-73)
   - the hashes of `MANIFEST` are written by `sbxctr` right after the fetch, and Git verifies the content, so a fetch does not check them again; `config validate` (CM-09) and `update` (CM-05) use them to find edits in `sbx-base/`
+- MF-06 Version check (O97, AD-81): `up` and `config validate` compare the base version with the `VERSION` of `sbxctr`
+  - only when `source` is the default repo and `version` matches `^v[0-9]+$`, that is, a release tag; a branch or a commit hash has no order, and a fork may number its tags differently
+  - it is a warning, never an error: an older snapshot may still work, and a pinned `base_ref` may be on purpose
+
+  | Case | `sbx-base/  Outdated` |
+  |---|---|
+  | older, `base_ref` is the default | `v7 is older than sbxctr 8; run '<PROG> update'` |
+  | older, `base_ref` is set | `v7 is older than sbxctr 8; set base_ref = "v8" or remove it, then run '<PROG> update'` |
+  | newer | `v8 is newer than sbxctr 7; install a newer sbxctr` |
+
+  - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, before any Compose call
 
 ## SY – sources and fetch
 
@@ -250,7 +261,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
 - IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
-- IV-05 A failing `docker-compose config` dies `docker-compose config failed; run it with COMPOSE_FILE set to see why`, exit 1 (`validate`: error line)
+- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: error line with the hint in its text, O99)
+  - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
 - IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
 
 ## IM – images
@@ -340,7 +352,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `AT-20` (file owner) needs no manual step (O91): the agent creates a file in its working directory below `/workspaces`, or in `/workspaces` when the key is unset; the script compares the owner of the file on the host with your user ID (with `ENGINE=docker`: `AGENT_UID`), prints `PASS` or `FAIL`, and deletes the file through the agent
 - CM-08 `config policy` is removed (O19); `config show` lists, after the project file line, one line per base file: `<f>:` followed by `sbx-local/<f>   [shadow]`, `sbx-local/<f>   [shadow, stale]`, `sbx-local/<f>   [override, untracked]`, or `sbx-base/<f>`; and the line `base:` with `<version> (<source>, <short>)`
 - CM-09 `config validate` (F3), project part, in this order; each check prints one status line on stdout (OUT-01 and OUT-08 of `docs/spec-cli.md`): `OK`, a warning with `!`, or an error with `✘` and the problem text; the exit status is 1 when any error was printed:
-  1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`
+  1. `MANIFEST` format (MF-02), then each `file` record against `sbx-base/`: `sbx-base/<f> was edited (hash differs from MANIFEST)`, `sbx-base/<f> missing`, `sbx-base/<f> is not in MANIFEST`; then the version check (MF-06)
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (`warning: stale shadow: <f>; see '<RUN> diff <f>'`)
   4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), `git_author` (WS-08), and, with the broker on, `gh_apps_token_repos`

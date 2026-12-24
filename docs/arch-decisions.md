@@ -1369,3 +1369,22 @@ Decision:
 
 Consequences:
 - `up` and `config validate` name the missing key, also when the user file turns the broker on for all projects
+
+## AD-81 – two checks for a snapshot that does not match `sbxctr`
+
+Context:
+- `sbxctr.sh` and `sbx-base/` are updated separately, so a new `sbxctr` can meet old base files
+- Tested: when a compose file needs a variable that `sbxctr` no longer exports, `docker-compose config` fails and names the variable, but `sbxctr` hid that message
+
+Decision:
+- `up` and `config validate` warn when the release tag in `MANIFEST` differs from the `VERSION` of `sbxctr` (MF-06)
+- A failing `docker-compose config` shows Compose's own message with the hint to run `update` (IV-05)
+
+Alternatives:
+- Only the version: a branch, a commit hash, and a fork have no comparable version
+- Only Compose's message: an outdated file that still works stays unnoticed
+- A higher `format` in `MANIFEST`: it describes how the file is written, which does not change, and someone would have to raise it by hand
+
+Consequences:
+- Nothing to maintain: tag and `VERSION` are equal by RL-01
+- An outdated snapshot from a branch or a fork that does not make Compose fail stays unnoticed
