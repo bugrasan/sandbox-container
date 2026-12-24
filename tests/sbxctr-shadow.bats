@@ -603,7 +603,7 @@ Next steps:
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: error: invariant: agent network_mode is 'host', not none"
   # IV-03 with HN-01: the refusal line, then its hint line, end stderr
-  [[ $(tail -n 2 <<<"$stderr" | head -n 1) =~ ^(sbxctr\.sh:\ )?refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
+  [[ $(tail -n 2 <<<"$stderr" | head -n 1) =~ ^sbxctr\.sh:\ error:\ refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
     { echo "$stderr" >&2; return 1; }
   [[ $(tail -n 1 <<<"$stderr") == "hint: "* ]]
   log_lacks 'docker-compose up'
@@ -718,7 +718,7 @@ Next steps:
   agent_bind "$TMP/base-link"
   sbx up
   [ "$status" -eq 1 ]
-  grep -q "^sbxctr\.sh: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config$" <<<"$stderr"
+  grep -q "^sbxctr\.sh: error: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config$" <<<"$stderr"
   log_lacks 'docker-compose up'
 }
 
@@ -798,7 +798,7 @@ hint: $OLD_BASE_HINT" ] || { echo "$stderr" >&2; return 1; }
   printf 'x-new: ${SBX_NEW_VARIABLE:?}\n' >>"$LOCAL/compose.yaml"
   sbx up
   [ "$status" -eq 1 ]
-  grep -q '^sbxctr\.sh: docker-compose config failed: .*SBX_NEW_VARIABLE' <<<"$stderr" ||
+  grep -q '^sbxctr\.sh: error: docker-compose config failed: .*SBX_NEW_VARIABLE' <<<"$stderr" ||
     { echo "$stderr" >&2; return 1; }
 }
 

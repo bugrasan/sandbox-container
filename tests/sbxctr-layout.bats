@@ -438,7 +438,7 @@ log_git() {
   [ "$status" -eq 0 ]
   local f m=$PROJ/sbx-base/MANIFEST
   {
-    printf 'format\t1\nversion\tv7\nsource\t%s\nref\tv7\ncommit\t%s\n' \
+    printf 'format\t1\nversion\tv8\nsource\t%s\nref\tv8\ncommit\t%s\n' \
       "$BASE_REPO" "$FIX_COMMIT"
     while IFS= read -r f; do
       printf 'file\t%s\t%s\n' "$(sha_of "$PROJ/sbx-base/$f")" "$f"
@@ -592,7 +592,7 @@ log_git() {
   set_key project base_ref "$sha"
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ cannot\ fetch\ $sha\ from\ $(re_escape "$BASE_REPO"):\ .+$ ]] ||
+  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ error:\ cannot\ fetch\ $sha\ from\ $(re_escape "$BASE_REPO"):\ .+$ ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -600,7 +600,7 @@ log_git() {
   set_base_repo "$TMP/nothing.git"
   sbx update
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ cannot\ fetch\ v8\ from\ $(re_escape "$TMP/nothing.git"):\ [^$'\n']+$ ]] ||
+  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ error:\ cannot\ fetch\ v8\ from\ $(re_escape "$TMP/nothing.git"):\ [^$'\n']+$ ]] ||
     { echo "$stderr" >&2; return 1; }
   fetch_hint "$DEMO" | diff - <(tail -n +2 <<<"$stderr")
 }
@@ -2471,10 +2471,10 @@ EOF2
   ln -s "$TMP" "$DEMO/mnt-home/link"
   sbx up
   [ "$status" -eq 1 ]
-  hint_after "error: source missing: mnt-home/.gone" 'create it, or remove the entry'
-  hint_after "error: source mnt-home/link is a symlink" 'use the real file or folder'
-  hint_after "error: duplicate source '.dup'" 'remove one of them'
-  hint_after "error: nested sources '.dup' and '.dup/sub'" 'remove one of them'
+  hint_after "source missing: mnt-home/.gone" 'create it, or remove the entry'
+  hint_after "source mnt-home/link is a symlink" 'use the real file or folder'
+  hint_after "duplicate source '.dup'" 'remove one of them'
+  hint_after "nested sources '.dup' and '.dup/sub'" 'remove one of them'
   # every error has its own step, so there is no default hint
   [[ $stderr != *"to check the project"* ]]
   no_compose_call
@@ -2484,7 +2484,7 @@ EOF2
   write_mounts_file
   entry ../x x >>"$MOUNTS_FILE"
   sbx up
-  assert_error_hint "error: invalid source '../x': must be relative, without '..' components or '\\'" \
+  assert_error_hint "invalid source '../x': must be relative, without '..' components or '\\'" \
     "run '$RUN_HINT config validate' to check the project, or '$RUN_HINT help up' for the command"
 }
 
