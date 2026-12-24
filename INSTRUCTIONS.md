@@ -529,7 +529,7 @@ git -C <project folder>/mnt-workspaces/<repo> config worktree.useRelativePaths t
 `config validate` warns for each repo without the setting, unless `relative_worktrees` is `off`:
 
 ```text
-warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; 'up' sets it
+ ! mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true; 'up' sets it
 ```
 
 Put worktrees in `mnt-workspaces/worktrees/<repo>/<branch>/`; `sbxctr` does not create them.
@@ -727,7 +727,8 @@ Warnings:
 
 ## 6. Check the configuration (`config validate`, `config show`)
 
-`sbxctr config validate` checks, in this order, and prints each check as a status line (section 1, "Output"): `OK` when it passes, an `Error` line with `✘` for each error, and a line with `!` for each warning:
+`sbxctr config validate` checks, in this order, and prints status lines (section 1, "Output"): one line with `✘` for each error and one with `!` for each warning.
+When no error is found, the config files, the local files (base, shadows, keys, and mounts), and the broker settings each print one `OK` line:
 - the TOML files (`config.toml` and, in a project, `sbxctr.toml`): `<file>  OK`, `<file>  Skipped  not found`, or one `<file>:<line>  Error  <text>` line per problem
 - `sbx-base/` against `MANIFEST`: an edited, missing, or unlisted file is an error, and so is a `MANIFEST` format that this `sbxctr.sh` does not support
 - the version of `sbx-base/` against the version of `sbxctr` (`Outdated`, a warning; see "Update the sandbox")

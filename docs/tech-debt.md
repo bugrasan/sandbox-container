@@ -202,7 +202,7 @@ These cases are judged too rare for more code:
   - Workaround: run `sbxctr down` before you change the name; else set the old name back and run it
 - The original project was moved, and then a copy with the same name is started: the copy takes over the containers of the original
 - A project was moved, and later a new folder appears at the old path: CM-11 refuses, because some containers keep the old folder in their label (RV-09)
-  - Workaround: `docker-compose -p <name> down -v` removes the containers and volumes without the compose files
+  - Workaround: remove or rename the folder at the old path; or run `docker-compose -p <name> down -v`, with `DOCKER_HOST` set to the Podman socket (`unix://$XDG_RUNTIME_DIR/podman/podman.sock` on Linux)
 - A repo in `mnt-workspaces/` has its own compose file, and its folder has the name of the project: `docker-compose up --remove-orphans` in that folder removes the sandbox containers, because Compose sees one project (RV-07)
   - Workaround: give the project another name than the repo
 - After an update of `sbxctr`, `stop` and `down` can fail with an old `sbx-base/`; without a valid `[project] name` they always fail (RV-08)
