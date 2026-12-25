@@ -874,6 +874,8 @@ image = "ghcr.io/<owner>/sbx-proxy:1"
 pull_policy = "daily"
 ```
 
+Such a `pull_policy` follows a moving tag, so the image lock does not hold this service (see "Image lock").
+
 For each service, the first match wins:
 1. The variable of the table above, set in the environment of `sbxctr` and not empty; it ignores `build` and the lock
 2. With `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (see "Local builds"); the lock does not apply
@@ -892,7 +894,7 @@ The file lives in a temporary folder for the run of one command.
 - One record per image: `<variable><TAB><reference><TAB><repo>@sha256:<digest>`
 - For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:1.1.0`; with the `image` key, it is that image
 - The broker image is locked also while the broker is off
-- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, and the `socket` image
+- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, and the `socket` image
 - `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
 - When the base names another image version than the lock, `up` warns and still uses the locked image; run `sbxctr update --images`
 - When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update --images`
@@ -1119,7 +1121,7 @@ It changes files only; the next `sbxctr up` changes the containers.
  ! proxy         Outdated    1.0.0 (2026-12-23) -> 1.1.0 (2026-12-25)
  - broker        Skipped     built locally
 
-The next 'sbxctr up' downloads the new images and recreates: proxy
+The next 'sbxctr up' downloads missing images and recreates: proxy
 With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost
 Apply? [y/N] y
  ✔ sbx-base/     Updated     v8 -> v9
@@ -1146,6 +1148,7 @@ Images:
 - The date in parentheses is the build date; an image without one shows the start of its digest
 - The first lock recreates every service at the next `up`, also when the image stays the same
 - When the registry cannot be read, nothing changes and the exit code is 1; `sbxctr update --base` updates the base files alone
+  - This also happens with a branch as `base_ref` that raises an image version before CI has published it, even for a broker that is off
 
 The script itself does not change: a new `sbxctr.sh` comes from a release (section 7, "Install a copy and run it from any folder").
 

@@ -328,12 +328,13 @@ The question of `update`:
 - UQ-02 Without changes there is no question, exit 0
 - UQ-03 With changes, without a terminal on stdin, and without `--yes`: print the report, change nothing, name `--yes` in the hint, exit 1
 - UQ-04 `--base --images` equals neither; `--yes` and `--dry-run` exclude each other (exit 2)
-- UQ-05 The text above the question names the services the next `up` recreates
+- UQ-05 The text above the question names the services the next `up` recreates, also when only the lock of a service is removed (IL-03)
   - when the agent image, `compose.yaml`, `compose.podman.yaml`, or `compose.mounts.yaml` changes, it adds: `the agent may be recreated; its files outside the mounts are lost`
+  - the same holds when the agent builds from `sbx-base/` and the new `VERSION` changes its tag (BI-02)
 - UQ-06 Warnings about edited, missing, or extra files in `sbx-base/` come before the question
 - UQ-07 The project lock is held until the answer, so `up` and `down` in another terminal fail with the existing lock message
 - UQ-08 A failed image check (registry not reachable, tag not found, login needed) stops before the question, exit 1; the hint names `update --base`, which needs no registry
-- UQ-09 `update --base` that leaves images behind says so and names `update --images`
+- UQ-09 `update --base` that leaves images behind says so and names `update --images`; without a lock it shows them as `Not locked`
 - UQ-10 The hidden `--rebuild` keeps its steps after the question; it pulls the locked images
 - UQ-11 An image without a build date shows its short digest instead: `Rebuilt  1.0.2 (89b2146) -> 1.0.2 (4c1d9e0)`
 
@@ -341,7 +342,8 @@ The images that are locked:
 
 - IL-01 Default images: the locked reference is `ghcr.io/bugrasan/sbx-<image>:<version>`, where `<version>` is the first line of `sbx-base/images/<image>/VERSION`
 - IL-02 `image` set in `[agent]`, `[proxy]`, or `[broker]`: that reference is locked, for example `docker.io/library/debian:trixie`; the report shows the digest and, if the image has one, the build date, because the base has no version for it
-- IL-03 Not locked, shown as `Skipped`: a service with `build`, a `localhost/` image, an image from an `SBX_<IMAGE>_IMAGE` variable, and an `image` that already has a digest
+- IL-03 Not locked, shown as `Skipped`: a service with `build`, a `localhost/` image, an image from an `SBX_<IMAGE>_IMAGE` variable, an `image` that already has a digest, and a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, which asks for a moving tag
+  - a record of such a service is not used: `up` warns `IMAGES.lock pins <reference>, but pull_policy is <v>; using <image>` until `update` removes it
 - IL-04 All three images are locked, also the broker while it is off, so turning it on needs no update
 - IL-05 There is no `IMAGES` file in the base: digests and build dates exist only after publishing, and a fixed base would never show a rebuild
 - IL-06 There is no second place for overrides: `SHADOWS` and `IMAGES.lock` are written by `sbxctr` only
@@ -406,13 +408,14 @@ The minimum version of Podman:
       - a file that cannot be read counts as edited: the warning only, no error line (review finding of round 2)
       - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it` with the hint `to keep such files, copy them away before the update; '<PROG> update --dry-run' lists them`
   - then it reports the changes and asks once (UL); the lines below print before the question, and `Updated` after it
-  - same `commit`, `source`, `ref`, and `file` records, and no edited, missing, or extra file: prints `<PROG>: sbx-base is up to date (<version>)` and leaves `sbx-base/` alone
-  - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
-  - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
+  - same `commit`, `source`, `ref`, and `file` records, and no edited, missing, or extra file: prints `sbx-base/  Up to date  <version>` and leaves `sbx-base/` alone
+  - else prints `sbx-base/  Outdated  <old version> -> <new version>`, one `<f>  Changed` line per added, removed, or changed base file (details `added` or `removed`), and `<f>  Stale  base changed since the shadow` with the hint `run '<RUN> diff <f>'` per shadow that is stale against the new base (SH-04)
+  - after the swap it prints `sbx-base/  Updated  <old version> -> <new version>`, or `Fetched  <version>` when `sbx-base/` was missing
+  - `--dry-run` fetches into the temp folder, prints the report with the prefix `DRY-RUN MODE - `, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
     - before the lock it checks that the containers belong to this folder (CM-11), `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
     - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
-    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
+    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base (with `--images`: the installed one), it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
     - it builds the services with a `build` key (BI-04) and pulls the others
     - a service whose image the caller set in the environment (IM-04 step 1) to a `localhost/` reference is neither built nor pulled
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*

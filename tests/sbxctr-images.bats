@@ -335,6 +335,56 @@ ran_without_override() {
   [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
 }
 
+@test "IL-03 up uses the unpinned image of a pull_policy for a moving tag and warns about its record" {
+  local v
+  for v in always daily weekly every_12h; do
+    write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|$PROXY_VREF|$LOCKED_PROXY"
+    set_key agent pull_policy "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    warned "IMAGES.lock pins $AGENT_VREF, but pull_policy is $v; using $AGENT_REF" \
+      "run '$RUN_HINT update --images'" || { echo "value: $v" >&2; return 1; }
+    [ "$(ovr .services.agent.image)" = "$AGENT_REF" ]
+    [ "$(compose_var SBX_AGENT_IMAGE)" = "$AGENT_REF" ]
+    [ "$(ovr .services.proxy.image)" = "$LOCKED_PROXY" ]
+  done
+  # an image key as well, also when the record names it
+  set_key agent image ghcr.io/me/agent:5
+  write_lock "SBX_AGENT_IMAGE|ghcr.io/me/agent:5|$LOCKED_AGENT"
+  sbx up
+  warned "IMAGES.lock pins ghcr.io/me/agent:5, but pull_policy is every_12h; using ghcr.io/me/agent:5" \
+    "run '$RUN_HINT update --images'"
+  [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+  # without a record there is nothing to say
+  rm "$LOCAL/IMAGES.lock"
+  sbx up
+  [ "$status" -eq 0 ]
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "IL-03 up uses the lock with pull_policy missing, never, and build" {
+  local v
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT"
+  for v in missing never build; do
+    set_key agent pull_policy "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ] || { echo "value: $v" >&2; return 1; }
+    [[ $stderr != *IMAGES.lock* ]] || { echo "$v: $stderr" >&2; return 1; }
+  done
+}
+
+@test "IL-03 config validate reports a record that pull_policy leaves unused, for the broker only with it on" {
+  write_lock "SBX_BROKER_IMAGE|$BROKER_VREF|${BROKER_REF%:*}@${LOCKED_AGENT##*@}"
+  export SBXCTR_BROKER_PULL_POLICY=daily
+  sbx config validate
+  lacks_line_re 'IMAGES\.lock'
+  broker_fixture
+  sbx config validate
+  output_has_status "SBX_BROKER_IMAGE Warning IMAGES.lock pins $BROKER_VREF, but pull_policy is daily; using $BROKER_REF" \
+    "run '$RUN_HINT update --images'"
+}
+
 @test "IM-04 step 1: a variable in the environment beats the lock" {
   write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
   SBX_AGENT_IMAGE=docker.io/me/agent:2 run --separate-stderr "$SCRIPT" up
@@ -665,6 +715,30 @@ no_lookup() { log_lacks '--resolve-image-digests'; }
   STUB_PODMAN_SERVER=5.4.0 SBX_AGENT_IMAGE=docker.io/me/a:1 check
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   has_row 'agent|Skipped|||set by SBX_AGENT_IMAGE||'
+}
+
+@test "IL-03 the check skips a service whose pull_policy asks for a moving tag" {
+  local v
+  for v in always daily weekly every_1h30m; do
+    set_key agent pull_policy "$v"
+    check
+    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+    has_row "agent|Skipped|||pull_policy is $v||" || return 1
+  done
+  for v in missing never build; do
+    set_key agent pull_policy "$v"
+    check
+    has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||" || { echo "value: $v" >&2; return 1; }
+  done
+}
+
+@test "IL-01 the check ignores a CR at the end of the VERSION line, as CI does" {
+  local v=${AGENT_VREF##*:}
+  base_unlock
+  printf '%s\r\n' "$v" >"$BASE/images/agent/VERSION"
+  check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
 }
 
 @test "RD-01 RD-02 the check compares the lock: Up to date, Rebuilt, and Outdated with both dates" {

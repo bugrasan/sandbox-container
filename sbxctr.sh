@@ -3031,6 +3031,8 @@ default_reference() {
   local ver='' f=images/$1/VERSION where
   REF='' REF_ERR='' REF_FIX=''
   { IFS= read -r ver <"$2/$f"; } 2>/dev/null || true
+  # a CRLF file: CI drops the CR as well, so the tag has none
+  ver=${ver%$'\r'}
   if [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     REF=$(image_repo "$(key_default image "$1")"):$ver
     return 0
@@ -3053,11 +3055,20 @@ dockerfile_missing() {
   problem "$1/Dockerfile missing" "add it, or change build in [$2]"
 }
 
+# BI-02: prints the version in the local tag of an image that is built from
+# folder $1: the first line of its VERSION, without that file "custom"
+build_version() {
+  local ver=''
+  [ ! -f "$1/VERSION" ] || { IFS= read -r ver <"$1/VERSION" || true; }
+  ver=${ver//[[:space:]]/}
+  echo "${ver:-custom}"
+}
+
 # BI-01, BI-02: sets SVC_CTX, SVC_DF, and the local tag SVC_IMAGE of service
 # $1 from build folder $2; fails when the Dockerfile is missing (a problem
 # when $3 = 1). The context of a folder below sbx-base/images/ is sbx-base/
 build_folder() {
-  local img=$1 b=${2%%+(/)} abs ver=''
+  local img=$1 b=${2%%+(/)} abs
   [ -n "$b" ] || b=/
   if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
   if [ ! -f "$abs/Dockerfile" ]; then
@@ -3068,9 +3079,13 @@ build_folder() {
   if [[ $(realpath -m -- "$abs") == "$(realpath -m -- "$BASE_DIR")"/images/?* ]]; then
     SVC_CTX[$img]=$BASE_DIR
   fi
-  [ ! -f "$abs/VERSION" ] || { IFS= read -r ver <"$abs/VERSION" || true; }
-  ver=${ver//[[:space:]]/}
-  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-${ver:-custom}
+  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-$(build_version "$abs")
+}
+
+# IL-03: succeeds when pull policy $1 checks the registry again and again, so
+# it asks for a moving tag; a digest never changes and would make it useless
+moving_policy() {
+  [[ $1 == @(always|daily|weekly|every_*) && $1 =~ $PULL_POLICY_RE ]]
 }
 
 # IM-03, IM-04: sets the SVC_* values of every service. $1 = check (up,
@@ -3130,7 +3145,12 @@ resolve_images() {
     SVC_IMAGE[$img]=$ref
     [ -n "$lock" ] || continue
     if [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then warns=1; fi
-    if [ "$lock" = "$ref" ] && [ -n "$v" ]; then
+    if moving_policy "${SVC_PULL[$img]}"; then
+      # IL-03: not locked; a record is left from before the key was set
+      ((!warns)) || check_warn "$var" \
+        "IMAGES.lock pins $lock, but pull_policy is ${SVC_PULL[$img]}; using $ref" \
+        "run '$RUN update --images'"
+    elif [ "$lock" = "$ref" ] && [ -n "$v" ]; then
       SVC_IMAGE[$img]=${LOCK_PIN[$var]}
     elif [ -z "$v" ] && [ "$(image_repo "$lock")" = "$(image_repo "$ref")" ]; then
       # UP-A2: the default image stays locked when the base has another
@@ -3354,12 +3374,13 @@ image_date() {
 
 # IL-03: prints why the image $1 of variable $2 is not locked, or nothing
 unlocked_reason() {
-  local v
-  v=$(setting image '' "$1")
+  local v pull
+  v=$(setting image '' "$1") pull=$(setting pull_policy missing "$1")
   if [ -n "${USER_IMAGES[$2]-}" ]; then echo "set by $2"
   elif [ -n "$(setting build '' "$1")" ]; then echo 'built locally'
   elif [[ $v == localhost/* ]]; then echo 'local image'
   elif [[ $v == *@* ]]; then echo 'already has a digest'
+  elif moving_policy "$pull"; then echo "pull_policy is $pull"
   fi
 }
 
@@ -5957,6 +5978,18 @@ update_compare() {
   fi
 }
 
+# ST-03: sets stale to the shadows that are stale against base folder $1.
+# ST-02: pm up would refuse them after pm down has removed the containers, so
+# rebuild=2 updates without a rebuild
+update_stale() {
+  local f
+  read_shadows
+  while IFS= read -r f; do
+    ! is_stale "$f" "$1/$f" || stale+=("$f")
+  done < <(live_shadows)
+  if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
+}
+
 # OUT-10 CM-05: the report of the base: its state, then a Changed line per
 # changed base file and a Stale line per stale shadow. Sets new_base when
 # sbx-base/ is to be replaced, also to restore an edited file. The hint of
@@ -5988,18 +6021,26 @@ update_report_base() {
   for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
 }
 
-# UQ-09: a line per default image whose lock has another version than the
-# fetched base; update --base leaves it so
+# UQ-09: a line per default image that has no lock, or whose lock has another
+# version than the fetched base; update --base leaves it so
 update_report_behind() {
-  local pair img ref
+  local pair img ref word text
   read_lock
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} ref=${LOCK_REF[${pair#*:}]-}
-    { [ -n "$ref" ] && [ -z "$(setting image '' "$img")" ] &&
+    { [ -z "$(setting image '' "$img")" ] &&
       [ -z "$(unlocked_reason "$img" "${pair#*:}")" ]; } || continue
     { default_reference "$img" "$FETCH_NEW" && [ "$ref" != "$REF" ]; } || continue
-    st_line warn "$img" Outdated "locked at ${ref##*:}, the base has ${REF##*:}" \
-      "run '$RUN update --images'"
+    word=Outdated
+    if [ -z "$ref" ]; then
+      word='Not locked' text="the base has ${REF##*:}"
+    elif [ "$(image_repo "$ref")" = "$(image_repo "$REF")" ]; then
+      text="locked at ${ref##*:}, the base has ${REF##*:}"
+    else
+      # versions of different images say nothing without their names
+      text="locked at $ref, the base has $REF"
+    fi
+    st_line warn "$img" "$word" "$text" "run '$RUN update --images'"
   done
 }
 
@@ -6015,6 +6056,10 @@ image_label() {
     echo "$(short_digest "$3")${4:+ ($4)}"
   fi
 }
+
+# IL-04: succeeds when image $1 has a container: the broker is locked also
+# while it is off, but not running
+image_runs() { [ "$1" != broker ] || [ "$(setting enabled off broker)" = on ]; }
 
 # UQ-08: checks the images against the snapshot $1 and prints a line per
 # image. Sets new_lock when IMAGES.lock is to be written, and recreate to the
@@ -6038,6 +6083,8 @@ update_report_images() {
       else
         new_lock=1
         st_line warn "$img" Skipped "${IMG_WHY[$img]}; its lock is removed" ''
+        # another image name recreates the service (UQ-05)
+        ! image_runs "$img" || recreate+=("$img")
       fi
       continue
     fi
@@ -6048,10 +6095,7 @@ update_report_images() {
       continue
     fi
     new_lock=1
-    # IL-04: the broker is locked also while it is off, but not running
-    if [ "$img" != broker ] || [ "$(setting enabled off broker)" = on ]; then
-      recreate+=("$img")
-    fi
+    ! image_runs "$img" || recreate+=("$img")
     if [ "${IMG_STATE[$img]}" = Unlocked ]; then
       st_line warn "$img" 'Not locked' "$new" ''
       continue
@@ -6069,6 +6113,22 @@ update_report_images() {
   st_line warn IMAGES.lock Malformed 'its unusable lines are dropped' ''
 }
 
+# UQ-05, BI-02: succeeds when the agent is built from a folder of sbx-base/
+# and the fetched base gives its image another tag, which the next up builds.
+# With the same tag, up keeps the image that exists
+update_agent_tag() {
+  local b base
+  ((new_base)) && [ -z "${USER_IMAGES[SBX_AGENT_IMAGE]-}" ] &&
+    [ -z "$(setting image '' agent)" ] || return 1
+  b=$(setting build '' agent)
+  [ -n "$b" ] || return 1
+  [[ $b == /* ]] || b=$PROJECT_DIR/$b
+  b=$(realpath -m -- "$b") base=$(realpath -m -- "$BASE_DIR")
+  [[ $b == "$base" || $b == "$base"/* ]] || return 1
+  b=${b#"$base"}
+  [ "$(build_version "$BASE_DIR$b")" != "$(build_version "$FETCH_NEW$b")" ]
+}
+
 # UQ-05: the text below the report: the services that the next up recreates,
 # and the loss of files in the agent when it can be one of them. A shadowed
 # compose file hides the one of the base, so its change has no effect
@@ -6077,13 +6137,14 @@ update_effect() {
   local -a text=()
   if ((${#recreate[@]})); then
     printf -v list '%s, ' "${recreate[@]}"
-    text+=("The next '$RUN up' downloads the new images and recreates: ${list%, }")
+    text+=("The next '$RUN up' downloads missing images and recreates: ${list%, }")
     [ "${recreate[0]}" != agent ] || agent=1
   fi
   for f in ${changed[@]+"${changed[@]%%$'\t'*}"} ${edited[@]+"${edited[@]}"}; do
     [[ $f == compose.@(yaml|podman.yaml|mounts.yaml) ]] || continue
     [ -f "$LOCAL_DIR/$f" ] || agent=1
   done
+  ! update_agent_tag || agent=1
   ((!agent)) ||
     text+=("With the next '$RUN up', the agent may be recreated; its files outside the mounts are lost")
   ((${#text[@]})) || return 0
@@ -6178,17 +6239,15 @@ update_main() {
     st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
     fetch_base
     update_compare
-    # ST-03: the shadows that are stale against the new snapshot
-    read_shadows
-    while IFS= read -r f; do
-      ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
-    done < <(live_shadows)
-    # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
-    if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
+    update_stale "$FETCH_NEW"
     # CM-05: build folders below sbx-base/ against the new snapshot, before
     # any change
     ((rebuild != 1)) || check_new_build_folders
     update_report_base
+  elif ((rebuild)); then
+    # the installed base stays, and pm up checks the shadows against it
+    update_stale "$BASE_DIR"
+    for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
   fi
   if ((!images)); then update_report_behind
   elif ((base)); then update_report_images "$FETCH_NEW"
@@ -6225,7 +6284,7 @@ update_main() {
   update_apply
   # pm up of --rebuild takes the lock itself
   release_lock
-  # the messages of ST-02, against the new snapshot
+  # the messages of ST-02, against the base as it is now
   ((rebuild != 2)) || check_stale refuse
   ((!rebuild)) || update_rebuild
 }

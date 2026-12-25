@@ -854,6 +854,30 @@ STUB
   [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
+@test "CM-05 ST-03 --rebuild --images with a stale shadow writes the lock, then stops before pm down" {
+  make_shadow squid.conf
+  change_base squid.conf '# newer'
+  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)" "$(lock_line broker)"
+  run --separate-stderr "$SCRIPT" update --rebuild --images --yes
+  [ "$status" -eq 1 ] || { echo "$output$stderr" >&2; return 1; }
+  output_has_status 'squid.conf Stale base changed since the shadow' "run '$RUN_HINT diff squid.conf'"
+  output_has_status 'IMAGES.lock Written'
+  output_has_line "${UP_IMAGES}proxy"
+  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
+  [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
+  grep -qxF "$(lock_line proxy)" "$LOCAL/IMAGES.lock"
+  log_lacks 'docker-compose \(down\|pull\|up\) '
+  [ ! -e "$LOCAL/.lifecycle.lock" ]
+  # the same without a change of the lock
+  run --separate-stderr "$SCRIPT" update --rebuild --images --yes
+  [ "$status" -eq 1 ]
+  log_lacks 'docker-compose \(down\|pull\|up\) '
+  # warn lets up run, so the rebuild runs too
+  SBXCTR_STALE_SHADOW=warn run --separate-stderr "$SCRIPT" update --rebuild --images --yes
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(first_line 'docker-compose down -v ')" -lt "$(first_line 'docker-compose up -d ')" ]
+}
+
 @test "CM-05 --rebuild builds every service with a build key, the broker only when on" {
   set_key agent build sbx-base/images/agent
   set_key proxy build sbx-base/images/proxy
@@ -1035,7 +1059,7 @@ rebuild_no_change() {
 # --- the question, the images, and the lock (UQ, IL, LF, EP) ---
 
 # The text of UQ-05 for services $1 and for the agent
-UP_IMAGES="The next 'sbxctr.sh up' downloads the new images and recreates: "
+UP_IMAGES="The next 'sbxctr.sh up' downloads missing images and recreates: "
 UP_AGENT="With the next 'sbxctr.sh up', the agent may be recreated; its files outside the mounts are lost"
 
 # An old proxy image and an older base: both have changes
@@ -1177,6 +1201,38 @@ both_change() {
   output_has_line "DRY-RUN MODE - $UP_AGENT"
 }
 
+@test "UQ-05 BI-02 a new version of the agent build folder below sbx-base/ adds the loss of files in the agent" {
+  base_change b-version 'echo 7.8.9 >images/agent/VERSION'
+  base_change b-file 'printf "# x\n" >>images/agent/Dockerfile'
+  set_key agent build sbx-base/images/agent/
+  SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --dry-run
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
+  [[ $output != *VERSION* && $output != *"$UP_IMAGES"* ]] || { echo "$output" >&2; return 1; }
+  # an absolute folder is the same one
+  SBXCTR_AGENT_BUILD=$BASE/images/agent SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --base --dry-run
+  output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
+  # the same tag is not built again by up
+  SBXCTR_BASE_REF=b-file run --separate-stderr "$SCRIPT" update --dry-run
+  [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
+}
+
+@test "UQ-05 BI-02 the agent text is missing when the new base leaves the tag of the agent as it is" {
+  local kv
+  base_change b-version 'echo 7.8.9 >images/agent/VERSION'
+  mkdir -p "$LOCAL/images"
+  cp -r "$BASE/images/agent" "$LOCAL/images/agent"
+  export SBXCTR_BASE_REF=b-version SBXCTR_AGENT_BUILD=sbx-base/images/agent
+  # each of these sets another image than the tag with the version
+  for kv in SBX_AGENT_IMAGE=localhost/a:1 SBXCTR_AGENT_BUILD=sbx-local/images/agent \
+    SBXCTR_AGENT_BUILD=sbx-base/images/proxy IMAGE_KEY=1; do
+    [ "$kv" != IMAGE_KEY=1 ] || set_key agent image localhost/a:1
+    run --separate-stderr env "$kv" "$SCRIPT" update --base --dry-run
+    [ "$status" -eq 0 ] || { echo "$kv: $stderr" >&2; return 1; }
+    [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$kv: $output" >&2; return 1; }
+  done
+}
+
 @test "UQ-05 the text names the broker only while it is on" {
   lock_images "$(lock_line agent)" "$(lock_line proxy)" "$(lock_line broker '' old)"
   run --separate-stderr "$SCRIPT" update --dry-run
@@ -1223,7 +1279,7 @@ both_change() {
 
 @test "UQ-09 PV-03 update --base needs no Podman, docker-compose, or jq, and names the images left behind" {
   local c
-  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
+  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)" "$(lock_line broker)"
   cp "$LOCAL/IMAGES.lock" "$TMP/lock"
   release_v9_squid
   for c in podman docker-compose jq; do hide_command "$c"; done
@@ -1234,6 +1290,37 @@ both_change() {
   lacks_line_re '^(agent|broker|images) '
   output_has_status 'sbx-base/ Updated v8 -> v9'
   cmp "$TMP/lock" "$LOCAL/IMAGES.lock"
+}
+
+@test "UQ-09 update --base names the default images without a record, needs no registry, and exits 0" {
+  local c hint="run '$RUN_HINT update --images'"
+  for c in podman docker-compose jq; do hide_command "$c"; done
+  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
+  run --separate-stderr "$SCRIPT" update --base
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "broker Not locked the base has $(image_version broker)" "$hint"
+  # one hint for the lines in a row
+  [ "$(grep -cxF "hint: $hint" <<<"$output")" -eq 1 ] || { echo "$output" >&2; return 1; }
+  lacks_line_re '^agent '
+  rm "$LOCAL/IMAGES.lock"
+  # Skipped images and an own image have no line
+  set_key proxy pull_policy always
+  set_key broker image ghcr.io/me/broker:5
+  run --separate-stderr "$SCRIPT" update --base
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "agent Not locked the base has $(image_version agent)" "$hint"
+  lacks_line_re '^(proxy|broker) '
+  [ ! -e "$LOCAL/IMAGES.lock" ]
+}
+
+@test "UQ-09 update --base shows full references when the lock names another repository" {
+  local ref=docker.io/library/debian:trixie
+  lock_images "$(printf 'SBX_AGENT_IMAGE\t%s\t%s@%s' "$ref" "${ref%:*}" "$(stub_digest "$ref")")" \
+    "$(lock_line proxy)" "$(lock_line broker)"
+  run --separate-stderr "$SCRIPT" update --base
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "agent Outdated locked at $ref, the base has ghcr.io/bugrasan/sbx-agent:$(image_version agent)" \
+    "run '$RUN_HINT update --images'"
 }
 
 @test "UQ-04 update --images fetches nothing and compares with the installed base" {
@@ -1323,6 +1410,28 @@ both_change() {
   output_has_status 'agent Skipped set by SBX_AGENT_IMAGE'
   output_has_status 'proxy Skipped local image; its lock is removed'
   [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent)" ]
+}
+
+@test "UQ-05 removing the lock of the agent warns about its files; a broker that is off is not named" {
+  set_key agent pull_policy daily
+  set_key broker pull_policy daily
+  run --separate-stderr "$SCRIPT" update --images --dry-run
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $output == *"recreates: agent"$'\n'* ]]
+  [[ $output == *'its files outside the mounts are lost'* ]]
+}
+
+@test "IL-03 update removes the record of an image whose pull_policy asks for a moving tag" {
+  set_key proxy pull_policy daily
+  run --separate-stderr "$SCRIPT" update --images --yes
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status 'proxy Skipped pull_policy is daily; its lock is removed'
+  # another image name recreates the service
+  [[ $output == *"recreates: proxy"* ]]
+  [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent; lock_line broker)" ]
+  run --separate-stderr "$SCRIPT" update --images
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status 'proxy Skipped pull_policy is daily'
 }
 
 @test "IM-05 a malformed lock record is a change that update --images repairs" {
