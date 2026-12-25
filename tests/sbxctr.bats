@@ -1737,14 +1737,23 @@ compose_config() {
   stub_tool_fake() { printf '#!/usr/bin/env bash\necho stub\n' >"$TMP/stubs/$1"; chmod +x "$TMP/stubs/$1"; }
   stub_tool_fake jq
   # Fast means a few commands per PATH folder, not some per file: count them,
-  # because the run time depends on the machine and its load
-  local n
+  # because the run time depends on the machine and its load. The count stops
+  # above the limit, so a slow helper fails at once
+  local n max
   local -a dirs
   IFS=: read -ra dirs <<<"$PATH"
-  n=$(set -T; n=0; trap 'n=$((n + 1))' DEBUG; hide_command jq; trap - DEBUG; echo "$n")
+  max=$((4 * ${#dirs[@]} + 10))
+  n=$(
+    set -T
+    n=0
+    trap '((++n <= max)) || { echo "$n"; exit; }' DEBUG
+    hide_command jq
+    trap - DEBUG
+    echo "$n"
+  )
   [ "$n" -ge "${#dirs[@]}" ]
-  [ "$n" -le $((4 * ${#dirs[@]} + 10)) ] || {
-    echo "hide_command ran $n commands for ${#dirs[@]} folders" >&2
+  [ "$n" -le "$max" ] || {
+    echo "hide_command ran more than $max commands for ${#dirs[@]} folders" >&2
     return 1
   }
   hide_command jq
