@@ -122,7 +122,7 @@ no_podman_call() {
 # exec and update tests run without --separate-stderr
 assert_usage_output() {
   local want
-  want=$(printf 'sbxctr.sh: error: %s\nsee '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
+  want=$(printf 'sbxctr.sh: error: %s\nhint: see '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
@@ -147,7 +147,7 @@ STUB
   chmod +x "$TMP/stubs/docker-compose"
 }
 
-WARNING='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost
+WARNING='sbxctr.sh: warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost
 hint: to keep the containers, run '\''sbxctr.sh update'\'' without --rebuild'
 
 # ===== exec =====
@@ -264,7 +264,8 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   make_project "$TMP/p/_proj" Bad
   cd "$TMP/p/_proj"
   run --separate-stderr "$SCRIPT" exec </dev/null
-  assert_runtime_error "[project] name 'Bad' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  assert_error_hint "[project] name 'Bad' is invalid" \
+    "use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31; set name = \"bad\" under [project]"
   : >sbxctr.toml
   run --separate-stderr "$SCRIPT" exec </dev/null
   assert_error_hint "[project] name is not set in $TMP/p/_proj/sbxctr.toml" \
@@ -636,7 +637,8 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   pid=$(<"$lock/pid")
   before=$(tree_sum "$BASE")
   run --separate-stderr "$SCRIPT" update --yes
-  assert_runtime_error "another lifecycle command is running (PID $pid); wait until it ends"
+  assert_error_hint "another lifecycle command is running (PID $pid)" \
+    'wait until it ends, then run the command again'
   [ "$(tree_sum "$BASE")" = "$before" ]
   [ -d "$lock" ]
   # --dry-run writes nothing and needs no lock
@@ -1020,7 +1022,7 @@ rebuild_no_change() {
   [[ "$stderr$output" != *"[y/N]"* ]]
 }
 
-@test "UP-10 the warning has no prefix and no escapes without a terminal" {
+@test "UP-10 the warning has the program name and no escapes without a terminal" {
   unset NO_COLOR
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ]
@@ -1468,7 +1470,7 @@ both_change() {
   both_change
   at_question --rebuild 'echo n'
   [ "$status" -eq 0 ]
-  [[ $(tty_lines | tr '\n' ' ') == *'warning: rebuilding removes the containers'*'Apply? [y/N]'* ]]
+  [[ $(tty_lines | tr '\n' ' ') == *'sbxctr.sh: warning: rebuilding removes the containers'*'Apply? [y/N]'* ]]
   log_lacks 'docker-compose \(down\|pull\|up\) '
   [ "$(manifest_value version)" = v8 ]
   at_question --rebuild 'echo y'

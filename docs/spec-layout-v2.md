@@ -106,7 +106,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `init` always writes it; there is no fallback to the folder name, so a moved, renamed, or published project keeps its name
   - it has no environment variable, unlike the other keys: the name decides which containers a command acts on, so an exported variable, left over in a shell, would point `up` or `down` in every project at the containers of one
   - missing: `[project] name is not set in <root>/sbxctr.toml` with the hint `add name = "<suggestion>" under [project]`, exit 1; the suggestion is the folder name, turned into a valid name
-  - invalid: `[project] name '<v>' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`, exit 1
+  - invalid: `[project] name '<v>' is invalid`, exit 1, with the hint `use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31; set name = "<suggestion>" under [project]`
   - `config validate` checks it as an error line; `update`, `config show`, `config path`, `config gen`, and `config keys` work without a valid name
   - no project name is reserved; the repo folder name `worktrees` is (WS-03, V7-14 of `docs/spec-cli.md`)
 - WS-08 Git identity of the agent (O79, O81 to O84, O88, AD-79): `[agent] git_author` says which `user.name` and `user.email` `up` sets in the agent, with or without the broker
@@ -212,7 +212,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - one record per shadowed file, sorted by name; the source and commit come from `MANIFEST` at shadow time
 - SH-02 `shadow <f>` (D15)
   - `<f>` must be a base file name (no `/`, not reserved): else `'<f>' is not a base file; see 'ls <root>/sbx-base'`, exit 1
-  - `sbx-local/<f>` exists: `sbx-local/<f> exists; edit it, or use --ack after an update`, exit 1
+  - `sbx-local/<f>` exists: `sbx-local/<f> exists`, exit 1, with the hint `edit it, or run '<RUN> shadow --ack <f>' after an update`
     - without a `SHADOWS` record for `<f>` the text is that of SH-06 instead (`sbx-local/<f> overrides the base without a SHADOWS record` with the hint `remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`), also when `config mounts` runs SH-02 (SH-07)
   - copies `sbx-base/<f>` to `sbx-local/<f>` (mode `0644`) and to `sbx-local/.ancestor/<f>`, writes the `SHADOWS` record, prints `<PROG>: shadowed <f>: edit sbx-local/<f>`
   - a leftover record or ancestor for `<f>` is replaced
@@ -261,7 +261,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent cap_drop does not contain ALL`
   - `agent cap_add adds <caps>` (comma-separated)
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
-- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`; the hint `fix the compose files in sbx-local/` follows once (HN-07)
+- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start`; the hint `fix the compose files in sbx-local/` follows once (HN-07) and never names `--unsafe`
 - IV-04 `up --unsafe` prints the failures as warnings with the hint of IV-03, then `warning: --unsafe: starting despite failed invariant checks` with the hint `fix the listed checks, then run '<PROG> up' without --unsafe`, and continues
 - IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update --base'`, exit 1 (`validate`: an error status line with this hint)
   - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
@@ -507,13 +507,13 @@ The minimum version of Podman:
 ## HN – hints on errors (T1, T5, AD-68)
 
 - HN-01 Every error that exits 1 and every warning prints, right after its line, one line `hint: <next step>` on stderr (AD-83)
-  - usage errors (exit 2) keep their `see '<PROG> help ...'` line, which is their hint
+  - a usage error (exit 2) has the hint `see '<PROG> help ...'`, or its own step instead (ER-01 of `docs/spec-cli.md`); its text is never split at `;` (HN-03), as it often quotes what the user typed
   - each warning has a hint of its own that says what to do in that case; the general hint of HN-04 is never used for a warning
   - a hint names only what to do now, never what an earlier version did
   - status lines, such as those of `config validate` (CM-09) and `doctor`, print their hints on stdout (OUT-08 of `docs/spec-cli.md`)
   - `init` prints a failed step as a status line, followed by its hint (V7-14 of `docs/spec-cli.md`)
 - HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
-  - `off` drops every `hint:` line, on stderr and in tables; the other lines and the exit status do not change
+  - `off` drops every `hint:` line, on stderr and in tables, except those of the errors before the start (PR-04 to PR-06 of `docs/spec-cli.md`); the other lines and the exit status do not change
   - an invalid value prints `warning: hints '<v>' is invalid; using on` once, with its hint, and counts as `on`
   - the warnings of a config file are printed after the whole file is read, so its own `hints` key already holds for them
 - HN-03 Message split: an error line says what failed; the next step goes to the hint line

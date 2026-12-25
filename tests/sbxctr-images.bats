@@ -569,8 +569,7 @@ ran_without_override() {
   sbx build
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build; the images are published ones" ] || { echo "$stderr" >&2; return 1; }
-  hint_after "build: nothing to build; the images are published ones" \
+  assert_usage_error "build: nothing to build; the images are published ones" '' '' \
     "run '$RUN_HINT update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
   no_compose_call
 }
@@ -593,8 +592,7 @@ ran_without_override() {
 @test "BI-05 UP-A5 up --build without a build key is the usage error of build" {
   sbx up --build
   [ "$status" -eq 2 ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build; the images are published ones" ] || { echo "$stderr" >&2; return 1; }
-  hint_after "build: nothing to build; the images are published ones" \
+  assert_usage_error "build: nothing to build; the images are published ones" '' '' \
     "run '$RUN_HINT update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
   log_lacks 'docker-compose up'
 }

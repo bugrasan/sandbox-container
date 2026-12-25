@@ -55,7 +55,7 @@ teardown() {
   run --separate-stderr "$SCRIPT" ps extra
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"unexpected argument 'extra'"* ]]
-  [[ "$stderr" == *"see 'sbxctr.sh help"* ]]
+  [[ "$stderr" == *"hint: see 'sbxctr.sh help"* ]]
   no_compose_call
 }
 
@@ -169,8 +169,8 @@ teardown() {
   for n in Bad _x -x 'a b' a.b "$(printf 'a%.0s' {1..32})"; do
     set_key project name "$n"
     run --separate-stderr "$SCRIPT" up
-    assert_runtime_error "[project] name '$n' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" ||
-      return 1
+    assert_runtime_error "[project] name '$n' is invalid" || return 1
+    [[ $stderr == *"hint: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31; set name = "* ]] || { echo "$stderr" >&2; return 1; }
   done
   no_compose_call
 }
@@ -1069,7 +1069,8 @@ $TMP/ibin/sbx Linked" ]
   local bad
   for bad in 'a/b' '.x' '-x' 'a b'; do
     run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases="$bad"
-    assert_usage_error "install: invalid alias '$bad': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" install
+    assert_usage_error "install: invalid alias '$bad'" install '' \
+      "use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
   done
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbx,sc
   assert_usage_error "install: --aliases lists 'sc' twice" install
@@ -1206,7 +1207,7 @@ $TMP/ibin/sbx Linked" ]
   run --separate-stderr "$SCRIPT" install --completion=' , '
   assert_usage_error "install: --completion needs a value" install
   run --separate-stderr "$SCRIPT" install --completion=bash,fish
-  assert_usage_error "install: unknown shell 'fish' in --completion (use bash or zsh)" install
+  assert_usage_error "install: unknown shell 'fish'" install '' 'use bash or zsh'
   run --separate-stderr "$SCRIPT" install --completion=bash,bash
   assert_usage_error "install: --completion lists 'bash' twice" install
   [ ! -e "$HOME/.local" ]
@@ -1387,12 +1388,12 @@ $d/sc Linked" ] || { echo "$output" >&2; return 1; }
   ln -s ../real "$TMP/ibin/sc"
   run "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --force
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/ibin/sbxctr.sh is a folder; remove it first"* ]]
+  [[ "$output" == *"$TMP/ibin/sbxctr.sh is a folder"$'\n'"hint: $FOLDER_FIX"* ]]
   [ ! -e "$TMP/ibin/sbxctr" ]
   rmdir "$TMP/ibin/sbxctr.sh"
   run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion --force
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TMP/ibin/sc is a folder; remove it first"* ]]
+  [[ "$output" == *"$TMP/ibin/sc is a folder"$'\n'"hint: $FOLDER_FIX"* ]]
   [ ! -e "$TMP/ibin/sbxctr.sh" ] && [ -z "$(ls -A "$TMP/real")" ]
 }
 
@@ -1532,9 +1533,10 @@ $d/sc Linked" ] || { echo "$output" >&2; return 1; }
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc,sbxctr --force
   assert_usage_error "install: alias 'sbxctr' is reserved" install
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=a/b --force
-  assert_usage_error "install: invalid alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" install
+  assert_usage_error "install: invalid alias 'a/b'" install '' \
+    "use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --completion=bash,fish --force
-  assert_usage_error "install: unknown shell 'fish' in --completion (use bash or zsh)" install
+  assert_usage_error "install: unknown shell 'fish'" install '' 'use bash or zsh'
   [ ! -e "$TMP/ibin" ]
   [ ! -e "$XDG_DATA_HOME" ]
   # Without the error, the same options install the tagged build
@@ -1548,7 +1550,7 @@ $d/sc Linked" ] || { echo "$output" >&2; return 1; }
   local zd=$XDG_DATA_HOME/zsh/site-functions
   mkdir -p "$zd/_sbxctr"
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --completion=zsh --force
-  assert_runtime_error "$zd/_sbxctr is a folder; remove it first"
+  assert_error_hint "$zd/_sbxctr is a folder" "$FOLDER_FIX"
   [ ! -e "$TMP/ibin" ]
   [ -z "$(ls -A "$zd/_sbxctr")" ]
   rm -r "$XDG_DATA_HOME"
@@ -1680,6 +1682,16 @@ compose_config() {
   grep -Fq 'podman stop --time 60 demo.token-broker' "$STUB_LOG"
   grep -Fq 'podman rm demo.socket-owner' "$STUB_LOG"
   grep -Fq 'podman rm demo.token-broker' "$STUB_LOG"
+}
+
+@test "HN-03 an old container that cannot be removed gets a hint with a slow stop" {
+  mv "$TMP/stubs/podman" "$TMP/stubs/podman-orig"
+  printf '#!/bin/sh\n[ "$1" != rm ] || exit 1\nexec "${0%%/*}/podman-orig" "$@"\n' >"$TMP/stubs/podman"
+  chmod +x "$TMP/stubs/podman"
+  STUB_OLD_CONTAINERS=1 run --separate-stderr "$SCRIPT" pm down </dev/null
+  # never rm -f: it can kill the broker before it revokes its tokens
+  assert_error_hint 'cannot remove old container demo.socket-owner' \
+    "run 'podman stop --time 60 demo.socket-owner' and 'podman rm demo.socket-owner', then run the command again"
 }
 
 # --- user and project file names (S1) ---

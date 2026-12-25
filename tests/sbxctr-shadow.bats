@@ -166,7 +166,8 @@ Next steps:
   make_shadow squid.conf
   printf 'mine\n' >"$LOCAL/squid.conf"
   sbx shadow squid.conf
-  assert_runtime_error "sbx-local/squid.conf exists; edit it, or use --ack after an update"
+  assert_error_hint "sbx-local/squid.conf exists" \
+    "edit it, or run '$RUN_HINT shadow --ack squid.conf' after an update"
   [ "$(cat "$LOCAL/squid.conf")" = mine ]
   [ "$(shadow_records)" = "$(record_of squid.conf)" ]
 }
@@ -616,7 +617,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: error: invariant: agent network_mode is 'host', not none"
   # IV-03 with HN-01: the refusal line, then its hint line, end stderr
-  [[ $(tail -n 2 <<<"$stderr" | head -n 1) =~ ^sbxctr\.sh:\ error:\ refusing\ to\ start\;\ fix\ the\ compose\ files\ or\ pass\ --unsafe$ ]] ||
+  [ "$(tail -n 2 <<<"$stderr" | head -n 1)" = 'sbxctr.sh: error: refusing to start' ] ||
     { echo "$stderr" >&2; return 1; }
   [[ $(tail -n 1 <<<"$stderr") == "hint: "* ]]
   log_lacks 'docker-compose up'
@@ -772,8 +773,10 @@ readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT 
   agent_network_host
   sbx up
   [ "$status" -eq 1 ]
-  hint_after "refusing to start; fix the compose files or pass --unsafe" \
-    "fix the compose files in sbx-local/"
+  next_hint 'sbxctr.sh: error: refusing to start' \
+    "fix the compose files in sbx-local/" "$stderr"
+  # a hint never proposes to skip the checks
+  [[ $stderr != *--unsafe* ]]
 }
 
 @test "IV-05 a failing docker-compose config stops up with Compose's last error line" {

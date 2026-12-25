@@ -21,7 +21,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 
 - PR-01 The script refuses to be sourced exactly as today (bash and zsh guard, exit 2); only the hint text changes to `completion` (see PR-05)
 - PR-02 `PROG` is `basename "$0"`, evaluated once at start
-  - usage lines, help text, the message prefix `<PROG>: `, `-v` output, and `see` lines use `PROG`
+  - usage lines, help text, the message prefix `<PROG>: `, `-v` output, and `see` hints use `PROG`
   - an installed copy named `sbxctr` reports `sbxctr`; the project copy reports `sbxctr.sh`
   - `RUN` (hint text that the user runs) stays as today: `./sbxctr.sh` when `PROG` is `sbxctr.sh`, else `PROG`
 - PR-03 Prerequisite check: right after the source guard and before any argument is read (also before `-h` and `-v`), the script runs `getopt -T`
@@ -31,14 +31,16 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 
   ```text
   sbxctr: error: util-linux getopt not found: 'getopt -T' must exit 4
-    Linux: install util-linux
-    macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH
+  hint: install util-linux getopt:
+    # Linux: the package util-linux
+    # macOS, then put "$(brew --prefix gnu-getopt)/bin" first on PATH:
+    brew install gnu-getopt
   ```
 
-  - the first line starts with `<PROG>: error: `; the two hint lines are indented by two spaces and printed verbatim
+  - the errors of PR-04, PR-05, and PR-06 have no color and ignore the key `hints`, because no setting is read yet
   - reference for the macOS formula: https://formulae.brew.sh/formula/gnu-getopt (keg-only)
-- PR-05 The sourcing hint reads `load bash completion with:  eval "$(sbxctr completion bash)"` (bash) and `load zsh completion with:  eval "$(sbxctr completion zsh)"` (zsh), after the first line `<PROG>: run this file as a command with bash; do not source it`
-- PR-06 The script requires bash 4+ as today; nothing else changes about shell requirements
+- PR-05 A sourced script prints `sbxctr.sh: error: run this file as a command with bash; do not source it` and `hint: load bash completion with: eval "$(sbxctr completion bash)"`, or the same line for zsh, and returns 2
+- PR-06 Bash older than 4.3 prints `sbxctr.sh: error: bash 4.3 or later is needed; this is bash <version>` and `hint: install a newer bash; on macOS: brew install bash`, exit 2
 
 ## OP – option parsing
 
@@ -75,11 +77,11 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 
   ```text
   sbxctr: error: config gen: unknown option '--bogus'
-  see 'sbxctr help config'
+  hint: see 'sbxctr help config'
   ```
 
   - line 1 is `<PROG>: error: <message>`
-  - line 2 is `see '<PROG> help <topic>'`; `<topic>` is the group for commands inside a group (`config`, `pm`), the command name for other commands (`init`, `exec`), and empty at top level (`see 'sbxctr help'`)
+  - line 2 is a hint (HN-01): the step for this error if there is one, for example `hint: use bash or zsh`, else `hint: see '<PROG> help <topic>'`; `<topic>` is the group for commands inside a group (`config`, `pm`), the command name for other commands (`init`, `exec`), and empty at top level (`see 'sbxctr help'`)
 - ER-02 Message formats (`<cmd>` is the canonical words: `config gen`, `pm up`, `init`; aliases are never used in messages)
   - top level unknown word: `unknown command '<word>'`
   - unknown word inside a group: `<group>: unknown command '<word>'`
@@ -89,13 +91,14 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - extra operand: `<cmd>: unexpected argument '<arg>'`
   - exclusion: `<cmd>: <a> and <b> exclude each other`
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
-- ER-03 Runtime errors (exit 1) print one line `<PROG>: error: <message>` to stderr, with no `see` line
-- ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
+- ER-03 Runtime errors (exit 1) print `<PROG>: error: <message>` to stderr, then their hint (HN-01, HN-04)
+  - every error line on stderr is red (`\e[31m`), the whole line, by the color rule of OUT-04
+- ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; the status lines of `config validate` color only their glyph
   - a hint line follows each warning (HN-01 of `docs/spec-layout-v2.md`)
 - ER-05 (superseded by OUT-10 for version 8) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
-  `<PROG>: error: no project root found: no sbxctr.toml in <cwd> or above; run '<RUN> init --here' in the project folder, or create a project with 'init'`
+  `<PROG>: error: no project root found: no sbxctr.toml in <cwd> or above`, with the hint `run '<RUN> init --here' in the project folder, or create a project with 'init'`
   - `<cwd>` is `pwd -P`
 
 ## H – help
@@ -105,7 +108,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - `sbxctr help <group>`, `sbxctr <group> -h|--help`, and bare `sbxctr <group>` print the group help (H-06, H-07)
   - `sbxctr help <command>` and `sbxctr <command> -h|--help` print the command help (H-08)
   - `sbxctr help <group> <command>` and `sbxctr <group> <command> -h|--help` print the command help
-- H-02 `sbxctr -h <word>` and `sbxctr -v <word>` fail with `unexpected argument '<word>'` (exit 2, `see 'sbxctr help'`)
+- H-02 `sbxctr -h <word>` and `sbxctr -v <word>` fail with `unexpected argument '<word>'` (exit 2, `hint: see 'sbxctr help'`)
 - H-03 Every help line has at most 80 columns
   - exception: the two path lines in the group help of `config` (H-07), whose length depends on `$HOME` and `XDG_CONFIG_HOME`
   - with `PROG` set to `sbxctr.sh` the limit still holds for all other lines
@@ -271,7 +274,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
     - precedence for each: option, `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, project file, user file, default
     - the usage lines use `<dur>` and `<sec>` so they stay within 80 columns (H-03)
 
-- H-11 `help` takes at most two topic words; an unknown topic is `help: unknown topic '<word>'`, exit 2, `see 'sbxctr help'`
+- H-11 `help` takes at most two topic words; an unknown topic is `help: unknown topic '<word>'`, exit 2, `hint: see 'sbxctr help'`
   - valid topics: `init`, `update`, `exec`, `completion`, `install`, `doctor`, `help`, `dk`, `docker`, `config`, `cf`, `pm`, `podman`, the ten shortcut names (`build up ps stop start down proxy-restart broker-restart broker-check test`), and `<group> <command>` pairs
 - H-12 Short help (`sbxctr -h`), verbatim:
 
@@ -556,7 +559,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - an invalid or reserved name dies as today (`invalid name '<n>': use lowercase letters, digits, and '-'; start with a letter; max 40`, `'<n>' is reserved`), exit 1
   - no `code_dir` lookup, no `mkdir` of the project folder, no name prompt
 - IN-04 With `--here`, `--repo` is optional; `--sandbox-url` and `--no-relative-worktrees` work as today
-- IN-05 `--here` refuses an existing project file: `<dir>/sbxctr.toml exists; init --here never overwrites it`, exit 1, nothing else is changed
+- IN-05 `--here` refuses an existing project file: `<dir>/sbxctr.toml exists`, exit 1, with the hint `use another folder; init never overwrites a project`, nothing else is changed
   - a leftover `.sbxctr` or `sbxctr.conf` does not count
 - IN-06 `--here` creates only what is missing; an existing item is kept untouched
   - `mounts` or `worktrees` that exists but is not a folder, or a `.hidden` that is a folder, dies `<dir>/<item> exists and is not a folder` (`.hidden`: `... exists and is a folder`), exit 1, before the plan lists it and before any change
@@ -613,7 +616,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - CO-05 `--force` requires `--write`: `completion: --force needs --write`, exit 2
 - CO-06 The shell word is required and exactly one
   - none: `completion: shell required (bash or zsh)`, exit 2
-  - other: `completion: unknown shell '<word>' (use bash or zsh)`, exit 2
+  - other: `completion: unknown shell '<word>'`, exit 2, with the hint `use bash or zsh`
   - a second operand: `completion: unexpected argument '<word>'`, exit 2
 - CO-07 Completion offers (both shells); the word lists come from one place and tests compare them with the dispatch table
   - word 1: `init update exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version` (`dk` and `docker` stay offered; unchanged)
@@ -654,7 +657,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - a tagged build is refused without `--force`: `completion: version <VERSION> is a tagged build; use --force to continue`, exit 1; with `--force` the run goes on
   - without `--write` the code is printed on any build (CO-02), and `--force` alone stays a usage error (CO-05)
   - an existing target, also a dangling symlink or a symlink that already points to `sbxctr.sh`, needs `--force`: `<target> exists; use --force to replace it`, exit 1
-  - a folder target is refused also with `--force`: `<target> is a folder; remove it first`, exit 1
+  - a folder target is refused also with `--force`: `<target> is a folder`, exit 1, with the hint `remove or rename the folder, then run the command again`
   - `--force` allows a tagged build and replaces the file and every symlink; no backup is kept
   - this fixes two defects of the v4 logic: `--force` moved the file into a folder of the target name, and a dangling symlink was replaced without `--force`
 - CO-12 Completion offers for `completion` and `install` (replace their CO-07 bullets)
@@ -707,10 +710,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - it prints the warning of UP-10 to stderr, then runs the equivalents of `pm down` and `pm up --build`, in this order
   - the pm steps run as child processes; when `pm down` fails, the script exits 1 without running `pm up --build`
   - there is no prompt
-- UP-10 Warning text, one line: `warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`, with the hint `to keep the containers, run '<PROG> update' without --rebuild`
-  - on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, it is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`
-  - otherwise it prints without escape codes
-  - it is not prefixed by `<PROG>: `
+- UP-10 A warning as in ER-04: `<PROG>: warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`, with the hint `to keep the containers, run '<PROG> update' without --rebuild`
 - UP-11 `-h` works before the project lookup (OP-06)
 - UP-12 The diffs of UP-08 step 3 keep their direction (CF-08) and get color by CF-09
   - the color test uses the script's stdout, not the `$(...)` that captures a diff; so `update` on a terminal is colored, and `update | cat` or a captured run is not
@@ -728,7 +728,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - options are parsed with getopt (OP-01); `-h` works (OP-06); no operands (OP-10)
   - `--completion` and `--no-completion` exclude each other (OP-11)
   - `--completion` with no item left after OP-12: `install: --completion needs a value`, exit 2
-  - a `--completion` item other than `bash` or `zsh`: `install: unknown shell '<word>' in --completion (use bash or zsh)`, exit 2
+  - a `--completion` item other than `bash` or `zsh`: `install: unknown shell '<word>'`, exit 2, with the hint `use bash or zsh`
   - order: help, then usage errors (exit 2), then the tagged-build guard (IM-09; skipped with `--force`), then config and the other guards
 - IM-05 The install folder `<dir>` is `--install-dir`, else the `install_dir` setting (env `SBXCTR_INSTALL_DIR`, then the user file, never the project file), else `~/.local/bin`; a leading `~` or `~/` expands to `$HOME` (unchanged)
 - IM-06 Aliases (the same rules serve `completion`, CO-09)
@@ -737,7 +737,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - a valid alias matches `^[A-Za-z0-9_+][A-Za-z0-9._+-]*$`: letters, digits, `.`, `_`, `+`, and `-`, no leading `.` or `-`, so no `/` and no whitespace
   - reserved names: `sbxctr.sh` and `sbxctr`
   - in `--aliases`, a bad item is a usage error, exit 2:
-    - invalid: `<cmd>: invalid alias '<n>': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
+    - invalid: `<cmd>: invalid alias '<n>'`, with the hint `use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
     - reserved: `<cmd>: alias '<n>' is reserved`
     - duplicate: `<cmd>: --aliases lists '<n>' twice` (OP-12)
   - in the key or env, a bad item is skipped with a warning (ER-04) and the other items are used:
@@ -761,7 +761,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - it checks every target of the run before it writes any; the first failed check dies, exit 1, and nothing is written
   - checks, in this order:
     1. tagged build, without `--force`: `<cmd>: version <VERSION> is a tagged build; use --force to continue`, before config is read
-    2. folder: a target that is a folder, or a symlink to a folder: `<target> is a folder; remove it first`, also with `--force`
+    2. folder: a target that is a folder, or a symlink to a folder: `<target> is a folder`, also with `--force`
     3. same file (only the copy `<dir>/sbxctr.sh`): when `readlink -f <target>` is the source: `<target> and <src> are the same file`, also with `--force`
     4. existing: a target that exists or is a symlink (also dangling, also one that already has the wanted value): without `--force`, `<target> exists; use --force to replace it`
   - `--force` skips only check 1 and check 4: it allows a tagged build and replaces existing targets; check 2, check 3, and all other validation still apply
@@ -926,13 +926,13 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     - `--dir <path>`: that folder, which must not exist yet, while its parent must; the name is `--name`, else the folder name
     - otherwise: the folder is `<code_dir>/<name>`, which must not exist yet, and the name is `--name`, else it comes from the repo URL
     - a name from a URL and every suggestion follow one rule (RV-15): take `<repo>` (below), the folder name, or the rejected `--name`, in lowercase; replace each other character than `a-z`, `0-9`, `-`, and `_` with `-`; merge repeated `-`; drop leading characters that are no letter or digit; cut to 31 characters; drop a trailing `-`; example: `My.App` gives `my-app`
-      - nothing left: `init: no name can be derived from '<url>'; give --name`, exit 2; a hint then shows `<name>` as a placeholder
+      - nothing left: `init: no name can be derived from '<url>'`, exit 2, with the hint `give --name`; a hint then shows `<name>` as a placeholder
     - an existing folder: `<dir> exists`, exit 1, before any change, with one of these hints:
       - it holds `mnt-workspaces/` but no `sbxctr.toml`, so an earlier `init` was interrupted (RV-16): `to continue, run 'cd <dir>' and '<PROG> init --here' with your other options` (such as `--name` and `--repo`)
       - else: `choose another name with --name, or another folder with --dir`
     - `--here`, `--dir`, and `--code-dir` exclude each other; `--name` goes with each of them
     - a name must follow WS-07 of `docs/spec-layout-v2.md`; nothing is stripped from a folder name, so `_foo` is not valid
-    - an invalid name dies before any change, exit 1: `invalid project name '<n>': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`; with `--here` or `--dir` the hint suggests a valid one, for example `choose a name: <PROG> init --here --name <suggestion>`
+    - an invalid name dies before any change, exit 1: `invalid project name '<n>'`, with the hint `use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31`; with `--here` or `--dir` the hint also suggests a valid one, for example `choose a name: <PROG> init --here --name <suggestion>`
     - `init` always writes the name into `sbxctr.toml` as `[project] name`
   - repo (O71): `--repo <url>` is cloned into `mnt-workspaces/<repo>/`; `<repo>` is the last part of the URL after `/` or `:`, without a trailing `/` and `.git`, in its original case
     - `<repo>` matches `^[A-Za-z0-9._][A-Za-z0-9._-]*$` and is not `.`, `..`, or `worktrees`; else `init: --repo: '<repo>' cannot be a folder in mnt-workspaces/`, exit 2, before any change

@@ -43,6 +43,7 @@ run_here_input() {
 
 # The rule of WS-07 in the invalid name errors
 NAME_RULE="use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+HERE_RULE='use another folder; init never overwrites a project'
 
 # Option help line as H-08 lays it out: description starts in column 29
 opt_line() {
@@ -256,7 +257,7 @@ Next steps:
 
 @test "V7-14 --dir with a missing parent exits 1 and creates nothing" {
   run_init --dir "$TMP/nope/demo" --repo "$REPO"
-  assert_runtime_error "$TMP/nope missing; create it first"
+  assert_error_hint "$TMP/nope missing" 'create the parent folder first'
   [ ! -e "$TMP/nope" ]
 }
 
@@ -274,8 +275,8 @@ Next steps:
 
 @test "V7-14 --dir with an invalid name exits 1" {
   run_init --dir "$TMP/Bad_Name" --repo "$REPO"
-  assert_error_hint "invalid project name 'Bad_Name': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --dir $TMP/Bad_Name --name bad_name"
+  assert_error_hint "invalid project name 'Bad_Name'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --dir $TMP/Bad_Name --name bad_name"
   [ ! -e "$TMP/Bad_Name" ]
 }
 
@@ -314,18 +315,18 @@ Next steps:
 
 @test "V7-14 RV-15 an invalid --name with --dir or --here gets a hint made from that name" {
   run_init --dir "$TMP/My.App" --name Bad.Name --repo "$REPO"
-  assert_error_hint "invalid project name 'Bad.Name': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --dir $TMP/My.App --name bad-name"
+  assert_error_hint "invalid project name 'Bad.Name'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --dir $TMP/My.App --name bad-name"
   HERE=$TMP/here/plain
   mkdir -p "$HERE"
   run_here --name Other_1
-  assert_error_hint "invalid project name 'Other_1': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --here --name other_1"
+  assert_error_hint "invalid project name 'Other_1'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --here --name other_1"
   HERE=$TMP/here/___
   mkdir -p "$HERE"
   run_here
-  assert_error_hint "invalid project name '___': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --here --name <name>"
+  assert_error_hint "invalid project name '___'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --here --name <name>"
   [ -z "$(ls -A "$HERE")" ]
 }
 
@@ -341,7 +342,7 @@ Next steps:
 @test "V7-14 ER-01 no --name, no --dir, and no derivable name exits 2" {
   cd "$TMP"
   run --separate-stderr "$SCRIPT" init --repo "$TMP/_" <&-
-  assert_usage_error "init: no name can be derived from '$TMP/_'; give --name" init
+  assert_usage_error "init: no name can be derived from '$TMP/_'" init '' 'give --name'
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -349,7 +350,7 @@ Next steps:
   run_init_input $'demo\n'"$REPO"$'\ny' --name demo --repo ""
   [ "$status" -eq 2 ]
   [ "$output" = "sbxctr.sh: error: init: --repo required, not empty
-see 'sbxctr.sh help init'" ]
+hint: see 'sbxctr.sh help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
   run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/_"
   [ "$status" -eq 2 ]
@@ -444,9 +445,10 @@ see 'sbxctr.sh help init'" ]
 
 @test "V7-14 SY-01 SY-02 an invalid --base-repo or --base-ref is checked before --repo and the name" {
   run_init --base-repo http://example.com/x.git
-  assert_usage_error "init: --base-repo 'http://example.com/x.git' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path" init
+  assert_usage_error "init: --base-repo 'http://example.com/x.git' is invalid" init '' \
+    'use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path'
   run_init --base-ref abc1234
-  assert_usage_error "init: --base-ref 'abc1234' looks like a partial commit hash; use the full 40-character hash" init
+  assert_usage_error "init: --base-ref 'abc1234' looks like a partial commit hash" init '' 'use the full 40-character hash'
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -456,7 +458,7 @@ see 'sbxctr.sh help init'" ]
   local n
   for n in Bad _x a.b "$(printf 'a%.0s' {1..32})"; do
     run_init --name "$n" --repo "$REPO"
-    assert_runtime_error "invalid project name '$n': use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" ||
+    assert_error_hint "invalid project name '$n'" "$NAME_RULE" ||
       return 1
   done
   [ ! -e "$SBXCTR_CODE_DIR" ]
@@ -731,6 +733,17 @@ Next steps:
   [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 2 ]
   [ ! -e "$PROJ/sbx-base" ]
   output_has_line "Next steps:"
+}
+
+@test "V7-14 OUT-04 the error of a failed fetch stays without color in its status line" {
+  command -v script >/dev/null || skip "script not installed"
+  unset NO_COLOR
+  cd "$TMP"
+  run run_in_tty "'$SCRIPT' init --name demo --repo '$REPO' --base-ref nope </dev/null"
+  [ "$status" -eq 1 ]
+  [[ $output == *"ref 'nope' not found"* ]] || { printf '%q\n' "$output" >&2; return 1; }
+  # only the glyph is red
+  [[ ${output//$'\e[31m✘\e[0m'/} != *$'\e[31m'* ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
 @test "V7-14 O54 O68 a fetch from a repo that does not exist shows Git's last lines indented, then the hint" {
@@ -1129,7 +1142,7 @@ active_once() {
   local r
   for r in /srv/_- "https://h/o/_.git"; do
     run_init --repo "$r"
-    assert_usage_error "init: no name can be derived from '$r'; give --name" init
+    assert_usage_error "init: no name can be derived from '$r'" init '' 'give --name'
   done
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
@@ -1425,8 +1438,8 @@ STUB
   file_has_line "$HERE/sbxctr.toml" 'name = "plain"'
   HERE=$TMP/here/_foo
   run_here --repo "$REPO"
-  assert_error_hint "invalid project name '_foo': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --here --name foo"
+  assert_error_hint "invalid project name '_foo'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --here --name foo"
   [ -z "$(ls -A "$HERE")" ]
 }
 
@@ -1446,8 +1459,8 @@ STUB
   mkdir -p "$TMP/here/Bad"
   cd "$TMP/here/Bad"
   sbx init --here --repo "$REPO" </dev/null
-  assert_error_hint "invalid project name 'Bad': $NAME_RULE" \
-    "choose a name: sbxctr.sh init --here --name bad"
+  assert_error_hint "invalid project name 'Bad'" \
+    "$NAME_RULE; choose a name: sbxctr.sh init --here --name bad"
   [ -z "$(ls -A "$TMP/here/Bad")" ]
 }
 
@@ -1493,7 +1506,7 @@ Next steps:
   local before
   before=$(tree_sum "$HERE")
   run_here --repo "$REPO"
-  assert_runtime_error "$HERE/sbxctr.toml exists; init --here never overwrites it"
+  assert_error_hint "$HERE/sbxctr.toml exists" "$HERE_RULE"
   [ "$(tree_sum "$HERE")" = "$before" ]
   [ "$(cat "$HERE/sbxctr.toml")" = '# mine' ]
 }
@@ -1502,7 +1515,7 @@ Next steps:
   ln -s nowhere "$HERE/sbxctr.toml"
   run_here --repo "$REPO"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"$HERE/sbxctr.toml exists; init --here never overwrites it"* ]]
+  assert_error_hint "$HERE/sbxctr.toml exists" "$HERE_RULE"
   [ "$(readlink "$HERE/sbxctr.toml")" = nowhere ]
   [ ! -e "$HERE/mnt-home" ]
 }

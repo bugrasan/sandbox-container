@@ -5,6 +5,8 @@
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
 RUN_HINT=sbxctr.sh
+# The hint about a folder at the path of a file to install (IM-09, CO-11)
+FOLDER_FIX='remove or rename the folder, then run the command again'
 
 # Builds the per-file template $BATS_FILE_TMPDIR/fixture once (AD-52; call
 # it from setup_file; no test may change it): checkout/ (this repo as one
@@ -1114,11 +1116,12 @@ assert_usage() {
 }
 
 # Asserts the usage error of spec-cli ER-01 after `run --separate-stderr`:
-# exit 2, empty stdout, and on stderr exactly the line "<PROG>: $1" and the
-# line "see '<PROG> help $2'" ($2 may be empty); $3 is PROG (default sbxctr.sh)
+# exit 2, empty stdout, and on stderr exactly the line "<PROG>: error: $1" and
+# the hint "see '<PROG> help $2'" ($2 may be empty), or the hint $4 if given;
+# $3 is PROG (default sbxctr.sh)
 assert_usage_error() {
   local prog=${3:-sbxctr.sh} want
-  want="$prog: error: $1"$'\n'"see '$prog help${2:+ $2}'"
+  want="$prog: error: $1"$'\n'"hint: ${4:-see '$prog help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
     printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2

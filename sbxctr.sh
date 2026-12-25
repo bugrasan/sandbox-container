@@ -6,15 +6,17 @@
 # shellcheck disable=SC2016
 
 # Refuse to be sourced: `. sbxctr.sh` would leak options and `exit` into the
-# calling shell; plain POSIX syntax keeps this block parseable by bash and zsh
+# calling shell; plain POSIX syntax keeps this block parseable by bash and zsh.
+# The errors before the start have the form of ER-01 and HN-01, but no color,
+# and they ignore the key hints, as no setting is read yet
 # shellcheck disable=SC2317
 if [ -n "${ZSH_VERSION-}" ]; then
   printf '%s\n' 'sbxctr.sh: error: run this file as a command with bash; do not source it' \
-    'load zsh completion with:  eval "$(sbxctr completion zsh)"' >&2
+    'hint: load zsh completion with: eval "$(sbxctr completion zsh)"' >&2
   return 2 2>/dev/null || exit 2
 elif (return 0 2>/dev/null); then
   printf '%s\n' 'sbxctr.sh: error: run this file as a command with bash; do not source it' \
-    'load bash completion with:  eval "$(sbxctr completion bash)"' >&2
+    'hint: load bash completion with: eval "$(sbxctr completion bash)"' >&2
   return 2
 fi
 # Namerefs and other features of later bash versions need 4.3; macOS ships 3.2.
@@ -22,8 +24,8 @@ fi
 readonly BASH_MIN=4.3
 if ((BASH_VERSINFO[0] < ${BASH_MIN%.*} ||
   (BASH_VERSINFO[0] == ${BASH_MIN%.*} && BASH_VERSINFO[1] < ${BASH_MIN#*.}))); then
-  printf '%s\n' "sbxctr.sh: bash $BASH_MIN or later is needed; this is bash $BASH_VERSION" \
-    'install a newer bash with Homebrew: brew install bash' >&2
+  printf '%s\n' "sbxctr.sh: error: bash $BASH_MIN or later is needed; this is bash $BASH_VERSION" \
+    'hint: install a newer bash; on macOS: brew install bash' >&2
   exit 2
 fi
 set -euo pipefail
@@ -41,8 +43,10 @@ getopt_rc=0
 getopt -T >/dev/null 2>&1 || getopt_rc=$?
 if [ "$getopt_rc" -ne 4 ]; then
   printf '%s\n' "$PROG: error: util-linux getopt not found: 'getopt -T' must exit 4" \
-    '  Linux: install util-linux' \
-    '  macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH' >&2
+    'hint: install util-linux getopt:' \
+    '  # Linux: the package util-linux' \
+    '  # macOS, then put "$(brew --prefix gnu-getopt)/bin" first on PATH:' \
+    '  brew install gnu-getopt' >&2
   exit 1
 fi
 unset getopt_rc
@@ -189,14 +193,19 @@ con_wrap() {
 # Words and topic that uerr prints; parse_opts and the group dispatchers set them
 CMD_NAME='' SEE=''
 
-# Prints the error $* in the one form of all error lines (O106); the program
-# name tells it apart from the output of podman, Compose, and Git
-err_line() { con_err "$PROG: error: $*"; }
+# Prints the error $* in the one form of all error lines (O106), red by the
+# rule of OUT-04; the program name tells it apart from the output of podman,
+# Compose, and Git
+err_line() { con_err "$PROG: error: $*" 31; }
 
-# Usage error: two lines on stderr, no usage text, exit 2
+# ER-01: prints usage error $1 and its hint, no usage text, then exits 2. The
+# hint is $2, else the help topic; $1 is never split at a step as in die, as
+# it often quotes what the user typed
 uerr() {
-  err_line "${CMD_NAME:+$CMD_NAME: }$*"
-  con_err "see '$PROG help${SEE:+ $SEE}'"
+  # the switch is read first, so its warning comes before the error line
+  hints_on || true
+  err_line "${CMD_NAME:+$CMD_NAME: }$1"
+  print_hint "${2:-see '$PROG help${SEE:+ $SEE}'}"
   exit 2
 }
 
@@ -564,11 +573,12 @@ check_run_opts() {
   if opt_set --max-runtime; then
     v=${OPTS[--max-runtime]}
     [[ $v == 0 || ( $v =~ ^[0-9]+[smhd]$ && ! $v =~ ^0+[smhd]$ ) ]] ||
-      uerr "--max-runtime '$v' is invalid; use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit"
+      uerr "--max-runtime '$v' is invalid" \
+        'use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit'
   fi
   if opt_set --revoke-grace; then
     v=${OPTS[--revoke-grace]}
-    [[ $v =~ ^[0-9]+$ ]] || uerr "--revoke-grace '$v' is invalid; use whole seconds (e.g. 600)"
+    [[ $v =~ ^[0-9]+$ ]] || uerr "--revoke-grace '$v' is invalid" 'use whole seconds (e.g. 600)'
   fi
 }
 
@@ -637,6 +647,8 @@ HINTS='' ERR_MSG='' ERR_HINT=''
 # and so call this function again without end. An invalid value warns once
 hints_on() {
   local v=${SBXCTR_HINTS:-}
+  # without HOME a usage error must still end with its own message
+  local HOME=${HOME-}
   local -A ucf=()
   if [ -z "$HINTS" ]; then
     [ -n "$v" ] || v=${CONF[user.hints]:-}
@@ -691,7 +703,7 @@ split_fix() {
 # hint print it once, below the last. An error without a step gets the
 # default hint (HN-04)
 print_messages() {
-  local kind=$1 color='' hint='' e ERR_MSG ERR_HINT
+  local kind=$1 color=31 hint='' e ERR_MSG ERR_HINT
   shift
   (($#)) || return 0
   [ "$kind" != warning ] || color='38;5;208'
@@ -1045,9 +1057,9 @@ read_name() {
     NAME_FIX=$(suggest_name "${PROJECT_DIR##*/}")
     NAME_FIX="add name = \"${NAME_FIX:-<name>}\" under [project]"
   elif [[ ! $NAME =~ $NAME_RE ]]; then
-    NAME_ERR="[project] name '$NAME' is invalid: $NAME_HINT"
+    NAME_ERR="[project] name '$NAME' is invalid"
     NAME_FIX=$(suggest_name "$NAME")
-    NAME_FIX="set name = \"${NAME_FIX:-<name>}\" under [project]"
+    NAME_FIX="$NAME_HINT; set name = \"${NAME_FIX:-<name>}\" under [project]"
   fi
   [ -z "$NAME_ERR" ]
 }
@@ -1355,7 +1367,7 @@ make_shadow() {
       split_fix "$(untracked_text "$f")"
       die "$ERR_MSG" "$ERR_HINT"
     fi
-    die "sbx-local/$f exists; edit it, or use --ack after an update"
+    die "sbx-local/$f exists" "edit it, or run '$RUN shadow --ack $f' after an update"
   fi
   set_ancestor "$f"
   cp -- "$BASE_DIR/$f" "$LOCAL_DIR/$f"
@@ -2317,8 +2329,8 @@ up_invariants() {
   for t in "${INVARIANTS[@]}"; do
     PROBLEMS+=("$(join_fix "invariant: $t" "$INVARIANT_FIX")")
   done
-  PROBLEMS+=("$(join_fix 'refusing to start; fix the compose files or pass --unsafe' \
-    "$INVARIANT_FIX")")
+  # the hint never names --unsafe, which only the help does
+  PROBLEMS+=("$(join_fix 'refusing to start' "$INVARIANT_FIX")")
   report_problems
 }
 
@@ -3243,12 +3255,10 @@ build_services() {
     [ "${SVC_STEP[$img]}" != build ] || BUILD_SVCS+=("$img")
   done
   ((${#BUILD_SVCS[@]} == 0)) || return 0
-  if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
+  if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build; fi
   # UP-A5: --build is often tried to get newer images, which update does
-  err_line "$CMD_NAME: nothing to build; the images are published ones"
-  print_hint "run '$RUN update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
-  con_err "see '$PROG help${SEE:+ $SEE}'"
-  exit 2
+  uerr 'nothing to build; the images are published ones' \
+    "run '$RUN update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
 }
 
 # Prints the image reference of compose service $1 in the merged config
@@ -3468,6 +3478,11 @@ broker_is_on() {
     off) return 1 ;;
     *) die "[broker] enabled is '$v'; use \"on\" or \"off\"" ;;
   esac
+}
+
+# Dies for a command that needs the broker while it is off
+broker_off() {
+  die 'the broker is off' 'set [broker] enabled = "on" in sbxctr.toml or config.toml'
 }
 
 # Prints the permissions JSON for the list $1 of name:level pairs
@@ -3697,21 +3712,23 @@ recover_lock() {
     sleep 1
   done
   [ -d "$dir" ] || return 0
-  [ -n "$pid" ] || die "lock $dir has no owner PID; $(lock_hint "$dir")"
+  [ -n "$pid" ] || die "lock $dir has no owner PID" "$(lock_hint "$dir")"
   pid_alive "$pid" || st=$?
   case $st in
-    0) die "another lifecycle command is running (PID $pid); wait until it ends" ;;
-    2) die "cannot tell whether the owner of lock $dir (PID '$pid') still runs; $(lock_hint "$dir")" ;;
+    0) die "another lifecycle command is running (PID $pid)" \
+      'wait until it ends, then run the command again' ;;
+    2) die "cannot tell whether the owner of lock $dir (PID '$pid') still runs" "$(lock_hint "$dir")" ;;
   esac
   while IFS= read -r e; do
-    [ "$e" = pid ] || die "lock $dir holds the unexpected entry '$e'; $(lock_hint "$dir")"
+    [ "$e" = pid ] || die "lock $dir holds the unexpected entry '$e'" "$(lock_hint "$dir")"
   done < <(ls -A "$dir" 2>/dev/null)
   if ! mkdir "$claim" 2>/dev/null; then
     for ((i = 0; i < 20; i++)); do
       [ -d "$claim" ] || return 0
       sleep 1
     done
-    die "recovery claim $claim is abandoned; remove it by hand if no lifecycle command runs, then run the command again"
+    die "recovery claim $claim is abandoned" \
+      'if no lifecycle command runs, remove it by hand and run the command again'
   fi
   # the claim is ours: confirm that the owner is still the dead one
   pid2=$(cat "$dir/pid" 2>/dev/null) || pid2=
@@ -3720,7 +3737,7 @@ recover_lock() {
   if [ "$pid2" = "$pid" ] && [ "$st" -eq 1 ]; then
     if ! { rm -f "$dir/pid" && rmdir "$dir"; }; then
       rmdir "$claim" 2>/dev/null || true
-      die "cannot remove the stale lock $dir; $(lock_hint "$dir")"
+      die "cannot remove the stale lock $dir" "$(lock_hint "$dir")"
     fi
   fi
   rmdir "$claim" || die "cannot remove the recovery claim $claim"
@@ -3766,7 +3783,7 @@ acquire_lock() {
     [ -d "$LOCAL_DIR" ] || die "$LOCAL_DIR missing"
     recover_lock "$dir"
   done
-  die "cannot take the lock $dir; $(lock_hint "$dir")"
+  die "cannot take the lock $dir" "$(lock_hint "$dir")"
 }
 
 # --- broker state and waits (CMD-31, CMD-32) ---
@@ -4053,9 +4070,10 @@ remove_renamed_containers() {
     else
       podman stop "$old" >/dev/null 2>&1 || true
     fi
-    podman rm "$old" >/dev/null 2>&1 || {
-      die "cannot remove old container $old; stop and remove it, then retry"
-    }
+    # not rm -f, which can kill the broker before it revokes its tokens
+    podman rm "$old" >/dev/null 2>&1 ||
+      die "cannot remove old container $old" \
+        "run 'podman stop --time 60 $old' and 'podman rm $old', then run the command again"
   done
 }
 
@@ -4157,10 +4175,7 @@ pm_exec() {
         BROKER=on ;;
     *) ! broker_is_on || BROKER=on ;;
   esac
-  [[ $cmd != broker-restart || $BROKER == on ]] ||
-    die "broker-restart needs [broker] enabled = \"on\""
-  [[ $cmd != broker-check || $BROKER == on ]] ||
-    die "broker-check needs [broker] enabled = \"on\""
+  [[ $cmd != broker-@(restart|check) || $BROKER == on ]] || broker_off
   if [ "$BROKER" != on ]; then
     if opt_set --max-runtime || opt_set --revoke-grace; then
       warn "--max-runtime and --revoke-grace have no effect with the broker off" \
@@ -4757,21 +4772,22 @@ init_repo_dir() {
 init_derive_name() {
   INIT_NAME=$(suggest_name "$INIT_REPO_DIR")
   [ -n "$INIT_NAME" ] ||
-    uerr "no name can be derived from '$INIT_REPO'; give --name"
+    uerr "no name can be derived from '$INIT_REPO'" 'give --name'
 }
 
 # WS-07: dies when INIT_NAME is not valid; $1 (--here or --dir) is the option
-# that set INIT_DIR: the hint then suggests a name made from the rejected one
+# that set INIT_DIR: the hint then has the rule of a name and a command with a
+# name made from the rejected one
 init_check_name() {
-  local hint='' n
+  local hint=$NAME_HINT n
   [[ ! $INIT_NAME =~ $NAME_RE ]] || return 0
   if [ -n "${1-}" ]; then
     n=$(suggest_name "$INIT_NAME")
-    hint="choose a name: $RUN init $1"
+    hint+="; choose a name: $RUN init $1"
     [ "$1" != --dir ] || hint+=" $(sh_word "$INIT_DIR")"
     hint+=" --name ${n:-<name>}"
   fi
-  die "invalid project name '$INIT_NAME': $NAME_HINT" "$hint"
+  die "invalid project name '$INIT_NAME'" "$hint"
 }
 
 # V7-14: a new project folder must not exist; RV-16: one with mnt-workspaces/
@@ -4805,7 +4821,7 @@ init_target() {
   if (($1)); then
     INIT_DIR=$(pwd -P)
     [[ ! -e $INIT_DIR/sbxctr.toml && ! -L $INIT_DIR/sbxctr.toml ]] ||
-      die "$INIT_DIR/sbxctr.toml exists; init --here never overwrites it"
+      die "$INIT_DIR/sbxctr.toml exists" 'use another folder; init never overwrites a project'
     INIT_NAME=${INIT_NAME:-${INIT_DIR##*/}}
     init_check_name --here
     return
@@ -4816,7 +4832,7 @@ init_target() {
     INIT_NAME=${INIT_NAME:-${INIT_DIR##*/}}
     init_check_name --dir
     parent=$(dirname "$INIT_DIR")
-    [ -d "$parent" ] || die "$parent missing; create it first"
+    [ -d "$parent" ] || die "$parent missing" 'create the parent folder first'
   else
     if opt_set --code-dir; then
       code_dir=$(realpath -m -- "$(expand_home "${OPTS[--code-dir]}")")
@@ -5027,11 +5043,13 @@ init_main() {
   # V7-14: the base options are checked as SY-01 and SY-02 before any change
   if opt_set --base-repo; then
     p=$(base_repo_problem "${OPTS[--base-repo]}" --base-repo)
-    [ -z "$p" ] || uerr "$p"
+    split_message "$p"
+    [ -z "$p" ] || uerr "$ERR_MSG" "$ERR_HINT"
   fi
   if opt_set --base-ref; then
     p=$(base_ref_problem "${OPTS[--base-ref]}" --base-ref)
-    [ -z "$p" ] || uerr "$p"
+    split_message "$p"
+    [ -z "$p" ] || uerr "$ERR_MSG" "$ERR_HINT"
   fi
   [ -n "$INIT_REPO" ] || ((inter || here)) || uerr "--repo required, not empty"
   [ -z "$INIT_REPO" ] || init_repo_dir
@@ -5152,7 +5170,7 @@ alias_list() {
   warn_hold
   for item in ${LIST_ITEMS[@]+"${LIST_ITEMS[@]}"}; do
     if [[ ! $item =~ $ALIAS_RE ]]; then
-      if ((strict)); then uerr "invalid alias '$item': $ALIAS_HINT"; fi
+      if ((strict)); then uerr "invalid alias '$item'" "$ALIAS_HINT"; fi
       warn "skipping alias '$item': the name is invalid" "$ALIAS_HINT"
     elif [[ $item == sbxctr.sh || $item == sbxctr ]]; then
       if ((strict)); then uerr "alias '$item' is reserved"; fi
@@ -5493,7 +5511,7 @@ plan_completion() {
 run_plan() {
   local force=$1 i t dir
   for t in "${PLAN_PATH[@]}"; do
-    [ ! -d "$t" ] || die "$t is a folder; remove it first"
+    [ ! -d "$t" ] || die "$t is a folder" 'remove or rename the folder, then run the command again'
   done
   for i in "${!PLAN_PATH[@]}"; do
     t=${PLAN_PATH[i]}
@@ -5778,7 +5796,7 @@ install_main() {
     ((${#LIST_ITEMS[@]})) || uerr "--completion needs a value"
     for item in "${LIST_ITEMS[@]}"; do
       [[ $item == bash || $item == zsh ]] ||
-        uerr "unknown shell '$item' in --completion (use bash or zsh)"
+        uerr "unknown shell '$item'" 'use bash or zsh'
       [[ " ${shells[*]-} " != *" $item "* ]] || uerr "--completion lists '$item' twice"
       shells+=("$item")
     done
@@ -5831,7 +5849,7 @@ exec_main() {
   load_project_config
   if [ "$svc" = broker ]; then
     load_config
-    broker_is_on || die "the broker is off; set [broker] enabled = \"on\" in sbxctr.toml or config.toml"
+    broker_is_on || broker_off
   fi
   project_name
   check_container_folder
@@ -5868,13 +5886,10 @@ check_new_build_folders() {
   done
 }
 
-# UP-10: the warning of update --rebuild, orange on a terminal
+# UP-10: the warning of update --rebuild
 rebuild_warning() {
-  local w='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
-  # OUT-03: the open working line of the fetch ends first, as a line of its own
-  st_close
-  con_err "$w" '38;5;208'
-  print_hint "to keep the containers, run '$RUN update' without --rebuild"
+  warn 'rebuilding removes the containers and volumes; uncommitted work in them can be lost' \
+    "to keep the containers, run '$RUN update' without --rebuild"
 }
 
 # The scope of update as options for a hint: empty, --base, or --images, and
@@ -6296,7 +6311,7 @@ completion_main() {
   ((${#ARGS[@]})) || uerr "shell required (bash or zsh)"
   shell=${ARGS[0]}
   [[ $shell == bash || $shell == zsh ]] ||
-    uerr "unknown shell '$shell' (use bash or zsh)"
+    uerr "unknown shell '$shell'" 'use bash or zsh'
   ! opt_set --write || write=1
   ! opt_set --force || force=1
   ((write || !force)) || uerr "--force needs --write"

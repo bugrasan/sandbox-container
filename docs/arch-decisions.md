@@ -1470,3 +1470,24 @@ Consequences:
 - Supersedes AD-58
 - CI rebuilds only the versions named on `main`, so a project on an older base gets no later fixes of the packages in its images; updating the base brings them
 - Ubuntu 26.04 ships Podman 5.7.0, so its users need a newer one, for example from Homebrew
+
+## AD-86 – one form for all error output
+
+Context:
+- Warnings were orange and hints cyan, but error lines had no color
+- Usage errors ended with a line `see '<PROG> help ...'` that was no hint: without color, and still there with `hints = "off"`
+- Some errors held the step in their text and then printed the general hint, and the errors before the start had no hint at all
+
+Decision (ER-01, ER-03, PR-04 to PR-06, and UP-10 of `docs/spec-cli.md`; HN-01 and HN-02 of `docs/spec-layout-v2.md`):
+- Every error line is red, and every error has a hint line, also with exit 2
+- A usage error with a step of its own shows only that step, as other errors do
+- The text of an error says what is wrong, and the hint says what to do
+- The hint of a failed isolation check never names `--unsafe`: the option turns the check off, and does not fix it
+- The errors before the start stay without color and ignore `hints`, because no setting is read yet
+
+Alternatives:
+- Splitting an error text at more words after `;`: also splits texts such as `; nothing was changed`, and words that the user typed
+
+Consequences:
+- Supersedes the `see` line of AD-68 and AD-83
+- Usage errors read the key `hints` from the user file
