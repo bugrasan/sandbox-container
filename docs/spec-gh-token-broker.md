@@ -76,7 +76,7 @@ Keep every behavior of SCR-01 v5, and change:
 
 - **BR-20** Requires `BROKER_REPOS` and `BROKER_PERMS` (JSON object); exits 2 if missing
 - **BR-21** Starts the egress bridge of BR-03 in the background, unless `BROKER_EGRESS_SOCK` is empty (tests)
-- **BR-22** Creates the FIFO of KEY-04 under `BROKER_KEY_DIR` (default `/tmp/key`), exports `GH_APP_KEY_FIFO`, then `exec gh-app-token run --refresh="${BROKER_REFRESH:-2700}" "$BROKER_REPOS" "$BROKER_PERMS" -- timeout "${BROKER_MAX_RUNTIME:-4h}" socat "UNIX-LISTEN:${BROKER_SOCK:-/run/broker/token.sock},fork,max-children=${BROKER_MAX_CLIENTS:-8},mode=666,unlink-early" SYSTEM:'cat "$GH_TOKEN_FILE"'`
+- **BR-22** Creates the FIFO of KEY-04 under `BROKER_KEY_DIR` (default `/tmp/key`), exports `GH_APP_KEY_FIFO`, then `exec gh-app-token run --refresh="${BROKER_REFRESH:-2700}" "$BROKER_REPOS" "$BROKER_PERMS" -- timeout "${BROKER_MAX_RUNTIME:-4h}" socat "UNIX-LISTEN:${BROKER_SOCK:-/run/broker/token.sock},fork,max-children=${BROKER_MAX_CLIENTS:-8},backlog=64,mode=666,unlink-early" SYSTEM:'cat "$GH_TOKEN_FILE"'`
 - **BR-23** Overridable paths for tests: `BROKER_SOCK`, `BROKER_EGRESS_SOCK` (default `/run/egress-broker/http.sock`), `BROKER_KEY_DIR`, `BROKER_PROXY_PORT` (default 3128)
 - **BR-24** `pids_limit >= 4 * BROKER_MAX_CLIENTS + 16`; each socket connection costs about 4 processes
 
