@@ -8,6 +8,31 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+Changes for version 9: one option for the output form, a maximum width, and a hint for every warning; the decisions are AD-82 to AD-84 in `docs/arch-decisions.md`.
+
+### Added
+
+- Option `--console auto|tty|plain` and env `SBXCTR_CONSOLE` for every command except `help`, `dk`, `exec`, and `diff` (AD-82); `auto` picks `tty` on a terminal, unless `TERM` is `dumb`, else `plain`
+- Every warning, and every warning and error line of `config validate`, `doctor`, and other commands, has a `hint:` line directly below it (AD-83)
+
+### Changed
+
+- On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
+- `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
+- Unknown sections of a config file are one warning with their line numbers, and so are unknown keys
+- Generated config files write a key as `#key = "..."` and an explanation as `# text`, so the two are easy to tell apart (AD-84)
+- `enabled` and the keys that you must set come first in `[broker]` of generated files, `config show`, and `config keys` ([issue #15](https://github.com/bugrasan/sandbox-container/issues/15))
+
+### Removed
+
+- Option `--progress` and env `SBXCTR_PROGRESS`; use `--console` and `SBXCTR_CONSOLE`
+
+### Fixed
+
+- `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
+
+## [8] - 2026-12-24
+
 Version 8: one output style, a project name of its own, and a Git identity you choose; the decisions are AD-77 to AD-81 in `docs/arch-decisions.md`.
 
 ### Update a version 7 project
