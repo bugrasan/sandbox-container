@@ -501,9 +501,9 @@ b64url_decode() {
   grep -qx 'REVOKE ghs_1' "$LOG"
   grep -qx 'REVOKE ghs_2' "$LOG"
   # the old token went before the end of the run, the last one at the end;
-  # cleanup may revoke ghs_1 again if its revoker was still running (BR-73)
+  # cleanup may revoke a token again if its revoker was still running (BR-73)
   [ "$(grep -n -m1 'REVOKE ghs_1' "$LOG" | cut -d: -f1)" \
-    -lt "$(grep -n 'REVOKE ghs_2' "$LOG" | cut -d: -f1)" ]
+    -lt "$(grep -n -m1 'REVOKE ghs_2' "$LOG" | cut -d: -f1)" ]
 }
 
 # --- broker-entrypoint and client ---
