@@ -357,7 +357,7 @@ Statements marked "unverified" or "untested" have not been run.
 ## Testing `sbxctr.sh`
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- The repository script has the plain version `8`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- A release has a plain version such as `8`, so `install` and `completion --write` run without `--force`; between releases the repository script is a tagged build such as `9-dev`, which needs `--force`; without it, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
 - `--force` also skips the existing-target check (`<target> exists; use --force to replace it`); the bats tests cover that check and the install paths without `--force` on a copy pinned to `VERSION=5` (`plain_version` in `tests/sbxctr.bats`, `setup` in `tests/sbxctr-completion.bats`, `plain_installed` in `tests/sbxctr-help.bats`), so they do not depend on the repository version
 - Only the VE-05 tests in `tests/sbxctr.bats` and `tests/sbxctr-completion.bats` run `install` and `completion bash --write` on the repository version
@@ -473,10 +473,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How is a release made?**
 - Set `readonly VERSION=<n>` in `sbxctr.sh` and add the changes to `CHANGELOG.md`, then push the tag `v<n>`; the tag must equal `v` plus `VERSION` (AD-62)
+- Between releases, `VERSION` is `<n>-dev` of the next release, for example `9-dev`; do not push a tag for it, as the release workflow accepts only `v<n>`
 - `.github/workflows/release.yaml` runs on the tag: it fails unless the tag matches `^v[0-9]+$` and equals `v` plus `VERSION`
 - It creates the GitHub release `v<n>` with `sbxctr.sh` as its only asset (RL-01 to RL-03); projects fetch the base files from Git, not from the release (AD-67)
 - The default `base_ref` of a `sbxctr.sh` is its own tag `v<VERSION>`, so the script and the base come from the same release (AD-71)
-- Until the tag exists, a dev build fails with `ref 'v<VERSION>' not found in <url>`; set `base_ref`, for example to the branch
+- Until the tag exists, a dev build fails with `ref 'v<VERSION>' not found in <url>`; set `base_ref`, for example to `main` or a commit
 
 **How do I bump an image version?**
 - Each image has its own semantic version in `images/<image>/VERSION`, starting at `1.0.0` (AD-57)

@@ -8,6 +8,8 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+The script is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
+
 Changes for version 9: one option for the output form, a maximum width, and a hint for every warning; the decisions are AD-82 to AD-84 in `docs/arch-decisions.md`.
 
 ### Added

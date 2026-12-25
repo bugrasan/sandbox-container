@@ -963,13 +963,14 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "V7-18 bash --write: the plain repository version writes without --force" {
-  local dir=$XDG_DATA_HOME/bash-completion/completions line
-  # Restores the repository VERSION line that setup pins to 5
-  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
-  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
-  grep -qx 'readonly VERSION=8' "$SCRIPT"
-  run "$SCRIPT" completion bash --write
+@test "V7-18 bash --write: the repository version 9-dev writes only with --force" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions
+  repo_version
+  run --separate-stderr "$SCRIPT" completion bash --write
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"completion: version 9-dev is a tagged build"* ]]
+  [ ! -e "$dir/sbxctr.sh" ]
+  run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
   output_has_line "$dir/sbxctr.sh Written"
   [ -f "$dir/sbxctr.sh" ]

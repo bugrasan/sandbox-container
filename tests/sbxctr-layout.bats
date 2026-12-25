@@ -2270,11 +2270,11 @@ EOF
   [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
 }
 
-@test "V7-18 -v prints version 8" {
+@test "V7-18 -v prints the repository version 9-dev" {
+  repo_version
   sbx -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 8" ]
-  grep -qx 'readonly VERSION=8' "$SCRIPT"
+  [ "$output" = "sbxctr.sh version 9-dev" ]
 }
 
 # --- keys and sections (S13, V7-21) ---

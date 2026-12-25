@@ -30,7 +30,7 @@ fi
 set -euo pipefail
 shopt -s extglob
 
-readonly VERSION=8
+readonly VERSION=9-dev
 readonly PROG=${0##*/}
 # How a user runs this script in hints; a project holds no copy (V7-20)
 readonly RUN=$PROG

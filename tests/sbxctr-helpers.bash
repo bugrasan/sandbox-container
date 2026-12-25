@@ -23,7 +23,7 @@ fixture_template() {
 
 # The git and file part of fixture_template, in folder $1; $2 is the final
 # template folder. base.git is a bare clone of the checkout commit with the
-# annotated tag v8 (VERSION 7, the default base_ref of SY-01) and the branch
+# annotated tag v8 (the default base_ref of the pinned VERSION, SY-01) and the branch
 # dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
 build_template() {
   local wip=$1 tpl=$2 sha p demo
@@ -132,6 +132,9 @@ setup_fixture() {
   mkdir -p "$TMP/bin"
   cp "$FIXTURE/checkout/sbxctr.sh" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh
+  # The base snapshot of the fixture is release v8, so the script is too: the
+  # tests do not depend on the repository version, which can be a dev build
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8/' "$SCRIPT"
   DEMO=$TMP/_demo
   BASE=$DEMO/sbx-base
   LOCAL=$DEMO/sbx-local
@@ -355,6 +358,13 @@ fake_sha() {
   local s
   s=$(printf '%s' "$1" | sha1sum)
   echo "${s%% *}"
+}
+
+# Gives $SCRIPT the version of the repository script back, which setup pins
+repo_version() {
+  local line
+  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
+  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
 }
 
 # --- running the script ---
