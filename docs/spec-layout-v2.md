@@ -431,6 +431,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the weekly rebuild pushes the same four tags with a new date and run number
   - each image carries the label `org.opencontainers.image.source` with the repo URL
 - RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`
+- RL-10 Each platform entry of the image index has the annotation `org.opencontainers.image.created` with the build time in UTC; `update` shows it as the build date (AD-85)
 
 ## HN – hints on errors (T1, T5, AD-68)
 

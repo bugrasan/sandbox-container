@@ -162,6 +162,7 @@ jobs:
             echo "$name:${BASH_REMATCH[1]}"
             echo "$name:$version-$(date -u +%Y%m%d).$RUN_NUMBER.$RUN_ATTEMPT"
             echo "EOF"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >>"$GITHUB_OUTPUT"
 
       - name: Set up QEMU
@@ -191,3 +192,6 @@ jobs:
           no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          # RL-10: the build date on each platform entry of the image index, so
+          # that `sbxctr update` can read it without a download
+          annotations: manifest-descriptor:org.opencontainers.image.created=${{ steps.meta.outputs.created }}
