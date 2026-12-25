@@ -60,9 +60,9 @@ The section of a key says its scope (`docs/spec-toml-config.md`, S13):
 | `[proxy]` | both, as `[project]` | The `proxy` service |
 | `[broker]` | both, as `[project]` | The token broker service (section 12) |
 
-- Every key belongs to exactly one section; a key in another section prints `<file>:<n>: '<key>' belongs in [<section>]` and is skipped
-- `[user]` in the project file prints `<file>:<n>: [user] belongs in <user file>` once, and its keys are skipped
-- An unknown section prints a warning and skips every key until the next valid header; the sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
+- Every key belongs to exactly one section; a key in another section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped
+- `[user]` in the project file prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
+- An unknown section prints a warning and skips every key until the next valid header; several in one file share one warning, and so do unknown keys; the sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
 - A key before the first section header prints a warning and is skipped
 - A section that appears twice in one file prints a warning; its keys are still read
 - The `socket` service has no section
@@ -200,7 +200,8 @@ On a terminal, a status line holds a glyph, the object, a status word, and optio
 ```text
  ✔ sbx-base/   Updated   v8 -> v9
  ✔ squid.conf  Changed
- ! squid.conf  Stale     see 'sbxctr diff squid.conf'
+ ! squid.conf  Stale     base changed since the shadow
+                         hint: run 'sbxctr diff squid.conf'
 ```
 
 | Glyph | Meaning | Color |
@@ -222,7 +223,8 @@ In a pipe or a file, the plain form prints the same lines with single spaces, no
 sbx-base/ Fetching bugrasan/sandbox-container at v9
 sbx-base/ Updated v8 -> v9
 squid.conf Changed
-squid.conf Stale see 'sbxctr diff squid.conf'
+squid.conf Stale base changed since the shadow
+hint: run 'sbxctr diff squid.conf'
 ```
 
 `--console <form>` or `SBXCTR_CONSOLE` picks the form of all output, also of errors, warnings, and hints:
@@ -236,22 +238,24 @@ squid.conf Stale see 'sbxctr diff squid.conf'
 The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
 - A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr.sh`, other text at its end
 - After a table with a cut cell, one line `hint: use '--console plain' to see the full content` follows
-- The details of `!` and `✘` lines, and errors, warnings, and hints on stderr, wrap at blanks instead; on stderr, text in single quotes, such as a command, stays in one line
+- The details of `!` and `✘` lines, errors, warnings, and hints wrap at blanks instead; in hints and on stderr, text in single quotes, such as a command, stays in one line
 - Label lines, command blocks, diffs, generated files, and help are never cut or wrapped
 
 Label lines such as `Project folder:` and `Project name:` align their values after the colon, as `git log` does.
-Errors, warnings, and hints stay on stderr with the prefix `sbxctr: error:`, `sbxctr: warning:`, or `hint:`; status lines never carry the `sbxctr:` prefix.
+Errors, warnings, and their hints stay on stderr with the prefix `sbxctr: error:`, `sbxctr: warning:`, or `hint:`; status lines never carry the `sbxctr:` prefix.
 Scripts that parse the output should use `--console plain`.
 
 ### Hints
 
-Every error that exits with code 1 prints a second line `hint: <next step>` on stderr.
-The error line says what failed, and the hint says what to do next.
+Every error that exits with code 1 and every warning prints a second line `hint: <next step>` on stderr.
+The first line says what is wrong, and the hint says what to do next.
+The hint of a `!` or `✘` status line, such as those of `config validate` and `doctor`, follows it on stdout: on a terminal below its details, in the plain form as a line `hint: <next step>`.
+Messages in a row with the same hint share one hint line, below the last of them.
 A hint with more than one step continues on lines indented by two spaces: commands as they are, text as `# ` comments, so you can paste the block into a shell.
 An error without a specific next step gets the hint `run 'sbxctr config validate' to check the project, or 'sbxctr help <command>' for the command`.
-Usage errors (exit code 2) keep their `see 'sbxctr help ...'` line instead; warnings get no hint line.
-`hints = "off"` in `[user]` of the user file, or `SBXCTR_HINTS=off`, drops the hint lines; the error line and the exit code stay.
-`hint:` is cyan when stderr is a terminal and `NO_COLOR` is unset.
+Usage errors (exit code 2) keep their `see 'sbxctr help ...'` line instead.
+`hints = "off"` in `[user]` of the user file, or `SBXCTR_HINTS=off`, drops every hint line on stdout and stderr; the other lines and the exit code stay.
+`hint:` is cyan when its stream is a terminal and `NO_COLOR` is unset.
 
 ## 2. Create a project folder (`init`)
 
@@ -361,6 +365,7 @@ With a host Git older than 2.48, a warning line follows the label lines:
 
 ```text
  ! git                        Outdated  2.43.0 is older than 2.48; 'up' cannot set worktree.useRelativePaths
+                                        hint: install Git 2.48 or later on the host
 ```
 
 The project folder looks like this (the full tree is in `README.md`):
@@ -536,7 +541,8 @@ git -C <project folder>/mnt-workspaces/<repo> config worktree.useRelativePaths t
 `config validate` warns for each repo without the setting, unless `relative_worktrees` is `off`:
 
 ```text
- ! mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true; 'up' sets it
+ ! mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true
+                                    hint: run 'sbxctr up', which sets it
 ```
 
 Put worktrees in `mnt-workspaces/worktrees/<repo>/<branch>/`; `sbxctr` does not create them.
@@ -646,13 +652,13 @@ The file that applies is the effective file; `config show` lists it for each bas
 ### Stale shadows
 
 A shadow is stale when its base file changed since the shadow or the last `--ack`, or when the base no longer has the file.
-`update` and `config validate` print a warning line for each stale shadow: `! <f>  Stale  see 'sbxctr diff <f>'`.
+`update` and `config validate` print a warning line for each stale shadow: `! <f>  Stale  base changed since the shadow`, with the hint `run 'sbxctr diff <f>'`.
 The key `[project] stale_shadow` decides what `up` does:
 
 | Value | `up` does |
 |---|---|
-| `refuse` (default) | Prints `stale shadow: <f> (base changed since the shadow)` for each one and the steps below, then starts nothing (exit code 1) |
-| `warn` | Prints `warning: stale shadow: <f>; see 'sbxctr diff <f>'` for each one and starts |
+| `refuse` (default) | Prints `stale shadow: <f> (base changed since the shadow)` for each one with the steps below as its hint, then starts nothing (exit code 1) |
+| `warn` | Prints `warning: stale shadow: <f>` for each one, with the hint `run 'sbxctr diff <f>'`, and starts |
 
 `up --unsafe` does not skip this check.
 
@@ -736,7 +742,7 @@ Warnings:
 
 `sbxctr config validate` checks, in this order, and prints status lines (section 1, "Output"): one line with `✘` for each error and one with `!` for each warning.
 When no error is found, the config files, the local files (base, shadows, keys, and mounts), and the broker settings each print one `OK` line:
-- the TOML files (`config.toml` and, in a project, `sbxctr.toml`): `<file>  OK`, `<file>  Skipped  not found`, or one `<file>:<line>  Error  <text>` line per problem
+- the TOML files (`config.toml` and, in a project, `sbxctr.toml`): `<file>  OK`, `<file>  Skipped  not found`, or one `<file>:<line>  Error  <text>` line per problem; several unknown sections or keys are one line `<file>  Error  <text>`
 - `sbx-base/` against `MANIFEST`: an edited, missing, or unlisted file is an error, and so is a `MANIFEST` format that this `sbxctr.sh` does not support
 - the version of `sbx-base/` against the version of `sbxctr` (`Outdated`, a warning; see "Update the sandbox")
 - `sbx-local/SHADOWS` against `sbx-local/.ancestor/`, a shadow whose file is missing (`Missing`, a warning), and an override of a base file without a record (an error; section 4)
@@ -747,9 +753,9 @@ When no error is found, the config files, the local files (base, shadows, keys, 
 - then it prints `local files  OK  <n> mounts, <k> shadows` when these checks pass
 - last, the start checks of `up` (`broker settings  OK` with the broker on) and the invariant checks on the merged compose config (section 7, "Invariant checks")
 - it exits with code 1 when it printed an `Error` line; warnings never change the exit code
-- each error line ends with its fix after `;`, so there are no `hint:` lines
+- a hint with the fix follows each `✘` and `!` line (section 1, "Hints")
 - `--user` or `--project` limits it to one scope; `--user` needs no project and reads no project files; with `--project` it also reads `[broker] enabled` from the user file
-- it warns once on stderr when the broker is on and a mount target is `.config`, `.config/gh`, or below it (personal `gh` credentials would bypass the broker)
+- it prints a `Warning` line when the broker is on and a mount target is `.config`, `.config/gh`, or below it (personal `gh` credentials would bypass the broker)
 
 The subject of an error line names the step: a TOML file, `sbx-base/`, `sbx-local/`, `settings`, `compose.mounts.yaml`, or `invariants`.
 For example, with no user file, a stale shadow, and a missing working folder (exit code 1):
@@ -757,8 +763,10 @@ For example, with no user file, a stale shadow, and a missing working folder (ex
 ```text
  - /home/u/.config/sbxctr/config.toml  Skipped  not found
  ✔ /home/u/code/demo/sbxctr.toml       OK
- ! squid.conf                          Stale    see 'sbxctr diff squid.conf'
- ✘ settings                            Error    mnt-workspaces/demo missing; clone the repo there, or set [agent] working_dir in sbxctr.toml
+ ! squid.conf                          Stale    base changed since the shadow
+                                                hint: run 'sbxctr diff squid.conf'
+ ✘ settings                            Error    mnt-workspaces/demo missing
+                                                hint: clone the repo there, or set [agent] working_dir in sbxctr.toml
 ```
 
 `pm up` runs the same checks and starts nothing on errors.
@@ -966,7 +974,7 @@ When `docker-compose config` itself fails, both commands show the last line of i
 The hint is `sbx-base/ may be older than this sbxctr; run 'sbxctr update'`; a mistake in a file of `sbx-local/` is the other common cause.
 
 Each failed check prints `invariant: <text>`; then `up` stops with `refusing to start; fix the compose files or pass --unsafe` (exit code 1).
-`config validate` prints each failed check as the error line `invariants  Error  <text>; fix the compose files in sbx-local/`.
+`config validate` prints each failed check as the error line `invariants  Error  <text>`, with the hint `fix the compose files in sbx-local/`.
 `up --unsafe` prints the failures as warnings, then `warning: --unsafe: starting despite failed invariant checks`, and starts.
 `read_only` is not checked, because the agent keeps a writable root file system.
 `--unsafe` skips neither the stale shadow check nor the other checks of `up`.
@@ -1103,18 +1111,20 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
  ✔ sbx-base/     Updated   v8 -> v9
  ✔ compose.yaml  Changed
  ✔ squid.conf    Changed
- ! squid.conf    Stale     see 'sbxctr diff squid.conf'
+ ! squid.conf    Stale     base changed since the shadow
+                           hint: run 'sbxctr diff squid.conf'
 ```
 
 `sbxctr.sh` and `sbx-base/` are updated separately, so they can differ.
 `up` and `config validate` warn when the release tag of `sbx-base/` is not the version of `sbxctr`; the warning never stops them:
 
 ```text
- ! sbx-base/  Outdated  v7 is older than sbxctr 8; run 'sbxctr update'
+ ! sbx-base/  Outdated  v7 is older than sbxctr 8
+                        hint: run 'sbxctr update'
 ```
 
-- When `base_ref` names another version, the text says to set `base_ref = "v9"` or remove it first
-- When `sbx-base/` is newer, the text says to install a newer `sbxctr`
+- When `base_ref` names another version, the hint says to set `base_ref = "v9"` or remove it first
+- When `sbx-base/` is newer, the hint says to install a newer `sbxctr`
 - A snapshot from a branch, a commit hash, or a fork has no comparable version, so there is no warning
 
 ## 9. Change the allowlist (`squid.conf`)
@@ -1450,7 +1460,7 @@ gh_apps_token_repos = "repo1,repo2"
 - With the broker on, `gh_apps_token_repos` is required, so a token never covers repos that nobody chose for this project; this holds also when the user file turns the broker on for all projects
 - The Git identity of the agent does not depend on the broker (section 2, "Git identity of the agent")
 - Permissions are per category (for example `contents`), not per API call
-- A key in another section prints `<file>:<n>: '<key>' belongs in [<section>]` and is skipped
+- A key in another section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped
 - The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_BROKER_MAX_RUNTIME=2h`, and `SBXCTR_BROKER_ENABLED=on` for `enabled`; they override the key in both files.
   `gh_apps_token_repos` has none, because an exported variable would give the token of every project the same repos.
 - Key names say what they configure: `broker_` is the broker process, `gh_apps_` the GitHub App, `gh_apps_token_` its installation token, and `age_` host encryption; `gh_cli_` is reserved for the `gh` tool and has no key today
@@ -1598,6 +1608,7 @@ It prints one status line per check under the headings `required`, `optional`, a
 - `<tool>  Missing` with `✘` when a required tool is missing
 - `<tool>  Skipped  optional, not found` with `-` when an optional tool is missing
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
+- Below each `!` and `✘` line, a hint says what to do, such as `install jq with the package manager of your system`
 
 ```text
 sbxctr version 8
@@ -1681,7 +1692,7 @@ Your data lives in four places of the project folder:
 
 ## Troubleshooting
 
-Each error prints a `hint:` line with the next step (section 1, "Hints"); the entries below explain the common ones.
+Each error and warning prints a `hint:` line with the next step (section 1, "Hints"); the entries below explain the common ones.
 
 - `util-linux getopt not found: 'getopt -T' must exit 4`: install util-linux (Linux) or `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH` (macOS); the check runs before every command, also `-h`
 - `no project root found: no sbxctr.toml in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `init --here` in the project folder (existing projects), or create a project with `init`
@@ -1690,7 +1701,7 @@ Each error prints a `hint:` line with the next step (section 1, "Hints"); the en
 - `[project] name '<v>' is invalid` or `invalid project name '<n>'`: use lowercase letters, digits, `-`, and `_`, start with a letter or a digit, and use at most 31 characters (section 2, "Project name")
 - `the name '<name>' is in use by <other folder>`: the containers of this name belong to another project folder, for example the original of a copied project; set another `[project] name` in `sbxctr.toml` (section 2, "Project names must be unique on a machine")
 - `cannot list the containers of '<name>'`: Podman did not answer, so `sbxctr` cannot check the name; check it with `podman ps -a`
-- `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the text says so (section "Update the sandbox")
+- `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the hint says so (section "Update the sandbox")
 - `docker-compose config failed: <Compose message>`: Compose cannot read the compose files; run `sbxctr update`, as `sbx-base/` may be older than `sbxctr`; else fix the file in `sbx-local/` that the message points to
 - `<dir>/sbxctr.toml exists; init --here never overwrites it`: `init --here` keeps an existing marker; edit the file by hand
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`

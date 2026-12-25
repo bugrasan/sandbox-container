@@ -31,7 +31,7 @@ The parser accepts exactly these sections:
 - Sections organize keys; they do not change env names (S5)
 - There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
 - Both files may hold every section; the file scope of a key (S3) decides which file may hold the key
-- Any other section name prints a warning and skips every key until the next valid header
+- Any other section name prints a warning and skips every key until the next valid header; all unknown sections of a file are one warning (HN-08 of `docs/spec-layout-v2.md`)
 - A key before the first section header prints a warning and is skipped
 - A section that appears twice in one file prints a warning; keys in the repeated section are still read, and a key repeated in the same section and file is a duplicate (S4)
 
@@ -40,7 +40,7 @@ The parser accepts exactly these sections:
 Keys are lowercase, separated by `_`, and have no `SBXCTR_` prefix.
 Each key lists the files and the sections that allow it.
 A key in a section that does not allow it prints a warning and is skipped.
-An unknown key prints a warning and is skipped.
+An unknown key prints a warning and is skipped; all unknown keys of a file are one warning (HN-08).
 
 Implemented now:
 
@@ -83,8 +83,8 @@ The value is a whole number of seconds from 10 through 600; `up`, `start`, and `
 
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
-- A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `<user file>` is the real path of the user file
-  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
+- A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting` with the hint `put it in <user file>` and is skipped; `<user file>` is the real path of the user file
+  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting`, then `hint: put it in /home/u/.config/sbxctr/config.toml`
   - `config validate` reports the same text as an error (`docs/spec-cli.md`, CF-55)
 - The checks run in this order, and only the first failed one warns: unknown key, file scope, section
 - The env variable (S5) still overrides every key; the file scope limits only the files
@@ -113,12 +113,12 @@ Accepted:
   - integers `[+-]?[0-9]+` (stored as their text)
   - booleans `true` and `false` (stored as their text)
 
-Rejected with a warning `<file>:<n>: <reason>`; the line is skipped:
+Rejected with a warning `<file>:<n>: <reason>` and a hint that says how to write it; the line is skipped:
 - arrays `[…]`, with the reason `arrays are not supported yet`
 - inline tables `{…}`
 - multiline strings `"""` and `'''`
 - dotted or quoted keys
-- unquoted values other than integers and booleans (for example `runtime = podman`), with the reason `value must be quoted`
+- unquoted values other than integers and booleans (for example `runtime = podman`), with the reason `value must be quoted` and the hint `put the value in double quotes`
 - unterminated strings and any other text that does not match
 - a key repeated in the same section of the same file (the first value stays)
 
@@ -302,9 +302,9 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `[proxy]` | both, as `[project]` | the `proxy` service |
 | `[broker]` | both, as `[project]` | the token broker service |
 
-- Every key belongs to exactly one section; a key in another section warns `<file>:<n>: '<key>' belongs in [<section>]` and is skipped
-- `[user]` in the project file warns once `<file>:<n>: [user] belongs in <user file>` and its keys are skipped
-- `[general]`, `[container]`, and `[container.<name>]` are unknown sections (warning; their keys are skipped until the next valid header), so a v6 config file warns once per old section; `CHANGELOG.md` names the moves
+- Every key belongs to exactly one section; a key in another section warns `<file>:<n>: '<key>' is not a key of [<this section>]` with the hint `move it to [<section>]` and is skipped
+- `[user]` in the project file warns once `<file>:<n>: [user] is allowed in the user file only` with the hint `move it to <user file>`, and its keys are skipped
+- `[general]`, `[container]`, and `[container.<name>]` are unknown sections (warning; their keys are skipped until the next valid header), so a v6 config file gets one warning that lists its old sections; `CHANGELOG.md` names the moves
 - The `socket` service has no section
 
 ### S13.2 Keys
@@ -345,7 +345,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - The rows are in the order of `config keys`, `config show`, and the generated files, apart from `image`, `build`, and `pull_policy`, which come after `age_identity` in `[broker]`: the keys that a user must set come first
 - Removed: `primary` (now `[agent] working_dir`), `broker` (now `[broker] enabled`), `images` (now the image keys), `base_source`, and `sandbox_url`; each is an unknown key (warning, skipped)
-- A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
+- A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting` with the hint `put it in the sbxctr.toml of the project` and is skipped
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, WS-07, WS-08, ST-01, IM-03, HN-02); the broker keys as in `docs/spec-gh-token-broker.md`, section 8
 
 ### S13.3 Environment names (O47)

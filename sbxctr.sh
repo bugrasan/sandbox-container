@@ -98,7 +98,8 @@ console_mode() {
   done
   ((bad)) || return 0
   ! opt_set --console || uerr "--console takes auto, tty, or plain"
-  warn "SBXCTR_CONSOLE is '$SBXCTR_CONSOLE'; using auto"
+  warn "SBXCTR_CONSOLE is '$SBXCTR_CONSOLE'; using auto" \
+    'set SBXCTR_CONSOLE to auto, tty, or plain'
 }
 
 # Succeeds when stream $1 (1 or 2) has the tty form; an early usage error
@@ -149,8 +150,8 @@ cut_hint() {
 
 # OUT-14: sets WRAP to text $1 with its first line wrapped at blanks to $2
 # columns; new lines start with $3 spaces. Text in single quotes stays in one
-# line, also when it is longer; only a table cell ($3 = 0), which must not be
-# wider than the table, breaks it then
+# line, also when it is longer; only with $4 = break (the details of a table,
+# which must not be wider than the table) it breaks then
 con_wrap() {
   local rest=${1%%$'\n'*} tail pad w p unit='' line='' out='' open=0 more=1 first=1
   # a quote opens after a blank, '(', or the line start, and closes before a
@@ -173,7 +174,7 @@ con_wrap() {
     unit+=$w
     if ((open)); then unit+=' '; continue; fi
     parts=("$unit") unit=''
-    if (($3 == 0 && ${#parts[0]} > $2)); then read -ra parts <<<"${parts[0]}"; fi
+    if [ "${4-}" = break ] && ((${#parts[0]} > $2)); then read -ra parts <<<"${parts[0]}"; fi
     for p in "${parts[@]}"; do
       if ((first)); then line=$p first=0
       elif ((${#line} + 1 + ${#p} <= $2)); then line+=" $p"
@@ -651,19 +652,23 @@ HINTS='' ERR_MSG='' ERR_HINT=''
 
 # Succeeds unless hints are off (HN-02): env SBXCTR_HINTS, then [user] hints
 # of the user file, read quietly when CONF lacks it (not every command
-# loads the user file); an invalid value warns once and counts as on
+# loads the user file). Quietly matters: a warning would ask for its hint,
+# and so call this function again without end. An invalid value warns once
 hints_on() {
   local v=${SBXCTR_HINTS:-}
   local -A ucf=()
   if [ -z "$HINTS" ]; then
     [ -n "$v" ] || v=${CONF[user.hints]:-}
     if [ -z "$v" ]; then
-      parse_config_file "$(user_config_path)" ucf user 2>/dev/null || true
+      WARN_MODE=quiet parse_config_file "$(user_config_path)" ucf user 2>/dev/null || true
       v=${ucf[user.hints]:-}
     fi
     case ${v:-on} in
       on | off) HINTS=${v:-on} ;;
-      *) HINTS=on; warn "hints '$v' is invalid; use on or off" ;;
+      *) HINTS=on
+        # also while other warnings are held, as this one comes first
+        WARN_MODE=now check_warn settings "hints '$v' is invalid; using on" \
+          "set hints in [user] of $(user_config_path), or SBXCTR_HINTS, to on or off" ;;
     esac
   fi
   [ "$HINTS" = on ]
@@ -692,10 +697,36 @@ readonly TOOL_FIX="install it; '$RUN doctor' lists the required tools"
 # no message holds, separates them until split_fix
 join_fix() { printf '%s\n' "$1${2:+$'\x1f'$2}"; }
 
-# Splits the entry $1 of join_fix into ERR_MSG and ERR_HINT (empty: no fix)
+# Splits the entry $1 of join_fix into ERR_MSG and ERR_HINT; an entry
+# without a fix is split at its step, as split_message does
 split_fix() {
-  ERR_MSG=${1%$'\x1f'*} ERR_HINT=''
-  [ "$ERR_MSG" = "$1" ] || ERR_HINT=${1##*$'\x1f'}
+  if [[ $1 == *$'\x1f'* ]]; then ERR_MSG=${1%$'\x1f'*} ERR_HINT=${1##*$'\x1f'}
+  else split_message "$1"
+  fi
+}
+
+# HN-07: prints the entries $2... (join_fix) as lines of kind $1 (error or
+# warning) on stderr, each with its hint; entries in a row with the same
+# hint print it once, below the last. An error without a step gets the
+# default hint (HN-04)
+print_messages() {
+  local kind=$1 color='' hint='' e ERR_MSG ERR_HINT
+  shift
+  (($#)) || return 0
+  [ "$kind" != warning ] || color='38;5;208'
+  # both can warn on their first call, so they come before the first line
+  con_tty 2 || true
+  hints_on || true
+  # OUT-03: a message never lands in an open tty working line
+  st_close
+  for e; do
+    split_fix "$e"
+    [ -n "$ERR_HINT" ] || [ "$kind" = warning ] || ERR_HINT=$(default_hint)
+    [ "$hint" = "$ERR_HINT" ] || print_hint "$hint"
+    hint=$ERR_HINT
+    con_err "$PROG: $kind: $ERR_MSG" "$color"
+  done
+  print_hint "$hint"
 }
 
 # Prints error $1 and its hint, then exits 1 (HN-01): the hint is $2 (then
@@ -718,24 +749,26 @@ die() {
   exit 1
 }
 
-# config validate sets WARN_AS=status to report TOML problems as error status
-# lines (OUT-08): "<file>:<line>: <text>" has the subject <file>:<line>
-WARN_AS=warning WARN_COUNT=0
+# HN-07: how warn prints: now, hold (collect in WARNS until warn_flush, so
+# that a hint shared by warnings in a row comes once), or quiet (nothing)
+WARN_MODE=now WARNS=()
+
+# Prints warning $1 with its hint $2 (HN-01: what to do in this case)
 warn() {
-  local line="$PROG: warning: $*"
-  WARN_COUNT=$((WARN_COUNT + 1))
-  if [ "$WARN_AS" = status ]; then
-    line=$*
-    if [[ $line =~ ^(.*:[0-9]+):\ (.*)$ ]]; then
-      st_line err "${BASH_REMATCH[1]}" Error "${BASH_REMATCH[2]}"
-    else
-      st_line err settings Error "$line"
-    fi
-    return
-  fi
-  # OUT-03: a warning never lands in an open tty working line
-  st_close
-  con_err "$line" '38;5;208'
+  case $WARN_MODE in
+    quiet) ;;
+    hold) WARNS+=("$1"$'\x1f'"$2") ;;
+    *) print_messages warning "$1"$'\x1f'"$2" ;;
+  esac
+}
+
+# Both leave quiet as it is
+warn_hold() { [ "$WARN_MODE" = quiet ] || WARN_MODE=hold; }
+warn_flush() {
+  [ "$WARN_MODE" != quiet ] || return 0
+  WARN_MODE=now
+  print_messages warning ${WARNS[@]+"${WARNS[@]}"}
+  WARNS=()
 }
 
 # --- status lines (OUT-01 to OUT-05 of docs/spec-cli.md, AD-77) ---
@@ -752,9 +785,11 @@ ST_HOLD=0 ST_BUF=()
 # and whether it has a cut cell, which counts only when the line stays;
 # ST_MUTE=1 drops status lines (a --diff run changes nothing)
 ST_DRY='' ST_WORK=0 ST_WORK_CUT=0 ST_MUTE=0
-# The details with indented later lines, that st_det sets, and the line of
-# st_row
-ST_DET='' ST_ROW=''
+# The details with indented later lines, that st_det sets, and the line and
+# the details column of st_row
+ST_DET='' ST_ROW='' ST_COL=0
+# OUT-08: the hint of the last printed line, until st_hint prints it
+ST_HINT=''
 
 # Widens the tty columns for objects $@; the words after '--' are status words
 st_cols() {
@@ -773,7 +808,8 @@ st_cols() {
 # OUT-01, OUT-12: sets ST_ROW to the tty line of kind $1 (ok, skip, warn,
 # err) with glyph $2, object $3 (with its prefix), word $4, and details $5,
 # at most W columns wide: the object leaves at least 40 columns for details;
-# the details of warn and err wrap, as they say what to do, others are cut
+# the details of warn and err wrap, as they say what is wrong, others are
+# cut. Sets ST_COL to the details column, also for a line without details
 st_row() {
   local g=$2 ow col max l out=''
   local -a ls
@@ -786,12 +822,13 @@ st_row() {
   con_cut "${3#"$ST_DRY"}" $((ow - ${#ST_DRY}))
   CUT=$ST_DRY$CUT
   printf -v ST_ROW ' %s %s%*s  %s' "$g" "$CUT" $((ow - ${#CUT})) '' "$4"
+  col=$((ow + ST_SW + 7)) ST_COL=$col
   [ -n "$5" ] || return 0
-  col=$((ow + ST_SW + 7)) max=$((CON_W[1] - ow - ST_SW - 7))
+  max=$((CON_W[1] - ow - ST_SW - 7))
   mapfile -t ls <<<"$5"
   for l in "${ls[@]}"; do
     case $1 in
-      warn | err) con_wrap "$l" "$max" 0; out+=$'\n'$WRAP ;;
+      warn | err) con_wrap "$l" "$max" 0 break; out+=$'\n'$WRAP ;;
       *) con_cut "$l" "$max"; out+=$'\n'$CUT ;;
     esac
   done
@@ -800,7 +837,8 @@ st_row() {
 }
 
 # Prints the tty status line of kind $1 (ok, skip, warn, err), object $2
-# (with its prefix), word $3, and details $4; it erases an open working line
+# (with its prefix), word $3, and details $4; it erases an open working line.
+# A hint $5 will need the details column, so the line leaves room for it
 st_tty() {
   local g c
   case $1 in
@@ -809,6 +847,7 @@ st_tty() {
     err) g=✘ c=31 ;;
     *) g=- c='' ;;
   esac
+  [ -z "$5" ] || ST_DETS=1
   if [ -n "$c" ] && con_color 1; then g=$'\e['$c'm'$g$'\e[0m'; fi
   st_row "$1" "$g" "$2" "$3" "$4"
   if ((ST_WORK)); then ST_ROW=$'\r\e[2K'$ST_ROW ST_WORK=0; fi
@@ -816,19 +855,47 @@ st_tty() {
 }
 
 # OUT-01: one status line of kind $1 (ok, skip, warn, err) for object $2 with
-# status word $3 and optional details $4; buffered in tty hold mode
+# status word $3, optional details $4, and, for warn and err, hint $5
+# (OUT-08); buffered in tty hold mode
 st_line() {
   local o=$ST_DRY$2
   ((!ST_MUTE)) || return 0
-  if ! con_tty 1; then
-    # later lines of the details start under the details, as in the tty form
-    st_det "${4-}" $((${#o} + ${#3} + 2))
-    printf '%s %s%s\n' "$o" "$3" "${4:+ $ST_DET}"
-  elif ((ST_HOLD)); then
-    ST_BUF+=("$1"$'\x1f'"$o"$'\x1f'"$3"$'\x1f'"${4-}")
-  else
-    st_tty "$1" "$o" "$3" "${4-}"
+  if ((ST_HOLD)) && con_tty 1; then
+    ST_BUF+=("$1"$'\x1f'"$o"$'\x1f'"$3"$'\x1f'"${4-}"$'\x1f'"${5-}")
+    return
   fi
+  st_print "$1" "$o" "$3" "${4-}" "${5-}"
+  # in hold mode the next line may have the same hint (HN-07)
+  ((ST_HOLD)) || st_hint
+}
+
+# Prints a status line, arguments as st_tty, and keeps its hint for st_hint;
+# another hint of the line before comes first (HN-07)
+st_print() {
+  [ "$5" = "$ST_HINT" ] || st_hint
+  if con_tty 1; then st_tty "$@"
+  else
+    # later lines of the details start under the details, as in the tty form
+    st_det "$4" $((${#2} + ${#3} + 2))
+    printf '%s %s%s\n' "$2" "$3" "${4:+ $ST_DET}"
+  fi
+  ST_HINT=$5
+}
+
+# OUT-08: prints the kept hint, if any, on stdout: in the tty form wrapped in
+# the details column, where quoted commands stay whole, else as it is
+st_hint() {
+  local h=$ST_HINT pad
+  ST_HINT=''
+  { [ -n "$h" ] && hints_on; } || return 0
+  h="hint: $h"
+  if con_tty 1; then
+    con_wrap "$h" $((CON_W[1] - ST_COL)) 0
+    st_det "$WRAP" "$ST_COL"
+    printf -v pad '%*s' "$ST_COL" ''
+    h=$pad$ST_DET
+  fi
+  con_put 1 36 "$h"
 }
 
 # OUT-01: sets ST_DET to details $1 with each line after the first indented
@@ -844,14 +911,15 @@ st_text() {
   if con_tty 1 && ((ST_HOLD)); then
     ST_BUF+=(text$'\x1f'"$1")
   else
+    st_hint
     printf '%s\n' "$1"
   fi
 }
 
-# Starts hold mode (tty only)
+# Starts hold mode: more lines follow until st_flush or st_end
 st_hold() { ST_HOLD=1; }
 
-# Splits held entry $1 into k, o, w, and d of the caller at its \x1f marks;
+# Splits held entry $1 into k, o, w, d, and h of the caller at its \x1f marks;
 # parameter expansion, unlike read, keeps the newlines of the details
 st_split() {
   local e=$1
@@ -860,25 +928,30 @@ st_split() {
   o=${e%%$'\x1f'*}
   e=${e#*$'\x1f'}
   w=${e%%$'\x1f'*}
-  d=${e#*$'\x1f'}
+  e=${e#*$'\x1f'}
+  d=${e%%$'\x1f'*}
+  h=${e#*$'\x1f'}
 }
 
-# Ends hold mode: prints the held lines with the widths of all of them
+# Ends hold mode: prints the held lines with the widths of all of them, and
+# the hint of the last line
 st_flush() {
-  local e k o w d
+  local e k o w d h
   ST_HOLD=0
-  ((${#ST_BUF[@]})) || return 0
-  for e in "${ST_BUF[@]}"; do
+  for e in ${ST_BUF[@]+"${ST_BUF[@]}"}; do
     st_split "$e"
     [ "$k" != text ] || continue
     st_cols "${o#"$ST_DRY"}" -- "$w"
-    [ -z "$d" ] || ST_DETS=1
+    [ -z "$d$h" ] || ST_DETS=1
   done
-  for e in "${ST_BUF[@]}"; do
+  for e in ${ST_BUF[@]+"${ST_BUF[@]}"}; do
     st_split "$e"
-    if [ "$k" = text ]; then printf '%s\n' "$o"; else st_tty "$k" "$o" "$w" "$d"; fi
+    if [ "$k" = text ]; then st_hint; printf '%s\n' "$o"
+    else st_print "$k" "$o" "$w" "$d" "$h"
+    fi
   done
   ST_BUF=()
+  st_hint
 }
 
 # OUT-03: the working line of a slow step, object $1, -ing word $2, details
@@ -886,6 +959,7 @@ st_flush() {
 # TODO: a later --verbose or --debug could show the elapsed time (O77)
 st_work() {
   local o=$ST_DRY$1 cut=$CON_CUT
+  st_hint
   if ! con_tty 1; then
     printf '%s %s%s\n' "$o" "$2" "${3:+ $3}"
     return
@@ -912,10 +986,12 @@ st_close() {
 # Ends the status lines of a command: the held ones, then the hint of OUT-13
 st_end() { st_flush; cut_hint; }
 
-# Before an error exit in the script's own shell: ends an open working line
-# and the status lines, so that they come before the error
+# Before an error exit in the script's own shell: prints the held warnings
+# and ends an open working line and the status lines, so that they come
+# before the error
 st_abort() {
   [ "$BASHPID" = "$$" ] || return 0
+  [ "$WARN_MODE" != hold ] || warn_flush
   st_close
   st_end
 }
@@ -959,7 +1035,7 @@ load_project_config() {
 
 # WS-07: sets NAME from [project] name of the loaded project file, its only
 # source (no env name, no folder name). A missing or invalid name fails with
-# the problem in NAME_ERR and the hint, if any, in NAME_FIX
+# the problem in NAME_ERR and the hint in NAME_FIX
 read_name() {
   NAME=${PCONF[project.name]-} NAME_ERR='' NAME_FIX=''
   if [ -z "$NAME" ]; then
@@ -968,6 +1044,8 @@ read_name() {
     NAME_FIX="add name = \"${NAME_FIX:-<name>}\" under [project]"
   elif [[ ! $NAME =~ $NAME_RE ]]; then
     NAME_ERR="[project] name '$NAME' is invalid: $NAME_HINT"
+    NAME_FIX=$(suggest_name "$NAME")
+    NAME_FIX="set name = \"${NAME_FIX:-<name>}\" under [project]"
   fi
   [ -z "$NAME_ERR" ]
 }
@@ -1094,8 +1172,8 @@ read_manifest() {
   [ -n "$M_FORMAT" ] || { M_ERR="$label has no format record"; return 1; }
   [[ $M_FORMAT =~ ^[0-9]+$ ]] || { M_ERR="$label has an invalid format '$M_FORMAT'"; return 1; }
   if [ "${M_FORMAT##+(0)}" != 1 ]; then
-    M_ERR="$label has format $M_FORMAT; this sbxctr.sh supports 1; install a newer sbxctr.sh"
-    M_FIX=''
+    M_ERR="$label has format $M_FORMAT; this sbxctr.sh supports 1"
+    M_FIX='install a newer sbxctr.sh'
     return 1
   fi
   [ -z "$err" ] || { M_ERR=$err; return 1; }
@@ -1115,7 +1193,8 @@ load_manifest() {
 }
 
 # MF-06: prints how the base version of the read MANIFEST differs from
-# VERSION, with the step to take; nothing when they match or have no order
+# VERSION, with the step to take as its fix (join_fix); nothing when they
+# match or have no order
 # (only a release tag of the default repo has the numbers of sbxctr, and a
 # tagged build such as 8-my_tag is no number)
 base_version_text() {
@@ -1125,12 +1204,12 @@ base_version_text() {
   [[ $M_VERSION =~ ^v[0-9]+$ ]] || return 0
   v=$((10#${M_VERSION#v}))
   if ((v > VERSION)); then
-    echo "$M_VERSION is newer than sbxctr $VERSION; install a newer sbxctr"
+    join_fix "$M_VERSION is newer than sbxctr $VERSION" 'install a newer sbxctr'
   elif ((v < VERSION)); then
     # update fetches base_ref, so another ref would keep the old version
     [ "$(setting base_ref "v$VERSION")" = "v$VERSION" ] ||
       fix="set base_ref = \"v$VERSION\" or remove it, then $fix"
-    echo "$M_VERSION is older than sbxctr $VERSION; $fix"
+    join_fix "$M_VERSION is older than sbxctr $VERSION" "$fix"
   fi
 }
 
@@ -1138,7 +1217,9 @@ base_version_text() {
 warn_base_version() {
   local t
   t=$(base_version_text)
-  [ -z "$t" ] || warn "sbx-base/ $t"
+  [ -n "$t" ] || return 0
+  split_fix "$t"
+  warn "sbx-base/ $ERR_MSG" "$ERR_HINT"
 }
 
 # Sets BASE_FILES to the base files in sbx-base/: the regular files
@@ -1238,8 +1319,10 @@ untracked_overrides() {
   return 0
 }
 
+# SH-06: the problem of an untracked override $1 with its fix (join_fix)
 untracked_text() {
-  echo "sbx-local/$1 overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN shadow $1', and copy your changes back"
+  join_fix "sbx-local/$1 overrides the base without a SHADOWS record" \
+    "remove it, or move it away, run '$RUN shadow $1', and copy your changes back"
 }
 
 # The record of a new or acknowledged shadow $1: source and commit from
@@ -1266,7 +1349,10 @@ set_ancestor() {
 make_shadow() {
   local f=$1
   if [ -e "$LOCAL_DIR/$f" ] || [ -L "$LOCAL_DIR/$f" ]; then
-    [ -n "${SH_REC[$f]+x}" ] || die "$(untracked_text "$f")"
+    if [ -z "${SH_REC[$f]+x}" ]; then
+      split_fix "$(untracked_text "$f")"
+      die "$ERR_MSG" "$ERR_HINT"
+    fi
     die "sbx-local/$f exists; edit it, or use --ack after an update"
   fi
   set_ancestor "$f"
@@ -1311,7 +1397,8 @@ shadow_main() {
     unset "SH_REC[$f]"
     write_shadows
     rm -f -- "$LOCAL_DIR/.ancestor/$f"
-    st_line warn "$f" Extra 'no longer in the base'
+    st_line warn "$f" Extra 'no longer in the base' \
+      "remove sbx-local/$f if you do not need it"
   fi
 }
 
@@ -1663,18 +1750,22 @@ list_candidates() {
   local name
   CANDIDATES=()
   if [ ! -d "$MOUNTS_DIR" ]; then
-    warn "mnt-home/ missing: $MOUNTS_DIR"
+    warn "mnt-home/ missing: $MOUNTS_DIR" 'create it and put your mount sources in it'
     return
   fi
+  warn_hold
   while IFS= read -r -d '' name; do
     if [[ $name == *[\":\\]* || $name == *$'\n'* ]]; then
-      warn "skipping mnt-home/${name@Q}: the name contains ':', '\"', '\\', or a newline"
+      warn "skipping mnt-home/${name@Q}: the name contains ':', '\"', '\\', or a newline" \
+        'rename it to mount it'
     elif [ -L "$MOUNTS_DIR/$name" ]; then
-      warn "skipping mnt-home/$name: symlink"
+      warn "skipping mnt-home/$name: symlink" \
+        'replace the symlink with the real file or folder'
     else
       CANDIDATES+=("$name")
     fi
   done < <(find "$MOUNTS_DIR" -mindepth 1 -maxdepth 1 -printf '%f\0' | LC_ALL=C sort -z)
+  warn_flush
 }
 
 # Sets BASH_REMATCH if line $1 is an entry. In an unquoted line, the target
@@ -1694,6 +1785,7 @@ match_entry() {
 parse_mounts_file() {
   local file=$1 line lineno=0
   ENTRY_SRC=() ENTRY_TGT=() ENTRY_MODE=() LOOSE_TGT=()
+  warn_hold
   while IFS= read -r line || [ -n "$line" ]; do
     lineno=$((lineno + 1))
     if match_entry "$line"; then
@@ -1705,9 +1797,11 @@ parse_mounts_file() {
         LOOSE_TGT+=("${BASH_REMATCH[1]}")
       fi
       check_warn "$file:$lineno" "line not checked: $line" \
+        "write it as '- \"../mnt-home/<path>:/home/vscode/<path>\"', or check it by hand" \
         "$file:$lineno: line not checked: $line"
     fi
   done <"$file"
+  warn_flush
 }
 
 entries_from_candidates() {
@@ -1715,14 +1809,15 @@ entries_from_candidates() {
   ENTRY_MODE=() LOOSE_TGT=()
 }
 
-# Adds mount problem $1 with its fix $2 (O99), if the text names none
+# Adds mount problem $1 with its fix $2 (O99)
 mount_problem() { PROBLEMS+=("$(join_fix "$@")"); }
 
 # Adds a problem and fails if $2 is not a plain relative path; $1 names it
 check_relative() {
   local kind=$1 path=$2
   if [[ -z $path || $path == /* || /$path/ == */../* || $path == *\\* ]]; then
-    mount_problem "invalid $kind '$path': must be relative, without '..' components or '\\'"
+    mount_problem "invalid $kind '$path': must be relative, without '..' components or '\\'" \
+      "correct the $kind path of this entry"
     return 1
   fi
 }
@@ -1773,26 +1868,19 @@ validate_entries() {
     fi
     mode=${ENTRY_MODE[i]:-}
     if [[ -n $mode && ! $mode =~ $MODE_RE ]]; then
-      mount_problem "invalid mode ':$mode' of target '${ENTRY_TGT[i]}': use ro, rw, z, or Z, comma-separated"
+      mount_problem "invalid mode ':$mode' of target '${ENTRY_TGT[i]}'" \
+        'use ro, rw, z, or Z, comma-separated'
     fi
   done
   check_unique source "${ENTRY_SRC[@]}"
   check_unique target "${ENTRY_TGT[@]}" "${LOOSE_TGT[@]}"
 }
 
-# Prints PROBLEMS as errors, each with its fix as the hint (HN-01), and exits
-# 1 if there is one; the last gets the default hint if it has no fix (HN-04)
+# Prints PROBLEMS as errors with their hints and exits 1 if there is one
 report_problems() {
-  local p
   ((${#PROBLEMS[@]})) || return 0
   st_abort
-  hints_on || true
-  for p in "${PROBLEMS[@]}"; do
-    split_fix "$p"
-    err_line "$ERR_MSG"
-    print_hint "$ERR_HINT"
-  done
-  [ -n "$ERR_HINT" ] || print_hint "$(default_hint)"
+  print_messages error "${PROBLEMS[@]}"
   exit 1
 }
 
@@ -1832,6 +1920,7 @@ warn_broker_mounts() {
     case $t in
       .config | .config/gh | .config/gh/*)
         check_warn "$t" 'mount can expose personal gh credentials, which bypass the broker' \
+          'remove this mount; gh in the agent gets its token from the broker' \
           "mount target $t can expose personal gh credentials, which bypass the broker" ;;
     esac
   done
@@ -1839,20 +1928,23 @@ warn_broker_mounts() {
 
 # How a failed check reports: die (up, start) or report (config validate,
 # which prints every problem as an error line and sets VRC); $2 is the hint
-# of die, which a report line holds after its text (O99)
+# (O99), else the step at the end of $1, as in die
 # CHECK_SUBJ is the subject of the error status line (OUT-08) of a report
 CHECK_MODE=die VRC=0 CHECK_SUBJ=settings
 problem() {
   [ "$CHECK_MODE" = report ] || die "$1" "${2-}"
-  st_line err "$CHECK_SUBJ" Error "$1${2:+; $2}"
+  split_fix "$(join_fix "$@")"
+  st_line err "$CHECK_SUBJ" Error "$ERR_MSG" "$ERR_HINT"
   VRC=1
 }
 
-# OUT-08 O69: a warning of a check; config validate (report) prints the
-# status line '! <subject $1>  Warning  <text $2>', other commands warn on
-# stderr with text $3. A warning does not change the exit status
+# OUT-08 O69: a warning of a check with hint $3; config validate (report)
+# prints the status line '! <subject $1>  Warning  <text $2>', other commands
+# warn on stderr with text $4 (default $2). It never changes the exit status
 check_warn() {
-  if [ "$CHECK_MODE" = report ]; then st_line warn "$1" Warning "$2"; else warn "$3"; fi
+  if [ "$CHECK_MODE" = report ]; then st_line warn "$1" Warning "$2" "$3"
+  else warn "${4-$2}" "$3"
+  fi
 }
 
 # WS-02: sets WORKING_DIR from [agent] working_dir, empty when unset, and
@@ -1864,7 +1956,7 @@ check_working_dir() {
   WORK_REL=mnt-workspaces/${WORKING_DIR#/workspaces/}
   if [[ ! $WORKING_DIR =~ ^/workspaces/[^/]+(/[^/]+)*$ ||
     /$WORKING_DIR/ == */./* || /$WORKING_DIR/ == */../* ]]; then
-    problem "[agent] working_dir '$WORKING_DIR' is invalid: use /workspaces/<repo>[/<path>]"
+    problem "[agent] working_dir '$WORKING_DIR' is invalid" 'use /workspaces/<repo>[/<path>]'
     return 1
   fi
 }
@@ -1954,11 +2046,13 @@ check_shadow_files() {
           "run '$RUN shadow --ack $n'"
       fi
       [ -f "$LOCAL_DIR/$n" ] ||
-        st_line warn "sbx-local/$n" Missing 'listed in SHADOWS; the base file applies'
+        st_line warn "sbx-local/$n" Missing 'listed in SHADOWS; the base file applies' \
+          "run '$RUN shadow $n' to create it, or remove its line from sbx-local/SHADOWS"
     done
   fi
   while IFS= read -r n; do
-    problem "$(untracked_text "$n")"
+    split_fix "$(untracked_text "$n")"
+    problem "$ERR_MSG" "$ERR_HINT"
   done < <(untracked_overrides)
 }
 
@@ -1972,21 +2066,27 @@ check_stale() {
   ((${#stale[@]})) || return 0
   # CM-09, OUT-10: config validate reports a status line per stale shadow
   if [ "$CHECK_MODE" = report ]; then
-    for n in "${stale[@]}"; do st_line warn "$n" Stale "see '$RUN diff $n'"; done
+    for n in "${stale[@]}"; do st_stale "$n"; done
     return 0
   fi
   if [ "$mode" = warn ]; then
-    for n in "${stale[@]}"; do warn "stale shadow: $n; see '$RUN diff $n'"; done
+    warn_hold
+    for n in "${stale[@]}"; do warn "stale shadow: $n" "run '$RUN diff $n'"; done
+    warn_flush
     return 0
   fi
-  # ST-02, HN-01: the last stale line is the error line of die, and the
-  # step for the first stale shadow is its hint
-  for n in "${stale[@]:0:${#stale[@]}-1}"; do
-    err_line "stale shadow: $n (base changed since the shadow)"
+  # ST-02: one error per stale shadow, each with its own steps
+  PROBLEMS=()
+  for n in "${stale[@]}"; do
+    PROBLEMS+=("$(join_fix "stale shadow: $n (base changed since the shadow)" \
+      "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set [project] stale_shadow = \"warn\"")")
   done
-  n=${stale[0]}
-  die "stale shadow: ${stale[-1]} (base changed since the shadow)" \
-    "run '$RUN diff $n', merge into sbx-local/$n, then '$RUN shadow --ack $n'; or set [project] stale_shadow = \"warn\""
+  report_problems
+}
+
+# OUT-10 CM-05: the status line of stale shadow $1
+st_stale() {
+  st_line warn "$1" Stale 'base changed since the shadow' "run '$RUN diff $1'"
 }
 
 # WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
@@ -2008,7 +2108,8 @@ warn_relative_worktrees() {
   local r
   [ "$(setting relative_worktrees on)" = on ] || return 0
   while IFS= read -r r; do
-    st_line warn "mnt-workspaces/$r/" Missing "worktree.useRelativePaths is not true; 'up' sets it"
+    st_line warn "mnt-workspaces/$r/" Missing 'worktree.useRelativePaths is not true' \
+      "run '$RUN up', which sets it"
   done < <(repos_without_relpaths)
 }
 
@@ -2024,8 +2125,8 @@ set_relative_worktrees() {
   ((${#repos[@]})) || return 0
   v=$(tool_version git)
   if [ -z "$v" ] || ! version_ge "$v" 2.48; then
-    warn "host git ${v:-of unknown version} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container"
-    print_hint "install Git 2.48 or later on the host"
+    warn "host git ${v:-of unknown version} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container" \
+      'install Git 2.48 or later on the host'
     return 0
   fi
   # OUT-10 WS-04: a status line per repo, in columns set up front
@@ -2035,7 +2136,8 @@ set_relative_worktrees() {
       config worktree.useRelativePaths true </dev/null >/dev/null; then
       st_line ok "mnt-workspaces/$r/" Set worktree.useRelativePaths
     else
-      warn "could not set worktree.useRelativePaths in mnt-workspaces/$r; worktrees will not resolve in the container; run: git -C $WS_DIR/$r config worktree.useRelativePaths true"
+      warn "could not set worktree.useRelativePaths in mnt-workspaces/$r; worktrees will not resolve in the container" \
+        "run 'git -C $WS_DIR/$r config worktree.useRelativePaths true'"
     fi
   done
 }
@@ -2048,17 +2150,21 @@ declare -A GIT_ID=()
 # WS-08: sets GIT_ID for git_author $1: host takes what git config --global
 # answers on the host, app takes the keys; a missing value only warns
 load_git_identity() {
-  local k t
+  local k t fix
+  warn_hold
   for k in name email; do
     if [ "$1" = host ]; then
       GIT_ID[$k]=$(git config --global "user.$k") || true
-      t="git user.$k is not set in your global Git config; the agent gets none; run 'git config --global user.$k \"<$k>\"' and 'up' again"
+      t="git user.$k is not set in your global Git config; the agent gets none"
+      fix="run 'git config --global user.$k \"<$k>\"', then '$RUN up' again"
     else
       GIT_ID[$k]=$(setting "git_app_$k" '' agent)
-      t="git_author is app, but git_app_$k is not set; the agent gets no user.$k; set it in [agent]"
+      t="git_author is app, but git_app_$k is not set; the agent gets no user.$k"
+      fix="set git_app_$k in [agent], then run '$RUN up' again"
     fi
-    [ -n "${GIT_ID[$k]}" ] || check_warn 'git identity' "$t" "$t"
+    [ -n "${GIT_ID[$k]}" ] || check_warn 'git identity' "$t" "$fix"
   done
+  warn_flush
 }
 
 # WS-08: config validate warns about missing values of host and app, unless
@@ -2077,7 +2183,7 @@ unset_agent_identity() {
   docker-compose exec -T agent git config --global --unset-all "user.$1" \
     </dev/null >/dev/null || rc=$?
   ((rc == 0 || rc == 5)) ||
-    warn "could not remove user.$1 from the agent; run '$RUN up' again"
+    warn "could not remove user.$1 from the agent" "run '$RUN up' again"
 }
 
 # WS-08, AD-79: after the agent is up, sets its global Git identity for
@@ -2101,7 +2207,7 @@ set_git_identity() {
       n=$((n + 1))
     else
       failed=1
-      warn "could not set user.$k in the agent; run '$RUN up' again"
+      warn "could not set user.$k in the agent" "run '$RUN up' again"
     fi
   done
   ((failed || !n)) || st_line ok 'git identity' Set "$mode"
@@ -2115,10 +2221,7 @@ check_mounts() {
     parse_mounts_file "$EFF_REL"
     validate_entries
     if [ "$CHECK_MODE" = report ]; then
-      for p in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do
-        split_fix "$p"
-        problem "$ERR_MSG" "$ERR_HINT"
-      done
+      for p in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do problem "$p"; done
     else
       report_problems
     fi
@@ -2201,12 +2304,20 @@ up_invariants() {
   check_invariants || die "$(config_error)" "$CONFIG_HINT"
   ((${#INVARIANTS[@]})) || return 0
   if opt_set --unsafe; then
-    for t in "${INVARIANTS[@]}"; do warn "invariant: $t"; done
-    warn "--unsafe: starting despite failed invariant checks"
+    warn_hold
+    for t in "${INVARIANTS[@]}"; do warn "invariant: $t" "$INVARIANT_FIX"; done
+    warn '--unsafe: starting despite failed invariant checks' \
+      "fix the listed checks, then run '$RUN up' without --unsafe"
+    warn_flush
     return 0
   fi
-  for t in "${INVARIANTS[@]}"; do err_line "invariant: $t"; done
-  die "refusing to start; fix the compose files or pass --unsafe" "$INVARIANT_FIX"
+  PROBLEMS=()
+  for t in "${INVARIANTS[@]}"; do
+    PROBLEMS+=("$(join_fix "invariant: $t" "$INVARIANT_FIX")")
+  done
+  PROBLEMS+=("$(join_fix 'refusing to start; fix the compose files or pass --unsafe' \
+    "$INVARIANT_FIX")")
+  report_problems
 }
 
 # O99: prints how to go on with the edited base file $1: update alone would
@@ -2242,7 +2353,10 @@ validate_project() {
         "move it away; '$RUN update' would remove it"
     done
     t=$(base_version_text)
-    [ -z "$t" ] || st_line warn sbx-base/ Outdated "$t"
+    if [ -n "$t" ]; then
+      split_fix "$t"
+      st_line warn sbx-base/ Outdated "$ERR_MSG" "$ERR_HINT"
+    fi
   else
     problem "$M_ERR" "$M_FIX"
   fi
@@ -2418,7 +2532,8 @@ enable_nested() {
     list+=${list:+, }$src
   done
   ((n == 0)) || return 0
-  warn "skipping $name: the base file lists only deeper paths ($list); create one of them in mnt-home/ or add a line by hand"
+  warn "skipping $name: the base file lists only deeper paths ($list)" \
+    'create one of them in mnt-home/, or add a line by hand'
   return 2
 }
 
@@ -2631,7 +2746,7 @@ cf_keys() {
 # S13.5: prints the name that config gen --project writes: the current valid
 # one, else the suggestion of WS-07, which can be empty
 gen_name() {
-  parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF 2>/dev/null || true
+  WARN_MODE=quiet parse_config_file "$PROJECT_DIR/sbxctr.toml" PCONF 2>/dev/null || true
   if read_name; then echo "$NAME"; else suggest_name "${PROJECT_DIR##*/}"; fi
 }
 
@@ -2691,7 +2806,9 @@ check_start_config() {
   case $rc in
     0) parts+=(broker preflight) ;;
     2) ;;
-    *) st_line err settings Error "${out#"$PROG": }"; bad=1 ;;
+    *) split_fix "${out#"$PROG": }"
+      st_line err settings Error "$ERR_MSG" "$ERR_HINT"
+      bad=1 ;;
   esac
   check_settings status "${parts[@]}" || bad=1
   ((bad == 0)) || return 1
@@ -2699,36 +2816,35 @@ check_start_config() {
 }
 
 cf_validate() {
-  local scope=both f rc=0 before i map
+  local scope=both f rc=0 i map
   local -a files=() scopes=()
   parse_opts 'config validate' config "$@"
   excl '--user --project'
   # OUT-08: every check is a status line; the subjects of the error lines are
   # known only when they fail, so tty lines wait for st_flush (or die)
   st_hold
+  # HN-02: an invalid value of hints is a warning, also when no hint prints
+  CHECK_MODE=report hints_on || true
   if opt_set --user; then scope=user; elif opt_set --project; then scope=project; fi
   [ "$scope" = project ] || { files+=("$(user_config_path)"); scopes+=(user); }
   if [ "$scope" = project ]; then
     # Only for settings such as broker; its problems belong to the user scope
     CONF_LOADED=1
-    parse_config_file "$(user_config_path)" CONF 2>/dev/null
+    WARN_MODE=quiet parse_config_file "$(user_config_path)" CONF 2>/dev/null
   fi
   if [ "$scope" = project ] || { [ "$scope" = both ] && find_root_quiet; }; then
     find_root
     files+=("$PROJECT_DIR/sbxctr.toml")
     scopes+=(project)
   fi
-  WARN_AS=status
   for i in "${!files[@]}"; do
     f=${files[i]}
     if [ ! -f "$f" ]; then st_line skip "$f" Skipped 'not found'; continue; fi
-    before=$WARN_COUNT
     # The values stay loaded, so the checks below see settings such as broker
     if [ "${scopes[i]}" = user ]; then map=CONF CONF_LOADED=1; else map=PCONF PCONF_LOADED=1; fi
-    parse_config_file "$f" "$map" "${scopes[i]}"
-    if ((WARN_COUNT == before)); then st_line ok "$f" OK; else rc=1; fi
+    CONF_REPORT=status parse_config_file "$f" "$map" "${scopes[i]}"
+    if ((CONF_WARNS == 0)); then st_line ok "$f" OK; else rc=1; fi
   done
-  WARN_AS=warning
   if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
     # Already parsed above; load_context must not report the file again
     PCONF_LOADED=1
@@ -2927,6 +3043,7 @@ resolve_images() {
   [[ $mode != check && $mode != build && $mode != prefetch ]] || keys=1
   [ "$(setting enabled off broker)" != on ] || on=1
   read_lock "$mode"
+  warn_hold
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
     SVC_CTX[$img]='' SVC_DF[$img]='' SVC_REF[$img]=''
@@ -2975,10 +3092,11 @@ resolve_images() {
     if [ "${LOCK_REF[$var]}" = "${SVC_REF[$img]}" ]; then
       SVC_IMAGE[$img]=${LOCK_PIN[$var]}
     elif [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then
-      msg="IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}; run '$RUN images update'"
-      check_warn "$var" "$msg" "$msg"
+      msg="IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}"
+      check_warn "$var" "$msg" "run '$RUN images update'"
     fi
   done
+  warn_flush
   IMAGES_RESOLVED=1
 }
 
@@ -2995,7 +3113,8 @@ write_override() {
   if [ -z "$OVERRIDE_DIR" ]; then
     OVERRIDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") || {
       OVERRIDE_DIR=''
-      override_failed "cannot create a temp folder for the compose override"
+      override_failed "cannot create a temp folder for the compose override" \
+        "check that you can write to ${TMPDIR:-/tmp}"
       return 0
     }
     lock_traps
@@ -3019,19 +3138,19 @@ write_override() {
       $s + {($n): ({image: ($image | esc), pull_policy: ($pull | esc)} +
         if $step == "build" then {build: build} else {} end +
         if $n == "agent" and $wd != "" then {working_dir: ($wd | esc)} else {} end)}') ||
-      { override_failed "cannot build the compose override"; return 0; }
+      { override_failed "cannot build the compose override" "run '$RUN doctor' to check jq"; return 0; }
   done
   jq -n --argjson s "$svcs" '{services: $s}' >"$OVERRIDE" ||
-    { override_failed "cannot write $OVERRIDE"; return 0; }
+    { override_failed "cannot write $OVERRIDE" "check the free space of its folder"; return 0; }
 }
 
 # BI-03: an override that cannot be written dies, except with OVERRIDE_LAX
 # (stop, down, ps): they must work on a broken setup, so that a running
 # broker can be stopped; they warn and run Compose without the override. $2
-# is the hint of die
+# is the hint
 override_failed() {
-  ((OVERRIDE_LAX)) || die "$1" "${2-}"
-  warn "$1; running without the image override"
+  ((OVERRIDE_LAX)) || die "$1" "$2"
+  warn "$1; running without the image override" "$2"
   OVERRIDE=''
 }
 
@@ -3213,8 +3332,8 @@ in_range() {
 # and broker_preflight
 BR_PROBLEMS=()
 
-# Records problem $1, the message that die would print, with its hint $2, if
-# the message does not end with the step; $1 of br_try holds both (join_fix)
+# Records problem $1 with its hint $2, if $1 does not end with the step; $1 of
+# br_try can hold both (join_fix)
 br_problem() { BR_PROBLEMS+=("$(join_fix "$@")"); }
 
 # Runs the command in a subshell, since it may die; on success its output goes
@@ -3245,10 +3364,11 @@ load_broker_settings() {
   local v refresh_ok=1
   BR_CLIENT_ID=$(setting gh_apps_client_id '' broker)
   [ -n "$BR_CLIENT_ID" ] ||
-    br_problem "gh_apps_client_id is not set; set it in [broker] of $(user_config_path)"
+    br_problem "gh_apps_client_id is not set" "set it in [broker] of $(user_config_path)"
   BR_INSTALL_ID=$(setting gh_apps_installation_id '' broker)
   [[ $BR_INSTALL_ID =~ ^[0-9]+$ ]] ||
-    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number; set it in [broker] of $(user_config_path)"
+    br_problem "gh_apps_installation_id '$BR_INSTALL_ID' is not a number" \
+      "set it in [broker] of $(user_config_path)"
   BR_REPOS=$(setting gh_apps_token_repos '' broker)
   # CFG-10, AD-80: required, so a token never covers repos nobody chose
   if [ -z "$BR_REPOS" ]; then
@@ -3307,35 +3427,40 @@ broker_placeholders() {
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
 # problem in BR_PROBLEMS; $1 = host skips squid.conf, which is a base file
 broker_preflight() {
-  local hint="run '$RUN update'"
+  local update="run '$RUN update'" hint
+  hint=$update
   if [ "${1-}" = host ]; then
     : # update --rebuild checks it in pm up, after the swap
   elif [ -f "$LOCAL_DIR/squid.conf" ] || [ -f "$BASE_DIR/squid.conf" ]; then
     resolve squid.conf
-    [[ $EFF_REL != sbx-local/* ]] || hint="see '$RUN diff squid.conf'"
+    [[ $EFF_REL != sbx-local/* ]] ||
+      hint="add the listener of the base file; see '$RUN diff squid.conf'"
     grep -Eq '^http_port 127\.0\.0\.1:3129 name=broker' "$EFF" ||
-      br_problem "$EFF_REL has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: $hint"
+      br_problem "$EFF_REL has no broker listener (http_port 127.0.0.1:3129 name=broker)" "$hint"
   else
-    br_problem "squid.conf missing in sbx-base/ and sbx-local/; $hint"
+    br_problem "squid.conf missing in sbx-base/ and sbx-local/" "$update"
   fi
   if [ ! -f "$BR_KEY_FILE" ] || [ ! -r "$BR_KEY_FILE" ]; then
-    br_problem "key file $BR_KEY_FILE is not a readable file; set gh_apps_key_file in [broker] (see docs/github-app-setup.md)"
+    br_problem "key file $BR_KEY_FILE is not a readable file" \
+      'set gh_apps_key_file in [broker] (see docs/github-app-setup.md)'
   fi
   [ -z "$BR_IDENTITY" ] || { [ -f "$BR_IDENTITY" ] && [ -r "$BR_IDENTITY" ]; } ||
-    br_problem "age identity $BR_IDENTITY is not a readable file; check age_identity in [broker]"
-  command -v age >/dev/null || br_problem "age not found; install it to decrypt the GitHub App key"
+    br_problem "age identity $BR_IDENTITY is not a readable file" 'check age_identity in [broker]'
+  command -v age >/dev/null ||
+    br_problem 'age not found' 'install it to decrypt the GitHub App key'
   if [ -n "$BR_IDENTITY" ] && grep -q 'AGE-PLUGIN-YUBIKEY' "$BR_IDENTITY" 2>/dev/null; then
     command -v age-plugin-yubikey >/dev/null ||
-      br_problem "age-plugin-yubikey not found; $BR_IDENTITY needs it to decrypt the GitHub App key"
+      br_problem "age-plugin-yubikey not found; $BR_IDENTITY needs it to decrypt the GitHub App key" \
+        'install age-plugin-yubikey'
   fi
 }
 
 # The one check of the settings, used by up, start, broker-restart,
-# broker-check, and config validate: $1 is a label after the program name,
+# broker-check, and config validate: $1 is status for status lines (OUT-08),
 # the other arguments name the parts (proxy, broker, preflight). Prints each
-# problem as its own line and fails if there is one; sets the variables.
+# problem with its hint and fails if there is one; sets the variables.
 check_settings() {
-  local label=$1 p hint
+  local label=$1 p
   shift
   BR_PROBLEMS=()
   for p; do
@@ -3347,23 +3472,13 @@ check_settings() {
       host) broker_preflight host ;;
     esac
   done
-  # without a label (up, start, ...) each line is an error of HN-01: its step
-  # goes to a hint line, and the last line gets the default hint if it has none
-  [ -n "$label" ] || hints_on || true
-  for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
-    split_fix "$p"
-    p=$ERR_MSG hint=$ERR_HINT
-    # config validate (OUT-08, O99): an error status line with the hint
-    if [ "$label" = status ]; then
-      st_line err settings Error "$p${hint:+; $hint}"
-      continue
-    fi
-    if [ -n "$hint" ]; then ERR_MSG=$p ERR_HINT=$hint; else split_message "$p"; fi
-    err_line "$ERR_MSG"
-    print_hint "$ERR_HINT"
-  done
-  if [ -z "$label" ] && ((${#BR_PROBLEMS[@]})) && [ -z "$ERR_HINT" ]; then
-    print_hint "$(default_hint)"
+  if [ "$label" = status ]; then
+    for p in ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}; do
+      split_fix "$p"
+      st_line err settings Error "$ERR_MSG" "$ERR_HINT"
+    done
+  else
+    print_messages error ${BR_PROBLEMS[@]+"${BR_PROBLEMS[@]}"}
   fi
   [ "${#BR_PROBLEMS[@]}" -eq 0 ]
 }
@@ -3450,7 +3565,7 @@ release_lock() {
   [ "$(cat "$dir/pid" 2>/dev/null || true)" = "$$" ] || return 0
   rm -f "$dir/pid"
   rmdir "$dir" 2>/dev/null ||
-    con_err "$PROG: warning: cannot remove lock $dir; $(lock_hint "$dir")"
+    warn "cannot remove lock $dir" "$(lock_hint "$dir")"
 }
 
 # Removes the compose override (BI-03) and releases the lock, at exit
@@ -3620,7 +3735,7 @@ end_key_transfer() {
   KEY_PIDS=()
   if [ -n "$KEY_DIR" ]; then
     { rm -f -- "$KEY_DIR/key" && rmdir -- "$KEY_DIR"; } || {
-      warn "cannot remove the key transfer folder $KEY_DIR"
+      warn "cannot remove the key transfer folder $KEY_DIR" "run 'rm -r $KEY_DIR'"
       rc=1
     }
     KEY_DIR=''
@@ -3636,7 +3751,8 @@ key_load_interrupted() {
   trap '' INT TERM
   term_key_transfer
   docker-compose stop broker >/dev/null ||
-    warn "cannot stop the broker; it may still wait for a key; see 'podman logs $NAME.broker' and run: $RUN stop"
+    warn "cannot stop the broker; it may still wait for a key" \
+      "see 'podman logs $NAME.broker', then run '$RUN stop'"
   end_key_transfer || true
   exit "$1"
 }
@@ -3696,7 +3812,8 @@ settle_broker() {
 # Warns when a new broker run has no time limit
 warn_no_runtime_limit() {
   [ "$BR_MAX_RUNTIME" != 0 ] ||
-    warn "broker_max_runtime is 0: the broker runs without a time limit until it is stopped"
+    warn "broker_max_runtime is 0: the broker runs without a time limit until it is stopped" \
+      'set broker_max_runtime in [broker] or --max-runtime to a duration, such as 4h'
 }
 
 # Warns that explicit run options cannot change a reused broker
@@ -3706,7 +3823,8 @@ warn_reused_broker() {
     ! opt_set "$o" || hint+=" $o=${OPTS[$o]}"
   done
   [ -z "$hint" ] ||
-    warn "the running broker keeps its settings; to apply${hint}, run: $RUN broker-restart$hint"
+    warn "the running broker keeps its settings" \
+      "to apply${hint}, run '$RUN broker-restart$hint'"
 }
 
 # Starts the broker, loads the key when needed, and waits for serving (up)
@@ -3807,7 +3925,7 @@ run_acceptance() {
   local target
   SBXI_MOUNT_TARGETS=
   resolve compose.mounts.yaml
-  parse_mounts_file "$EFF_REL" 2>/dev/null
+  WARN_MODE=quiet parse_mounts_file "$EFF_REL"
   for target in "${ENTRY_TGT[@]}"; do
     SBXI_MOUNT_TARGETS+=/home/vscode/$target$'\n'
   done
@@ -3824,10 +3942,11 @@ check_agent_git() {
   if out=$(docker-compose exec -T agent git --version 2>/dev/null) &&
     [[ $out =~ ([0-9]+)\.([0-9]+) ]]; then
     if ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
-      warn "Git in the agent is older than 2.48 ($out); relative worktrees fail there"
+      warn "Git in the agent is older than 2.48 ($out); relative worktrees fail there" \
+        'use an agent image with Git 2.48 or later, or set relative_worktrees = "off" in [project]'
     fi
   else
-    warn "could not check Git in the agent"
+    warn 'could not check Git in the agent' "run '$RUN exec git --version' to see why"
   fi
 }
 
@@ -3875,7 +3994,8 @@ pm_exec() {
     die "broker-check needs [broker] enabled = \"on\""
   if [ "$BROKER" != on ]; then
     if opt_set --max-runtime || opt_set --revoke-grace; then
-      warn "--max-runtime and --revoke-grace have no effect with the broker off"
+      warn "--max-runtime and --revoke-grace have no effect with the broker off" \
+        'leave them out, or set enabled = "on" in [broker]'
     fi
   fi
   case $cmd in
@@ -3949,7 +4069,8 @@ pm_exec() {
     down)
       if opt_set --now; then
         [ "$BROKER" != on ] ||
-          warn "down --now can stop the broker before it revokes its token"
+          warn "down --now can stop the broker before it revokes its token" \
+            "run '$RUN down' without --now to let the broker revoke it"
         docker-compose down -v --timeout "$DOWN_NOW_TIMEOUT"
       else
         docker-compose down -v
@@ -4083,18 +4204,24 @@ env_value() {
 
 user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml"; }
 
-# Sets VAL from the text after '=' in $1; sets REASON and fails if the text is
-# not in the TOML subset. A later version adds arrays here: parse '[' ... ']'
-# into a list value, and let keys that need a list read it
+# Sets VAL from the text after '=' in $1; sets REASON and its hint REASON_FIX
+# and fails if the text is not in the TOML subset. A later version adds arrays
+# here: parse '[' ... ']' into a list value, for the keys that need a list
 # shellcheck disable=SC1003 # backslash in quotes is intended
 parse_value() {
-  local s=$1 c out='' i rest
-  VAL='' REASON=''
+  local s=$1 c out='' i rest after='remove the text behind the closing quote, or start it with #'
+  VAL='' REASON='' REASON_FIX='put the value in double quotes'
   s=${s##+([[:space:]])}
   case $s in
-    '"""'* | "'''"*) REASON='multiline strings are not supported'; return 1 ;;
-    '['*) REASON='arrays are not supported yet'; return 1 ;;
-    '{'*) REASON='inline tables are not supported'; return 1 ;;
+    '"""'* | "'''"*) REASON='multiline strings are not supported'
+      REASON_FIX='write the value in one line, in double quotes'
+      return 1 ;;
+    '['*) REASON='arrays are not supported yet'
+      REASON_FIX='write the items in one string, separated by commas'
+      return 1 ;;
+    '{'*) REASON='inline tables are not supported'
+      REASON_FIX='write each key on its own line below a section header'
+      return 1 ;;
     '"'*)
       for ((i = 1; i < ${#s}; i++)); do
         c=${s:i:1}
@@ -4106,18 +4233,20 @@ parse_value() {
             t) out+=$'\t' ;;
             n) out+=$'\n' ;;
             r) out+=$'\r' ;;
-            *) REASON='invalid escape in string'; return 1 ;;
+            *) REASON='invalid escape in string'
+              REASON_FIX='use \\ for a backslash, or put the value in single quotes'
+              return 1 ;;
           esac
         elif [ "$c" = '"' ]; then
           rest=${s:i+1}
           if [[ $rest =~ ^[[:space:]]*(#.*)?$ ]]; then VAL=$out; return 0; fi
-          REASON='unexpected text after the string'
+          REASON='unexpected text after the string' REASON_FIX=$after
           return 1
         else
           out+=$c
         fi
       done
-      REASON='unterminated string'
+      REASON='unterminated string' REASON_FIX='add the closing quote'
       return 1 ;;
     "'"*)
       rest=${s:1}
@@ -4125,35 +4254,78 @@ parse_value() {
         VAL=${BASH_REMATCH[1]}
         return 0
       fi
-      if [[ $rest == *\'* ]]; then REASON='unexpected text after the string'
-      else REASON='unterminated string'
+      if [[ $rest == *\'* ]]; then REASON='unexpected text after the string' REASON_FIX=$after
+      else REASON='unterminated string' REASON_FIX='add the closing quote'
       fi
       return 1 ;;
   esac
   s=${s%%#*}
   s=${s%%+([[:space:]])}
   if [[ $s =~ ^([+-]?[0-9]+|true|false)$ ]]; then VAL=$s; return 0; fi
-  if [ -z "$s" ]; then REASON='missing value'; else REASON='value must be quoted'; fi
+  if [ -z "$s" ]; then
+    REASON='missing value' REASON_FIX='add a value, or remove the line'
+  else
+    REASON='value must be quoted'
+  fi
   return 1
 }
 
-# Warns about line $1 of a config file; config validate adds the fix $2 to
-# its error line (O99), as other commands only warn about the file
-conf_warn() {
-  if [ "$WARN_AS" = status ]; then warn "$1; $2"; else warn "$1"; fi
+# config validate sets CONF_REPORT=status to print the warnings of a config
+# file as error status lines (OUT-08). CONF_WARNS is their number
+CONF_REPORT=warning CONF_WARNS=0
+
+# Collects warning $2 with hint $3 about place $1 (<file> or <file>:<line>)
+# in warns of parse_config_file
+conf_warn() { warns+=("$1"$'\x1f'"$2"$'\x1f'"$3"); }
+
+# HN-08: fills entry $1 of warns with the one warning about the unknown $2
+# (sections or keys), the places and names in array $3 as line, name, line,
+# name, ...; $4 is what happens to several, $5 the hint for them
+conf_unknown() {
+  local at=$1 what=$2 more=$4 fix=$5 i list='' subj=$file
+  local -n found=$3
+  if ((${#found[@]} == 2)); then
+    subj+=:${found[0]} list=${found[1]} what=${what%s}
+    more=${more/their/its} fix=${fix/%s/}
+  else
+    for ((i = 0; i < ${#found[@]}; i += 2)); do
+      list+="${list:+, }${found[i + 1]} (line ${found[i]})"
+    done
+  fi
+  warns[at]=$subj$'\x1f'"unknown $what $list$more"$'\x1f'$fix
+}
+
+# Prints the collected warns. They wait for the end of the file, as its key
+# hints decides about their hints (HN-02) and their order about HN-07
+conf_flush() {
+  local w subj text hint
+  CONF_WARNS=${#warns[@]}
+  [ "$WARN_MODE" != quiet ] || return 0
+  warn_hold
+  for w in ${warns[@]+"${warns[@]}"}; do
+    IFS=$'\x1f' read -r subj text hint <<<"$w"
+    if [ "$CONF_REPORT" = status ]; then st_line err "$subj" Error "$text" "$hint"
+    else warn "$subj: $text" "$hint"
+    fi
+  done
+  warn_flush
 }
 
 # Parses file $1 (never sourced) into the associative array named $2;
 # $3 is the file scope (user or project); default: project for PCONF
 parse_config_file() {
   local file=$1 line n=0 key sec='' rest where
-  # the fixes of CM-09 for a section or key that is unknown or there twice
-  local unknown="remove it, or see '$RUN config keys'" twice='remove one of them'
+  local twice='remove one of them' ufile sec_at='' key_at=''
+  # unknown sections and keys (line, name, ...); each kind is one warning at
+  # the place of its first (HN-08)
+  local -a warns=() bad_secs=() bad_keys=()
   local -A hdrs=()
   local -n out=$2
   local scope=${3:-user}
   [ -n "${3:-}" ] || [ "$2" != PCONF ] || scope=project
+  CONF_WARNS=0
   [ -f "$file" ] || return 0
+  ufile=$(readlink -m "$(user_config_path)")
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     line=${line##+([[:space:]])}
@@ -4164,46 +4336,58 @@ parse_config_file() {
         sec=${BASH_REMATCH[1]}
         # S13.1: [user] holds settings of the tool, never of a project
         if [ "$scope" = project ] && [ "$sec" = user ]; then
-          warn "$file:$n: [user] belongs in $(readlink -m "$(user_config_path)")"
+          conf_warn "$file:$n" '[user] is allowed in the user file only' "move it to $ufile"
           sec=SKIP
           continue
         fi
         if [ -n "${hdrs[$sec]+x}" ]; then
-          conf_warn "$file:$n: section [$sec] appears twice" "$twice"
+          conf_warn "$file:$n" "section [$sec] appears twice" "$twice"
         fi
         hdrs[$sec]=1
       else
-        conf_warn "$file:$n: unknown section ${line%%+([[:space:]])}; skipping its keys" "$unknown"
+        if [ -z "$sec_at" ]; then sec_at=${#warns[@]}; warns+=(''); fi
+        # the header without a comment behind it
+        line=${line%%+([[:space:]])}
+        [[ ! $line =~ ^\[[^]#]*\]+ ]] || line=${BASH_REMATCH[0]}
+        bad_secs+=("$n" "$line")
         sec=SKIP
       fi
       continue
     fi
     if [[ ! $line =~ ^([^=]*[^=[:space:]])[[:space:]]*=(.*)$ ]]; then
-      warn "$file:$n: expected 'key = value' or a section header"
+      conf_warn "$file:$n" "expected 'key = value' or a section header" \
+        'correct the line, or put a # in front to make it a comment'
       continue
     fi
     key=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
     [ "$sec" != SKIP ] || continue
     if [[ ! $key =~ ^[a-z][a-z0-9_]*$ ]]; then
-      if [[ $key == *[.\"\']* ]]; then warn "$file:$n: dotted or quoted keys are not supported"
-      else conf_warn "$file:$n: invalid key '$key'" "$unknown"
+      if [[ $key == *[.\"\']* ]]; then
+        conf_warn "$file:$n" 'dotted or quoted keys are not supported' \
+          'write the plain key below the header of its section'
+      else
+        conf_warn "$file:$n" "invalid key '$key'" \
+          "see '$RUN config keys' for the valid keys, or remove the line"
       fi
       continue
     fi
     if [ -z "$sec" ]; then
-      warn "$file:$n: key '$key' before the first section header"
+      conf_warn "$file:$n" "key '$key' before the first section header" \
+        "move it below the header of its section; see '$RUN config keys'"
       continue
     fi
     if ! key_sections "$key"; then
-      conf_warn "$file:$n: unknown key '$key'" "$unknown"
+      if [ -z "$key_at" ]; then key_at=${#warns[@]}; warns+=(''); fi
+      bad_keys+=("$n" "'$key'")
       continue
     fi
     if [ "$scope" = project ] && [[ ",$KEY_FILES," != *,project,* ]]; then
-      warn "$file:$n: '$key' is a user setting; put it in $(readlink -m "$(user_config_path)")"
+      conf_warn "$file:$n" "'$key' is a user setting" "put it in $ufile"
       continue
     fi
     if [ "$scope" = user ] && [[ ",$KEY_FILES," != *,user,* ]]; then
-      warn "$file:$n: '$key' is a project setting; put it in the sbxctr.toml of the project"
+      conf_warn "$file:$n" "'$key' is a project setting" \
+        'put it in the sbxctr.toml of the project'
       continue
     fi
     # S13.1: every key belongs to one section; image, build, and pull_policy
@@ -4211,14 +4395,14 @@ parse_config_file() {
     if [[ ",$KEY_SECTIONS," != *",$sec,"* ]]; then
       where="[${KEY_SECTIONS//,/], [}]"
       [[ $where != *,*,* ]] || where="${where%, *}, or ${where##*, }"
-      warn "$file:$n: '$key' belongs in $where"
+      conf_warn "$file:$n" "'$key' is not a key of [$sec]" "move it to $where"
       continue
     fi
     if [ -n "${out[$sec.$key]+x}" ]; then
-      conf_warn "$file:$n: duplicate key '$key' in [$sec]; the first value stays" "$twice"
+      conf_warn "$file:$n" "duplicate key '$key' in [$sec]; the first value stays" "$twice"
       continue
     fi
-    parse_value "$rest" || { warn "$file:$n: $REASON"; continue; }
+    parse_value "$rest" || { conf_warn "$file:$n" "$REASON" "$REASON_FIX"; continue; }
     if [[ $PATH_KEYS == *" $key "* ]]; then
       if [[ $VAL == '~' ]]; then VAL=$HOME
       elif [[ $VAL == \~/* ]]; then VAL=$HOME/${VAL#\~/}
@@ -4233,6 +4417,11 @@ parse_config_file() {
     fi
     out[$sec.$key]=$VAL
   done <"$file"
+  [ -z "$sec_at" ] || conf_unknown "$sec_at" sections bad_secs '; skipping their keys' \
+    "move the keys you need to a section listed by '$RUN config keys', then remove the unknown sections"
+  [ -z "$key_at" ] || conf_unknown "$key_at" keys bad_keys '' \
+    "see '$RUN config keys' for the valid keys, or remove the unknown keys"
+  conf_flush
 }
 
 CONF_LOADED=0
@@ -4522,6 +4711,8 @@ INIT_FETCH_FAILED=0
 init_fetch() {
   local out err hint pre
   PROJECT_DIR=$INIT_DIR BASE_DIR=$INIT_DIR/sbx-base LOCAL_DIR=$INIT_DIR/sbx-local
+  # HN-02: read here, as a subshell would warn again about an invalid value
+  hints_on || true
   st_work sbx-base/ Fetching "$INIT_BASE_REPO at $INIT_BASE_REF"
   if out=$({
     FETCH_TAIL=1
@@ -4675,7 +4866,8 @@ init_main() {
   version=$(git --version 2>/dev/null) || version=''
   if [[ $version =~ ([0-9]+)\.([0-9]+)[.0-9]* ]] &&
     ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 48))); then
-    st_line warn git Outdated "${BASH_REMATCH[0]} is older than 2.48; 'up' cannot set worktree.useRelativePaths"
+    st_line warn git Outdated "${BASH_REMATCH[0]} is older than 2.48; 'up' cannot set worktree.useRelativePaths" \
+      'install Git 2.48 or later on the host'
   fi
   if ((inter)); then
     ask answer 'Proceed? [y/N] '
@@ -4743,20 +4935,23 @@ alias_list() {
   local strict=$1 item
   ALIASES=()
   split_list "$2"
+  warn_hold
   for item in ${LIST_ITEMS[@]+"${LIST_ITEMS[@]}"}; do
     if [[ ! $item =~ $ALIAS_RE ]]; then
       if ((strict)); then uerr "invalid alias '$item': $ALIAS_HINT"; fi
-      warn "skipping alias '$item': $ALIAS_HINT"
+      warn "skipping alias '$item': the name is invalid" "$ALIAS_HINT"
     elif [[ $item == sbxctr.sh || $item == sbxctr ]]; then
       if ((strict)); then uerr "alias '$item' is reserved"; fi
-      warn "skipping alias '$item': the name is reserved"
+      warn "skipping alias '$item': the name is reserved" \
+        'remove it from the key aliases; it works without an alias'
     elif [[ " ${ALIASES[*]-} " == *" $item "* ]]; then
       if ((strict)); then uerr "--aliases lists '$item' twice"; fi
-      warn "skipping alias '$item': listed twice"
+      warn "skipping alias '$item': listed twice" 'remove one of them from the key aliases'
     else
       ALIASES+=("$item")
     fi
   done
+  warn_flush
 }
 
 # Usage-error phase of --aliases; the key and env are read later by
@@ -5138,11 +5333,15 @@ run_plan() {
 # --- doctor ---
 
 # One doctor status line (OUT-08): object $2, details $4; with $1 = 0 the
-# word is OK, else word $3 with the error glyph; returns $1
+# word is OK, else word $3 with the error glyph and hint $5; returns $1
 doctor_check() {
-  if (($1 == 0)); then st_line ok "$2" OK "${4-}"; else st_line err "$2" "$3" "${4-}"; fi
+  if (($1 == 0)); then st_line ok "$2" OK "${4-}"; else st_line err "$2" "$3" "${4-}" "$5"; fi
   return "$1"
 }
+
+# The hint for a missing or outdated tool $1 (a name, or a name and version);
+# it names no command, as the package managers differ
+install_fix() { echo "install $1 with the package manager of your system"; }
 
 # True when version $1 is $2 or later, compared number by number
 version_ge() {
@@ -5173,12 +5372,13 @@ tool_version() {
 # relative worktrees (worktree.useRelativePaths) need it
 doctor_git() {
   local v
-  command -v git >/dev/null 2>&1 || { doctor_check 1 git Missing; return; }
+  command -v git >/dev/null 2>&1 || { doctor_check 1 git Missing '' "$(install_fix git)"; return; }
   v=$(tool_version git)
   if version_ge "$v" 2.48; then
     doctor_check 0 git '' "$v (2.48 or later for relative worktrees)"
   else
-    st_line warn git Outdated "${v:-of unknown version} (relative worktrees need 2.48 or later)"
+    st_line warn git Outdated "${v:-of unknown version} (relative worktrees need 2.48 or later)" \
+      "$(install_fix 'git 2.48 or later')"
   fi
 }
 
@@ -5191,13 +5391,15 @@ doctor_tool() {
       st_line skip "$name" Skipped 'optional, not found'
       return 0
     fi
-    doctor_check 1 "$name" Missing "${floor:+needs $floor or later}"
+    doctor_check 1 "$name" Missing "${floor:+needs $floor or later}" \
+      "$(install_fix "$name${floor:+ $floor or later}")"
     return
   fi
   v=$(tool_version "$name")
   if [ -n "$floor" ]; then
     version_ge "$v" "$floor" || rc=1
-    doctor_check "$rc" "$name" Outdated "${v:-of unknown version} (needs $floor or later)"
+    doctor_check "$rc" "$name" Outdated "${v:-of unknown version} (needs $floor or later)" \
+      "$(install_fix "$name $floor or later")"
   else
     doctor_check 0 "$name" '' "${v:-of unknown version}"
   fi
@@ -5216,7 +5418,8 @@ doctor_gnu_timeout() {
   if [[ $v == 'timeout (GNU coreutils) 9'* ]]; then
     st_line ok timeout OK "${v#timeout }"
   else
-    st_line warn timeout Missing "not GNU coreutils 9${v:+ ($v)}"
+    st_line warn timeout Missing "not GNU coreutils 9${v:+ ($v)}" \
+      "$(install_fix 'GNU coreutils 9')"
   fi
 }
 
@@ -5280,7 +5483,8 @@ doctor_main() {
   st_text required
   have=${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}
   version_ge "$have" "$BASH_MIN" || rc=1
-  doctor_check "$rc" bash Outdated "$have (needs $BASH_MIN or later)" || true
+  doctor_check "$rc" bash Outdated "$have (needs $BASH_MIN or later)" \
+    "$(install_fix "bash $BASH_MIN or later")" || true
   doctor_tool podman || rc=1
   doctor_tool docker-compose || rc=1
   doctor_git || rc=1
@@ -5292,19 +5496,21 @@ doctor_main() {
       find / -maxdepth 0 -printf '' >/dev/null 2>&1; then
       doctor_check 0 'GNU tools' '' 'on PATH (realpath -m, readlink -f, find -printf)'
     else
-      doctor_check 1 'GNU tools' Missing 'realpath -m, readlink -f, find -printf; install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
+      doctor_check 1 'GNU tools' Missing 'realpath -m, readlink -f, find -printf' \
+        'install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
     fi
     if command -v podman >/dev/null 2>&1 &&
       [ "$(podman machine inspect --format '{{.State}}' 2>/dev/null)" = running ]; then
       doctor_check 0 'podman machine' '' running
     else
-      doctor_check 1 'podman machine' Error 'not running; run: podman machine start' || rc=1
+      doctor_check 1 'podman machine' Error 'not running' "run 'podman machine start'" || rc=1
     fi
   else
     if command -v systemctl >/dev/null 2>&1; then doctor_check 0 systemctl
-    else doctor_check 1 systemctl Missing || rc=1; fi
+    else doctor_check 1 systemctl Missing '' 'use a host with systemd, which starts podman.socket' || rc=1; fi
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then doctor_check 0 XDG_RUNTIME_DIR
-    else doctor_check 1 XDG_RUNTIME_DIR Missing 'not set' || rc=1; fi
+    else doctor_check 1 XDG_RUNTIME_DIR Missing 'not set' \
+      'log in as this user, not with su or sudo' || rc=1; fi
   fi
   st_text optional
   doctor_tool age-plugin-yubikey '' optional
@@ -5378,7 +5584,8 @@ install_main() {
     sh=$(printenv SHELL || true)
     case ${sh##*/} in
       bash | zsh) shells=("${sh##*/}") ;;
-      *) warn "SHELL is '$sh', not bash or zsh; no completion installed (use --completion)" ;;
+      *) warn "SHELL is '$sh', not bash or zsh; no completion installed" \
+        "use '--completion bash' or '--completion zsh'" ;;
     esac
   fi
   src=$(readlink -f "${BASH_SOURCE[0]}")
@@ -5393,7 +5600,9 @@ install_main() {
   for p in "${path_dirs[@]}"; do
     [[ ${p%/} == "${dir%/}" || ${p%/} == "$abs" ]] && return 0
   done
-  warn "$dir is not on PATH"
+  # the quotes keep the line in one piece, to be copied
+  warn "$dir is not on PATH" \
+    "add this line to the startup file of your shell: 'export PATH=\"$dir:\$PATH\"'"
 }
 
 exec_main() {
@@ -5451,6 +5660,7 @@ rebuild_warning() {
   # OUT-03: the open working line of the fetch ends first, as a line of its own
   st_close
   con_err "$w" '38;5;208'
+  print_hint "to keep the containers, run '$RUN update' without --rebuild"
 }
 
 update_main() {
@@ -5508,21 +5718,25 @@ update_main() {
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
     # CM-05: edited, missing, or extra files are lost in the swap; a
     # shadow made now would record the edited file as its ancestor
+    warn_hold
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       if [ -z "${old_files[$f]+x}" ]; then
-        warn "sbx-base/$f is not in MANIFEST; update removes it"
+        warn "sbx-base/$f is not in MANIFEST; update removes it" \
+          "to keep such files, copy them away before the update; '$RUN update --dry-run' lists them"
       elif [ ! -f "$BASE_DIR/$f" ]; then
-        warn "sbx-base/$f is missing; update restores it"
+        warn "sbx-base/$f is missing; update restores it" \
+          "to change a base file, run '$RUN shadow <file>' instead of removing it"
       # a file that cannot be read counts as edited: the warning only
       elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
         [ "${h%% *}" != "${old_files[$f]}" ]; then
-        warn "sbx-base/$f was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN shadow $f' and reapply them"
+        warn "sbx-base/$f was edited; update replaces it" "$(edited_fix "$f")"
       fi
     done < <({
       printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
       find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
     } | LC_ALL=C sort -u)
+    warn_flush
   fi
   # OUT-03: the fetch is a slow step; update_report prints its status line
   st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
@@ -5621,7 +5835,7 @@ update_report() {
       st_line ok "${f%%$'\t'*}" Changed "${f#*$'\t'}"
     done
   fi
-  for f in ${stale[@]+"${stale[@]}"}; do st_line warn "$f" Stale "see '$RUN diff $f'"; done
+  for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
   st_end
 }
 

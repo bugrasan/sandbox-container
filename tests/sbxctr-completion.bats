@@ -1413,8 +1413,10 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   local why="use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
-  [[ "$stderr" == *"warning: skipping alias 'bad/name': $why"* ]]
-  [[ "$stderr" == *"warning: skipping alias '\$(x)': $why"* ]]
+  warned "skipping alias 'bad/name': the name is invalid" "$why"
+  warned "skipping alias '\$(x)': the name is invalid" "$why"
+  # HN-07: warnings in a row with the same hint share it
+  [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 1 ]
   [[ "$output" != *"bad/name"* && "$output" != *'$(x)'* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok.1" ]
 }
@@ -1428,7 +1430,7 @@ $dir/sbx Linked" ]
   [ "$status" -eq 0 ]
   local n
   for n in '*' . .. -p; do
-    [[ "$stderr" == *"warning: skipping alias '$n': use letters"* ]]
+    [[ "$stderr" == *"warning: skipping alias '$n': the name is invalid"* ]]
   done
   [[ "$stderr" != *afile* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok" ]
@@ -1506,7 +1508,7 @@ $dir/sbx Linked" ]
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting; put it in $(readlink -f "$CONF")"* ]]
+  [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting"$'\n'"hint: put it in $(readlink -f "$CONF")"* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr userone" ]
   [[ "$output" != *projone* ]]
 }

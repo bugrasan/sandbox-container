@@ -48,8 +48,8 @@ Statements marked "unverified" or "untested" have not been run.
 **Why does `sbxctr.sh` warn that `[user]` or a key belongs elsewhere?**
 - `[user]` holds `code_dir`, `install_dir`, `aliases`, and `hints`; only `config.toml` may hold it (AD-74)
 - These keys describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
-- `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] belongs in <user file>` once, and its keys are skipped
-- A key under the wrong section prints `<file>:<n>: '<key>' belongs in [<section>]` and is skipped, for example `base_ref` under `[agent]`
+- `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
+- A key under the wrong section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped, for example `base_ref` under `[agent]`
 - Fix: move the line to the file and section that the message names; `sbxctr config path --user` prints the real path of the user file
 - `[project] name`, `[agent] working_dir`, and `[broker] gh_apps_token_repos` are project-only keys; in the user file, `working_dir` for example prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
 - The scope limits only the files: an env variable overrides both, but `name` and `gh_apps_token_repos` have none
@@ -220,7 +220,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
 - Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same function; `✔` is green, `!` yellow, `✘` red, and `-` plain
 - `--console tty` in a pipe gives glyphs, columns, and the width limit of 120 columns, but no color; `--console plain` on a terminal gives no color either
-- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` on stderr is cyan under the same test for stderr
+- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` is cyan under the same test for its stream
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**

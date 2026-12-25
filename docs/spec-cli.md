@@ -91,6 +91,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
 - ER-03 Runtime errors (exit 1) print one line `<PROG>: error: <message>` to stderr, with no `see` line
 - ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
+  - a hint line follows each warning (HN-01 of `docs/spec-layout-v2.md`)
 - ER-05 (superseded by OUT-10 for version 8) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
@@ -367,7 +368,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - with both scopes and no project, the project scope is skipped without an error
   - with `--project` and no project, the command dies with ER-07, exit 1
   - `policy` and `mounts` always need a project (ER-07) and the project checks of `load_context` (unchanged): valid name, `sandbox/`, `sandbox/sbxctr.sh`, `sandbox/local/`; they run with the working folder `sandbox/`
-- CF-07 TOML parse warnings (`<file>:<n>: <reason>`, spec-toml-config S4) print once per file to stderr as `<PROG>: warning: <file>:<n>: <reason>` before the command output (unchanged)
+- CF-07 TOML parse warnings (`<file>:<n>: <reason>`, spec-toml-config S4) print once per file to stderr as `<PROG>: warning: <file>:<n>: <reason>` before the command output, each with a hint; they wait until the file is read (HN-02, HN-07, and HN-08 of `docs/spec-layout-v2.md`)
 - CF-08 Every diff goes from the current or local file (old side, `---`, `-` lines) to the template or new result (new side, `+++`, `+` lines)
 
   | path | rule | old side: label, file | new side: label, file |
@@ -509,7 +510,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - mount problems print as `<PROG>: error: <msg>` on stderr
   - success prints `<PROG>: local files OK (<n> mounts)` on stdout
 - CF-54 `--user` never reads the policy files and needs no project
-- CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
+- CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting` with the hint `put it in <U>`, and `validate` exits 1
   - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
 - CF-56 Start check, when `P` is in scope, after the policy check: runs the settings checks of `up` and `start` – `proxy_timeout` (IM-15) always, and with the broker on (setting from `U` and `P`) the broker settings and preflight (CFG-10, CFG-11, CFG-21)
   - uses the one shared function that `up`, `start`, `broker-restart`, and `broker-check` use, so the rules exist once
@@ -706,7 +707,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - it prints the warning of UP-10 to stderr, then runs the equivalents of `pm down` and `pm up --build`, in this order
   - the pm steps run as child processes; when `pm down` fails, the script exits 1 without running `pm up --build`
   - there is no prompt
-- UP-10 Warning text, one line: `warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`
+- UP-10 Warning text, one line: `warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`, with the hint `to keep the containers, run '<PROG> update' without --rebuild`
   - on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, it is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`
   - otherwise it prints without escape codes
   - it is not prefixed by `<PROG>: `
@@ -740,15 +741,15 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
     - reserved: `<cmd>: alias '<n>' is reserved`
     - duplicate: `<cmd>: --aliases lists '<n>' twice` (OP-12)
   - in the key or env, a bad item is skipped with a warning (ER-04) and the other items are used:
-    - invalid: `skipping alias '<n>': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
-    - reserved: `skipping alias '<n>': the name is reserved`
-    - duplicate: `skipping alias '<n>': listed twice`
+    - invalid: `skipping alias '<n>': the name is invalid` with the hint `use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
+    - reserved: `skipping alias '<n>': the name is reserved` with the hint `remove it from the key aliases; it works without an alias`
+    - duplicate: `skipping alias '<n>': listed twice` with the hint `remove one of them from the key aliases`
   - `<cmd>` is `install` or `completion`
 - IM-07 Completion shells
   - `--completion <list>`: the listed shells, in list order
   - `--no-completion`: no completion
   - neither: the basename of `$SHELL`; `bash` selects bash and `zsh` selects zsh, so `/bin/bash`, `/usr/bin/zsh`, and `/opt/homebrew/bin/bash` all match
-  - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`; `<value>` may be empty
+  - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed` with the hint `use '--completion bash' or '--completion zsh'`; `<value>` may be empty
   - the detection reads only `$SHELL`, never `$BASH_VERSION` (the script always runs in bash) or the parent process
 - IM-08 Targets, in this order
   1. `<dir>/sbxctr.sh`: a copy of `readlink -f "${BASH_SOURCE[0]}"`, mode 755
@@ -772,7 +773,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - a tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy `<dir>/sbxctr.sh`, are replaced without a backup
   - output per target on stdout (ER-05): the copy prints `<PROG>: installed <target>`, a completion file `<PROG>: wrote <target>`, each symlink `<PROG>: linked <target>`
 - IM-10 Hints
-  - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` (unchanged)
+  - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` with the hint `add this line to the startup file of your shell: 'export PATH="<dir>:$PATH"'`
   - zsh completion: the two `fpath` lines of CO-10, right after its `wrote` line (unchanged)
   - bash completion: no hint (unchanged)
 - IM-11 Example: `HOME=/home/u`, `XDG_DATA_HOME` and `BASH_COMPLETION_USER_DIR` unset, `PROG` `sbxctr`, run `sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh`; stdout:
@@ -801,7 +802,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - an invalid value dies with exit 1 and the message `down_now_timeout '<value>' is invalid; use whole seconds from 1 to 3600`; no Compose command runs
   - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `down` without `--now` ignores an invalid `down_now_timeout`
   - the timeout applies to each container, not to the whole command; it replaces the stop grace periods of all services for this operation, including the broker
-  - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` and the command still runs; a project without a broker prints no warning
+  - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` with the hint `run '<PROG> down' without --now to let the broker revoke it`, and the command still runs; a project without a broker prints no warning
   - `--now` does not promise token revocation or a graceful stop of the proxy; plain `down` keeps the stop grace periods of the compose files
   - the broker lock of IM-13 applies as for plain `down`
 - IM-13 Broker commands (`docs/spec-gh-token-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
@@ -989,7 +990,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
        - `[agent] working_dir = "/workspaces/<repo>"`, when step 3 cloned the repo or found its folder (O72, O86); after a failed clone it stays commented out, because `up` refuses a missing folder
        - this step comes after the clone (O85), so an interrupted clone leaves no `sbxctr.toml` and `init --here` can run again
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`, a slow step: `sbx-base/  Fetching  <base-repo> at <base-ref>`, then `Fetched  <version>`; an existing snapshot: `sbx-base/  Exists  <version>`
-  - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph, after the label lines
+  - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph and the hint `install Git 2.48 or later on the host`, after the label lines
   - failures (O52): a failed step 1, 2, or 4 prints its error line (OUT-01, `Error`) and stops `init` with exit 1, because the later steps need its result; a failed clone or fetch prints its error line and the run continues, ending with exit 1
     - the error line is the status line `✘ <object>  Error  <reason>`; no `<PROG>: error:` line repeats it
       - for a clone, `<reason>` is Git's last output line without a leading `fatal: ` or `error: `
@@ -1081,7 +1082,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   |---|---|---|
   | SH-02 | `<PROG>: shadowed <f>: edit sbx-local/<f>` | `<f>  Shadowed  sbx-local/<f>`, then `Next steps:` with `# edit sbx-local/<f>, then:` and `sbxctr up` |
   | SH-03 | `<PROG>: acknowledged <f> at <version>` | `<f>  Acknowledged  <version>` |
-  | SH-03 | `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file` | `<f>  Extra  no longer in the base` (warning glyph) |
+  | SH-03 | `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file` | `<f>  Extra  no longer in the base` (warning glyph), with the hint `remove sbx-local/<f> if you do not need it` |
   | WS-04 | `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<r>` | `mnt-workspaces/<r>/  Set  worktree.useRelativePaths` |
   | CM-09 | `<PROG>: <file> OK`, `<PROG>: <file> not found; nothing to check` | `<file>  OK`, `<file>  Skipped  not found` |
   | CM-09 | `<PROG>: local files OK (<n> mounts, <m> shadows)` | `local files  OK  <n> mounts, <m> shadows` |
@@ -1100,6 +1101,16 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | CM-05 | `changed:` and the indented file list | after the `Updated` line, one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
+
+- OUT-15 Hints of `doctor`:
+
+  | Line | Hint |
+  |---|---|
+  | a tool is `Missing` or `Outdated` | `install <tool> with the package manager of your system`, with `<version> or later` after the tool when it has a minimum |
+  | `GNU tools  Missing` (macOS) | `install coreutils, findutils, and gnu-sed with Homebrew` |
+  | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
+  | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |
+  | `XDG_RUNTIME_DIR  Missing  not set` | `log in as this user, not with su or sudo` |
 
 ## PA – folder paths from the user
 

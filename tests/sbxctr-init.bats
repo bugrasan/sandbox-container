@@ -193,13 +193,14 @@ opt_line() {
   [[ "$output" != *--rebuild* ]]
 }
 
-@test "V7-14 OUT-08 Git older than 2.48 is an Outdated line right after the label lines" {
+@test "V7-14 OUT-08 Git older than 2.48 is an Outdated line right after the label lines, with its hint" {
   fake_git_version 2.47.3
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ "${lines[2]}" = "git Outdated 2.47.3 is older than 2.48; 'up' cannot set worktree.useRelativePaths" ] ||
     { echo "$output" >&2; return 1; }
-  [ "${lines[3]}" = "mnt-home/ Created" ]
+  [ "${lines[3]}" = 'hint: install Git 2.48 or later on the host' ]
+  [ "${lines[4]}" = "mnt-home/ Created" ]
   [[ "$output" != *"Git on this machine"* ]]
   [[ "$output$stderr" != *"warning: Git is older"* ]]
 }
@@ -941,7 +942,8 @@ active_once() {
   write_conf '[project]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: 'code_dir' belongs in [user]"* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: 'code_dir' is not a key of [project]"$'\nhint: move it to [user]\n'* || \
+    "$stderr" == *"$CONF:2: 'code_dir' is not a key of [project]"$'\nhint: move it to [user]' ]]
   [ ! -e "$TMP/fromfile" ]
 }
 

@@ -424,7 +424,7 @@ expected_gen() {
   assert_tty_columns
 }
 
-@test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1, no hint" {
+@test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1" {
   write_mounts_file .nope
   run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
@@ -438,7 +438,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   no_prog_prefix
-  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope" "create it, or remove the entry"
 }
 
 # Sets up a validate run whose error has a two-line detail: a repo list with
@@ -457,8 +457,7 @@ multiline_detail() {
   next=$(grep -A1 -F -- "$first" <<<"$output" | tail -n 1)
   pre=${first%%gh_apps_token_repos*}
   printf -v pad '%*s' "${#pre}" ''
-  # the later line can wrap, as the user file above has a long path (OUT-12)
-  [[ $next == "${pad}two' is invalid; use repo names"* ]] ||
+  [[ $next == "${pad}two' is invalid" ]] ||
     { printf '%q\n' "$output" >&2; return 1; }
   # the first status line after the detail
   grep -A9 -F -- "$first" <<<"$output" | sed 1d | grep -m1 '^ [^ ]' | grep -Eq '^ ✘ settings +Error +key file'
@@ -470,7 +469,7 @@ multiline_detail() {
   [ "$status" -eq 1 ]
   local want
   printf -v want '%s\n%15s%s' "settings Error gh_apps_token_repos 'one" '' \
-    "two' is invalid; use repo names separated by ','"
+    "two' is invalid"$'\n'"hint: use repo names separated by ','"
   [[ $output == *"$want"* ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -645,7 +644,8 @@ multiline_detail() {
   write_proj '[user]' 'code_dir = "/p"' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] belongs in $USER_CFG" ]
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] is allowed in the user file only
+hint: move it to $USER_CFG" ]
   grep -Eq '^user\.code_dir +/u +user$' <<<"$output"
   grep -Eq '^user\.aliases +"" +default$' <<<"$output"
   [ "$(grep -c ' project$' <<<"$output")" -eq 1 ]
@@ -657,7 +657,8 @@ multiline_detail() {
   printf '[agent]\nworking_dir = "/workspaces/x"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting; put it in the sbxctr.toml of the project" ]
+  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting
+hint: put it in the sbxctr.toml of the project" ]
   grep -Eq '^agent\.working_dir +"" +default$' <<<"$output"
 }
 
@@ -676,10 +677,10 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"$PROJ_CFG:2: 'code_dir' is a user setting"* ]]
-  [[ "$stderr" != *"belongs in"* ]]
+  [[ "$stderr" != *"is not a key of"* ]]
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$USER_CFG:2: 'code_dir' belongs in [user]"* ]]
+  [[ "$stderr" == *"$USER_CFG:2: 'code_dir' is not a key of [project]"$'\n'"hint: move it to [user]" ]]
   [[ "$stderr" != *"is a user setting"* ]]
 }
 
@@ -724,7 +725,8 @@ multiline_detail() {
   write_proj '[project]' 'runtime = podman'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted" ]
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted
+hint: put the value in double quotes" ]
 }
 
 @test "S1 show reads config.toml, not sbxctr.conf in the XDG folder" {
@@ -1300,7 +1302,8 @@ hint: use --force to replace it (a backup is kept)" ]
   : >sbxctr.toml
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "sbxctr.toml Error [project] name is not set in $TMP/My.App/sbxctr.toml; add name = \"my-app\" under [project]"
+  output_has_status "sbxctr.toml Error [project] name is not set in $TMP/My.App/sbxctr.toml" \
+    "add name = \"my-app\" under [project]"
   # no other check fails because of the missing name
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
   [ -z "$stderr" ]
@@ -1310,7 +1313,8 @@ hint: use --force to replace it (a backup is kept)" ]
   write_proj '[project]' 'name = "Bad Name"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" \
+    'set name = "bad-name" under [project]'
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
   [ -z "$stderr" ]
 }
@@ -1319,7 +1323,8 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[agent]\nworking_dir = "/workspaces/nowhere"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "mnt-workspaces/nowhere missing; clone the repo there, or set [agent] working_dir in sbxctr.toml"
+  output_has_error "mnt-workspaces/nowhere missing" \
+    "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
 }
 
@@ -1343,41 +1348,43 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error_start "$USER_CFG:1:"
 }
 
-# Runs config validate on a project file with the lines $2..., and fails unless
-# line 3 is an error with the text $1, and the only one
+# Runs config validate on a project file with the lines $3..., and fails unless
+# line 3 is an error with the text $1 and the hint $2, and the only one
 proj_line_error() {
-  local want=$1
-  shift
+  local want=$1 hint=$2
+  shift 2
   write_proj "$@"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ] || { echo "status $status" >&2; return 1; }
-  output_has_status "$PROJ_CFG:3 Error $want" || return 1
+  output_has_status "$PROJ_CFG:3 Error $want" "$hint" || return 1
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
 }
 
 @test "CM-09 O99 validate names the fix of an unknown or duplicate section or key" {
-  local see="remove it, or see '$RUN_HINT config keys'" one='remove one of them'
-  proj_line_error "unknown key 'bogus'; $see" '[project]' '# x' 'bogus = "1"'
-  proj_line_error "invalid key 'Bad'; $see" '[project]' '# x' 'Bad = "1"'
-  proj_line_error "unknown section [nope]; skipping its keys; $see" \
+  local see="see '$RUN_HINT config keys' for the valid keys, or remove the" one='remove one of them'
+  proj_line_error "unknown key 'bogus'" "$see unknown key" '[project]' '# x' 'bogus = "1"'
+  proj_line_error "invalid key 'Bad'" "$see line" '[project]' '# x' 'Bad = "1"'
+  proj_line_error "unknown section [nope]; skipping its keys" \
+    "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" \
     '[project]' 'name = "demo"' '[nope]'
-  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays; $one" \
+  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays" "$one" \
     '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
-  proj_line_error "section [agent] appears twice; $one" '[agent]' '# x' '[agent]'
+  proj_line_error "section [agent] appears twice" "$one" '[agent]' '# x' '[agent]'
 }
 
-@test "CM-09 O99 other commands keep the warnings of the config file as they are" {
+@test "CM-09 HN-01 other commands print the same texts as warnings with hints" {
   write_proj '[project]' 'bogus = "1"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: $PROJ_CFG:2: unknown key 'bogus'"
+  warned "$PROJ_CFG:2: unknown key 'bogus'" \
+    "see '$RUN_HINT config keys' for the valid keys, or remove the unknown key"
 }
 
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
   write_proj '[project]' 'code_dir = "/p"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG"
+  output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting" "put it in $USER_CFG"
   [ "$(error_count)" -eq 1 ]
   [[ "$output" != *"$PROJ_CFG OK"* ]]
 }
@@ -1388,7 +1395,7 @@ proj_line_error() {
   write_proj '[project]' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG"
+  output_has_error "$PROJ_CFG:2: 'aliases' is a user setting" "put it in $USER_CFG"
   [ "$(error_count)" -eq 1 ]
   run --separate-stderr "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1473,7 +1480,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope" "create it, or remove the entry"
 }
 
 @test "validation: symlink source exits 1" {
@@ -1482,7 +1489,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file link
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source mnt-home/link is a symlink; use the real file or folder"
+  output_has_error "source mnt-home/link is a symlink" "use the real file or folder"
 }
 
 @test "validation: a symlinked parent of a source exits 1" {
@@ -1507,7 +1514,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .claude .claude
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "duplicate source '.claude'; remove one of them"
+  output_has_error "duplicate source '.claude'" "remove one of them"
 }
 
 @test "validation: all errors are reported before exit 1" {
@@ -1515,9 +1522,11 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope1 .claude .claude .nope2
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope1; create it, or remove the entry"
-  output_has_error "source missing: mnt-home/.nope2; create it, or remove the entry"
-  output_has_error "duplicate source '.claude'; remove one of them"
+  output_has_error "source missing: mnt-home/.nope1" \
+    "create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope2" \
+    "create it, or remove the entry"
+  output_has_error "duplicate source '.claude'" "remove one of them"
 }
 
 @test "validation: commented entries are ignored" {
@@ -1582,7 +1591,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "duplicate target 'x'; remove one of them"
+  output_has_error "duplicate target 'x'" "remove one of them"
 }
 
 @test "validation: loose line with a duplicate target exits 1 (O69)" {
@@ -1611,7 +1620,8 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  grep -Eq " Error nested targets '.*' and '.*'; remove one of them\$" <<<"$output"
+  grep -A1 -E " Error nested targets '.*' and '.*'\$" <<<"$output" |
+    grep -Fxq 'hint: remove one of them'
 }
 
 # --- CF-07: TOML warnings of the other verbs ---
@@ -2205,7 +2215,7 @@ section_lines() {
     printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
     run "$SCRIPT" config show
     [ "$status" -eq 0 ]
-    [[ $output == *"$USER_CFG:2: 'broker_revoke_grace' belongs in [broker]"* ]] || {
+    [[ $output == *"$USER_CFG:2: 'broker_revoke_grace' is not a key of [$sec]"$'\nhint: move it to [broker]\n'* ]] || {
       echo "[$sec]: $output" >&2
       return 1
     }
@@ -2293,14 +2303,14 @@ wrap_text() {
   printf '[nope]\n' >"$USER_CFG"
   run_tty_clean "'$SCRIPT' config show 2>&1 >'$TMP/out'"
   [[ $output == *$'\e[38;5;208m'* ]]
-  # stderr is a file: plain and one line; stdout is the terminal: glyphs
+  # stderr is a file: plain, a line each for warning and hint; stdout is the terminal: glyphs
   run_tty_clean "'$SCRIPT' config gen --user --force 2>'$TMP/err'"
   [[ $output == *✔* ]]
   long_config_home
   printf '[nope]\n' >"$USER_CFG"
   run_tty_clean "'$SCRIPT' config keys >/dev/null; '$SCRIPT' config show 2>'$TMP/err'"
   no_escape "$(<"$TMP/err")"
-  [ "$(wc -l <"$TMP/err")" -eq 1 ]
+  [ "$(wc -l <"$TMP/err")" -eq 2 ]
 }
 
 @test "OUT-11 OUT-12 config show on a terminal: W is the width, from 80 to 120" {
@@ -2370,18 +2380,18 @@ wrap_text() {
   [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
 }
 
-@test "OUT-12 OUT-13 validate: no line over W, error details wrap, the hint is last" {
+@test "OUT-12 OUT-13 validate: no line over W, error details wrap, the cut hint is last" {
   command -v script >/dev/null || skip "script missing"
   long_config_home
   printf '[user]\n' >"$USER_CFG"
-  write_mounts_file .nope
+  write_mounts_file .nope-with-a-long/name
   run run_in_cols 80 "'$SCRIPT' config validate"
   [ "$status" -eq 1 ]
   max_columns 80
   tty_lines | grep -Eq '^ ✔ \.\.\..*/config\.toml +OK$'
   # the whole text of the error is there, on two lines
-  [[ $(tty_lines | tr -s ' \n' ' ') == *"source missing: mnt-home/.nope; create it, or remove the entry"* ]]
-  ! tty_lines | grep -q 'source missing.*the entry$'
+  [[ $(tty_lines | tr -s ' \n' ' ') == *"source missing: mnt-home/.nope-with-a-long/name hint: create it, or remove the entry"* ]]
+  ! tty_lines | grep -q 'source missing.*name$'
   [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
   [ "$(tty_lines | grep -Fc "$CUT_HINT")" -eq 1 ]
 }
@@ -2431,6 +2441,6 @@ wrap_text() {
   [ "$(wrap_text "a verylongwordhere b" 8 2)" = $'a\n  verylongwordhere\n  b' ]
   # only the first line wraps; the later ones are commands
   [ "$(wrap_text $'one two three\n  a command that is long' 9 2)" = $'one two\n  three\n  a command that is long' ]
-  # a table cell breaks a quote that is wider than the cell
-  [ "$(wrap_text "run 'one two three' now" 12 0)" = $'run \'one two\nthree\' now' ]
+  # with break (the details of a table) a quote wider than the cell breaks
+  [ "$(wrap_text "run 'one two three' now" 12 0 break)" = $'run \'one two\nthree\' now' ]
 }

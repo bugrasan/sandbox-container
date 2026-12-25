@@ -144,8 +144,8 @@ On a terminal they have glyphs and aligned columns; in a pipe or a file they are
 Command blocks hold commands as they are and text as `# ` comments, so you can paste them into a shell.
 The `cd` line appears only when you are not in the project folder already.
 
-Every error that exits with code 1 prints a second line `hint: <next step>`.
-Set `hints = "off"` in `[user]`, or `SBXCTR_HINTS=off`, to drop these lines.
+Every error that exits with code 1, every warning, and every `!` or `✘` line has a line `hint: <next step>` below it; lines in a row with the same hint share one.
+Set `hints = "off"` in `[user]`, or `SBXCTR_HINTS=off`, to drop all these lines.
 
 Set defaults once in `~/.config/sbxctr/config.toml` (or `$XDG_CONFIG_HOME/sbxctr/config.toml`).
 The file is TOML with sections; `sbxctr` parses it and never sources it, so shell syntax stays literal.

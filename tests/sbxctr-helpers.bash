@@ -383,13 +383,31 @@ ere() {
   sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"
 }
 
-# Fails unless stdout has the plain status line $1 (OUT-01); no line shows an
-# elapsed time (OUT-03, O77)
+# Fails unless stdout has the plain status line $1 (OUT-01), with the hint $2
+# if given; no line shows an elapsed time (OUT-03, O77)
 output_has_status() {
   grep -Fxq -- "$1" <<<"$output" || {
     printf 'stdout lacks the status line: %s\nstdout:\n%s\n' "$1" "$output" >&2
     return 1
   }
+  (($# < 2)) || next_hint "$1" "$2" "$output"
+}
+
+# Fails unless the first hint line after line $1 of text $3 is "hint: $2";
+# lines between them share this hint (HN-07)
+next_hint() {
+  local got
+  got=$(L=$1 awk 'p && /^hint: / { print; exit } $0 == ENVIRON["L"] { p = 1 }' <<<"$3")
+  [ "$got" = "hint: $2" ] || {
+    printf 'after "%s"\nwant: hint: %s\ngot:  %s\ntext:\n%s\n' "$1" "$2" "$got" "$3" >&2
+    return 1
+  }
+}
+
+# Fails unless stderr has the warning $1 and its hint is $2 (HN-01, HN-07)
+warned() {
+  stderr_has_line "sbxctr.sh: warning: $1" &&
+    next_hint "sbxctr.sh: warning: $1" "$2" "$stderr"
 }
 
 # Fails unless stdout has the status lines $@ (as output_has_status reads
@@ -410,28 +428,33 @@ assert_status_order() {
 # "<subject> Error <details>" for the problem text $1 of the rule: <details>,
 # "<subject> <details>", "<subject>: <details>", or "<subject>:<details>"
 # must be $1, so the rule may put any leading part of the text (such as a
-# file, or a file and its line number) into the subject column
+# file, or a file and its line number) into the subject column. With $2, the
+# hint of the line must be $2 (OUT-08)
 output_has_error() {
-  error_match "$1" ''
+  error_match "$1" '' "${2-}"
 }
 
 # Like output_has_error, but the text only has to start with $1
 output_has_error_start() {
-  error_match "$1" '*'
+  error_match "$1" '*' "${2-}"
 }
 
-# The matcher of output_has_error: text $1, then '' (whole) or '*' (start)
+# The matcher of output_has_error: text $1, then '' (whole) or '*' (start),
+# and hint $3, if any
 error_match() {
-  local l s d w=$1 tail=$2
+  local l s d w=$1 tail=$2 found=0
   while IFS= read -r l; do
     [[ $l =~ ^(.+)\ Error\ (.+)$ ]] || continue
     s=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]}
     if [ -z "$tail" ]; then
-      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && return 0
+      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && found=1
     else
       [[ $d == "$w"* || "$s $d" == "$w"* || "$s: $d" == "$w"* || "$s:$d" == "$w"* ]] &&
-        return 0
+        found=1
     fi
+    ((found)) || continue
+    [ -z "$3" ] || next_hint "$l" "$3" "$output"
+    return
   done <<<"$output"
   printf 'stdout lacks the Error status line for: %s\nstdout:\n%s\n' "$w" "$output" >&2
   return 1

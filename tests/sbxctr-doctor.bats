@@ -246,17 +246,27 @@ dm_entry() {
     echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out"; printf '%s\n' "$stderr" >"$TMP/err")
   [ "$(cat "$TMP/rc")" -eq 1 ]
   grep -Eq '^ ✘ jq +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
-  # O63: check commands print no hint line
+  # OUT-08: the hint starts in the details column, on stdout
   ! grep -q '^hint: ' "$TMP/err"
+  local row hint
+  row=$(grep -A1 '^ ✘ jq ' "$TMP/out") hint=${row#*$'\n'}
+  [ "${hint##* hint: }" = 'install jq with the package manager of your system' ]
+  # a line with details, such as bash OK 5.2, shows the column
+  row=$(grep '^ ✔ bash ' "$TMP/out") row=${row%%[0-9]*}
+  hint=${hint%%hint:*}
+  [ "${#hint}" -eq "${#row}" ] || { cat "$TMP/out" >&2; return 1; }
 }
 
-@test "OUT-08 doctor: warnings and skipped tools alone keep exit 0 and print no hint" {
+@test "OUT-08 doctor: warnings and skipped tools alone keep exit 0, and only the warning has a hint" {
   stub_tool git 'git version 2.47.3'
   rm -f "$TMP/stubs/shellcheck"
   hide_command shellcheck
   run --separate-stderr "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  no_hint
+  [ -z "$stderr" ]
+  output_has_status 'git Outdated 2.47.3 (relative worktrees need 2.48 or later)' \
+    'install git 2.48 or later with the package manager of your system'
+  [ "$(grep -c '^hint: ' <<<"$output")" -eq 1 ]
   lacks_line_re ' (Missing|Error)( |$)'
 }
 

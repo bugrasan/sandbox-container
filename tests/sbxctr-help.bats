@@ -918,11 +918,13 @@ EOF
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]
   [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
+hint: set SBXCTR_CONSOLE to auto, tty, or plain
 sbxctr.sh: error: unknown command 'bogus'
 see 'sbxctr.sh help'" ]
   run --separate-stderr "$SCRIPT" config keys
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto" ]
+  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
+hint: set SBXCTR_CONSOLE to auto, tty, or plain" ]
 }
 
 # Option lines of H-10 for the broker run options

@@ -174,7 +174,8 @@ Next steps:
 @test "SH-02 SH-06 an untracked sbx-local/<f> is refused with the SH-06 text" {
   printf 'mine\n' >"$LOCAL/squid.conf"
   sbx shadow squid.conf
-  assert_runtime_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  assert_error_hint "sbx-local/squid.conf overrides the base without a SHADOWS record" \
+    "remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
   [ "$(cat "$LOCAL/squid.conf")" = mine ]
   [ -z "$(shadow_records)" ]
 }
@@ -182,7 +183,8 @@ Next steps:
 @test "SH-02 SH-07 config mounts --update on an untracked local file gives the SH-06 text" {
   printf 'services: {}\n' >"$MOUNTS_FILE"
   sbx config mounts --update
-  assert_runtime_error "sbx-local/compose.mounts.yaml overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow compose.mounts.yaml', and copy your changes back"
+  assert_error_hint "sbx-local/compose.mounts.yaml overrides the base without a SHADOWS record" \
+    "remove it, or move it away, run '$RUN_HINT shadow compose.mounts.yaml', and copy your changes back"
   [ "$(cat "$MOUNTS_FILE")" = 'services: {}' ]
   [ -z "$(shadow_records)" ]
 }
@@ -230,7 +232,8 @@ Next steps:
   remove_base acceptance.sh
   sbx shadow --ack acceptance.sh
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$output" = "acceptance.sh Extra no longer in the base" ]
+  [ "$output" = "acceptance.sh Extra no longer in the base
+hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [ "$(shadow_records | cut -f1)" = squid.conf ]
   [ ! -e "$LOCAL/.ancestor/acceptance.sh" ]
   [ -f "$LOCAL/acceptance.sh" ]
@@ -241,7 +244,7 @@ Next steps:
   remove_base acceptance.sh
   sbx shadow --ack --console tty acceptance.sh
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $output =~ ^\ !\ acceptance\.sh\ \ +Extra\ \ +no\ longer\ in\ the\ base$ ]] ||
+  [[ $output =~ ^\ !\ acceptance\.sh\ \ +Extra\ \ +no\ longer\ in\ the\ base$'\n'\ +hint:\ remove\ sbx-local/acceptance\.sh\  ]] ||
     { echo "$output" >&2; return 1; }
 }
 
@@ -291,7 +294,7 @@ Next steps:
   set_key project stale_shadow warn
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: stale shadow: squid.conf; see '$RUN_HINT diff squid.conf'"
+  warned "stale shadow: squid.conf" "run '$RUN_HINT diff squid.conf'"
   log_has 'docker-compose up'
 }
 
@@ -301,7 +304,7 @@ Next steps:
   release_v9_squid
   sbx update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  output_has_status "squid.conf Stale base changed since the shadow" "run '$RUN_HINT diff squid.conf'"
   [[ $output != *"stale shadows:"* ]]
 }
 
@@ -349,14 +352,16 @@ Next steps:
   cp "$BASE/squid.conf" "$LOCAL/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  output_has_error "sbx-local/squid.conf overrides the base without a SHADOWS record" \
+    "remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
   no_hint
 }
 
 @test "SH-06 up refuses an untracked override" {
   cp "$BASE/squid.conf" "$LOCAL/squid.conf"
   sbx up
-  assert_runtime_error "sbx-local/squid.conf overrides the base without a SHADOWS record; remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
+  assert_error_hint "sbx-local/squid.conf overrides the base without a SHADOWS record" \
+    "remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
   log_lacks 'docker-compose up'
 }
 
@@ -453,14 +458,15 @@ Next steps:
   edit_base squid.conf '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST); to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
+  output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST)" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
 }
 
 @test "CM-09 a missing base file is an error" {
   remove_base acceptance.sh
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/acceptance.sh missing; run '$RUN_HINT update'"
+  output_has_error "sbx-base/acceptance.sh missing" "run '$RUN_HINT update'"
 }
 
 @test "CM-09 BUG-17 a base file without a record in MANIFEST is an error whose fix keeps it" {
@@ -469,7 +475,8 @@ Next steps:
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/extra.conf is not in MANIFEST; move it away; '$RUN_HINT update' would remove it"
+  output_has_error "sbx-base/extra.conf is not in MANIFEST" \
+    "move it away; '$RUN_HINT update' would remove it"
 }
 
 @test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
@@ -478,7 +485,8 @@ Next steps:
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+  output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1" \
+    "install a newer sbxctr.sh"
 }
 
 @test "CM-09 O99 a MANIFEST that is not valid names update as the fix, also as the hint" {
@@ -488,7 +496,7 @@ Next steps:
   local e="sbx-base/MANIFEST has an invalid file record: file"$'\t'"nohash"$'\t'"x.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "$e; run '$RUN_HINT update'"
+  output_has_error "$e" "run '$RUN_HINT update'"
   sbx shadow squid.conf
   assert_error_hint "$e" "run '$RUN_HINT update'"
 }
@@ -500,7 +508,8 @@ Next steps:
   n=$(wc -l <"$LOCAL/SHADOWS")
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-local/SHADOWS:$n: not a record: bogus line; remove the line, then run '$RUN_HINT config validate' again"
+  output_has_error "sbx-local/SHADOWS:$n: not a record: bogus line" \
+    "remove the line, then run '$RUN_HINT config validate' again"
 }
 
 @test "CM-09 a record whose ancestor is missing is an error" {
@@ -508,7 +517,8 @@ Next steps:
   rm "$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing; run '$RUN_HINT shadow --ack squid.conf'"
+  output_has_error "SHADOWS lists squid.conf, but sbx-local/.ancestor/squid.conf is missing" \
+    "run '$RUN_HINT shadow --ack squid.conf'"
 }
 
 @test "CM-09 an ancestor that does not match its record is an error" {
@@ -516,14 +526,16 @@ Next steps:
   printf 'x\n' >>"$LOCAL/.ancestor/squid.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash; run '$RUN_HINT shadow --ack squid.conf'"
+  output_has_error "sbx-local/.ancestor/squid.conf does not match its SHADOWS hash" \
+    "run '$RUN_HINT shadow --ack squid.conf'"
 }
 
 @test "CM-09 MF-01 BUG-17 an edited file below sbx-base/images/ is an error whose fix keeps the edits" {
   edit_base images/agent/Dockerfile '# edited'
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST); copy the file away, run '$RUN_HINT update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)" \
+    "copy the file away, run '$RUN_HINT update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
 }
 
 @test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {
@@ -532,7 +544,8 @@ Next steps:
   base_lock
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST; move it away; '$RUN_HINT update' would remove it"
+  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST" \
+    "move it away; '$RUN_HINT update' would remove it"
 }
 
 @test "CM-09 a stale shadow is a warning" {
@@ -558,7 +571,7 @@ Next steps:
   for l in "base_repo 'http://example.com/x.git' is invalid" \
     "base_ref 'abc1234' looks like a partial commit hash" \
     "stale_shadow 'maybe' is invalid" \
-    "[agent] working_dir 'Bad' is invalid: use /workspaces/<repo>[/<path>]" \
+    "[agent] working_dir 'Bad' is invalid" \
     "[proxy] pull_policy 'sometimes' is invalid"; do
     output_has_error_start "$l" || return 1
   done
@@ -623,7 +636,7 @@ Next steps:
   agent_cap_add '[NET_ADMIN, SYS_PTRACE]'
   sbx config validate
   [ "$status" -eq 1 ]
-  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE; fix the compose files in sbx-local/\$" <<<"$output" ||
+  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE\$" <<<"$output" ||
     { echo "$output" >&2; return 1; }
 }
 
@@ -727,7 +740,8 @@ Next steps:
   agent_network_host
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_status "invariants Error agent network_mode is 'host', not none; fix the compose files in sbx-local/"
+  output_has_status "invariants Error agent network_mode is 'host', not none" \
+    "fix the compose files in sbx-local/"
 }
 
 # Makes docker-compose config fail with two lines of error output; the last
@@ -747,7 +761,7 @@ readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT 
     hide_command "$t"
     sbx config validate
     [ "$status" -eq 1 ]
-    output_has_status "invariants Error $t not found; install it; '$RUN_HINT doctor' lists the required tools" ||
+    output_has_status "invariants Error $t not found" "install it; '$RUN_HINT doctor' lists the required tools" ||
       { echo "$t: $output$stderr" >&2; return 1; }
     [ -z "$stderr" ] || { echo "$t: $stderr" >&2; return 1; }
   done
@@ -788,7 +802,7 @@ hint: $OLD_BASE_HINT" ] || { echo "$stderr" >&2; return 1; }
   config_fails
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_status "invariants Error $CONFIG_ERR_LINE; $OLD_BASE_HINT"
+  output_has_status "invariants Error $CONFIG_ERR_LINE" "$OLD_BASE_HINT"
   [ -z "$stderr" ] || { echo "$stderr" >&2; return 1; }
 }
 

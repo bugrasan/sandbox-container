@@ -203,7 +203,8 @@ teardown() {
   : >"$PROJFILE"
   run --separate-stderr "$SCRIPT" ps
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'name' is a project setting; put it in the sbxctr.toml of the project"
+  warned "$CONF:2: 'name' is a project setting" \
+    "put it in the sbxctr.toml of the project"
   hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
 }
 
@@ -296,11 +297,11 @@ installed_copy() {
   write_conf '[project]' 'bogus = "1"'
   run --separate-stderr "$SCRIPT" ps
   [ "$status" -eq 0 ]
-  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+  [ "$(grep -c "warning: .*unknown key" <<<"$stderr")" -eq 1 ]
   [[ "$stderr" == "sbxctr.sh: warning: $CONF:2: unknown key"* ]]
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+  [ "$(grep -c "warning: .*unknown key" <<<"$stderr")" -eq 1 ]
 }
 
 @test "context: an installed copy in a folder named sandbox finds the project" {
@@ -815,7 +816,7 @@ tag_version() {
   write_proj '[agent]' 'runtime = "docker"'
   run_load
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$PROJFILE:2: 'runtime' belongs in [project]"* ]]
+  [[ "$stderr" == *"$PROJFILE:2: 'runtime' is not a key of [agent]"$'\n'"hint: move it to [project]"* ]]
   runtime_is_podman
 }
 
@@ -1121,7 +1122,7 @@ $TMP/ibin/sbx Linked" ]
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
   [ -L "$TMP/ibin/sc" ] && [ -L "$TMP/ibin/ok" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: skipping alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: skipping alias 'a/b': the name is invalid"$'\n'"hint: use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"* ]]
   [[ "$stderr" == *"skipping alias 'sbxctr': the name is reserved"* ]]
   [[ "$stderr" == *"skipping alias 'sc': listed twice"* ]]
 }
@@ -1152,12 +1153,12 @@ $TMP/ibin/sbx Linked" ]
   plain_version
   SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: SHELL is '/usr/bin/fish', not bash or zsh; no completion installed (use --completion)"* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: SHELL is '/usr/bin/fish', not bash or zsh; no completion installed"$'\n'"hint: use '--completion bash' or '--completion zsh'"* ]]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ] && [ ! -e "$XDG_DATA_HOME/zsh" ]
   [ -f "$TMP/ibin/sbxctr.sh" ]
   SHELL= run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"SHELL is '', not bash or zsh; no completion installed (use --completion)"* ]]
+  [[ "$stderr" == *"SHELL is '', not bash or zsh; no completion installed"* ]]
   unset SHELL
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
@@ -1229,7 +1230,8 @@ $h/.local/share/zsh/site-functions/_sbxctr Written
 
 add this line to ~/.zshrc before compinit:
   fpath=($h/.local/share/zsh/site-functions \$fpath)" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $h/bin is not on PATH"* ]]
+  warned "$h/bin is not on PATH" \
+    "add this line to the startup file of your shell: 'export PATH=\"$h/bin:\$PATH\"'"
 }
 
 @test "IM-05 install: --install-dir wins over the env var and the config file" {

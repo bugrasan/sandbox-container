@@ -94,8 +94,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - command: `docker-compose exec -T agent git -C /workspaces/<repo> config worktree.useRelativePaths true`; it prints `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<repo>`
   - the setting turns on the repo extension `relativeWorktrees`, which Git before 2.48 refuses; so with a host Git older than 2.48 `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container` with the hint `install Git 2.48 or later on the host`
   - the key `[project] relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
-  - `config validate` warns for each such repo without the setting: `warning: mnt-workspaces/<repo>: worktree.useRelativePaths is not true; 'up' sets it` (or, with `relative_worktrees = "off"`, nothing)
-  - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error
+  - `config validate` warns for each such repo without the setting: `mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true` with the hint `run '<PROG> up', which sets it` (or, with `relative_worktrees = "off"`, nothing)
+  - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error: `could not set worktree.useRelativePaths in mnt-workspaces/<repo>; worktrees will not resolve in the container` with the hint `run 'git -C <root>/mnt-workspaces/<repo> config worktree.useRelativePaths true'`
 - WS-05 No setting is derived from the repo in `[agent] working_dir`: `gh_apps_token_repos` is set by the user (CFG-10 of `docs/spec-gh-token-broker.md`), and the Git identity comes from the global Git config of the host (WS-08) (O75, O79)
 - WS-06 Home mount lines in the effective `compose.mounts.yaml` (F6) read `- "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"`
   - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
@@ -125,12 +125,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the identity survives a restart of the container, and a new container gets it from `up`; changing `host` or `app` to `none` takes effect after `down` and `up`
   - `host` runs `git config --global user.name` and `git config --global user.email` on the host and takes what Git answers, without any logic of its own
     - so it never uses the identity of a repo in `mnt-workspaces/`, nor one that your global config only pulls in with `[include]`: with `--global`, Git does not follow includes
-    - a value Git does not have is a warning, and `up` goes on without it: `git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name "<name>"' and 'up' again` (or `user.email`)
-  - `app` without `git_app_name` or `git_app_email` is a warning too, and `up` goes on without that value (O96): `git_author is app, but git_app_name is not set; the agent gets no user.name; set it in [agent]` (or `git_app_email` and `user.email`)
+    - a value Git does not have is a warning, and `up` goes on without it: `git user.name is not set in your global Git config; the agent gets none` with the hint `run 'git config --global user.name "<name>"', then '<PROG> up' again` (or `user.email`)
+  - `app` without `git_app_name` or `git_app_email` is a warning too, and `up` goes on without that value (O96): `git_author is app, but git_app_name is not set; the agent gets no user.name` with the hint `set git_app_name in [agent], then run '<PROG> up' again` (or `git_app_email` and `user.email`)
   - with `host` and `app`, `up` removes a value it does not have from the agent (`git config --global --unset-all user.name` or `user.email`), so nothing is left of an earlier setting (RV-10)
   - any other value of `git_author` is the only error: `[agent] git_author is '<v>'; use "none", "host", or "app"`, exit 1 before any Compose call
   - `config validate` reports a missing value of `host` or `app` as a warning (`git identity  Warning  ...`), unless your own Git config is mounted, and an invalid `git_author` as an error
-  - a failing `git config` in the agent is a warning and never changes the exit status
+  - a failing `git config` in the agent is a warning with the hint `run '<PROG> up' again` and never changes the exit status
 
 ## MF – MANIFEST
 
@@ -148,7 +148,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   - one `file` record per base file and per regular file below `images/` (path relative to `sbx-base/`, such as `images/agent/Dockerfile`), sorted by path (C locale)
   - the record names are fixed; unknown record names are ignored; a record other than `file` that appears twice is an error
-- MF-02 `format` is an integer; `sbxctr` supports format `1` and refuses a higher one: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`, exit 1
+- MF-02 `format` is an integer; `sbxctr` supports format `1` and refuses a higher one: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1` with the hint `install a newer sbxctr.sh`, exit 1
 - MF-03 Base version, source, ref, and commit (D13, D14, AD-71):
 
   | `base_ref` resolves to | `version` | `ref` | `commit` |
@@ -166,13 +166,13 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - only when `source` is the default repo and `version` matches `^v[0-9]+$`, that is, a release tag; a branch or a commit hash has no order, and a fork may number its tags differently
   - it is a warning, never an error: an older snapshot may still work, and a pinned `base_ref` may be on purpose
 
-  | Case | `sbx-base/  Outdated` |
-  |---|---|
-  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8; run '<PROG> update'` |
-  | older, `base_ref` is something else | `v7 is older than sbxctr 8; set base_ref = "v8" or remove it, then run '<PROG> update'` |
-  | newer | `v8 is newer than sbxctr 7; install a newer sbxctr` |
+  | Case | `sbx-base/  Outdated` | Hint |
+  |---|---|---|
+  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8` | `run '<PROG> update'` |
+  | older, `base_ref` is something else | `v7 is older than sbxctr 8` | `set base_ref = "v8" or remove it, then run '<PROG> update'` |
+  | newer | `v8 is newer than sbxctr 7` | `install a newer sbxctr` |
 
-  - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, before any Compose call
+  - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, with the same hint, before any Compose call
 
 ## SY – sources and fetch
 
@@ -213,16 +213,16 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - SH-02 `shadow <f>` (D15)
   - `<f>` must be a base file name (no `/`, not reserved): else `'<f>' is not a base file; see 'ls <root>/sbx-base'`, exit 1
   - `sbx-local/<f>` exists: `sbx-local/<f> exists; edit it, or use --ack after an update`, exit 1
-    - without a `SHADOWS` record for `<f>` the text is that of SH-06 instead (`sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`), also when `config mounts` runs SH-02 (SH-07)
+    - without a `SHADOWS` record for `<f>` the text is that of SH-06 instead (`sbx-local/<f> overrides the base without a SHADOWS record` with the hint `remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`), also when `config mounts` runs SH-02 (SH-07)
   - copies `sbx-base/<f>` to `sbx-local/<f>` (mode `0644`) and to `sbx-local/.ancestor/<f>`, writes the `SHADOWS` record, prints `<PROG>: shadowed <f>: edit sbx-local/<f>`
   - a leftover record or ancestor for `<f>` is replaced
 - SH-03 `shadow --ack <f>` (O7) needs a record for `<f>`: else `<f> is not shadowed`, exit 1
   - with a base file: copies the current `sbx-base/<f>` to `.ancestor/<f>` and rewrites the record; the local file is not touched; prints `<PROG>: acknowledged <f> at <version>`
   - without a base file (removed upstream): removes the record and the ancestor; `sbx-local/<f>` stays as an extra file; prints `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file`
 - SH-04 A shadow is stale when its ancestor sha256 differs from the current `sbx-base/<f>`, or `sbx-base/<f>` no longer exists (D17)
-- SH-05 A record whose `sbx-local/<f>` is missing is ignored by `up` and the stale check; `config validate` warns `SHADOWS lists <f>, but sbx-local/<f> is missing; the base file applies`
+- SH-05 A record whose `sbx-local/<f>` is missing is ignored by `up` and the stale check; `config validate` warns `sbx-local/<f>  Missing  listed in SHADOWS; the base file applies` with the hint `run '<RUN> shadow <f>' to create it, or remove its line from sbx-local/SHADOWS`
 - SH-06 Untracked files in `sbx-local/` (O6)
-  - a top-level regular file with the name of a base file and no record is an error in `config validate`: `sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`
+  - a top-level regular file with the name of a base file and no record is an error in `config validate`: `sbx-local/<f> overrides the base without a SHADOWS record` with the hint `remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`
   - `up` refuses the same case with the same text, exit 1 (an untracked override would never be reported as stale)
   - other files and folders are extra files and are allowed
 - SH-07 `config mounts` writes `sbx-local/compose.mounts.yaml`; when the file has no record, it runs SH-02 first (F6)
@@ -241,8 +241,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - ST-01 The key `[project] stale_shadow` takes `refuse` (default) or `warn`; any other value: `stale_shadow '<v>' is invalid; use refuse or warn`, exit 1
 - ST-02 `up` checks the shadows after the settings checks and before any compose command
-  - `refuse`: prints `<PROG>: error: stale shadow: <f> (base changed since the shadow)` per file, then `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
-  - `warn`: prints `warning: stale shadow: <f>; see '<RUN> diff <f>'` per file and continues
+  - `refuse`: prints `<PROG>: error: stale shadow: <f> (base changed since the shadow)` per file, each with the hint `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
+  - `warn`: prints `warning: stale shadow: <f>` per file, each with the hint `run '<RUN> diff <f>'`, and continues
 - ST-03 `update` never refuses for stale shadows; it lists the shadows that became stale and exits 0 (O5)
 - ST-04 `--unsafe` does not skip the stale check
 
@@ -261,8 +261,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent cap_drop does not contain ALL`
   - `agent cap_add adds <caps>` (comma-separated)
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
-- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`
-- IV-04 `up --unsafe` prints the failures as warnings, `warning: --unsafe: starting despite failed invariant checks`, and continues
+- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`; the hint `fix the compose files in sbx-local/` follows once (HN-07)
+- IV-04 `up --unsafe` prints the failures as warnings with the hint of IV-03, then `warning: --unsafe: starting despite failed invariant checks` with the hint `fix the listed checks, then run '<PROG> up' without --unsafe`, and continues
 - IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: an error status line with this hint)
   - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
 - IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
@@ -290,7 +290,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   SBX_AGENT_IMAGE	<reference>	<repo>@sha256:<64 hex>
   ```
 
-  - `<reference>` is the image of IM-04 step 3 before the lock (the `image` key or the default of IM-02); a record applies only when it equals the current reference; else `up` warns `IMAGES.lock pins <old reference>, not <reference>; run '<RUN> images update'` and uses the unpinned reference
+  - `<reference>` is the image of IM-04 step 3 before the lock (the `image` key or the default of IM-02); a record applies only when it equals the current reference; else `up` warns `IMAGES.lock pins <old reference>, not <reference>` with the hint `run '<RUN> images update'` and uses the unpinned reference
   - only the three image variables; the `socket` image is never locked; a service with `build` is never locked
   - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up`, `images update`, and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, exit 1 (Copilot finding 4936577823, AD-75)
 - IM-06 `images lock` writes `IMAGES.lock` for every service whose image IM-04 resolves through step 3
@@ -334,10 +334,10 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
-      - edited: `warning: sbx-base/<f> was edited; update replaces it; to keep the edits, copy the file away, run update, then '<PROG> shadow <f>' and reapply them` (a `shadow` before `update` would record the edited file as the ancestor)
-      - missing: `warning: sbx-base/<f> is missing; update restores it`
+      - edited: `warning: sbx-base/<f> was edited; update replaces it` with the hint of CM-09 for an edited file (a `shadow` before `update` would record the edited file as the ancestor)
+      - missing: `warning: sbx-base/<f> is missing; update restores it` with the hint `to change a base file, run '<PROG> shadow <file>' instead of removing it`
       - a file that cannot be read counts as edited: the warning only, no error line (review finding of round 2)
-      - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it`
+      - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it` with the hint `to keep such files, copy them away before the update; '<PROG> update --dry-run' lists them`
   - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
@@ -380,6 +380,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     | step 6: a permission is listed twice | `remove one of them` |
     | the config file: an unknown section or key | HN-08 |
     | the config file: a duplicate section or key | `remove one of them` |
+    | the config file: `[user]` in the project file, or a key of the other file | `move it to <user file>`; `put it in <user file>`, `put it in the sbxctr.toml of the project` |
+    | the config file: a key in a wrong section | `move it to [<section>]` |
+    | step 5: a source or target that is no plain relative path | `correct the <source or target> path of this entry` |
+    | step 5: a line that is not checked | `write it as '- "../mnt-home/<path>:/home/vscode/<path>"', or check it by hand` |
+    | step 5: a mount of `gh` settings with the broker on (CMD-20) | `remove this mount; gh in the agent gets its token from the broker` |
     | step 6: a failed invariant (IV-02) | `fix the compose files in sbx-local/` |
 
   - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`

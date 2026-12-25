@@ -200,10 +200,10 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
 - **CFG-22** `broker_revoke_grace` is an integer number of seconds from 60 through `3600 - broker_refresh - 60`, inclusive; validate it together with `broker_refresh` and name both keys in the error
 - **CFG-23** `broker_max_runtime` accepts exactly `0` (no time limit) or a nonzero number matching `^[0-9]+[smhd]?$`; `0h`, `00`, `0s`, and `0d` are errors (a typo such as a missing digit of `10h` must not turn the limit off).
   `--max-runtime=<duration>` takes exactly `0` or a nonzero whole number followed by `s`, `m`, `h`, or `d`; an invalid option value is a usage error, exit 2.
-  When a started broker run has `0`, the command prints the warning `broker_max_runtime is 0: the broker runs without a time limit until it is stopped` (not when it reuses a running broker); the value goes to the broker unchanged.
+  When a started broker run has `0`, the command prints the warning `broker_max_runtime is 0: the broker runs without a time limit until it is stopped` with the hint `set broker_max_runtime in [broker] or --max-runtime to a duration, such as 4h` (not when it reuses a running broker); the value goes to the broker unchanged.
   The option overrides the key for the current broker run only on `pm up`, `pm start`, `pm broker-restart`, and top-level `broker-restart`; it is not written to a file.
   `--revoke-grace=<seconds>` overrides `broker_revoke_grace` for the same commands and run; neither option changes an existing broker that `up` or `start` reuses.
-  When explicit per-run options cannot affect a reused broker, warn and direct the user to `sbxctr.sh broker-restart` with the desired options (CMD-32).
+  When explicit per-run options cannot affect a reused broker, warn `the running broker keeps its settings` with the hint `to apply <options>, run '<PROG> broker-restart <options>'` (CMD-32).
   For each key, precedence is option, `SBXCTR_<KEY>`, project file, user file, default; each file is read in `[broker]` only.
   Neither option changes GitHub's token lifetime
 - **CFG-24** Subject prefixes: `broker_` for the broker process, `gh_apps_` for GitHub Apps, `gh_apps_token_` for an installation token, `age_` for host age encryption, and `git_` for agent git; `gh_cli_` is reserved for the `gh` tool.

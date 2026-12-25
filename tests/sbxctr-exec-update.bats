@@ -80,7 +80,8 @@ STUB
   chmod +x "$TMP/stubs/docker-compose"
 }
 
-WARNING='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+WARNING='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost
+hint: to keep the containers, run '\''sbxctr.sh update'\'' without --rebuild'
 
 # ===== exec =====
 
@@ -514,11 +515,14 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   base_lock
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
-  stderr_has_line "sbxctr.sh: warning: sbx-base/compose.podman.yaml is missing; update restores it"
-  stderr_has_line "sbxctr.sh: warning: sbx-base/extra.txt is not in MANIFEST; update removes it"
+  warned "sbx-base/squid.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
+  warned "sbx-base/compose.podman.yaml is missing; update restores it" \
+    "to change a base file, run '$RUN_HINT shadow <file>' instead of removing it"
+  warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
+    "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
   # one line per file, in name order
-  [ "$(cut -d/ -f2 <<<"$stderr" | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
+  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
   # the update still replaces sbx-base/
   [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
   [ -f "$BASE/compose.podman.yaml" ]
@@ -532,9 +536,9 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ ! -r "$BASE/squid.conf" ] || skip "running as root: every file is readable"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
+  warned "sbx-base/squid.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
   [[ $stderr != *error* ]]
-  no_hint
 }
 
 @test "CM-05 MF-01 update warns about an edited file below sbx-base/images/" {
@@ -921,7 +925,8 @@ rebuild_no_change() {
   unset NO_COLOR
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[38;5;208m'"$WARNING"$'\e[0m'* ]]
+  [[ "$output" == *$'\e[38;5;208m'"${WARNING%%$'\n'*}"$'\e[0m'* ]]
+  [[ "$output" == *$'\e[36m'"${WARNING#*$'\n'}"$'\e[0m'* ]]
 }
 
 @test "UP-10 NO_COLOR keeps the warning plain on a terminal" {
@@ -929,7 +934,7 @@ rebuild_no_change() {
   export NO_COLOR=1
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$WARNING"* ]]
+  [[ $(tty_lines) == *"$WARNING"* ]]
   # NO_COLOR drops colors only; the tty erase code of OUT-03 may stay
   no_color_codes
 }
