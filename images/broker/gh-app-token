@@ -251,10 +251,19 @@ write_state() {
 # grow with the number of pending tokens (BR-24, pids_limit).
 PEND_REC=() PEND_TOK=() PEND_DUE=() PEND_EXP=() REVOKER_PID=""
 
-# Stop and reap the revoker job of the refresh loop
+# Stop and reap background job $1 of this script. Bash can take a TERM just
+# before its wait and run the trap only after it, so one TERM can be missed;
+# repeat it until the job is gone
+stop_job() { # pid
+  while kill "$1" 2>/dev/null; do sleep 0.05; done
+  wait "$1" 2>/dev/null || true
+}
+
+# Stop and reap the revoker job of the refresh loop, once: a repeated TERM
+# to the loop must not interrupt this
 reap_revoker() {
-  [ -z "$REVOKER_PID" ] || kill "$REVOKER_PID" 2>/dev/null || true
-  [ -z "$REVOKER_PID" ] || wait "$REVOKER_PID" 2>/dev/null || true
+  trap '' TERM
+  [ -z "$REVOKER_PID" ] || stop_job "$REVOKER_PID"
   REVOKER_PID=""
 }
 
@@ -393,8 +402,7 @@ cleanup() {
   trap '' USR1
   API_MAX=10
   if [ -n "$LOOP_PID" ]; then
-    kill "$LOOP_PID" 2>/dev/null || true
-    wait "$LOOP_PID" 2>/dev/null || true
+    stop_job "$LOOP_PID"
   fi
   if [ -n "$WORKDIR" ]; then
     revoke_all

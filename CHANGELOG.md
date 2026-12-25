@@ -8,6 +8,12 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+### Fixed
+
+- Broker image 1.0.1: stopping the broker no longer hangs when the refresh loop misses the stop signal; before, it could wait until the container was killed, and its tokens then stayed valid until they expired
+
+## [8] - 2026-12-24
+
 Version 8: one output style, a project name of its own, and a Git identity you choose; the decisions are AD-77 to AD-81 in `docs/arch-decisions.md`.
 
 ### Update a version 7 project
