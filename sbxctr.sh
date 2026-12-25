@@ -776,7 +776,7 @@ warn_flush() {
 # Widths of the object and status columns of the tty form (OUT-01); they only
 # grow: st_cols declares the objects and words a command knows up front
 ST_OW=0 ST_SW=0
-# 1 when a line known so far has details; they need a part of the width
+# Width that the details of the lines known so far need, set by st_need
 ST_DETS=0
 # Hold mode buffers tty lines until st_flush, so a command whose objects are
 # known only at its end still lines up its columns; plain lines never wait
@@ -805,19 +805,31 @@ st_cols() {
   done
 }
 
+# OUT-12: reserves width for details $1 and hint $2: that of their longest
+# line, at most 40 columns, less the dry-run prefix, which else would leave
+# so little for the object that file names look the same
+st_need() {
+  local l max=$((40 - ${#ST_DRY}))
+  local -a ls
+  mapfile -t ls <<<"$1${2:+$'\n'hint: $2}"
+  for l in "${ls[@]}"; do
+    ((${#l} <= ST_DETS)) || ST_DETS=$((${#l} < max ? ${#l} : max))
+  done
+}
+
 # OUT-01, OUT-12: sets ST_ROW to the tty line of kind $1 (ok, skip, warn,
 # err) with glyph $2, object $3 (with its prefix), word $4, and details $5,
-# at most W columns wide: the object leaves at least 40 columns for details;
+# at most W columns wide: the object leaves the width of st_need for details;
 # the details of warn and err wrap, as they say what is wrong, others are
 # cut. Sets ST_COL to the details column, also for a line without details
 st_row() {
   local g=$2 ow col max l out=''
   local -a ls
-  [ -z "$5" ] || ST_DETS=1
+  st_need "$5"
   ((${#3} <= ST_OW)) || ST_OW=${#3}
   ((${#4} <= ST_SW)) || ST_SW=${#4}
   # a line is ' <glyph> ', the object, 2 blanks, the word, 2 blanks, details
-  ow=$((CON_W[1] - ST_SW - (ST_DETS ? 47 : 5)))
+  ow=$((CON_W[1] - ST_SW - (ST_DETS ? ST_DETS + 7 : 5)))
   ((ow < ST_OW)) || ow=$ST_OW
   con_cut "${3#"$ST_DRY"}" $((ow - ${#ST_DRY}))
   CUT=$ST_DRY$CUT
@@ -847,7 +859,7 @@ st_tty() {
     err) g=✘ c=31 ;;
     *) g=- c='' ;;
   esac
-  [ -z "$5" ] || ST_DETS=1
+  st_need '' "$5"
   if [ -n "$c" ] && con_color 1; then g=$'\e['$c'm'$g$'\e[0m'; fi
   st_row "$1" "$g" "$2" "$3" "$4"
   if ((ST_WORK)); then ST_ROW=$'\r\e[2K'$ST_ROW ST_WORK=0; fi
@@ -942,7 +954,7 @@ st_flush() {
     st_split "$e"
     [ "$k" != text ] || continue
     st_cols "${o#"$ST_DRY"}" -- "$w"
-    [ -z "$d$h" ] || ST_DETS=1
+    st_need "$d" "$h"
   done
   for e in ${ST_BUF[@]+"${ST_BUF[@]}"}; do
     st_split "$e"

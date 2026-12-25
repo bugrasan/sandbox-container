@@ -1068,7 +1068,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-11 Width (AD-82): the `tty` form uses the width W of the terminal, at least 80 and at most 120 columns, and 120 when it is unknown; the `plain` form has no limit and never cuts or wraps
 - OUT-12 A table is the status lines of a command, or the lines of `config show`, `config path`, and `config keys`; in the `tty` form no line of a table is wider than W
   - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr.sh`, because its end tells paths apart
-  - status lines: when a line has details, the object column leaves at least 40 columns for them; else it leaves room for the status word only
+  - status lines: the object column leaves room for the longest detail or hint, but at most 40 columns, or 25 with the prefix `DRY-RUN MODE - `; without details it leaves room for the status word only
   - the details of `!` and `✘` lines, and all hints, are not cut but wrap at blanks, with later lines under the details column; a single longer word stays whole
   - `config show`: the VALUE column shrinks until KEY and SCOPE fit; the marks `[missing]`, `[shadow]`, and the like stay whole
   - lengths count characters, never escape codes

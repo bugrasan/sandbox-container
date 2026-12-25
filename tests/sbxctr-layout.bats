@@ -2681,6 +2681,24 @@ EOF3
   [ -z "$bad" ] || { echo "$bad" >&2; return 1; }
 }
 
+@test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
+  command -v script >/dev/null || skip "script not installed"
+  local cmd f files=(compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml)
+  make_shadow squid.conf
+  for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
+  release_v9_squid
+  set_key project base_ref v9
+  printf -v cmd 'cd %q && NO_COLOR=1 %q update --dry-run' "$DEMO" "$SCRIPT"
+  run run_in_cols 80 "$cmd"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  max_columns 80
+  for f in "${files[@]}"; do
+    tty_lines | grep -Eq "^ ✔ DRY-RUN MODE - ${f//./\\.} +Changed\$" || { echo "$output" >&2; return 1; }
+  done
+  tty_lines | grep -Eq '^ ! DRY-RUN MODE - squid\.conf +Stale ' || { echo "$output" >&2; return 1; }
+  [[ $output != *"--console plain"* ]]
+}
+
 @test "OUT-08 a hint wraps under the details column, and its quoted command stays whole" {
   command -v script >/dev/null || skip "script not installed"
   cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
