@@ -519,7 +519,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbx-base/images/` comes with every fetch, so this builds the images of the fetched commit; the build context is `sbx-base/` (BI-01 in `spec-layout-v2.md`)
 - `sbxctr build` (or `build --pull`) builds them, tagged `localhost/sbx-<image>:<name>-<version>` unless `image` is set; then run `sbxctr up` and `sbxctr test`
 - `sbxctr up --build` builds and starts in one step
-- A service with `build` never uses `sbx-local/IMAGES.lock`; with Podman, `sbxctr` builds with `DOCKER_BUILDKIT=0` (AD-72)
+- A service with `build` never uses `sbx-local/IMAGES.lock`, and `sbxctr update` shows it as `Skipped`; with Podman, `sbxctr` builds with `DOCKER_BUILDKIT=0` (AD-72)
 
 **Why does `acceptance.sh` live in `sbx-base/`?**
 - `test` must run the checks that match the compose files of the project's snapshot, and a project has no clone of this repository (AD-60)

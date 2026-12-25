@@ -10,15 +10,20 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 The script is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
 
-Changes for version 9: one option for the output form, a maximum width, and a hint for every warning; the decisions are AD-82 to AD-84 in `docs/arch-decisions.md`.
+Changes for version 9: one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-85 in `docs/arch-decisions.md`.
 
 ### Added
 
 - Option `--console auto|tty|plain` and env `SBXCTR_CONSOLE` for every command except `help`, `dk`, `exec`, and `diff` (AD-82); `auto` picks `tty` on a terminal, unless `TERM` is `dumb`, else `plain`
 - Every warning, and every warning and error line of `config validate`, `doctor`, and other commands, has a `hint:` line directly below it (AD-83)
+- `init` locks the published images to their digests in `sbx-local/IMAGES.lock` (AD-85)
+- `update` also checks the images for new versions and rebuilds, without a download; `--base` and `--images` pick one part, and `--yes` skips the question
 
 ### Changed
 
+- `update` shows all changes and asks before it applies them; without a terminal it needs `--yes`, else it changes nothing and exits 1 (AD-85)
+- Podman 6.2 or later is required; `doctor` reports an older one as `Outdated`, `init` and `update` need it to look up images, and `up` still runs without it
+- `up --build` and `build` without a `build` key say that the images are published ones
 - On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
 - `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
 - Unknown sections of a config file are one warning with their line numbers, and so are unknown keys
@@ -28,10 +33,12 @@ Changes for version 9: one option for the output form, a maximum width, and a hi
 
 ### Removed
 
+- Commands `images lock` and `images update`; `init` and `update` write the lock (AD-85)
 - Option `--progress` and env `SBXCTR_PROGRESS`; use `--console` and `SBXCTR_CONSOLE`
 
 ### Fixed
 
+- New versions and rebuilds of the published images reach a machine that already has an older image: run `sbxctr update`, then `sbxctr up`; before, nothing reported them, and `up` kept the old image
 - `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
 - A leading `~` in the environment value of a path key, such as `SBXCTR_CODE_DIR='~/code'`, and in `--dir` and `--code-dir` of `init` means the home folder; before, `init` created a folder named `~`
 - A config file that your user cannot read gives an error with a hint; before, commands stopped with a raw Bash error, and `config validate --project` without any message

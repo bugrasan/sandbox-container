@@ -65,7 +65,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - no merge: a shadow replaces the whole file
   - removing `sbx-local/<f>` makes `sbx-base/<f>` effective again
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
-- RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update'`, exit 1
+- RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Compose files are passed as absolute resolved paths in `COMPOSE_FILE`, in this order (F5):
   1. `compose.yaml`
   2. `compose.podman.yaml`
@@ -168,8 +168,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   | Case | `sbx-base/  Outdated` | Hint |
   |---|---|---|
-  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8` | `run '<PROG> update'` |
-  | older, `base_ref` is something else | `v7 is older than sbxctr 8` | `set base_ref = "v8" or remove it, then run '<PROG> update'` |
+  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8` | `run '<PROG> update --base'` |
+  | older, `base_ref` is something else | `v7 is older than sbxctr 8` | `set base_ref = "v8" or remove it, then run '<PROG> update --base'` |
   | newer | `v8 is newer than sbxctr 7` | `install a newer sbxctr` |
 
   - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, with the same hint, before any Compose call
@@ -263,7 +263,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`; the hint `fix the compose files in sbx-local/` follows once (HN-07)
 - IV-04 `up --unsafe` prints the failures as warnings with the hint of IV-03, then `warning: --unsafe: starting despite failed invariant checks` with the hint `fix the listed checks, then run '<PROG> up' without --unsafe`, and continues
-- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: an error status line with this hint)
+- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update --base'`, exit 1 (`validate`: an error status line with this hint)
   - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
 - IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
 
@@ -392,7 +392,7 @@ The minimum version of Podman:
 ## CM – commands
 
 - CM-01 Every project command finds `<root>` by walking up (unchanged) and runs from `<root>`; the project holds no `sbxctr.sh` copy, so the project-copy version warning is gone
-- CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update'`, exit 1
+- CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update --base'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update --base'`, exit 1
 - CM-03 New top-level commands and a new group:
   - `shadow [--ack] <f>` (SH-02, SH-03)
   - `diff <f>` (DF-*)
@@ -405,7 +405,8 @@ The minimum version of Podman:
       - missing: `warning: sbx-base/<f> is missing; update restores it` with the hint `to change a base file, run '<PROG> shadow <file>' instead of removing it`
       - a file that cannot be read counts as edited: the warning only, no error line (review finding of round 2)
       - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it` with the hint `to keep such files, copy them away before the update; '<PROG> update --dry-run' lists them`
-  - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
+  - then it reports the changes and asks once (UL); the lines below print before the question, and `Updated` after it
+  - same `commit`, `source`, `ref`, and `file` records, and no edited, missing, or extra file: prints `<PROG>: sbx-base is up to date (<version>)` and leaves `sbx-base/` alone
   - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
   - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
@@ -432,10 +433,10 @@ The minimum version of Podman:
 
     | Problem | Fix |
     |---|---|
-    | step 1: a base file is missing | `run '<PROG> update'` |
-    | step 1: a base file is edited | `to keep the edits, copy the file away, run '<PROG> update', then '<PROG> shadow <f>', and reapply them` (`update` alone would drop them); below `images/`: `copy the file away, run '<PROG> update', and put the changes into an image of your own (INSTRUCTIONS.md, "Custom images")` (a copy of the folder would not build: its context is `sbx-base/`, BI-01) |
-    | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update' would remove it` |
-    | step 1: `MANIFEST` is not valid | `run '<PROG> update'` |
+    | step 1: a base file is missing | `run '<PROG> update --base'` |
+    | step 1: a base file is edited | `to keep the edits, copy the file away, run '<PROG> update --base', then '<PROG> shadow <f>', and reapply them` (`update` alone would drop them); below `images/`: `copy the file away, run '<PROG> update', and put the changes into an image of your own (INSTRUCTIONS.md, "Custom images")` (a copy of the folder would not build: its context is `sbx-base/`, BI-01) |
+    | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update --base' would remove it` |
+    | step 1: `MANIFEST` is not valid | `run '<PROG> update --base'` |
     | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
     | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> config validate' again` (it then says how to record the file, SH-06) |
     | step 4: a record of `IMAGES.lock` is malformed | `run '<PROG> update --images'` |
@@ -513,7 +514,7 @@ The minimum version of Podman:
   - an invalid value prints `warning: hints '<v>' is invalid; using on` once, with its hint, and counts as `on`
   - the warnings of a config file are printed after the whole file is read, so its own `hints` key already holds for them
 - HN-03 Message split: an error line says what failed; the next step goes to the hint line
-  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
+  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update --base'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
   - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
   - every rule of this spec and of section V7 of `docs/spec-cli.md` that quotes a message with `; run ...`, `; use ...`, or `; see ...` follows this split; the tests change with it
 - HN-04 An error without a specific next step gets the default hint `hint: run '<PROG> config validate' to check the project, or '<PROG> help <command>' for the command`

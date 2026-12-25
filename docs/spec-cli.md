@@ -843,7 +843,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   Project:
     init           create a project folder (--here: use the current folder)
-    update         fetch the base snapshot again and list stale shadows
+    update         update the base snapshot and the image lock, after a question
     shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
     diff           3-way diff of a shadow, its ancestor, and the base file
     exec           run a command in a container (default: bash in agent)
@@ -865,7 +865,6 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   Config (see 'sbxctr help config'):
     config         show, generate, and validate config and policy files
-    images         lock the image digests (see 'sbxctr help images')
 
   Other:
     completion     print or install shell completion for bash or zsh
@@ -876,7 +875,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     -h, --help     show this help
     -v, --version  show the version
 
-  Groups: config (alias cf), images, pm (alias podman)
+  Groups: config (alias cf), pm (alias podman)
   Exit codes: 0 ok, 1 error, 2 usage
   Run 'sbxctr help <group>' for the commands of a group.
   ```
@@ -893,7 +892,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   | words | `<usage>` | `<description>` |
   |---|---|---|
   | `init` | `init [--here\|--dir <p>] [--name <n>] [--repo <url>] [options]` | `Create a project folder with the base snapshot and the repo.` |
-  | `update` | `update [--dry-run]` | `Fetch the base snapshot again and list the shadows that became stale.` |
+  | `update` | `update [--base] [--images] [--dry-run] [--yes]` | `Show new versions of the base snapshot and the images, then ask and apply.` |
   | `shadow` | `shadow [--ack] <file>` | `Copy a base file to sbx-local/ to edit it, or accept a changed base.` |
   | `diff` | `diff <file>` | `Show a 3-way merge of the shadow, its ancestor, and the base file.` |
   | `config validate` | `config validate [--user\|--project]` | `Check the config files; in a project also base, shadows, and mounts.` |
@@ -997,8 +996,8 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
       - `# fix base_repo ...` and `sbxctr update`: only after a failed fetch
       - the clone and `working_dir` lines: only without `--repo` or after a failed clone; after a failed clone the comment reads `# clone the repo into mnt-workspaces/:`, and the command and the path hold the real URL and `<repo>` (a relative local path is printed as an absolute one)
     - without `--repo`, `<repo-url>` and `<repo>` stay these literal texts; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
-- V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
-- V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
+- V7-15 Changes CO-07: word 1 adds `shadow diff`; `update`: `--base --images --dry-run --yes -y --console --help`, where `--yes` and `--dry-run` hide each other; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
+- V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05 and UL; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=<n>`, or `<n>-dev` between two releases; `-v` prints `<PROG> version <VERSION>`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2
@@ -1072,11 +1071,12 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | ER-05 (`config gen`) | `<PROG>: wrote <file>` | `<file>  Written` |
   | ER-05 (backups) | `saved <backup>` | `<backup>  Saved  backup of <file>` |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
+  | CM-05, UL (report) | – | `sbx-base/  Outdated  <old> -> <new>`, `<image>  Outdated\|Rebuilt  <version> (<date>) -> <version> (<date>)`, `<image>  Not locked  <version> (<date>)`, all with the warning glyph; `<image>  Up to date  <version>`, `<image>  Skipped  <reason>`; after the answer `IMAGES.lock  Written` |
   | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>`, `sbx-base/  Fetched  <version>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |
   | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  base changed since the shadow`, with the warning glyph and the hint `run '<PROG> diff <f>'` |
   | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line and working line starts with `DRY-RUN MODE - `, in the tty form after the glyph, as in Docker Compose (`cmd/display/dryrun.go`) |
   | V7-13 | `added: <source>`, `enabled: <source>`, `disabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled`, `<source>  Disabled` on stdout |
-  | CM-05 | `changed:` and the indented file list | after the `Updated` line, one `<f>  Changed` line per changed base file |
+  | CM-05 | `changed:` and the indented file list | in the report, one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
 
