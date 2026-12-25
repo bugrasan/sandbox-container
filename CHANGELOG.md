@@ -24,6 +24,7 @@ Changes for version 9: one option for the output form, a maximum width, and a hi
 - Unknown sections of a config file are one warning with their line numbers, and so are unknown keys
 - Generated config files write a key as `#key = "..."` and an explanation as `# text`, so the two are easy to tell apart (AD-84)
 - `enabled` and the keys that you must set come first in `[broker]` of generated files, `config show`, and `config keys` ([issue #15](https://github.com/bugrasan/sandbox-container/issues/15))
+- Proxy image 1.1.0 builds from `debian:trixie-slim` instead of the Microsoft dev container image ([issue #25](https://github.com/bugrasan/sandbox-container/issues/25)); it is smaller and no longer has tools such as `curl`, `git`, and `ps`
 
 ### Removed
 
