@@ -255,19 +255,17 @@ bash_names() {
 
 @test "CO-06 no shell word is a usage error" {
   run --separate-stderr "$SCRIPT" completion
-  assert_usage_error "completion: shell required (bash or zsh)" completion
+  assert_usage_error 'completion: shell required' completion '' 'use bash or zsh'
   run --separate-stderr "$SCRIPT" completion --write
-  assert_usage_error "completion: shell required (bash or zsh)" completion
+  assert_usage_error 'completion: shell required' completion '' 'use bash or zsh'
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
 @test "CO-06 an unknown shell is a usage error" {
   run --separate-stderr "$SCRIPT" completion fish
-  assert_usage_error "completion: unknown shell 'fish' (use bash or zsh)" \
-    completion
+  assert_usage_error "completion: unknown shell 'fish'" completion '' 'use bash or zsh'
   run --separate-stderr "$SCRIPT" completion sh
-  assert_usage_error "completion: unknown shell 'sh' (use bash or zsh)" \
-    completion
+  assert_usage_error "completion: unknown shell 'sh'" completion '' 'use bash or zsh'
 }
 
 @test "CO-06 a second operand is a usage error" {
@@ -351,7 +349,7 @@ bash_names() {
   local item bad='use letters, digits, '"'.', '_', '+', and '-'"'; no leading '"'.' or '-'"
   for item in bad/name 'a b' .hidden -x 'a$b' '*'; do
     run --separate-stderr "$SCRIPT" completion bash --write --aliases "ok,$item"
-    assert_usage_error "completion: invalid alias '$item': $bad" completion
+    assert_usage_error "completion: invalid alias '$item'" completion '' "$bad"
   done
   run --separate-stderr "$SCRIPT" completion bash --aliases sbxctr
   assert_usage_error "completion: alias 'sbxctr' is reserved" completion
@@ -936,7 +934,7 @@ EOF
 
 @test "OUT-04 completion --write: an invalid --console is a usage error and writes nothing" {
   run --separate-stderr "$SCRIPT" completion bash --write --console x
-  assert_usage_error 'completion: --console takes auto, tty, or plain' completion
+  assert_usage_error "completion: --console 'x' is invalid" completion '' 'use auto, tty, or plain'
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
 
@@ -1117,7 +1115,7 @@ $dir/sbx Linked" ]
   dir=$(bash_dir)
   mkdir -p "$dir/sbxctr"
   run --separate-stderr "$SCRIPT" completion bash --write --force
-  assert_runtime_error "$dir/sbxctr is a folder; remove it first"
+  assert_error_hint "$dir/sbxctr is a folder" "$FOLDER_FIX"
   [ ! -e "$dir/sbxctr.sh" ]
 }
 
@@ -1126,14 +1124,14 @@ $dir/sbx Linked" ]
   dir=$(bash_dir)
   mkdir -p "$dir/sbxctr.sh"
   run --separate-stderr "$SCRIPT" completion bash --write --force
-  assert_runtime_error "$dir/sbxctr.sh is a folder; remove it first"
+  assert_error_hint "$dir/sbxctr.sh is a folder" "$FOLDER_FIX"
   [ -z "$(ls -A "$dir/sbxctr.sh")" ]
   [ ! -e "$dir/sbxctr" ]
   rmdir "$dir/sbxctr.sh"
   mkdir "$TMP/elsewhere"
   ln -s "$TMP/elsewhere" "$dir/sx"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
-  assert_runtime_error "$dir/sx is a folder; remove it first"
+  assert_error_hint "$dir/sx is a folder" "$FOLDER_FIX"
   [ ! -e "$dir/sbxctr.sh" ]
   [ -z "$(ls -A "$TMP/elsewhere")" ]
 }
@@ -1143,7 +1141,7 @@ $dir/sbx Linked" ]
   dir=$(bash_dir)
   mkdir -p "$dir/sbx"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx,sbx
-  assert_runtime_error "$dir/sbx is a folder; remove it first"
+  assert_error_hint "$dir/sbx is a folder" "$FOLDER_FIX"
   [ "$(ls -A "$dir")" = sbx ]
 }
 
@@ -1273,7 +1271,7 @@ $dir/sbx Linked" ]
   rm "$f"
   mkdir "$f"
   run --separate-stderr "$SCRIPT" completion zsh --write --force
-  assert_runtime_error "$f is a folder; remove it first"
+  assert_error_hint "$f is a folder" "$FOLDER_FIX"
   [ -z "$(ls -A "$f")" ]
 }
 
@@ -1377,14 +1375,15 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sbxctr --force
   assert_usage_error "completion: alias 'sbxctr' is reserved" completion
   run --separate-stderr "$SCRIPT" completion zsh --write --aliases=a/b --force
-  assert_usage_error "completion: invalid alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'" completion
+  assert_usage_error "completion: invalid alias 'a/b'" completion '' \
+    "use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
   [ ! -e "$XDG_DATA_HOME" ]
   mkdir -p "$dir/sx" "$f"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
-  assert_runtime_error "$dir/sx is a folder; remove it first"
+  assert_error_hint "$dir/sx is a folder" "$FOLDER_FIX"
   [ "$(ls -A "$dir")" = sx ]
   run --separate-stderr "$SCRIPT" completion zsh --write --force
-  assert_runtime_error "$f is a folder; remove it first"
+  assert_error_hint "$f is a folder" "$FOLDER_FIX"
   [ -z "$(ls -A "$f")" ]
   # Without the folders, the same command lines write
   rmdir "$dir/sx" "$f"
@@ -1520,16 +1519,34 @@ $dir/sbx Linked" ]
   run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'load bash completion with:  eval "$(sbxctr completion bash)"'
+  output_has_line 'hint: load bash completion with: eval "$(sbxctr completion bash)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
+}
+
+@test "PR-05 a refused source prints two lines and leaves nothing in the shell" {
+  local sh list
+  for sh in bash zsh; do
+    case $sh in
+      bash) list='compgen -v; declare -F; shopt; set -o' ;;
+      zsh) list='print -rl -- ${(ko)parameters} ${(ko)functions}; setopt' ;;
+    esac
+    # stdout is the difference of the names before and after
+    run --separate-stderr "$sh" -f -c "l() { $list; }; a='' b='' r=0
+      a=\$(l); . \"\$1\" -v || r=\$?; b=\$(l)
+      [ \"\$r\" = 2 ] && [ \"\$a\" = \"\$b\" ] || { echo \"\$r\"; diff <(echo \"\$a\") <(echo \"\$b\"); }" _ "$SCRIPT"
+    [ -z "$output" ] || { echo "$sh: $output" >&2; return 1; }
+    [ "$stderr" = "sbxctr.sh: error: run this file as a command with bash; do not source it
+hint: load $sh completion with: eval \"\$(sbxctr completion $sh)\"" ] ||
+      { echo "$sh: $stderr" >&2; return 1; }
+  done
 }
 
 @test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
   run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'load zsh completion with:  eval "$(sbxctr completion zsh)"'
+  output_has_line 'hint: load zsh completion with: eval "$(sbxctr completion zsh)"'
   output_has_line "returned 2"
   [[ "$output" != *"5-toml"* ]]
 }

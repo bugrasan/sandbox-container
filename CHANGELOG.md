@@ -10,7 +10,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 The script is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
 
-Changes for version 9: one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-85 in `docs/arch-decisions.md`.
+Changes for version 9: one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-86 in `docs/arch-decisions.md`.
 
 ### Added
 
@@ -24,6 +24,8 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 - `update` shows all changes and asks before it applies them; without a terminal it needs `--yes`, else it changes nothing and exits 1 (AD-85)
 - Podman 6.2 or later is required; `doctor` reports an older one as `Outdated`, `init` and `update` need it to look up images, and `up` still runs without it
 - `up --build` and `build` without a `build` key say that the images are published ones
+- Error lines are red on a terminal, and usage errors end with a `hint:` line, which `hints = "off"` drops (AD-86)
+- Errors that had their step in the error text now have it in the hint; the errors about an old Bash, a missing `getopt`, and a sourced script have a hint too
 - On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
 - `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
 - Unknown sections of a config file are one warning with their line numbers, and so are unknown keys

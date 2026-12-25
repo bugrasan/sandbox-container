@@ -360,7 +360,8 @@ log_git() {
   for v in http://example.com/x.git git://example.com/x.git file:///srv/x.git \
     relative/path/x ./x sbx 'a b/c'; do
     run --separate-stderr "$SCRIPT" init --here --base-repo "$v" </dev/null
-    assert_usage_error "init: --base-repo '$v' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path" init ||
+    assert_usage_error "init: --base-repo '$v' is invalid" init '' \
+      'use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path' ||
       { echo "value: $v" >&2; return 1; }
     [ "$(entries "$d")" = "" ]
   done
@@ -371,7 +372,8 @@ log_git() {
   mkdir -p "$d"
   cd "$d"
   run --separate-stderr "$SCRIPT" init --here --base-ref 8539a63 </dev/null
-  assert_usage_error "init: --base-ref '8539a63' looks like a partial commit hash; use the full 40-character hash" init
+  assert_usage_error "init: --base-ref '8539a63' looks like a partial commit hash" init '' \
+    'use the full 40-character hash'
   [ "$(entries "$d")" = "" ]
 }
 
@@ -2411,10 +2413,9 @@ EOF2
   assert_error_hint "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
 }
 
-@test "HN-01 usage errors keep their see line and get no hint line" {
+@test "HN-01 ER-01 the hint of a usage error is its help topic" {
   sbx shadow
   assert_usage_error "shadow: file required" shadow
-  no_hint
 }
 
 @test "HN-01 a warning is followed by its hint line" {
@@ -2723,4 +2724,132 @@ EOF3
   printf -v cmd 'cd %q && NO_COLOR=1 %q shadow nope.conf' "$DEMO" "$SCRIPT"
   run run_in_tty "$cmd"
   [[ $output != *$'\e['* ]]
+}
+
+# Fails unless the terminal output $output has line $1 in the SGR color $2
+tty_colored() {
+  tty_lines | grep -Fxq -- $'\e['"$2m$1"$'\e[0m' || {
+    printf 'no line in color %s: %s\n%q\n' "$2" "$1" "$output" >&2
+    return 1
+  }
+}
+
+@test "OUT-04 HN-06 every error line is red and its hint cyan on a terminal" {
+  command -v script >/dev/null || skip "script not installed"
+  unset NO_COLOR
+  # a runtime error, a usage error, and errors that are collected first
+  run run_in_tty "'$SCRIPT' shadow nope.conf"
+  [ "$status" -eq 1 ]
+  tty_colored "sbxctr.sh: error: 'nope.conf' is not a base file" 31
+  run run_in_tty "'$SCRIPT' shadow --bogus"
+  [ "$status" -eq 2 ]
+  tty_colored "sbxctr.sh: error: shadow: unknown option '--bogus'" 31
+  tty_colored "hint: see 'sbxctr.sh help shadow'" 36
+  write_mounts_file .gone
+  run run_in_tty "'$SCRIPT' up"
+  [ "$status" -eq 1 ]
+  tty_colored "sbxctr.sh: error: source missing: mnt-home/.gone" 31
+  tty_colored 'hint: create it, or remove the entry' 36
+}
+
+@test "OUT-04 error lines have no color with NO_COLOR, in the plain form, and in a pipe" {
+  command -v script >/dev/null || skip "script not installed"
+  write_mounts_file .gone
+  local a
+  for a in 'shadow nope.conf' 'shadow --bogus' up; do
+    run run_in_tty "NO_COLOR= '$SCRIPT' $a"
+    [ "$status" -ne 0 ]
+    [[ $output == *'sbxctr.sh: error: '* ]]
+    no_escape "$output" || { echo "NO_COLOR: $a" >&2; return 1; }
+    run run_in_tty "env -u NO_COLOR SBXCTR_CONSOLE=plain '$SCRIPT' $a"
+    [[ $output == *'sbxctr.sh: error: '* ]]
+    no_escape "$output" || { echo "plain: $a" >&2; return 1; }
+    # shellcheck disable=SC2086 # words of a command
+    run --separate-stderr env -u NO_COLOR "$SCRIPT" $a
+    [[ $stderr == *'sbxctr.sh: error: '* ]]
+    no_escape "$stderr" || { echo "pipe: $a" >&2; return 1; }
+  done
+}
+
+@test "OUT-04 a long error line is red as a whole, also when it wraps" {
+  command -v script >/dev/null || skip "script not installed"
+  unset NO_COLOR
+  cd "$TMP"
+  run run_in_cols 80 "'$SCRIPT' shadow x"
+  [ "$status" -eq 1 ]
+  # one code before the text and one after it, on another line
+  [[ $(tty_lines) =~ $'\e[31m'"sbxctr.sh: error: no project root found: "[^$'\e']*$'\n'[^$'\e']*'or above'$'\e[0m' ]] ||
+    { printf '%q\n' "$output" >&2; return 1; }
+}
+
+@test "ER-01 HN-02 hints = off leaves only the line of a usage error" {
+  local a
+  write_conf '[user]' 'hints = "off"'
+  for a in bogus 'shadow' 'up --max-runtime 0h' build 'completion fish' 'help bogus'; do
+    # shellcheck disable=SC2086 # words of a command
+    sbx $a
+    [ "$status" -eq 2 ] || { echo "$a: $status" >&2; return 1; }
+    [[ $(wc -l <<<"$stderr") -eq 1 && $stderr == 'sbxctr.sh: error: '* ]] ||
+      { echo "$a: $stderr" >&2; return 1; }
+  done
+  write_conf '[user]' 'hints = "on"'
+  SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: error: unknown command 'bogus'" ]
+}
+
+@test "ER-01 HN-02 an invalid hints value warns before the usage error, never below it" {
+  local warning="sbxctr.sh: warning: hints 'maybe' is invalid; using on
+hint: set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off"
+  write_conf '[user]' 'hints = "maybe"'
+  sbx bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$warning
+sbxctr.sh: error: unknown command 'bogus'
+hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+  sbx build
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$warning
+sbxctr.sh: error: build: nothing to build; the images are published ones
+hint: run 'sbxctr.sh update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml" ] ||
+    { echo "$stderr" >&2; return 1; }
+}
+
+@test "ER-01 HN-03 a usage error never splits what the user typed into a hint" {
+  run --separate-stderr "$SCRIPT" 'foo; use bar'
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: error: unknown command 'foo; use bar'
+hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "ER-01 a usage error without HOME keeps its text and exit code" {
+  run --separate-stderr env -u HOME -u XDG_CONFIG_HOME "$SCRIPT" shadow --bogus
+  assert_usage_error "shadow: unknown option '--bogus'" shadow
+  # the user file is read for its key hints; its other keys may need HOME
+  write_conf '[user]' 'code_dir = "~/code"' 'install_dir = "~"' '[broker]' \
+    'gh_apps_key_file = "key.age"'
+  run --separate-stderr env -u HOME "$SCRIPT" shadow --bogus
+  assert_usage_error "shadow: unknown option '--bogus'" shadow
+  write_conf '[user]' 'code_dir = "~/code"' 'hints = "off"'
+  run --separate-stderr env -u HOME "$SCRIPT" shadow --bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: error: shadow: unknown option '--bogus'" ]
+}
+
+@test "HN-02 without HOME and XDG_CONFIG_HOME no user file is read or named" {
+  run --separate-stderr env -u HOME -u XDG_CONFIG_HOME SBXCTR_HINTS=zz "$SCRIPT" bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: warning: hints 'zz' is invalid; using on
+hint: set SBXCTR_HINTS to on or off
+sbxctr.sh: error: unknown command 'bogus'
+hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "ER-01 HN-03 the step in a usage error is its only hint" {
+  sbx up --max-runtime 0h
+  assert_usage_error "up: --max-runtime '0h' is invalid" '' '' \
+    'use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit'
+  sbx pm start --revoke-grace 1m
+  assert_usage_error "pm start: --revoke-grace '1m' is invalid" '' '' \
+    'use whole seconds (e.g. 600)'
 }

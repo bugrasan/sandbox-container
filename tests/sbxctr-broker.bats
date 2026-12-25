@@ -523,7 +523,8 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
 @test "broker off: broker-restart exits 1 and runs nothing" {
   run "$SCRIPT" pm broker-restart
   [ "$status" -eq 1 ]
-  [[ "$output" == *'broker-restart needs [broker] enabled = "on"'* ]]
+  [ "$output" = 'sbxctr.sh: error: the broker is off
+hint: set [broker] enabled = "on" in sbxctr.toml or config.toml' ] || { echo "$output" >&2; return 1; }
   no_compose_call
 }
 
@@ -632,7 +633,8 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
 @test "exec: --service broker with the broker off dies with a broker hint (F4)" {
   run "$SCRIPT" exec --service broker true </dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *'[broker] enabled = "on"'* ]]
+  [ "$output" = 'sbxctr.sh: error: the broker is off
+hint: set [broker] enabled = "on" in sbxctr.toml or config.toml' ] || { echo "$output" >&2; return 1; }
   log_lacks podman
 }
 
@@ -1729,6 +1731,38 @@ assert_active_lock_kept() {
   no_compose_call
 }
 
+@test "HN-03 lock: every lock error has its step as the hint" {
+  broker_fixture
+  make_stale_lock
+  local step="if no lifecycle command runs, remove $STALE_LOCK by hand and run the command again"
+  mkdir "$STALE_LOCK/foreign"
+  sbx pm up
+  assert_error_hint "lock $STALE_LOCK holds the unexpected entry 'foreign'" "$step"
+  rmdir "$STALE_LOCK/foreign"
+  mkdir "$STALE_LOCK.recover"
+  sbx pm up
+  assert_error_hint "recovery claim $STALE_LOCK.recover is abandoned" \
+    'if no lifecycle command runs, remove it by hand and run the command again'
+  rmdir "$STALE_LOCK.recover"
+  # rm keeps the PID file, so the stale lock cannot be removed
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/stubs/rm"
+  chmod +x "$TMP/stubs/rm"
+  sbx pm up
+  assert_error_hint "cannot remove the stale lock $STALE_LOCK" "$step"
+  command -p rm "$TMP/stubs/rm"
+  echo x >"$STALE_LOCK/pid"
+  sbx pm up
+  assert_error_hint "cannot tell whether the owner of lock $STALE_LOCK (PID 'x') still runs" "$step"
+  rm "$STALE_LOCK/pid"
+  sbx pm up
+  assert_error_hint "lock $STALE_LOCK has no owner PID" "$step"
+  # a file at the path of the lock folder is no lock to take over
+  rmdir "$STALE_LOCK"
+  : >"$STALE_LOCK"
+  sbx pm up
+  assert_error_hint "cannot take the lock $STALE_LOCK" "$step"
+}
+
 # --- run options (CFG-22, CFG-23, CMD-32) ---
 
 # Runs `pm start` with the options and checks that compose got $1=$2
@@ -2068,7 +2102,8 @@ check_precedence() {
     read -ra cmd <<<"$c"
     run "$SCRIPT" "${cmd[@]}"
     [ "$status" -eq 1 ]
-    [[ $output == *'broker-check needs [broker] enabled = "on"'* ]]
+    [ "$output" = 'sbxctr.sh: error: the broker is off
+hint: set [broker] enabled = "on" in sbxctr.toml or config.toml' ] || { echo "$output" >&2; return 1; }
     no_compose_call
   done
 }
@@ -2154,10 +2189,11 @@ check_precedence() {
 @test "mac: bash older than 4.3 exits 2 with a Homebrew hint (MAC-01)" {
   sed 's/^readonly BASH_MIN=4.3$/readonly BASH_MIN=99.0/' "$SCRIPT" >"$TMP/old.sh"
   chmod +x "$TMP/old.sh"
-  run "$TMP/old.sh" -v
+  run --separate-stderr "$TMP/old.sh" -v
   [ "$status" -eq 2 ]
-  [[ "$output" == *"bash 99.0"* ]]
-  [[ "$output" == *brew* ]]
+  [ -z "$output" ]
+  [ "$stderr" = "sbxctr.sh: error: bash 99.0 or later is needed; this is bash $BASH_VERSION
+hint: install a newer bash; on macOS: brew install bash" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "mac: on Darwin the GNU folders of brew --prefix come first on PATH (MAC-02)" {

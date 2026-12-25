@@ -316,7 +316,7 @@ dm_entry() {
   [ "$status" -eq 0 ]
   grep -Eq '^jq OK 1\.7\.1( |$)' <<<"$output"
   run --separate-stderr "$SCRIPT" doctor --console loud
-  assert_usage_error 'doctor: --console takes auto, tty, or plain' doctor
+  assert_usage_error "doctor: --console 'loud' is invalid" doctor '' 'use auto, tty, or plain'
 }
 
 @test "OUT-04 doctor with SBXCTR_CONSOLE=tty prints glyphs" {

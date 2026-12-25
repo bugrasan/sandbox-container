@@ -140,10 +140,12 @@ fake_getopt() {
 assert_getopt_failure() {
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
-  # HN-01 HN-03: the steps may move to a hint block; the texts stay
+  # HN-01 HN-03: the error line, then one hint block with the steps
   [ "${stderr%%$'\n'*}" = "$1: error: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
-    [[ $stderr == *"Linux: install util-linux"* ]] &&
-    [[ $stderr == *'macOS: brew install gnu-getopt, then put "$(brew --prefix gnu-getopt)/bin" first on PATH'* ]] ||
+    [ "${stderr#*$'\n'}" = 'hint: install util-linux getopt:
+  # Linux: the package util-linux
+  # macOS, then put "$(brew --prefix gnu-getopt)/bin" first on PATH:
+  brew install gnu-getopt' ] ||
     { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
 }
 
@@ -205,8 +207,23 @@ assert_getopt_failure() {
   run --separate-stderr bash --norc --noprofile -c 'source "$1"' _ "$SCRIPT"
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"run this file as a command with bash; do not source it"* ]]
-  [[ "$stderr" == *'load bash completion with:  eval "$('*' completion bash)"'* ]]
+  [[ "$stderr" == *$'\nhint: load bash completion with: eval "$('*' completion bash)"'* ]]
   [[ "$stderr" != *' sh)"'* ]]
+}
+
+@test "PR-04 PR-05 HN-02 the errors before the start have no color and ignore hints" {
+  command -v script >/dev/null || skip "script not installed"
+  unset NO_COLOR
+  export SBXCTR_HINTS=off
+  fake_getopt 0
+  run run_in_tty "'$SCRIPT' -h"
+  [ "$status" -eq 1 ]
+  [[ $output == *'hint: install util-linux getopt:'* ]]
+  no_escape "$output"
+  run run_in_tty "bash --norc --noprofile -c '. \"\$1\"' _ '$SCRIPT'"
+  [ "$status" -eq 2 ]
+  [[ $output == *'hint: load bash completion with: eval '* ]]
+  no_escape "$output"
 }
 
 # --- TL: top level ---
@@ -309,11 +326,11 @@ assert_getopt_failure() {
 
 # --- ER: messages ---
 
-@test "ER-01 an unknown option prints exactly the message and the see line" {
+@test "ER-01 an unknown option prints exactly the error line and the hint line" {
   run --separate-stderr "$SCRIPT" config gen --bogus
   [ "$status" -eq 2 ]
   [ "$stderr" = "sbxctr.sh: error: config gen: unknown option '--bogus'
-see 'sbxctr.sh help config'" ]
+hint: see 'sbxctr.sh help config'" ]
   [ -z "$output" ]
 }
 
@@ -458,7 +475,7 @@ plain_installed() {
   [ "$status" -eq 0 ]
   [ -n "$output" ]
   run --separate-stderr "$INSTALLED" completion -- --write
-  assert_usage_error "completion: unknown shell '--write' (use bash or zsh)" completion sbxctr
+  assert_usage_error "completion: unknown shell '--write'" completion sbxctr 'use bash or zsh'
   run --separate-stderr "$INSTALLED" config show -- -h
   assert_usage_error "config show: unexpected argument '-h'" config sbxctr
 }
@@ -557,7 +574,7 @@ plain_installed() {
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
-    [[ "$stderr" == *": unexpected argument 'extra'"$'\n'"see '"* ]] ||
+    [[ "$stderr" == *": unexpected argument 'extra'"$'\n'"hint: see '"* ]] ||
       { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$output" ]
   done
@@ -894,7 +911,8 @@ EOF
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
-    assert_usage_error "$words: --console takes auto, tty, or plain" "$topic" ||
+    assert_usage_error "$words: --console 'always' is invalid" "$topic" '' \
+      'use auto, tty, or plain' ||
       { echo "$words" >&2; return 1; }
   done
 }
@@ -922,7 +940,7 @@ EOF
   [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
 hint: set SBXCTR_CONSOLE to auto, tty, or plain
 sbxctr.sh: error: unknown command 'bogus'
-see 'sbxctr.sh help'" ]
+hint: see 'sbxctr.sh help'" ]
   run --separate-stderr "$SCRIPT" config keys
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
@@ -1103,7 +1121,7 @@ CHILD
   assert_usage_error "help: unknown topic 'bogus'" ""
   run --separate-stderr "$SCRIPT" help pm bogus
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: error: help: unknown topic '"*"'"$'\n'"see 'sbxctr.sh help'" ]]
+  [[ "$stderr" == "sbxctr.sh: error: help: unknown topic '"*"'"$'\n'"hint: see 'sbxctr.sh help'" ]]
   run --separate-stderr "$SCRIPT" help uc
   assert_usage_error "help: unknown topic 'uc'" ""
   run --separate-stderr "$SCRIPT" help mark

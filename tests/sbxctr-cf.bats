@@ -28,11 +28,11 @@ teardown() {
 
 # --- local helpers ---
 
-# ER-01: exit 2, nothing on stdout, stderr is exactly the message line and
-# the see line; $1 is the message, $2 the help topic; needs
+# ER-01: exit 2, nothing on stdout, stderr is exactly the error line and
+# the hint line; $1 is the message, $2 the help topic; needs
 # `run --separate-stderr`
 usage_err_is() {
-  local want="sbxctr.sh: error: $1"$'\n'"see 'sbxctr.sh help${2:+ $2}'"
+  local want="sbxctr.sh: error: $1"$'\n'"hint: ${3:-see 'sbxctr.sh help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -258,7 +258,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config --user show
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr##*$'\n'}" = "see 'sbxctr.sh help config'" ]
+  [ "${stderr##*$'\n'}" = "hint: see 'sbxctr.sh help config'" ]
 }
 
 # --- OP: option parsing in the config verbs ---
@@ -381,7 +381,7 @@ expected_gen() {
   for v in "gen --user" mounts validate; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" config $v --console always
-    usage_err_is "config ${v%% *}: --console takes auto, tty, or plain" config ||
+    usage_err_is "config ${v%% *}: --console 'always' is invalid" config 'use auto, tty, or plain' ||
       { echo "config $v" >&2; return 1; }
   done
   [ ! -e "$USER_CFG" ]
@@ -1313,8 +1313,8 @@ hint: use --force to replace it (a backup is kept)" ]
   write_proj '[project]' 'name = "Bad Name"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" \
-    'set name = "bad-name" under [project]'
+  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid" \
+    "use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31; set name = \"bad-name\" under [project]"
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
   [ -z "$stderr" ]
 }
@@ -2430,7 +2430,7 @@ wrap_text() {
   run run_in_cols 80 "'$SCRIPT' config path --project"
   [ "$status" -eq 1 ]
   max_columns 80
-  tty_lines | grep -Eq '^sbxctr\.sh: error: no project root found: '
+  tty_lines | grep -Eq '^'$'\e''\[31msbxctr\.sh: error: no project root found: '
   [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
   tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
   [[ $output == *"'sbxctr.sh init --here'"* ]]

@@ -247,15 +247,16 @@ Scripts that parse the output should use `--console plain`.
 
 ### Hints
 
-Every error that exits with code 1 and every warning prints a second line `hint: <next step>` on stderr.
+Every error and every warning prints a second line `hint: <next step>` on stderr.
 The first line says what is wrong, and the hint says what to do next.
 The hint of a `!` or `✘` status line, such as those of `config validate` and `doctor`, follows it on stdout: on a terminal below its details, in the plain form as a line `hint: <next step>`.
 Messages in a row with the same hint share one hint line, below the last of them.
 A hint with more than one step continues on lines indented by two spaces: commands as they are, text as `# ` comments, so you can paste the block into a shell.
 An error without a specific next step gets the hint `run 'sbxctr config validate' to check the project, or 'sbxctr help <command>' for the command`.
-Usage errors (exit code 2) keep their `see 'sbxctr help ...'` line instead.
+The hint of most usage errors (exit code 2) is `see 'sbxctr help ...'`.
 `hints = "off"` in `[user]` of the user file, or `SBXCTR_HINTS=off`, drops every hint line on stdout and stderr; the other lines and the exit code stay.
-`hint:` is cyan when its stream is a terminal and `NO_COLOR` is unset.
+Only the errors about an old Bash, a missing `getopt`, and a sourced script always show their hint.
+Error lines are red, warnings are orange, and hints are cyan when their stream is a terminal and `NO_COLOR` is unset.
 
 ## 2. Create a project folder (`init`)
 
@@ -320,7 +321,7 @@ From a repo URL or path, `init` derives two names:
 | `/tmp/some/9lives/` | `9lives` | `9lives` |
 
 - Repeated `-`, leading characters that are no letter or digit, and a trailing `-` are dropped
-- If nothing remains, `init` stops with `no name can be derived from '<url>'; give --name` (exit code 2)
+- If nothing remains, `init` stops with `no name can be derived from '<url>'` (exit code 2); pass `--name`
 - The repo folder cannot be `worktrees`, because `mnt-workspaces/worktrees/` holds the Git worktrees
 - The project name and `<repo>` are independent, so `--name` changes only the project name
 
@@ -647,7 +648,7 @@ The file that applies is the effective file; `config show` lists it for each bas
 | `sbxctr shadow --ack <f>` | Accept the current `sbx-base/<f>` as the new ancestor; `sbx-local/<f>` is not touched; prints the status line `<f>  Acknowledged  <version>` |
 
 - `<f>` is a file name in `sbx-base/`, without a folder; `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images` are reserved
-- `shadow` refuses when `sbx-local/<f>` exists: `sbx-local/<f> exists; edit it, or use --ack after an update`
+- `shadow` refuses when `sbx-local/<f>` exists: `sbx-local/<f> exists`; edit that file, or run `sbxctr shadow --ack <f>` after an update
 - The ancestor is the base file at the time of the shadow or the last `--ack`; `SHADOWS` records its source, commit, and sha256
 - `diff` reads only local files, so it works offline
 - `config mounts` shadows `compose.mounts.yaml` itself when needed (section 5)
@@ -981,7 +982,7 @@ A shadowed compose file can weaken the isolation of the agent.
 When `docker-compose config` itself fails, both commands show the last line of its error output: `docker-compose config failed: <Compose message>`.
 The hint is `sbx-base/ may be older than this sbxctr; run 'sbxctr update --base'`; a mistake in a file of `sbx-local/` is the other common cause.
 
-Each failed check prints `invariant: <text>`; then `up` stops with `refusing to start; fix the compose files or pass --unsafe` (exit code 1).
+Each failed check prints `invariant: <text>`; then `up` stops with `refusing to start` (exit code 1).
 `config validate` prints each failed check as the error line `invariants  Error  <text>`, with the hint `fix the compose files in sbx-local/`.
 `up --unsafe` prints the failures as warnings, then `warning: --unsafe: starting despite failed invariant checks`, and starts.
 `read_only` is not checked, because the agent keeps a writable root file system.
@@ -1048,7 +1049,7 @@ add this line to ~/.zshrc before compinit:
   - `bash` and `zsh` install that shell; any other value or an unset `SHELL` installs no completion and prints `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`
 - `install` checks every target before it writes any, and the first failed check stops it with nothing written:
   1. A tagged version such as `5-toml_conf` is refused without `--force`: `install: version <VERSION> is a tagged build; use --force to continue`
-  2. A target that is a folder, or a link to a folder, fails with `<target> is a folder; remove it first`, also with `--force`
+  2. A target that is a folder, or a link to a folder, fails with `<target> is a folder`, also with `--force`
   3. A copy target that is the source script fails with `<target> and <src> are the same file`, also with `--force`
   4. Without `--force`, a target that exists, also as a dangling symlink or a link with the wanted value, fails with `<target> exists; use --force to replace it`
 - `--force` skips checks 1 and 4 only: it allows a tagged build and replaces existing targets; checks 2 and 3 and all other validation still apply
@@ -1063,7 +1064,7 @@ Every copy of the script finds its project from the current folder, never from i
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
 2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
 3. It runs from the project root and needs `sbx-base/` with `MANIFEST`; a missing one stops it with `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`, and the hint `run 'sbxctr update --base'`
-4. It stops with `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' in the project folder, or create a project with 'init'` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
+4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the script, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
 
 - A project holds no copy of `sbxctr.sh`: the base files come from the project's `sbx-base/` and `sbx-local/`, and the logic of the commands comes from the installed copy
@@ -1743,14 +1744,14 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `cannot list the containers of '<name>'`: Podman did not answer, so `sbxctr` cannot check the name; check it with `podman ps -a`
 - `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the hint says so (section "Update the sandbox")
 - `docker-compose config failed: <Compose message>`: Compose cannot read the compose files; run `sbxctr update`, as `sbx-base/` may be older than `sbxctr`; else fix the file in `sbx-local/` that the message points to
-- `<dir>/sbxctr.toml exists; init --here never overwrites it`: `init --here` keeps an existing marker; edit the file by hand
+- `<dir>/sbxctr.toml exists`: `init --here` never overwrites a project; use another folder for a new project, or edit the file by hand to change this one
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
 - `<cmd>: version <VERSION> is a tagged build; use --force to continue`: `install` and `completion --write` refuse a tagged build without `--force`; `--force` allows it and also replaces existing targets, with no backup
 - `<dir> is not on PATH`: `install` wrote its targets, but your shell does not search `<dir>`; add it to `PATH`
 - `<file> exists; use --force to replace it (a backup is kept)`: `config gen` keeps an existing config file; add `--force`, or `--diff` to compare first
 - `runtime is '<value>'; use podman or docker`: fix `runtime` in `config.toml` or `sbxctr.toml`, or `SBXCTR_RUNTIME` in the environment
 - `dk (Docker) is not implemented yet`: `runtime = "docker"`, `dk`, or `docker` has no commands yet; use `pm` or the manual path in section 11
-- `no name can be derived from '<url>'; give --name`: the last part of the repo URL holds no letter or digit; pass `--name`
+- `no name can be derived from '<url>'`: the last part of the repo URL holds no letter or digit; pass `--name`
 - `'<repo>' cannot be a folder in mnt-workspaces/`: the last part of the repo URL is `worktrees` or no valid folder name; run `init --here` without `--repo`, and clone the repo by hand into a folder with another name
 - Slow first `pm up`: it pulls the published images and can take minutes
   - `--userns=keep-id` does not explain it; `podman create` with and without `--userns=keep-id` took about 0.15 s on a warm image (measured)
@@ -1771,7 +1772,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`: install the script of a newer release (section 7)
 - `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
 - `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
-- `invariant: <text>` and `refusing to start; fix the compose files or pass --unsafe`: a shadowed compose file breaks an isolation check; fix the shadow (section 7, "Invariant checks")
+- `invariant: <text>` and `refusing to start`: a shadowed compose file breaks an isolation check; fix the shadow (section 7, "Invariant checks")
 - `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]`, `[proxy]`, or `[broker]` of `sbxctr.toml` (section 7, "Local builds")
 - `<build>/Dockerfile missing`: the `build` folder of a service holds no `Dockerfile`; fix the key or add the file
 - `[<section>] pull_policy '<v>' is invalid`: use `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`
