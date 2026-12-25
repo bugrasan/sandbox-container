@@ -151,7 +151,7 @@ http_access allow from_broker
 - **BR-73** Record `expires_at` from each successful mint with the token.
   If no refresh succeeds by `expires_at - 60 s`, the refresh loop signals the parent `run` shell with USR1; sleeps, retries, and requests are bounded by that deadline.
   The handler stops and reaps `CHILD_PID` (`timeout … socat`), then exits once with status 1; an interrupted `wait` can return 138.
-  Cleanup runs only from the EXIT trap, once; it stops and reaps the refresh loop, preserving any completed mint, then stops and reaps pending revoke workers.
+  Cleanup runs only from the EXIT trap, once; it stops (TERM, repeated until the process is gone, because Bash can miss one that comes just before its `wait`) and reaps the refresh loop, preserving any completed mint, then stops and reaps pending revoke workers.
   It attempts to revoke every known outstanding old token and the current token concurrently within the 60-second stop grace period.
   Retain outstanding-token records until successful revocation or expiry so cleanup can attempt them; the records live in the private work directory.
   Print `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`; the socket must be gone and client reads fail.

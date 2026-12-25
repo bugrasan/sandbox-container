@@ -18,6 +18,8 @@ setup_file() {
   mkdir -p "$t/sbx-base"
   cp -a "$REPO_ROOT/images" "$t/images"
   cp "$REPO_ROOT"/sbx-base/compose*.yaml "$t/sbx-base/"
+  # fixed start versions, so a release of an image never changes these tests
+  printf '1.0.0\n' | tee "$t"/images/{agent,proxy,broker}/VERSION >/dev/null
   echo readme >"$t/README.md"
   HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg git init -q -b main "$t"
   git -C "$t" add -A
