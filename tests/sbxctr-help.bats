@@ -51,7 +51,7 @@ Usage: $p <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         fetch the base snapshot again and list stale shadows
+  update         update the base snapshot and the image lock, after a question
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
@@ -737,8 +737,11 @@ CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
     '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the inputs' "$CONSOLE_OPT"
-  check_cmd_help update 'update [--dry-run]' \
-    'Fetch the base snapshot again and list the shadows that became stale.' \
+  check_cmd_help update 'update [--base] [--images] [--dry-run] [--yes]' \
+    'Show new versions of the base snapshot and the images, then ask and apply.' \
+    '--base|only the base snapshot sbx-base/; needs no registry' \
+    '--images|only sbx-local/IMAGES.lock, for the installed base' \
+    '-y, --yes|apply the changes without the question' \
     '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \

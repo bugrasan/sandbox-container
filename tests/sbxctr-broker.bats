@@ -296,7 +296,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   base_lock
   run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbx-base/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker)"$'\n'"hint: run 'sbxctr.sh update'"* ]]
+  [[ "$output" == *"sbx-base/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker)"$'\n'"hint: run 'sbxctr.sh update --base'"* ]]
   no_compose_call
 }
 

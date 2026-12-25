@@ -1197,6 +1197,8 @@ mnt-workspaces/project/ Cloned $REPO
 sbxctr.toml Created
 sbx-base/ Fetching $BASE_REPO at v8
 sbx-base/ Fetched v8
+sbx-local/IMAGES.lock Checking the registry for the images of sbx-base/
+sbx-local/IMAGES.lock Created
 
 Next steps:
   # put home mount sources in mnt-home/, then:
@@ -1633,6 +1635,77 @@ Next steps:
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "local files OK 0 mounts, 0 shadows"
+}
+
+# --- the image lock (IN-A1 to IN-A3 of docs/spec-layout-v2.md, UL) ---
+
+@test "IN-A1 init locks the images of the fetched base; the next update has nothing to do" {
+  run_here
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ -z "$stderr" ]
+  assert_status_order "sbx-base/ Fetched v8" \
+    "sbx-local/IMAGES.lock Checking the registry for the images of sbx-base/" \
+    "sbx-local/IMAGES.lock Created"
+  local img ref
+  {
+    echo '# sbxctr image lock'
+    for img in agent proxy broker; do
+      ref=ghcr.io/bugrasan/sbx-$img:$(head -n 1 "$HERE/sbx-base/images/$img/VERSION")
+      printf 'SBX_%s_IMAGE\t%s\t%s@%s\n' "${img^^}" "$ref" "${ref%:*}" "$(stub_digest "$ref")"
+    done
+  } >"$TMP/want"
+  assert_file_is "$TMP/want" <"$HERE/sbx-local/IMAGES.lock"
+  sbx update
+  [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
+}
+
+@test "IN-A2 a failed image check of init is a failed step with exit 1; the other steps run" {
+  export STUB_RESOLVE_ERR=$'warning: x\nfailed to resolve digest: connection refused'
+  run_here --repo "$REPO"
+  [ "$status" -eq 1 ]
+  output_has_status "sbx-local/IMAGES.lock Error failed to resolve digest: connection refused"
+  [ "$stderr" = "hint: run '$RUN_HINT update --images'" ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "sbx-base/ Fetched v8"
+  output_has_line "Next steps:"
+  [ ! -e "$HERE/sbx-local/IMAGES.lock" ]
+}
+
+@test "IN-A2 PV-02 a wrong setup does not end init; the hint has its fix and the project folder" {
+  export STUB_PODMAN_SERVER=5.7.0
+  run_init --name demo --repo "$REPO"
+  [ "$status" -eq 1 ]
+  output_has_status "sbx-local/IMAGES.lock Error podman 5.7.0 cannot look up image digests; 6.2 or later is needed"
+  [ "$stderr" = "hint: install podman 6.2 or later with the package manager of your system, then run '$RUN_HINT update --images' in $PROJ" ] ||
+    { echo "$stderr" >&2; return 1; }
+  output_has_line "Next steps:"
+}
+
+@test "IN-A2 a failed fetch leaves no lock and prints no lock line" {
+  run_here --base-ref v99
+  [ "$status" -eq 1 ]
+  [[ $output != *IMAGES.lock* ]] || { echo "$output" >&2; return 1; }
+  [ ! -e "$HERE/sbx-local/IMAGES.lock" ]
+}
+
+@test "IN-A3 init --here with an existing sbx-base/ or IMAGES.lock writes no lock" {
+  run_here
+  [ "$status" -eq 0 ]
+  rm "$HERE/sbxctr.toml" "$HERE/sbx-local/IMAGES.lock"
+  : >"$STUB_LOG"
+  run_here
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "sbx-base/ Exists v8"
+  [[ $output != *IMAGES.lock* ]]
+  [ ! -e "$HERE/sbx-local/IMAGES.lock" ]
+  no_compose_call
+  # a lock without its base stays as it is
+  chmod -R u+w "$HERE/sbx-base"
+  rm -r "$HERE/sbxctr.toml" "$HERE/sbx-base"
+  echo '# mine' >"$HERE/sbx-local/IMAGES.lock"
+  run_here
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "sbx-local/IMAGES.lock Exists"
+  [ "$(cat "$HERE/sbx-local/IMAGES.lock")" = '# mine' ]
 }
 
 # --- width of the tty form (OUT-11 to OUT-13, AD-82) ---

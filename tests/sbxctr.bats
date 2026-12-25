@@ -105,7 +105,7 @@ teardown() {
   with_name sub </dev/null >"$WS/demo/sub/sbxctr.toml"
   cd "$WS/demo/sub"
   run --separate-stderr "$SCRIPT" pm ps
-  assert_error_hint "$WS/demo/sub/sbx-base missing" "run 'sbxctr.sh update'"
+  assert_error_hint "$WS/demo/sub/sbx-base missing" "run 'sbxctr.sh update --base'"
 }
 
 @test "context: a symlinked PWD resolves to the physical path" {
@@ -318,9 +318,9 @@ installed_copy() {
   remove_base squid.conf
   cd "$LOCAL"
   run --separate-stderr "$INSTALLED" pm ps
-  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update'"
+  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update --base'"
   run --separate-stderr "$SCRIPT" pm ps
-  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update'"
+  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
   [[ "$stderr" != *"./sbxctr.sh"* ]]
 }
 
@@ -493,7 +493,7 @@ installed_copy() {
 @test "RS-03 pm: proxy-restart without any squid.conf exits 1 without podman" {
   remove_base squid.conf
   run --separate-stderr "$SCRIPT" pm proxy-restart
-  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update'"
+  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
   log_lacks 'podman run'
   no_compose_call
 }

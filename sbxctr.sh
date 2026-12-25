@@ -206,7 +206,7 @@ Usage: $PROG <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         fetch the base snapshot again and list stale shadows
+  update         update the base snapshot and the image lock, after a question
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
@@ -338,9 +338,12 @@ cmd_info() {
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
         '--interactive|ask for missing values and confirm the inputs' "$con") ;;
     update)
-      CI_USAGE='update [--dry-run]'
-      CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
-      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout' "$con") ;;
+      CI_USAGE='update [--base] [--images] [--dry-run] [--yes]'
+      CI_DESC='Show new versions of the base snapshot and the images, then ask and apply.'
+      CI_OPTS=('--base|only the base snapshot sbx-base/; needs no registry'
+        '--images|only sbx-local/IMAGES.lock, for the installed base'
+        '--dry-run|update: change nothing; gen: print to stdout'
+        '-y, --yes|apply the changes without the question' "$con") ;;
     shadow)
       CI_USAGE='shadow [--ack] <file>'
       CI_DESC='Copy a base file to sbx-local/ to edit it, or accept a changed base.'
@@ -461,12 +464,13 @@ declare -A OPTS=()
 GIVEN=() ARGS=()
 
 # Parses the arguments $3... of command $1 (canonical words; $2 is the topic
-# of the 'see' line) with getopt, using the option specs of cmd_info; short
-# options other than -h do not exist. Sets OPTS, GIVEN, and ARGS. -h or --help
-# before '--' prints the help and exits 0 before anything else is checked
+# of the 'see' line) with getopt, using the option specs of cmd_info; a spec
+# "-y, --yes" also takes the short form, which counts as the long one. Sets
+# OPTS, GIVEN, and ARGS. -h or --help before '--' prints the help and exits 0
+# before anything else is checked
 parse_opts() {
   local display=$1 tok name val i o longs='' parsed expect=0 stop=0 optstr=''
-  local -A takes=() seen=()
+  local -A takes=() seen=() long=()
   local -a args
   CMD_NAME=$display SEE=$2
   shift 2
@@ -477,6 +481,10 @@ parse_opts() {
   [ "$display" != update ] || CI_OPTS+=('--rebuild|hidden')
   for o in ${CI_OPTS[@]+"${CI_OPTS[@]}"}; do
     [ "${o%%|*}" != -- ] || continue
+    if [[ $o == -[a-z],\ * ]]; then
+      name=${o#*, }
+      long[${o:0:2}]=${name%%[ |]*} o=$name
+    fi
     name=${o%%[ |]*}
     if [[ ${o%%|*} == *' <'* ]]; then takes[$name]=1; else takes[$name]=0; fi
     longs+=${longs:+,}${name#--}
@@ -497,6 +505,9 @@ parse_opts() {
   done
   for ((i = 0; i < ${#args[@]}; i++)); do
     tok=${args[i]}
+    if [[ $tok == -[a-z] && -n ${long[$tok]-} ]]; then
+      tok=${long[$tok]} args[i]=$tok
+    fi
     case $tok in
       --) break ;;
       --*)
@@ -1075,8 +1086,8 @@ project_paths() {
 load_context() {
   project_paths
   [ "${1-}" = lax ] || project_name
-  [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update'"
-  [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update'"
+  [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update --base'"
+  [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update --base'"
   [ "${1-}" = lax ] || load_manifest
 }
 
@@ -1141,7 +1152,7 @@ read_manifest() {
   local file=$1 label=$2 line rec a b err='' r
   local -A seen=()
   M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
-  M_FILES=() M_NAMES=() M_FIX="run '$RUN update'"
+  M_FILES=() M_NAMES=() M_FIX="run '$RUN update --base'"
   while IFS= read -r line || [ -n "$line" ]; do
     [[ -z $line || $line == '#'* ]] && continue
     IFS=$'\t' read -r rec a b <<<"$line"
@@ -1189,7 +1200,7 @@ load_manifest() {
 # (only a release tag of the default repo has the numbers of sbxctr, and a
 # tagged build such as 8-my_tag is no number)
 base_version_text() {
-  local v fix="run '$RUN update'"
+  local v fix="run '$RUN update --base'"
   [[ $VERSION =~ ^[0-9]+$ ]] || return 0
   [ "$M_SOURCE" = "$(base_url "$DEFAULT_BASE_REPO")" ] || return 0
   [[ $M_VERSION =~ ^v[0-9]+$ ]] || return 0
@@ -1237,7 +1248,7 @@ list_image_files() {
 resolve() {
   if [ -f "$LOCAL_DIR/$1" ]; then EFF_REL=sbx-local/$1
   elif [ -f "$BASE_DIR/$1" ]; then EFF_REL=sbx-base/$1
-  else die "$1 missing in sbx-base/ and sbx-local/; run '$RUN update'"
+  else die "$1 missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   fi
   EFF=$PROJECT_DIR/$EFF_REL
 }
@@ -2219,7 +2230,7 @@ check_mounts() {
     warn_broker_mounts
   else
     ENTRY_SRC=()
-    problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update'"
+    problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   fi
 }
 
@@ -2231,7 +2242,7 @@ compose_config() {
 
 # IV-05: prints the error of a failed compose_config with the last line that
 # Compose wrote; CONFIG_HINT is its hint
-readonly CONFIG_HINT="sbx-base/ may be older than this sbxctr; run '$RUN update'"
+readonly CONFIG_HINT="sbx-base/ may be older than this sbxctr; run '$RUN update --base'"
 config_error() {
   local e
   e=$(<"$OVERRIDE_DIR/config.err")
@@ -2316,9 +2327,9 @@ up_invariants() {
 # folder does not build, so the changes belong into an image of your own
 edited_fix() {
   if [[ $1 != images/* ]]; then
-    echo "to keep the edits, copy the file away, run '$RUN update', then '$RUN shadow $1', and reapply them"
+    echo "to keep the edits, copy the file away, run '$RUN update --base', then '$RUN shadow $1', and reapply them"
   else
-    echo "copy the file away, run '$RUN update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
+    echo "copy the file away, run '$RUN update --base', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
   fi
 }
 
@@ -2332,7 +2343,7 @@ validate_project() {
   if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
-        problem "sbx-base/$f missing" "run '$RUN update'"
+        problem "sbx-base/$f missing" "run '$RUN update --base'"
       elif [ "$(sha256_of "$BASE_DIR/$f")" != "${M_FILES[$f]}" ]; then
         problem "sbx-base/$f was edited (hash differs from MANIFEST)" "$(edited_fix "$f")"
       fi
@@ -2376,7 +2387,7 @@ validate_project() {
   elif ! command -v jq >/dev/null; then
     problem "jq not found" "$TOOL_FIX"
   elif f=$(missing_compose_file); then
-    problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update'"
+    problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   else
     compose_env
     if check_invariants placeholders; then
@@ -3228,10 +3239,10 @@ compose_image() {
   jq -r --arg s "$1" '.services[$s].image // ""' <<<"$json"
 }
 
-# The short form of a digest in messages: sha256: and 12 hex digits
+# UQ-11: the short form of the digest of pin $1: its first 7 hex digits
 short_digest() {
-  local d=${1##*@}
-  echo "${d:0:19}"
+  local d=${1##*@sha256:}
+  echo "${d:0:7}"
 }
 
 # The repository of image reference $1: without its tag or digest
@@ -3276,6 +3287,10 @@ podman_version() {
   fi
 }
 
+# Text that the caller of check_images adds to the hint of an old Podman:
+# another way that needs no lookup
+CHECK_ALT=''
+
 # Makes Compose ask the engine of the runtime key. A Podman that cannot look
 # up digests dies here, as its own error is only "Not Found" (PV-02)
 export_check_engine() {
@@ -3286,7 +3301,7 @@ export_check_engine() {
   v=$(podman_version)
   version_ge "$v" "$PODMAN_MIN" ||
     die "podman ${v:-of unknown version} cannot look up image digests; $PODMAN_MIN or later is needed" \
-      "$(install_fix "podman $PODMAN_MIN or later")"
+      "$(install_fix "podman $PODMAN_MIN or later")$CHECK_ALT"
   export_podman_host
 }
 
@@ -3393,19 +3408,29 @@ check_images() {
   done
 }
 
+# Succeeds when the record of variable $1 stays although its image is Skipped:
+# a variable of the environment holds for one command only (IL-03)
+keeps_record() { [ -n "${USER_IMAGES[$1]-}" ] && [ -n "${LOCK_PIN[$1]-}" ]; }
+
 # LF-01, LF-03: writes sbx-local/IMAGES.lock from the values of check_images,
-# by a rename, so that no other command reads half a file. An image without a
-# pin (Skipped) gets no record
+# by a rename, so that no other command reads half a file. Another Skipped
+# image than that of keeps_record gets no record. $1 is what the command has
+# already done, for the error
 write_lock() {
-  local pair img tmp=$LOCK_FILE.new text='# sbxctr image lock'
+  local pair img var tmp=$LOCK_FILE.new text='# sbxctr image lock'
+  local fix='check that you can write to sbx-local/'
+  [ -z "${1-}" ] || fix+=", then run '$RUN update --images'"
   for pair in "${IMAGE_VARS[@]}"; do
-    img=${pair%%:*}
-    [ -z "${IMG_PIN[$img]-}" ] ||
-      text+=$'\n'${pair#*:}$'\t'${IMG_REF[$img]}$'\t'${IMG_PIN[$img]}
+    img=${pair%%:*} var=${pair#*:}
+    if [ -n "${IMG_PIN[$img]-}" ]; then
+      text+=$'\n'$var$'\t'${IMG_REF[$img]}$'\t'${IMG_PIN[$img]}
+    elif keeps_record "$var"; then
+      text+=$'\n'$var$'\t'${LOCK_REF[$var]}$'\t'${LOCK_PIN[$var]}
+    fi
   done
   if ! printf '%s\n' "$text" >"$tmp" || ! mv -f -- "$tmp" "$LOCK_FILE"; then
     rm -f -- "$tmp" 2>/dev/null || true
-    die "cannot write $LOCK_FILE" 'check that you can write to sbx-local/'
+    die "cannot write $LOCK_FILE${1:+; $1}" "$fix"
   fi
 }
 
@@ -3550,7 +3575,7 @@ broker_placeholders() {
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
 # problem in BR_PROBLEMS; $1 = host skips squid.conf, which is a base file
 broker_preflight() {
-  local update="run '$RUN update'" hint
+  local update="run '$RUN update --base'" hint
   hint=$update
   if [ "${1-}" = host ]; then
     : # update --rebuild checks it in pm up, after the swap
@@ -4885,6 +4910,33 @@ init_fetch() {
   fi
 }
 
+# IN-A1: writes sbx-local/IMAGES.lock for the fetched sbx-base/, a slow step
+# (OUT-03). Check and write run in one subshell, so a wrong setup, which dies
+# there, is a failed step as well (IN-A2): the hint names its fix, if any,
+# and the command to repeat. A lock that exists stays, as every item does
+init_lock() {
+  local out fix
+  if [ -e "$INIT_DIR/$LOCK_FILE" ]; then st_line ok "$LOCK_FILE" Exists; return; fi
+  st_work "$LOCK_FILE" Checking 'the registry for the images of sbx-base/'
+  if out=$({
+    DIE_WHOLE=1
+    cd "$INIT_DIR" || die "cannot open $INIT_DIR"
+    check_images "$BASE_DIR" || die "$IMG_ERR"
+    write_lock
+  } 2>&1); then
+    if [ -n "$out" ]; then st_close; printf '%s\n' "$out" >&2; fi
+    st_line ok "$LOCK_FILE" Created
+    return
+  fi
+  # the message of die is the last line
+  split_fix "${out##*$'\n'}"
+  fix="run '$RUN update --images'"
+  [ "$(pwd -P)" = "$INIT_DIR" ] || fix+=" in $INIT_DIR"
+  [ -z "$ERR_HINT" ] || fix="$ERR_HINT, then $fix"
+  [[ $out == *$'\n'* ]] || out=''
+  init_fail "$LOCK_FILE" "${ERR_MSG#"$PROG: "}" "$fix" "${out%$'\n'*}"
+}
+
 # Step 3 of V7-14, a slow step: clones INIT_REPO unless its folder exists.
 # Git's output is hidden; on a failure its last lines follow the error line
 # (O54). AD-69: init sets no worktree.useRelativePaths
@@ -4989,9 +5041,9 @@ init_main() {
   fi
   # OUT-01: the objects and status words are known up front, so the tty
   # columns are set before the first status line
-  st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml \
+  st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml "$LOCK_FILE" \
     "mnt-workspaces/${INIT_REPO_DIR:+$INIT_REPO_DIR/}" sbx-base/ git -- Created \
-    Exists Skipped Cloning Cloned Fetching Fetched Outdated Error
+    Exists Skipped Cloning Cloned Fetching Fetched Checking Outdated Error
   # OUT-05: the label lines; --interactive adds what it will clone and fetch
   local -a labels=('Project folder' "$dir" 'Project name' "$INIT_NAME")
   if ((inter)); then
@@ -5043,6 +5095,8 @@ init_main() {
     st_line ok sbx-base/ Exists "$M_VERSION"
   else
     init_fetch
+    # IN-A3: only for a new base, as containers may exist for a kept one
+    ((INIT_FETCH_FAILED)) || init_lock
   fi
   cut_hint
   init_next_steps
@@ -5191,7 +5245,10 @@ _sbxctr_pick() {
       for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --console --help; do
         _sbxctr_opt $f
       done ;;
-    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    update)
+      _sbxctr_K=words; _sbxctr_opt --base; _sbxctr_opt --images
+      _sbxctr_opt --dry-run --yes -y; _sbxctr_opt --yes -y --dry-run
+      _sbxctr_opt --console; _sbxctr_opt --help ;;
     shadow)
       _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --console; _sbxctr_opt --help
       _sbxctr_base_files ;;
@@ -5799,145 +5856,276 @@ rebuild_warning() {
   print_hint "to keep the containers, run '$RUN update' without --rebuild"
 }
 
-update_main() {
-  local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
-  local h diff=0
-  local -A old_files=()
-  local -a changed=() stale=() pull=() build=() con=()
-  parse_opts update update "$@"
-  # OUT-04: the pm commands of --rebuild read the env themselves
-  ! opt_set --console || con=(--console "${OPTS[--console]}")
-  excl '--rebuild --dry-run'
-  ! opt_set --dry-run || dry=1
-  # OUT-10 CM-05: every line of a dry run starts with the prefix
-  ((!dry)) || ST_DRY='DRY-RUN MODE - '
-  ! opt_set --rebuild || rebuild=1
-  self=$(realpath -- "$0")
-  load_config
-  project_paths
-  load_base_source
-  if ((rebuild)); then
-    # CM-05: the checks of up come before any change; only the rebuild acts
-    # on containers and needs the name (WS-07)
-    project_name
-    check_container_folder
-    check_working_dir
-    check_working_dir_host
-    BROKER=off
-    ! broker_is_on || BROKER=on
-    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
-    # A build folder below sbx-base/ is checked after the fetch (prefetch)
-    resolve_images prefetch
-    read_lock check
-    stale_mode
-    relative_worktrees_mode
-    # the settings checks of pm up; the squid.conf listener of the broker
-    # depends on the new base, so only the host part of the preflight
-    if [ "$BROKER" = on ]; then
-      check_settings '' proxy broker host || exit 1
+# The scope of update as options for a hint: empty, --base, or --images, and
+# --rebuild if given (with a leading blank each)
+update_opts() {
+  ((images)) || printf ' --base'
+  ((base)) || printf ' --images'
+  ((!rebuild)) || printf ' --rebuild'
+}
+
+# CM-05: the checks of up, before any change of update --rebuild; only the
+# rebuild acts on containers and needs the name (WS-07). Uses the locals of
+# update_main, as all update_* functions do
+update_rebuild_checks() {
+  project_name
+  check_container_folder
+  check_working_dir
+  check_working_dir_host
+  BROKER=off
+  ! broker_is_on || BROKER=on
+  # IM-03: the keys. A build folder below sbx-base/ is checked after the
+  # fetch, if there is one (prefetch)
+  if ((base)); then resolve_images prefetch; else resolve_images build; fi
+  # IM-05: a malformed lock stops pm up, unless this run repairs it
+  ((images)) || read_lock check
+  stale_mode
+  relative_worktrees_mode
+  # the settings checks of pm up; the squid.conf listener of the broker
+  # depends on the new base, so only the host part of the preflight
+  if [ "$BROKER" = on ]; then
+    check_settings '' proxy broker host || exit 1
+  else
+    check_settings '' proxy || exit 1
+  fi
+  # BI-03: pm up needs jq and a temp folder for the override, while pm
+  # down runs without them (OVERRIDE_LAX); write it once, strict
+  write_override "$BROKER"
+  remove_override
+}
+
+# Reads the installed sbx-base/ to compare with; a missing or unreadable one
+# counts as none. UQ-06, CM-05: warns about edited, missing, or extra files,
+# which the swap drops; a shadow made now would record the edited file as
+# its ancestor
+update_old_base() {
+  local f h
+  { [ -f "$BASE_DIR/MANIFEST" ] &&
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; } || return 0
+  have_old=1 old_version=$M_VERSION
+  old_id=$M_VERSION$'\t'$M_SOURCE$'\t'$M_REF$'\t'$M_COMMIT
+  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
+  warn_hold
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ -z "${old_files[$f]+x}" ]; then
+      warn "sbx-base/$f is not in MANIFEST; update removes it" \
+        "to keep such files, copy them away before the update; '$RUN update --dry-run' lists them"
+    elif [ ! -f "$BASE_DIR/$f" ]; then
+      warn "sbx-base/$f is missing; update restores it" \
+        "to change a base file, run '$RUN shadow <file>' instead of removing it"
+    # a file that cannot be read counts as edited: the warning only
+    elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
+      [ "${h%% *}" != "${old_files[$f]}" ]; then
+      warn "sbx-base/$f was edited; update replaces it" "$(edited_fix "$f")"
     else
-      check_settings '' proxy || exit 1
+      continue
     fi
-    # BI-03: pm up needs jq and a temp folder for the override, while pm
-    # down runs without them (OVERRIDE_LAX); write it once, strict
-    write_override "$BROKER"
-    remove_override
-  fi
-  # CMD-33: no lifecycle command may run during the fetch and the swap;
-  # --dry-run writes nothing
-  ((dry)) || acquire_lock
-  # the snapshot to compare with; a missing or unreadable one counts as none
-  if [ -f "$BASE_DIR/MANIFEST" ] &&
-    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
-    have_old=1 old_version=$M_VERSION
-    old_commit=$M_COMMIT
-    for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
-    # CM-05: edited, missing, or extra files are lost in the swap; a
-    # shadow made now would record the edited file as its ancestor
-    warn_hold
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      if [ -z "${old_files[$f]+x}" ]; then
-        warn "sbx-base/$f is not in MANIFEST; update removes it" \
-          "to keep such files, copy them away before the update; '$RUN update --dry-run' lists them"
-      elif [ ! -f "$BASE_DIR/$f" ]; then
-        warn "sbx-base/$f is missing; update restores it" \
-          "to change a base file, run '$RUN shadow <file>' instead of removing it"
-      # a file that cannot be read counts as edited: the warning only
-      elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
-        [ "${h%% *}" != "${old_files[$f]}" ]; then
-        warn "sbx-base/$f was edited; update replaces it" "$(edited_fix "$f")"
-      fi
-    done < <({
-      printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
-      find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
-    } | LC_ALL=C sort -u)
-    warn_flush
-  fi
-  # OUT-03: the fetch is a slow step; update_report prints its status line
-  st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
-  fetch_base
-  # CM-05: added, removed, and changed base files in name order ("<f>" and
-  # its details, tab-separated); a changed file below images/ is not listed,
-  # but the base is not up to date
+    edited+=("$f")
+  done < <({
+    printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
+    find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
+  } | LC_ALL=C sort -u)
+  warn_flush
+}
+
+# CM-05: compares the fetched snapshot with the old one. Sets same, and
+# changed: the added, removed, and changed base files in name order ("<f>"
+# and its details, tab-separated); a changed file below images/ is not
+# listed, but the base is not up to date
+update_compare() {
+  local f
+  # MANIFEST records the source and the ref too, so a new base_ref with the
+  # same commit is a change
+  [ "$old_id" = "$M_VERSION"$'\t'"$M_SOURCE"$'\t'"$M_REF"$'\t'"$M_COMMIT" ] || same=0
   for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
     if [ -z "${old_files[$f]+x}" ]; then
-      diff=1
+      same=0
       [[ $f == images/* ]] || changed+=("$f"$'\tadded')
     elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then
-      diff=1
+      same=0
       [[ $f == images/* ]] || changed+=("$f"$'\t')
     fi
   done
   for f in "${!old_files[@]}"; do
     [ -z "${M_FILES[$f]+x}" ] || continue
-    diff=1
+    same=0
     [[ $f == images/* ]] || changed+=("$f"$'\tremoved')
   done
   if ((${#changed[@]})); then
     mapfile -t changed < <(printf '%s\n' "${changed[@]}" | LC_ALL=C sort)
   fi
-  ((have_old && !diff)) && [ "$old_commit" = "$M_COMMIT" ] || same=0
-  # ST-03: the shadows that are stale against the new snapshot
-  read_shadows
-  while IFS= read -r f; do
-    ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
-  done < <(live_shadows)
-  # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
-  if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
-  # CM-05: build folders below sbx-base/ against the new snapshot, before
-  # pm down; a failure exits 1 and the exit trap removes the temp folders
-  ((rebuild != 1)) || check_new_build_folders
-  if ((dry)); then
-    cleanup_fetch
-    trap - EXIT INT TERM
-  else
-    if ((rebuild == 1)); then
-      # OUT-03: rebuild_warning ends the working line neutrally; the status
-      # lines wait for swap_base, so a failing pm down claims no update
-      rebuild_warning
-      # CM-05: down with the old compose files, so that a service the new
-      # base removes or renames goes too; pm down takes the lock itself
-      release_lock
-      "$self" pm down ${con[@]+"${con[@]}"} || exit 1
-      acquire_lock
-      trap 'cleanup_fetch; on_exit' EXIT
+}
+
+# OUT-10 CM-05: the report of the base: its state, then a Changed line per
+# changed base file and a Stale line per stale shadow. Sets new_base when
+# sbx-base/ is to be replaced, also to restore an edited file. The hint of
+# the ! lines is the question below the report
+update_report_base() {
+  local f
+  new_base=1
+  if ((!have_old)); then
+    if [ -f "$BASE_DIR/MANIFEST" ]; then
+      st_line warn sbx-base/ Unreadable "-> $M_VERSION" ''
+    else
+      st_line warn sbx-base/ Missing "-> $M_VERSION" ''
     fi
-    swap_base
-    # pm up of --rebuild takes the lock itself
-    release_lock
+  elif ((!same)); then
+    if [ "$old_version" = "$M_VERSION" ]; then
+      st_line warn sbx-base/ Outdated "$M_VERSION with another commit, base_repo, or base_ref" ''
+    else
+      st_line warn sbx-base/ Outdated "$old_version -> $M_VERSION" ''
+    fi
+    for f in ${changed[@]+"${changed[@]}"}; do
+      st_line warn "${f%%$'\t'*}" Changed "${f#*$'\t'}" ''
+    done
+  elif ((${#edited[@]})); then
+    st_line warn sbx-base/ Edited "$M_VERSION" ''
+  else
+    new_base=0
+    st_line ok sbx-base/ 'Up to date' "$M_VERSION"
   fi
-  update_report
-  # the messages of ST-02, against the new snapshot
-  ((rebuild != 2)) || check_stale refuse
-  ((rebuild)) || return 0
-  # UP-09 with the steps of CM-05: down (above), build of the services with
-  # a build key, pull of the others, up; the images of the new base
+  for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
+}
+
+# UQ-09: a line per default image whose lock has another version than the
+# fetched base; update --base leaves it so
+update_report_behind() {
+  local pair img ref
+  read_lock
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} ref=${LOCK_REF[${pair#*:}]-}
+    { [ -n "$ref" ] && [ -z "$(setting image '' "$img")" ] &&
+      [ -z "$(unlocked_reason "$img" "${pair#*:}")" ]; } || continue
+    { default_reference "$img" "$FETCH_NEW" && [ "$ref" != "$REF" ]; } || continue
+    st_line warn "$img" Outdated "locked at ${ref##*:}, the base has ${REF##*:}" \
+      "run '$RUN update --images'"
+  done
+}
+
+# UQ-11, IL-02: prints image $1 with reference $2, pin $3, and build date $4:
+# "<version> (<date or digest>)" for the default image, else, as the base has
+# no version for it, "<digest> (<date>)"
+image_label() {
+  local repo
+  repo=$(image_repo "$(key_default image "$1")")
+  if [ -z "$(setting image '' "$1")" ] && [ "$(image_repo "$2")" = "$repo" ]; then
+    echo "${2#"$repo":} (${4:-$(short_digest "$3")})"
+  else
+    echo "$(short_digest "$3")${4:+ ($4)}"
+  fi
+}
+
+# UQ-08: checks the images against the snapshot $1 and prints a line per
+# image. Sets new_lock when IMAGES.lock is to be written, and recreate to the
+# services with another image; a failed lookup dies before any change
+update_report_images() {
+  local pair img var old new fix
+  st_work images Checking 'the registry for new versions and rebuilds'
+  if ((base)); then
+    CHECK_ALT=", or run '$RUN update --base', which checks no images"
+    fix="to update only sbx-base/, run '$RUN update --base', which needs no registry"
+  else
+    fix="check the network and the login of the registry, then run '$RUN update --images' again"
+  fi
+  check_images "$1" || die "cannot check the images: $IMG_ERR; nothing was changed" "$fix"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    if [ "${IMG_STATE[$img]}" = Skipped ]; then
+      # a record that is no longer used would make up warn (UP-A3)
+      if keeps_record "$var" || [ -z "${LOCK_REF[$var]-}" ]; then
+        st_line skip "$img" Skipped "${IMG_WHY[$img]}"
+      else
+        new_lock=1
+        st_line warn "$img" Skipped "${IMG_WHY[$img]}; its lock is removed" ''
+      fi
+      continue
+    fi
+    new=$(image_label "$img" "${IMG_REF[$img]}" "${IMG_PIN[$img]}" "${IMG_NEW_DATE[$img]-}")
+    if [ "${IMG_STATE[$img]}" = 'Up to date' ]; then
+      # the version is enough, as the digest is the locked one
+      st_line ok "$img" 'Up to date' "${new%% (*}"
+      continue
+    fi
+    new_lock=1
+    # IL-04: the broker is locked also while it is off, but not running
+    if [ "$img" != broker ] || [ "$(setting enabled off broker)" = on ]; then
+      recreate+=("$img")
+    fi
+    if [ "${IMG_STATE[$img]}" = Unlocked ]; then
+      st_line warn "$img" 'Not locked' "$new" ''
+      continue
+    fi
+    old=$(image_label "$img" "${LOCK_REF[$var]}" "${LOCK_PIN[$var]}" "${IMG_OLD_DATE[$img]-}")
+    if [ "$old" = "$new" ]; then
+      # two builds of one day differ only in their digests
+      old=$(image_label "$img" "${LOCK_REF[$var]}" "${LOCK_PIN[$var]}")
+      new=$(image_label "$img" "${IMG_REF[$img]}" "${IMG_PIN[$img]}")
+    fi
+    st_line warn "$img" "${IMG_STATE[$img]}" "$old -> $new" ''
+  done
+  ((LOCK_BAD)) || return 0
+  new_lock=1
+  st_line warn IMAGES.lock Malformed 'its unusable lines are dropped' ''
+}
+
+# UQ-05: the text below the report: the services that the next up recreates,
+# and the loss of files in the agent when it can be one of them. A shadowed
+# compose file hides the one of the base, so its change has no effect
+update_effect() {
+  local f agent=0 list
+  local -a text=()
+  if ((${#recreate[@]})); then
+    printf -v list '%s, ' "${recreate[@]}"
+    text+=("The next '$RUN up' downloads the new images and recreates: ${list%, }")
+    [ "${recreate[0]}" != agent ] || agent=1
+  fi
+  for f in ${changed[@]+"${changed[@]%%$'\t'*}"} ${edited[@]+"${edited[@]}"}; do
+    [[ $f == compose.@(yaml|podman.yaml|mounts.yaml) ]] || continue
+    [ -f "$LOCAL_DIR/$f" ] || agent=1
+  done
+  ((!agent)) ||
+    text+=("With the next '$RUN up', the agent may be recreated; its files outside the mounts are lost")
+  ((${#text[@]})) || return 0
+  echo
+  for f in "${text[@]}"; do
+    WRAP=$ST_DRY$f
+    ! con_tty 1 || con_wrap "$WRAP" "${CON_W[1]}" 0
+    printf '%s\n' "$WRAP"
+  done
+}
+
+# LF-03: applies the report: the base first, then the lock, with a status
+# line for each, so that a failure of the second shows what was done
+update_apply() {
+  local note=''
+  if ((new_base)); then
+    swap_base
+    # swap_base drops the traps, but this command still holds the lock
+    lock_traps
+    if ((!have_old)); then st_line ok sbx-base/ Fetched "$M_VERSION"
+    elif [ "$old_version" = "$M_VERSION" ]; then st_line ok sbx-base/ Updated "$M_VERSION"
+    else st_line ok sbx-base/ Updated "$old_version -> $M_VERSION"
+    fi
+    note='sbx-base/ is updated'
+  else
+    cleanup_fetch
+  fi
+  ((new_lock)) || return 0
+  write_lock "$note"
+  st_line ok IMAGES.lock Written
+}
+
+# UP-09 with the steps of CM-05 after pm down and the changes: build of the
+# services with a build key, pull of the others, up; the images of the
+# installed base and lock (UQ-10)
+update_rebuild() {
+  local f img
+  local -a pull=(socket) build=()
   load_manifest
   BROKER=off
   ! broker_is_on || BROKER=on
   resolve_images build
-  pull=(socket)
   for f in "${IMAGE_VARS[@]}"; do
     img=${f%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
@@ -5953,26 +6141,93 @@ update_main() {
   "$self" pm up ${con[@]+"${con[@]}"}
 }
 
-# OUT-10 CM-05: the status lines of update, with the locals of update_main:
-# the base (Up to date, Updated, or Fetched), then a Changed line per changed
-# base file and a Stale line per stale shadow
-update_report() {
-  local f
+# CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks
+# once, and applies them. Nothing in the project changes before the answer;
+# the traps remove the temp folders and the project lock on every exit
+update_main() {
+  local self dry=0 rebuild=0 base=1 images=1 answer='' f
+  local have_old=0 old_version='' old_id='' same=1 new_base=0 new_lock=0
+  local -A old_files=()
+  local -a edited=() changed=() stale=() recreate=() con=()
+  parse_opts update update "$@"
+  # OUT-04: the pm commands of --rebuild read the env themselves
+  ! opt_set --console || con=(--console "${OPTS[--console]}")
+  excl '--rebuild --dry-run' '--yes --dry-run'
+  # UQ-04: both are the same as neither
+  if opt_set --base && ! opt_set --images; then images=0; fi
+  if opt_set --images && ! opt_set --base; then base=0; fi
+  ! opt_set --dry-run || dry=1
+  # OUT-10 CM-05: every line of a dry run starts with the prefix
+  ((!dry)) || ST_DRY='DRY-RUN MODE - '
+  ! opt_set --rebuild || rebuild=1
+  self=$(realpath -- "$0")
+  load_config
+  project_paths
+  ((!base)) || load_base_source
+  ((!rebuild)) || update_rebuild_checks
+  # CMD-33, UQ-07: no lifecycle command may run until the changes are done;
+  # --dry-run writes nothing
+  ((dry)) || acquire_lock
+  # OUT-01: known up front, as the lines of the base come before the check
+  ((!images)) || st_cols images agent proxy broker IMAGES.lock -- Checking \
+    'Not locked' 'Up to date'
   st_hold
-  if ((same)); then
-    st_line ok sbx-base/ 'Up to date' "$M_VERSION"
-  elif ((have_old)); then
-    st_line ok sbx-base/ Updated "$old_version -> $M_VERSION"
-  else
-    st_line ok sbx-base/ Fetched "$M_VERSION"
+  if ((base)); then
+    update_old_base
+    # OUT-03: the fetch is a slow step; the report prints its status line
+    st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
+    fetch_base
+    update_compare
+    # ST-03: the shadows that are stale against the new snapshot
+    read_shadows
+    while IFS= read -r f; do
+      ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
+    done < <(live_shadows)
+    # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
+    if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
+    # CM-05: build folders below sbx-base/ against the new snapshot, before
+    # any change
+    ((rebuild != 1)) || check_new_build_folders
+    update_report_base
   fi
-  if ((have_old)); then
-    for f in ${changed[@]+"${changed[@]}"}; do
-      st_line ok "${f%%$'\t'*}" Changed "${f#*$'\t'}"
-    done
+  if ((!images)); then update_report_behind
+  elif ((base)); then update_report_images "$FETCH_NEW"
+  else update_report_images "$BASE_DIR"
   fi
-  for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
   st_end
+  if ((new_base || new_lock)); then
+    # the warning of --rebuild says more than the effect of a later up
+    ((rebuild == 1)) || update_effect
+    ((!dry)) || return 0
+    if ! opt_set --yes && [ ! -t 0 ]; then
+      # UQ-03
+      die "no terminal for the question; nothing was changed" \
+        "run '$RUN update$(update_opts) --yes' to apply the changes"
+    fi
+    ((rebuild != 1)) || rebuild_warning
+    if ! opt_set --yes; then
+      ask answer 'Apply? [y/N] '
+      # UQ-01: also an empty answer and the end of input
+      case ${answer,,} in y | yes) ;; *) return 0 ;; esac
+    fi
+  elif ((rebuild == 1)); then
+    rebuild_warning
+  fi
+  ((!dry)) || return 0
+  if ((rebuild == 1)); then
+    # CM-05: down with the old compose files, so that a service the new
+    # base removes or renames goes too; pm down takes the lock itself
+    release_lock
+    "$self" pm down ${con[@]+"${con[@]}"} || exit 1
+    acquire_lock
+    trap 'cleanup_fetch; on_exit' EXIT
+  fi
+  update_apply
+  # pm up of --rebuild takes the lock itself
+  release_lock
+  # the messages of ST-02, against the new snapshot
+  ((rebuild != 2)) || check_stale refuse
+  ((!rebuild)) || update_rebuild
 }
 
 completion_main() {

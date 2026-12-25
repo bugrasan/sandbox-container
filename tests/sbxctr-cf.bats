@@ -1437,7 +1437,7 @@ proj_line_error() {
   output_has_status "$PROJ_CFG OK"
   [[ "$output" != *"local files OK"* ]]
   [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: error: $BASE missing
-hint: run 'sbxctr.sh update'" ]
+hint: run 'sbxctr.sh update --base'" ]
 }
 
 @test "CF-02 CF-53 cf check is gone" {

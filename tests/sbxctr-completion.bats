@@ -569,15 +569,19 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 OUT-04 update offers --dry-run, --console, and --help, never --rebuild" {
+@test "CO-07 OUT-04 UQ-04 update offers its options, never --rebuild; --yes and --dry-run hide each other" {
   gen_completion
-  check_line "update " --dry-run --console --help
-  check_line "update --dry-run " --console --help
-  check_line "update --" --dry-run --console --help
+  check_line "update " --base --images --dry-run --yes --console --help
+  check_line "update --dry-run " --base --images --console --help
+  check_line "update --yes " --base --images --console --help
+  check_line "update -y " --base --images --console --help
+  check_line "update --base " --images --dry-run --yes --console --help
+  check_line "update --images " --base --dry-run --yes --console --help
+  check_line "update --" --base --images --dry-run --yes --console --help
   check_line "update --re"
-  check_line "update -" --dry-run --console --help
+  check_line "update -" --base --images --dry-run --yes --console --help
   check_line "update --console " auto tty plain
-  check_line "update --console plain " --dry-run --help
+  check_line "update --console plain " --base --images --dry-run --yes --help
 }
 
 @test "OUT-04 CO-07 doctor offers --console and --help" {

@@ -62,13 +62,13 @@ agent_bind() {
 ac6_conflict() {
   export SBXCTR_BASE_REF=dev
   base_change dev "sed -i '1s/.*/# base one/' sbx-base/squid.conf"
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "update 1: $stderr" >&2; return 1; }
   sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "shadow: $stderr" >&2; return 1; }
   sed -i '1s/.*/# local/' "$LOCAL/squid.conf"
   base_change dev "sed -i '1s/.*/# base two/' sbx-base/squid.conf"
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "update 2: $stderr" >&2; return 1; }
 }
 
@@ -216,7 +216,7 @@ Next steps:
   printf '# mine\n' >>"$LOCAL/squid.conf"
   cp "$LOCAL/squid.conf" "$TMP/mine"
   release_v9_squid
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   sbx shadow --ack squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -259,7 +259,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   make_shadow squid.conf
   make_shadow compose.podman.yaml
   release_v9_squid
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ]
   : >"$STUB_LOG"
   sbx up
@@ -302,7 +302,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   make_shadow squid.conf
   set_key project stale_shadow refuse
   release_v9_squid
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "squid.conf Stale base changed since the shadow" "run '$RUN_HINT diff squid.conf'"
   [[ $output != *"stale shadows:"* ]]
@@ -411,12 +411,12 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
 @test "DF-03 DF-04 AC6 a clean merge after a branch update exits 0" {
   export SBXCTR_BASE_REF=dev
   base_change dev 'printf "# base\n" >>sbx-base/squid.conf'
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   make_shadow squid.conf
   sed -i '1s/.*/# local first line/' "$LOCAL/squid.conf"
   base_change dev 'printf "# base again\n" >>sbx-base/squid.conf'
-  sbx update
+  sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   sbx diff squid.conf
   [ "$status" -eq 0 ] || { echo "status $status: $output" >&2; return 1; }
@@ -459,14 +459,14 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx config validate
   [ "$status" -eq 1 ]
   output_has_error "sbx-base/squid.conf was edited (hash differs from MANIFEST)" \
-    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
+    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow squid.conf', and reapply them"
 }
 
 @test "CM-09 a missing base file is an error" {
   remove_base acceptance.sh
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-base/acceptance.sh missing" "run '$RUN_HINT update'"
+  output_has_error "sbx-base/acceptance.sh missing" "run '$RUN_HINT update --base'"
 }
 
 @test "CM-09 BUG-17 a base file without a record in MANIFEST is an error whose fix keeps it" {
@@ -496,9 +496,9 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   local e="sbx-base/MANIFEST has an invalid file record: file"$'\t'"nohash"$'\t'"x.conf"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "$e" "run '$RUN_HINT update'"
+  output_has_error "$e" "run '$RUN_HINT update --base'"
   sbx shadow squid.conf
-  assert_error_hint "$e" "run '$RUN_HINT update'"
+  assert_error_hint "$e" "run '$RUN_HINT update --base'"
 }
 
 @test "CM-09 O99 a line of SHADOWS that is no record is an error with its fix" {
@@ -535,7 +535,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx config validate
   [ "$status" -eq 1 ]
   output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)" \
-    "copy the file away, run '$RUN_HINT update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
+    "copy the file away, run '$RUN_HINT update --base', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
 }
 
 @test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {
@@ -752,7 +752,7 @@ config_fails() {
 service "agent": variable X is missing; run it with X set'
   CONFIG_ERR_LINE='docker-compose config failed: service "agent": variable X is missing; run it with X set'
 }
-readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT update'"
+readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT update --base'"
 
 @test "CM-09 O99 config validate without docker-compose or jq names the fix" {
   local path=$PATH t
