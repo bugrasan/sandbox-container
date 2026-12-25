@@ -34,6 +34,7 @@ Changes for version 9: one option for the output form, a maximum width, and a hi
 - `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
 - A leading `~` in the environment value of a path key, such as `SBXCTR_CODE_DIR='~/code'`, and in `--dir` and `--code-dir` of `init` means the home folder; before, `init` created a folder named `~`
 - A config file that your user cannot read gives an error with a hint; before, commands stopped with a raw Bash error, and `config validate --project` without any message
+- Broker image 1.0.1: stopping the broker no longer hangs when the refresh loop misses the stop signal; before, it could wait until the container was killed, and its tokens then stayed valid until they expired
 
 ## [8] - 2026-12-24
 

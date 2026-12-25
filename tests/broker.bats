@@ -147,6 +147,21 @@ new_session() {
   python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
 }
 
+# Fails unless the new_session job $1 ends within 10 s; else kills its session.
+# The job is a shell whose only child leads the session, so ask ps for the child
+ends_in_10s() { # pid
+  local n=0 child
+  while kill -0 "$1" 2>/dev/null && [ "$n" -lt 500 ]; do
+    sleep 0.02
+    n=$((n + 1))
+  done
+  kill -0 "$1" 2>/dev/null || return 0
+  child=$(ps -A -o pid= -o ppid= | awk -v p="$1" '$2 == p { print $1; exit }')
+  kill -KILL -- "-${child:-$1}"
+  echo "run still alive 10 s after its command exited"
+  return 1
+}
+
 # Make a file N seconds old
 age_file() { # file seconds
   python3 -c 'import os,sys,time; t=time.time()-int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2"
@@ -1069,17 +1084,28 @@ runpy.run_path(sys.argv[0], run_name="__main__")'
   # own session, so a hung run and its sleeping loop can be killed together
   GH_APP_KEY=$KEY new_session gh-app-token run --refresh=900 my-repo \
     '{"contents":"read"}' -- true > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- &
-  local pid=$! n=0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 500 ]; do
-    sleep 0.02
-    n=$((n + 1))
-  done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill -- "-$pid"
-    echo "run still alive 10 s after its command exited"
-    return 1
-  fi
+  local pid=$!
+  ends_in_10s "$pid"
   wait "$pid"
+  grep -qx 'REVOKE ghs_1' "$LOG"
+}
+
+@test "run: a TERM that the refresh loop misses does not block the stop (BR-73)" {
+  # Bash can miss a TERM that comes just before its wait; this kill drops the
+  # first signal of the run, so the case does not depend on timing
+  cat > "$BATS_TEST_TMPDIR/env" <<EOF
+kill() {
+  if [ ! -e "$BATS_TEST_TMPDIR/dropped" ]; then : > "$BATS_TEST_TMPDIR/dropped"; return 0; fi
+  builtin kill "\$@"
+}
+EOF
+  BASH_ENV="$BATS_TEST_TMPDIR/env" GH_APP_KEY=$KEY new_session gh-app-token run \
+    --refresh=900 my-repo '{"contents":"read"}' -- true \
+    > "$BATS_TEST_TMPDIR/out" 2>&1 3>&- &
+  local pid=$!
+  ends_in_10s "$pid"
+  wait "$pid"
+  [ -e "$BATS_TEST_TMPDIR/dropped" ]
   grep -qx 'REVOKE ghs_1' "$LOG"
 }
 
