@@ -1060,7 +1060,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - the hints of status lines (OUT-08) and the hint of OUT-13 belong to the table, so they go to stdout
 - OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed
   - every status line with `!` or `✘`, of any command, has a hint (AD-83): the details say what is wrong, and a line `hint: <step>` below says what to do; with hints off, only this line is gone
-  - tty form: the hint starts in the details column, cyan by the color rule of OUT-04; plain form: a line of its own, without indentation
+  - tty form: the hint starts in the details column, or further left when a quoted command would not fit in W, cyan by the color rule of OUT-04; plain form: a line of its own, without indentation
   - consecutive status lines with the same hint print it once, below the last of them (HN-07)
   - a warning without a specific word uses `Warning`, with its text as details (O69), for example `<file>:<n>  Warning  line not checked: <line>`; other commands keep these warnings on stderr
   - the failed steps of `init` keep their hint on stderr, after the output of Git (V7-14)

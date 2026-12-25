@@ -2685,6 +2685,7 @@ EOF3
   command -v script >/dev/null || skip "script not installed"
   local cmd f files=(compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml)
   make_shadow squid.conf
+  make_shadow compose.podman.yaml
   for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
   release_v9_squid
   set_key project base_ref v9
@@ -2696,6 +2697,7 @@ EOF3
     tty_lines | grep -Eq "^ ✔ DRY-RUN MODE - ${f//./\\.} +Changed\$" || { echo "$output" >&2; return 1; }
   done
   tty_lines | grep -Eq '^ ! DRY-RUN MODE - squid\.conf +Stale ' || { echo "$output" >&2; return 1; }
+  tty_lines | grep -Eq "^ +'$RUN_HINT diff compose\.podman\.yaml'\$" || { echo "$output" >&2; return 1; }
   [[ $output != *"--console plain"* ]]
 }
 
@@ -2729,6 +2731,8 @@ EOF3
   printf -v cmd 'cd %q && %q config validate' "$DEMO" "$SCRIPT"
   run run_in_cols 80 "$cmd"
   tty_lines | grep -Fq "'git config --global user.email \"<email>\"'" || { echo "$output" >&2; return 1; }
+  # and the hint moves left, so that the terminal does not break it either
+  max_columns 80
 }
 
 @test "HN-06 OUT-08 the hint of a status line is cyan on a terminal" {

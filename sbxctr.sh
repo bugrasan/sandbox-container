@@ -895,16 +895,25 @@ st_print() {
 }
 
 # OUT-08: prints the kept hint, if any, on stdout: in the tty form wrapped in
-# the details column, where quoted commands stay whole, else as it is
+# the details column, else as it is. Quoted commands stay whole; when one is
+# wider than the details column, the hint starts further left, as the
+# terminal would break the command at its edge
 st_hint() {
-  local h=$ST_HINT pad
+  local h=$ST_HINT pad l col=$ST_COL
+  local -a ls
   ST_HINT=''
   { [ -n "$h" ] && hints_on; } || return 0
   h="hint: $h"
   if con_tty 1; then
-    con_wrap "$h" $((CON_W[1] - ST_COL)) 0
-    st_det "$WRAP" "$ST_COL"
-    printf -v pad '%*s' "$ST_COL" ''
+    con_wrap "$h" $((CON_W[1] - col)) 0
+    mapfile -t ls <<<"$WRAP"
+    for l in "${ls[@]}"; do
+      ((${#l} <= CON_W[1] - col)) || col=$((CON_W[1] - ${#l}))
+    done
+    # 3 is the column of the object; only a command wider than W is too wide
+    ((col >= 3)) || col=3
+    st_det "$WRAP" "$col"
+    printf -v pad '%*s' "$col" ''
     h=$pad$ST_DET
   fi
   con_put 1 36 "$h"
