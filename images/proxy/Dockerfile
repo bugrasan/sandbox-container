@@ -1,6 +1,6 @@
-# Proxy sidecar (IMG-01): Squid plus socat on the Microsoft Debian base image.
+# Proxy sidecar (IMG-01): Squid plus socat on the slim Debian base image.
 # Debian's `proxy` account is UID/GID 13, which the compose file relies on (IMG-04).
-FROM mcr.microsoft.com/devcontainers/base:trixie
+FROM docker.io/library/debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 

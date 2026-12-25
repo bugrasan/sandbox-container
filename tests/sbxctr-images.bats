@@ -767,3 +767,10 @@ STUB
   [ "${lines[0]}" = 'ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest' ]
   [ "${lines[1]}" = 'FROM ${BASE_IMAGE}' ]
 }
+
+@test "IMG-01 IMG-04 the proxy image uses the slim Debian base and checks UID and GID 13" {
+  local f=$FIXTURE/checkout/images/proxy/Dockerfile
+  grep -qxF 'FROM docker.io/library/debian:trixie-slim' "$f"
+  grep -qF '[ "$(id -u proxy)" = 13 ] && [ "$(id -g proxy)" = 13 ]' "$f"
+  grep -qxF 'USER 13:13' "$f"
+}
