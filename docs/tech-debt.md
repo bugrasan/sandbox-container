@@ -5,7 +5,7 @@ TD-01 to TD-09 and TD-11 to TD-23 are not workarounds for upstream defects, so n
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
 TD-22 lists edge cases that the review of AD-78 to AD-81 found and the maintainer accepted.
-TD-03 is resolved and stays here as a record.
+TD-03 and TD-23 are resolved and stay here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-01 – Docker UID remap changes owners only under `/home/vscode`
@@ -212,12 +212,7 @@ These cases are judged too rare for more code:
 - Idea for the first three: a unique ID per project, issue [#53](https://github.com/bugrasan/sandbox-container/issues/53)
 - Decisions: [AD-78](arch-decisions.md#ad-78--the-project-name-is-a-setting-and-repos-are-independent-of-it), [AD-81](arch-decisions.md#ad-81--two-checks-for-a-snapshot-that-does-not-match-sbxctr)
 
-## TD-23 – the broker socket has a short connection queue (BUG-06)
+## TD-23 – the broker socket has a short connection queue (BUG-06, resolved)
 
-- `images/broker/broker-entrypoint` starts `socat UNIX-LISTEN` without `backlog=`, so at most 5 connections wait in the queue (`listen(5, 5)` with `socat` 1.8.0.0)
-- The macOS cell of `gh-test` failed once in [run 51709695841](https://github.com/bugrasan/sandbox-container/actions/runs/51709695841): the test `entrypoint: serves the token; client reads it; key FIFO is created` opens 20 connections at once, and 2 of them got `Connection refused`
-- Unverified: macOS refuses a connection when the queue is full, while Linux lets it wait
-- Impact: the macOS cell can fail by chance; the broker itself runs in a Linux container, where all tests pass
-- Why accepted: no known effect on users, and the fix needs a new broker image
-- Workaround: run the failed cell again
-- Fix: add `backlog=` with at least 20 to `UNIX-LISTEN` in `broker-entrypoint`, and raise `images/broker/VERSION` (RL-07)
+- `images/broker/broker-entrypoint` started `socat UNIX-LISTEN` without `backlog=`, so at most 5 connections waited in the queue; the macOS cell of `gh-test` failed when a test opened 20 at once ([run 51709695841](https://github.com/bugrasan/sandbox-container/actions/runs/51709695841))
+- Resolved in broker image 1.0.2: `backlog=64`

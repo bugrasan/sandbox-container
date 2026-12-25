@@ -64,11 +64,12 @@ export GH_APP_KEY_FIFO="$keydir/key.fifo"
 set_state waiting
 
 # Each connection gets the current token file content, then the socket closes;
-# max-children caps parallel connections so the agent cannot exhaust the broker
+# max-children caps parallel connections so the agent cannot exhaust the broker;
+# up to backlog more wait for their turn (socat default: 5)
 umask 022
 # shellcheck disable=SC2016
 exec gh-app-token run --refresh="${BROKER_REFRESH:-2700}" \
   "$BROKER_REPOS" "$BROKER_PERMS" -- \
   timeout "${BROKER_MAX_RUNTIME:-4h}" \
-  socat "UNIX-LISTEN:${BROKER_SOCK:-/run/broker/token.sock},fork,max-children=${BROKER_MAX_CLIENTS:-8},mode=666,unlink-early" \
+  socat "UNIX-LISTEN:${BROKER_SOCK:-/run/broker/token.sock},fork,max-children=${BROKER_MAX_CLIENTS:-8},backlog=64,mode=666,unlink-early" \
   SYSTEM:'cat "$GH_TOKEN_FILE"'

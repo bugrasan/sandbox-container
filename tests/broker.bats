@@ -534,6 +534,26 @@ b64url_decode() {
   done
 }
 
+@test "entrypoint: 20 connections can wait while the broker is busy (BR-22)" {
+  start_broker
+  # A stopped listener accepts nothing, so each connection has to wait
+  local pids
+  pids=$(pgrep -f "UNIX-LISTEN:$SOCK")
+  # shellcheck disable=SC2086
+  kill -STOP $pids
+  # non-blocking: a full queue is an error at once, on Linux and on macOS
+  run python3 -c 'import socket,sys
+held=[]
+for i in range(20):
+    s=socket.socket(socket.AF_UNIX); s.setblocking(False)
+    try: s.connect(sys.argv[1])
+    except OSError as e: sys.exit(f"connection {i+1}: {e.strerror}")
+    held.append(s)' "$SOCK"
+  # shellcheck disable=SC2086
+  kill -CONT $pids
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "entrypoint: TERM exits 143, revokes, and removes the socket" {
   start_broker
   kill -TERM "$BROKER_PID"

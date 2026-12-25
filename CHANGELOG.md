@@ -11,6 +11,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 ### Fixed
 
 - Broker image 1.0.1: stopping the broker no longer hangs when the refresh loop misses the stop signal; before, it could wait until the container was killed, and its tokens then stayed valid until they expired
+- Broker image 1.0.2: up to 64 connections to the broker socket can wait while it is busy, before 5
 
 ## [8] - 2026-12-24
 
