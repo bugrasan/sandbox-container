@@ -8,8 +8,32 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+The script is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
+
+Changes for version 9: one option for the output form, a maximum width, and a hint for every warning; the decisions are AD-82 to AD-84 in `docs/arch-decisions.md`.
+
+### Added
+
+- Option `--console auto|tty|plain` and env `SBXCTR_CONSOLE` for every command except `help`, `dk`, `exec`, and `diff` (AD-82); `auto` picks `tty` on a terminal, unless `TERM` is `dumb`, else `plain`
+- Every warning, and every warning and error line of `config validate`, `doctor`, and other commands, has a `hint:` line directly below it (AD-83)
+
+### Changed
+
+- On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
+- `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
+- Unknown sections of a config file are one warning with their line numbers, and so are unknown keys
+- Generated config files write a key as `#key = "..."` and an explanation as `# text`, so the two are easy to tell apart (AD-84)
+- `enabled` and the keys that you must set come first in `[broker]` of generated files, `config show`, and `config keys` ([issue #15](https://github.com/bugrasan/sandbox-container/issues/15))
+
+### Removed
+
+- Option `--progress` and env `SBXCTR_PROGRESS`; use `--console` and `SBXCTR_CONSOLE`
+
 ### Fixed
 
+- `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
+- A leading `~` in the environment value of a path key, such as `SBXCTR_CODE_DIR='~/code'`, and in `--dir` and `--code-dir` of `init` means the home folder; before, `init` created a folder named `~`
+- A config file that your user cannot read gives an error with a hint; before, commands stopped with a raw Bash error, and `config validate --project` without any message
 - Broker image 1.0.1: stopping the broker no longer hangs when the refresh loop misses the stop signal; before, it could wait until the container was killed, and its tokens then stayed valid until they expired
 - Broker image 1.0.2: up to 64 connections to the broker socket can wait while it is busy, before 5
 

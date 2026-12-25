@@ -23,7 +23,7 @@ fixture_template() {
 
 # The git and file part of fixture_template, in folder $1; $2 is the final
 # template folder. base.git is a bare clone of the checkout commit with the
-# annotated tag v8 (VERSION 7, the default base_ref of SY-01) and the branch
+# annotated tag v8 (the default base_ref of the pinned VERSION, SY-01) and the branch
 # dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
 build_template() {
   local wip=$1 tpl=$2 sha p demo
@@ -97,6 +97,8 @@ setup_fixture() {
   # install detects the completion shell from SHELL (IM-07); a neutral value
   # keeps tests from writing completion files unless they ask for it
   export SHELL=/bin/sh
+  # OUT-04: auto takes the plain form on a dumb terminal
+  export TERM=xterm
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
     SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
     SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_ALIASES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
@@ -122,7 +124,7 @@ setup_fixture() {
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
     STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
-    SBXCTR_PROGRESS STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
+    SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -130,6 +132,9 @@ setup_fixture() {
   mkdir -p "$TMP/bin"
   cp "$FIXTURE/checkout/sbxctr.sh" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh
+  # The base snapshot of the fixture is release v8, so the script is too: the
+  # tests do not depend on the repository version, which can be a dev build
+  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8/' "$SCRIPT"
   DEMO=$TMP/_demo
   BASE=$DEMO/sbx-base
   LOCAL=$DEMO/sbx-local
@@ -355,6 +360,13 @@ fake_sha() {
   echo "${s%% *}"
 }
 
+# Gives $SCRIPT the version of the repository script back, which setup pins
+repo_version() {
+  local line
+  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
+  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
+}
+
 # --- running the script ---
 
 # Runs the script with stdout in $output and stderr in $stderr
@@ -381,13 +393,31 @@ ere() {
   sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"
 }
 
-# Fails unless stdout has the plain status line $1 (OUT-01); no line shows an
-# elapsed time (OUT-03, O77)
+# Fails unless stdout has the plain status line $1 (OUT-01), with the hint $2
+# if given; no line shows an elapsed time (OUT-03, O77)
 output_has_status() {
   grep -Fxq -- "$1" <<<"$output" || {
     printf 'stdout lacks the status line: %s\nstdout:\n%s\n' "$1" "$output" >&2
     return 1
   }
+  (($# < 2)) || next_hint "$1" "$2" "$output"
+}
+
+# Fails unless the first hint line after line $1 of text $3 is "hint: $2";
+# lines between them share this hint (HN-07)
+next_hint() {
+  local got
+  got=$(L=$1 awk 'p && /^hint: / { print; exit } $0 == ENVIRON["L"] { p = 1 }' <<<"$3")
+  [ "$got" = "hint: $2" ] || {
+    printf 'after "%s"\nwant: hint: %s\ngot:  %s\ntext:\n%s\n' "$1" "$2" "$got" "$3" >&2
+    return 1
+  }
+}
+
+# Fails unless stderr has the warning $1 and its hint is $2 (HN-01, HN-07)
+warned() {
+  stderr_has_line "sbxctr.sh: warning: $1" &&
+    next_hint "sbxctr.sh: warning: $1" "$2" "$stderr"
 }
 
 # Fails unless stdout has the status lines $@ (as output_has_status reads
@@ -408,28 +438,33 @@ assert_status_order() {
 # "<subject> Error <details>" for the problem text $1 of the rule: <details>,
 # "<subject> <details>", "<subject>: <details>", or "<subject>:<details>"
 # must be $1, so the rule may put any leading part of the text (such as a
-# file, or a file and its line number) into the subject column
+# file, or a file and its line number) into the subject column. With $2, the
+# hint of the line must be $2 (OUT-08)
 output_has_error() {
-  error_match "$1" ''
+  error_match "$1" '' "${2-}"
 }
 
 # Like output_has_error, but the text only has to start with $1
 output_has_error_start() {
-  error_match "$1" '*'
+  error_match "$1" '*' "${2-}"
 }
 
-# The matcher of output_has_error: text $1, then '' (whole) or '*' (start)
+# The matcher of output_has_error: text $1, then '' (whole) or '*' (start),
+# and hint $3, if any
 error_match() {
-  local l s d w=$1 tail=$2
+  local l s d w=$1 tail=$2 found=0
   while IFS= read -r l; do
     [[ $l =~ ^(.+)\ Error\ (.+)$ ]] || continue
     s=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]}
     if [ -z "$tail" ]; then
-      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && return 0
+      [[ $d == "$w" || "$s $d" == "$w" || "$s: $d" == "$w" || "$s:$d" == "$w" ]] && found=1
     else
       [[ $d == "$w"* || "$s $d" == "$w"* || "$s: $d" == "$w"* || "$s:$d" == "$w"* ]] &&
-        return 0
+        found=1
     fi
+    ((found)) || continue
+    [ -z "$3" ] || next_hint "$l" "$3" "$output"
+    return
   done <<<"$output"
   printf 'stdout lacks the Error status line for: %s\nstdout:\n%s\n' "$w" "$output" >&2
   return 1
@@ -476,12 +511,23 @@ no_color_codes() {
   }
 }
 
+# Prints an ERE for path $1 in a table cell: whole, or cut at its start
+# (OUT-12) with at least its last 25 characters. The temp folders of macOS are
+# so long that paths below them do not fit in 120 columns
+cell_ere() {
+  local tail=$1
+  ((${#1} <= 25)) || tail=${1: -25}
+  printf '(%s|\.\.\.[^ ]*%s)' "$(ere "$1")" "$(ere "$tail")"
+}
+
 # Prints stdout of the tty form (OUT-01, OUT-03) as the terminal shows it:
 # per line only the part after the last \r (a working line that a status
-# line erased), and without a trailing \r of a pseudo terminal
+# line erased), and without a trailing \r of a pseudo terminal. macOS script
+# writes "^D" and two backspaces before the first line (see run_tty_clean)
 tty_lines() {
   local l
   while IFS= read -r l; do
+    l=${l//'^D'$'\b\b'/}
     l=${l%$'\r'}
     l=${l##*$'\r'}
     l=${l#$'\e[2K'}
@@ -1310,6 +1356,21 @@ run_in_tty() {
   else
     script -q /dev/null bash -c "$1"
   fi
+}
+
+# Like run_in_tty, for command $2 on a terminal that is $1 columns wide (OUT-11)
+run_in_cols() { run_in_tty "stty cols $1; $2"; }
+
+# Fails unless every line of $output, as the terminal shows it, has at most $1
+# columns; color codes do not count
+max_columns() {
+  local l re=$'\e\\[[0-9;]*m'
+  while IFS= read -r l; do
+    while [[ $l =~ $re ]]; do l=${l/"${BASH_REMATCH[0]}"/}; done
+    # one character each, also in a C locale, where ${#l} counts bytes
+    l=${l/@(✔|✘|…)/x}
+    ((${#l} <= $1)) || { echo "${#l} columns, not $1: '$l'" >&2; return 1; }
+  done < <(tty_lines)
 }
 
 # Turns the broker on for the fixture (S13): app keys in [broker] of the

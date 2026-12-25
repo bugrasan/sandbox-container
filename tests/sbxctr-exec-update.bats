@@ -80,7 +80,8 @@ STUB
   chmod +x "$TMP/stubs/docker-compose"
 }
 
-WARNING='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost'
+WARNING='warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost
+hint: to keep the containers, run '\''sbxctr.sh update'\'' without --rebuild'
 
 # ===== exec =====
 
@@ -386,7 +387,7 @@ Fetch the base snapshot again and list the shadows that became stale.
 
 Options:
 $(opt_line '--dry-run' 'update: change nothing; gen: print to stdout')
-$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')
+$(opt_line '--console <form>' 'output form: auto, tty, or plain')
 $(opt_line '-h, --help' 'show this help')
 
 Exit codes: 0 ok, 1 error, 2 usage"
@@ -401,8 +402,8 @@ Exit codes: 0 ok, 1 error, 2 usage"
 sbx-base/ Up to date v8" ]
 }
 
-@test "OUT-01 OUT-04 update --progress tty: the done glyph, and the working line erased" {
-  run --separate-stderr "$SCRIPT" update --progress tty
+@test "OUT-01 OUT-04 update --console tty: the done glyph, and the working line erased" {
+  run --separate-stderr "$SCRIPT" update --console tty
   [ "$status" -eq 0 ]
   local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v8\$"
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
@@ -419,14 +420,14 @@ sbx-base/ Up to date v8" ]
   [[ $output != *"changed:"* ]]
 }
 
-@test "OUT-04 update: an invalid --progress is a usage error; an invalid env warns" {
-  run "$SCRIPT" update --progress maybe
+@test "OUT-04 update: an invalid --console is a usage error; an invalid env warns" {
+  run "$SCRIPT" update --console maybe
   [ "$status" -eq 2 ]
-  assert_usage_output 'update: --progress takes auto, plain, or tty' update
-  export SBXCTR_PROGRESS=maybe
+  assert_usage_output 'update: --console takes auto, tty, or plain' update
+  export SBXCTR_CONSOLE=maybe
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_PROGRESS is 'maybe'; using auto"
+  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'maybe'; using auto"
   output_has_status "sbx-base/ Up to date v8"
 }
 
@@ -514,11 +515,14 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   base_lock
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
-  stderr_has_line "sbxctr.sh: warning: sbx-base/compose.podman.yaml is missing; update restores it"
-  stderr_has_line "sbxctr.sh: warning: sbx-base/extra.txt is not in MANIFEST; update removes it"
+  warned "sbx-base/squid.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
+  warned "sbx-base/compose.podman.yaml is missing; update restores it" \
+    "to change a base file, run '$RUN_HINT shadow <file>' instead of removing it"
+  warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
+    "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
   # one line per file, in name order
-  [ "$(cut -d/ -f2 <<<"$stderr" | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
+  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
   # the update still replaces sbx-base/
   [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
   [ -f "$BASE/compose.podman.yaml" ]
@@ -532,9 +536,9 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ ! -r "$BASE/squid.conf" ] || skip "running as root: every file is readable"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/squid.conf was edited; update replaces it; to keep the edits, copy the file away, run update, then '$RUN_HINT shadow squid.conf' and reapply them"
+  warned "sbx-base/squid.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update', then '$RUN_HINT shadow squid.conf', and reapply them"
   [[ $stderr != *error* ]]
-  no_hint
 }
 
 @test "CM-05 MF-01 update warns about an edited file below sbx-base/images/" {
@@ -608,6 +612,17 @@ first_line() {
     { cat "$STUB_LOG" >&2; return 1; }
   run ! grep -q '^podman|build' "$STUB_LOG"
   run ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
+}
+
+@test "UP-09 OUT-04 --rebuild passes an explicit --console on to pm down and pm up" {
+  # each run of the script warns about the env value; an explicit form does not
+  export SBXCTR_CONSOLE=loud
+  run --separate-stderr "$SCRIPT" update --rebuild --console plain
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$stderr" = "$WARNING" ]
+  run --separate-stderr "$SCRIPT" update --rebuild
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "SBXCTR_CONSOLE is 'loud'" <<<"$stderr")" -eq 3 ]
 }
 
 @test "UP-09 V7-16 CM-05 --rebuild builds the services with a build key and pulls the others" {
@@ -697,10 +712,10 @@ first_line() {
   output_has_line "sbx-base/ Fetching $BASE_REPO at v9"
 }
 
-@test "CM-05 OUT-03 --rebuild --progress tty: the warning never lands in the working line" {
+@test "CM-05 OUT-03 --rebuild --console tty: the warning never lands in the working line" {
   release_v9_squid
   # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" update --rebuild --progress tty
+  run "$SCRIPT" update --rebuild --console tty
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline, then the warning; the Updated line
   # comes after pm down and the swap
@@ -910,7 +925,8 @@ rebuild_no_change() {
   unset NO_COLOR
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[38;5;208m'"$WARNING"$'\e[0m'* ]]
+  [[ "$output" == *$'\e[38;5;208m'"${WARNING%%$'\n'*}"$'\e[0m'* ]]
+  [[ "$output" == *$'\e[36m'"${WARNING#*$'\n'}"$'\e[0m'* ]]
 }
 
 @test "UP-10 NO_COLOR keeps the warning plain on a terminal" {
@@ -918,7 +934,7 @@ rebuild_no_change() {
   export NO_COLOR=1
   run run_in_tty "'$SCRIPT' update --rebuild </dev/null"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$WARNING"* ]]
+  [[ $(tty_lines) == *"$WARNING"* ]]
   # NO_COLOR drops colors only; the tty erase code of OUT-03 may stay
   no_color_codes
 }

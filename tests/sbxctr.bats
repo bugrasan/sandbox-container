@@ -203,7 +203,8 @@ teardown() {
   : >"$PROJFILE"
   run --separate-stderr "$SCRIPT" ps
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'name' is a project setting; put it in the sbxctr.toml of the project"
+  warned "$CONF:2: 'name' is a project setting" \
+    "put it in the sbxctr.toml of the project"
   hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
 }
 
@@ -296,11 +297,11 @@ installed_copy() {
   write_conf '[project]' 'bogus = "1"'
   run --separate-stderr "$SCRIPT" ps
   [ "$status" -eq 0 ]
-  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+  [ "$(grep -c "warning: .*unknown key" <<<"$stderr")" -eq 1 ]
   [[ "$stderr" == "sbxctr.sh: warning: $CONF:2: unknown key"* ]]
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$(grep -c "unknown key" <<<"$stderr")" -eq 1 ]
+  [ "$(grep -c "warning: .*unknown key" <<<"$stderr")" -eq 1 ]
 }
 
 @test "context: an installed copy in a folder named sandbox finds the project" {
@@ -815,7 +816,7 @@ tag_version() {
   write_proj '[agent]' 'runtime = "docker"'
   run_load
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$PROJFILE:2: 'runtime' belongs in [project]"* ]]
+  [[ "$stderr" == *"$PROJFILE:2: 'runtime' is not a key of [agent]"$'\n'"hint: move it to [project]"* ]]
   runtime_is_podman
 }
 
@@ -958,11 +959,16 @@ tag_version() {
   [ "$status" -eq 0 ]
 }
 
-@test "V7-18 install: the plain repository version installs without --force" {
-  run "$SCRIPT" install
+@test "V7-18 install: the repository version 9-dev installs only with --force" {
+  repo_version
+  run --separate-stderr "$SCRIPT" install
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"install: version 9-dev is a tagged build"* ]]
+  [ ! -e "$HOME/.local/bin/sbxctr.sh" ]
+  run "$SCRIPT" install --force
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  grep -qx 'readonly VERSION=8' "$HOME/.local/bin/sbxctr.sh"
+  grep -qx 'readonly VERSION=9-dev' "$HOME/.local/bin/sbxctr.sh"
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {
@@ -986,9 +992,9 @@ tag_version() {
 $TMP/ibin/sbxctr Linked" ]
 }
 
-@test "OUT-01 OUT-10 install --progress tty: done glyphs and aligned columns" {
+@test "OUT-01 OUT-10 install --console tty: done glyphs and aligned columns" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress tty
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr.sh") +Installed *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   grep -Eq "^ ✔ $(ere "$TMP/ibin/sbxctr") +Linked *\$" <<<"$(tty_lines)"
@@ -996,10 +1002,21 @@ $TMP/ibin/sbxctr Linked" ]
   no_color_codes
 }
 
-@test "OUT-04 install: an invalid --progress is a usage error and installs nothing" {
+@test "OUT-12 OUT-13 install: two long targets that differ at the end stay distinguishable" {
+  local d=$TMP/a-long-install-folder-name-for-this-test/with-another-long-folder-name/and-one-more
+  run --separate-stderr "$SCRIPT" install --install-dir "$d" --aliases sc --no-completion --console tty
+  [ "$status" -eq 0 ]
+  max_columns 120
+  grep -Eq '^ ✔ \.\.\..*/sbxctr\.sh +Installed$' <<<"$output" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ \.\.\..*/sbxctr +Linked$' <<<"$output"
+  grep -Eq '^ ✔ \.\.\..*/sc +Linked$' <<<"$output"
+  [ "$(tail -n 1 <<<"$output")" = "hint: use '--console plain' to see the full content" ]
+}
+
+@test "OUT-04 install: an invalid --console is a usage error and installs nothing" {
   plain_version
-  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --progress x
-  assert_usage_error 'install: --progress takes auto, plain, or tty' install
+  run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --console x
+  assert_usage_error 'install: --console takes auto, tty, or plain' install
   [ ! -e "$TMP/ibin" ]
 }
 
@@ -1110,7 +1127,7 @@ $TMP/ibin/sbx Linked" ]
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion
   [ "$status" -eq 0 ]
   [ -L "$TMP/ibin/sc" ] && [ -L "$TMP/ibin/ok" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: skipping alias 'a/b': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: skipping alias 'a/b': the name is invalid"$'\n'"hint: use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"* ]]
   [[ "$stderr" == *"skipping alias 'sbxctr': the name is reserved"* ]]
   [[ "$stderr" == *"skipping alias 'sc': listed twice"* ]]
 }
@@ -1141,12 +1158,12 @@ $TMP/ibin/sbx Linked" ]
   plain_version
   SHELL=/usr/bin/fish run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: SHELL is '/usr/bin/fish', not bash or zsh; no completion installed (use --completion)"* ]]
+  [[ "$stderr" == *"sbxctr.sh: warning: SHELL is '/usr/bin/fish', not bash or zsh; no completion installed"$'\n'"hint: use '--completion bash' or '--completion zsh'"* ]]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ] && [ ! -e "$XDG_DATA_HOME/zsh" ]
   [ -f "$TMP/ibin/sbxctr.sh" ]
   SHELL= run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"SHELL is '', not bash or zsh; no completion installed (use --completion)"* ]]
+  [[ "$stderr" == *"SHELL is '', not bash or zsh; no completion installed"* ]]
   unset SHELL
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --force
   [ "$status" -eq 0 ]
@@ -1218,7 +1235,8 @@ $h/.local/share/zsh/site-functions/_sbxctr Written
 
 add this line to ~/.zshrc before compinit:
   fpath=($h/.local/share/zsh/site-functions \$fpath)" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $h/bin is not on PATH"* ]]
+  warned "$h/bin is not on PATH" \
+    "add this line to the startup file of your shell: 'export PATH=\"$h/bin:\$PATH\"'"
 }
 
 @test "IM-05 install: --install-dir wins over the env var and the config file" {
@@ -1255,6 +1273,53 @@ add this line to ~/.zshrc before compinit:
   run "$SCRIPT" install
   [ "$status" -eq 0 ]
   [ -f "$HOME/c/sbxctr.sh" ]
+}
+
+# Runs install with args $@ into $TMP/i/bin, whose text has extra slashes, and
+# fails when a printed path or a link differs from the clean path (PA-01)
+clean_install() {
+  local d=$TMP/i/bin
+  run --separate-stderr "$SCRIPT" install --aliases=sc "$@"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$output" = "$d/sbxctr.sh Installed
+$d/sbxctr Linked
+$d/sc Linked" ] || { echo "$output" >&2; return 1; }
+  [[ $stderr == *"warning: $d is not on PATH"* && $stderr != *//* ]] ||
+    { echo "$stderr" >&2; return 1; }
+  rm -r "$TMP/i"
+}
+
+@test "PA-01 install: a trailing slash and double slashes are removed from every source" {
+  plain_version
+  local v
+  for v in "$TMP/i/bin/" "$TMP/i/bin//" "$TMP//i///bin"; do
+    clean_install --no-completion --install-dir "$v"
+    SBXCTR_INSTALL_DIR=$v clean_install --no-completion
+    write_conf '[user]' "install_dir = \"$v\""
+    clean_install --no-completion
+    rm "$CONF"
+  done
+}
+
+@test "PA-01 install: the completion folders have no double slashes" {
+  plain_version
+  XDG_DATA_HOME=$TMP/x// run --separate-stderr "$SCRIPT" install --install-dir "$TMP/i/bin" --completion bash,zsh
+  [ "$status" -eq 0 ]
+  output_has_line "$TMP/x/bash-completion/completions/sbxctr.sh Written"
+  output_has_line "$TMP/x/zsh/site-functions/_sbxctr Written"
+  [ -f "$TMP/x/zsh/site-functions/_sbxctr" ]
+  [[ $output != *//* ]]
+}
+
+@test "PA-01 install: the slashes are removed after ~/ is expanded, also in the default" {
+  plain_version
+  run --separate-stderr "$SCRIPT" install --no-completion --install-dir '~//a/'
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/a/sbxctr.sh Installed" ]
+  # HOME with a trailing slash gives the default folder
+  HOME=$HOME/ run --separate-stderr "$SCRIPT" install --no-completion
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.local/bin/sbxctr.sh Installed" ]
 }
 
 @test "IM-09 install: an existing copy needs --force and is replaced atomically" {

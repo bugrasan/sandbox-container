@@ -91,6 +91,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - missing required option: `<cmd>: <opt> required` or `<cmd>: <a> or <b> required`
 - ER-03 Runtime errors (exit 1) print one line `<PROG>: error: <message>` to stderr, with no `see` line
 - ER-04 Warnings print `<PROG>: warning: <message>` to stderr and do not change the exit code; on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, the line is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`; `config validate` errors stay uncolored
+  - a hint line follows each warning (HN-01 of `docs/spec-layout-v2.md`)
 - ER-05 (superseded by OUT-10 for version 8) Success messages stay as today: `<PROG>: wrote <path>`, `<PROG>: linked <path>`, `<PROG>: installed <path>` on stdout, and `saved <backup>`, `created local/<f>`, `kept local/<f>`, `wrote local/<f>` on stdout without prefix (unchanged)
 - ER-06 Help output goes to stdout with exit 0 in every case (H-01); no usage text goes to stderr any more
 - ER-07 The error for a missing project (unchanged except names), exit 1:
@@ -367,7 +368,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - with both scopes and no project, the project scope is skipped without an error
   - with `--project` and no project, the command dies with ER-07, exit 1
   - `policy` and `mounts` always need a project (ER-07) and the project checks of `load_context` (unchanged): valid name, `sandbox/`, `sandbox/sbxctr.sh`, `sandbox/local/`; they run with the working folder `sandbox/`
-- CF-07 TOML parse warnings (`<file>:<n>: <reason>`, spec-toml-config S4) print once per file to stderr as `<PROG>: warning: <file>:<n>: <reason>` before the command output (unchanged)
+- CF-07 TOML parse warnings (`<file>:<n>: <reason>`, spec-toml-config S4) print once per file to stderr as `<PROG>: warning: <file>:<n>: <reason>` before the command output, each with a hint; they wait until the file is read (HN-02, HN-07, and HN-08 of `docs/spec-layout-v2.md`)
 - CF-08 Every diff goes from the current or local file (old side, `---`, `-` lines) to the template or new result (new side, `+++`, `+` lines)
 
   | path | rule | old side: label, file | new side: label, file |
@@ -509,7 +510,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
   - mount problems print as `<PROG>: error: <msg>` on stderr
   - success prints `<PROG>: local files OK (<n> mounts)` on stdout
 - CF-54 `--user` never reads the policy files and needs no project
-- CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting; put it in <U>`, and `validate` exits 1
+- CF-55 A user-only key in `P` is a parser problem of CF-52: `<PROG>: error: <P>:<n>: '<key>' is a user setting` with the hint `put it in <U>`, and `validate` exits 1
   - `<U>` is the real user file path; outside `validate` the same text is a warning (CF-07)
 - CF-56 Start check, when `P` is in scope, after the policy check: runs the settings checks of `up` and `start` – `proxy_timeout` (IM-15) always, and with the broker on (setting from `U` and `P`) the broker settings and preflight (CFG-10, CFG-11, CFG-21)
   - uses the one shared function that `up`, `start`, `broker-restart`, and `broker-check` use, so the rules exist once
@@ -706,7 +707,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - it prints the warning of UP-10 to stderr, then runs the equivalents of `pm down` and `pm up --build`, in this order
   - the pm steps run as child processes; when `pm down` fails, the script exits 1 without running `pm up --build`
   - there is no prompt
-- UP-10 Warning text, one line: `warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`
+- UP-10 Warning text, one line: `warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost`, with the hint `to keep the containers, run '<PROG> update' without --rebuild`
   - on a terminal on stderr (`[ -t 2 ]`) without `NO_COLOR` set, it is wrapped in the 256-color orange `\e[38;5;208m` ... `\e[0m`
   - otherwise it prints without escape codes
   - it is not prefixed by `<PROG>: `
@@ -740,15 +741,15 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
     - reserved: `<cmd>: alias '<n>' is reserved`
     - duplicate: `<cmd>: --aliases lists '<n>' twice` (OP-12)
   - in the key or env, a bad item is skipped with a warning (ER-04) and the other items are used:
-    - invalid: `skipping alias '<n>': use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
-    - reserved: `skipping alias '<n>': the name is reserved`
-    - duplicate: `skipping alias '<n>': listed twice`
+    - invalid: `skipping alias '<n>': the name is invalid` with the hint `use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
+    - reserved: `skipping alias '<n>': the name is reserved` with the hint `remove it from the key aliases; it works without an alias`
+    - duplicate: `skipping alias '<n>': listed twice` with the hint `remove one of them from the key aliases`
   - `<cmd>` is `install` or `completion`
 - IM-07 Completion shells
   - `--completion <list>`: the listed shells, in list order
   - `--no-completion`: no completion
   - neither: the basename of `$SHELL`; `bash` selects bash and `zsh` selects zsh, so `/bin/bash`, `/usr/bin/zsh`, and `/opt/homebrew/bin/bash` all match
-  - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`; `<value>` may be empty
+  - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed` with the hint `use '--completion bash' or '--completion zsh'`; `<value>` may be empty
   - the detection reads only `$SHELL`, never `$BASH_VERSION` (the script always runs in bash) or the parent process
 - IM-08 Targets, in this order
   1. `<dir>/sbxctr.sh`: a copy of `readlink -f "${BASH_SOURCE[0]}"`, mode 755
@@ -772,7 +773,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - a tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy `<dir>/sbxctr.sh`, are replaced without a backup
   - output per target on stdout (ER-05): the copy prints `<PROG>: installed <target>`, a completion file `<PROG>: wrote <target>`, each symlink `<PROG>: linked <target>`
 - IM-10 Hints
-  - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` (unchanged)
+  - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` with the hint `add this line to the startup file of your shell: 'export PATH="<dir>:$PATH"'`
   - zsh completion: the two `fpath` lines of CO-10, right after its `wrote` line (unchanged)
   - bash completion: no hint (unchanged)
 - IM-11 Example: `HOME=/home/u`, `XDG_DATA_HOME` and `BASH_COMPLETION_USER_DIR` unset, `PROG` `sbxctr`, run `sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh`; stdout:
@@ -801,7 +802,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - an invalid value dies with exit 1 and the message `down_now_timeout '<value>' is invalid; use whole seconds from 1 to 3600`; no Compose command runs
   - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `down` without `--now` ignores an invalid `down_now_timeout`
   - the timeout applies to each container, not to the whole command; it replaces the stop grace periods of all services for this operation, including the broker
-  - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` and the command still runs; a project without a broker prints no warning
+  - warning: when `--now` is used and a broker container is present (the broker is on, or a broker container exists from an earlier run with the broker on), stderr gets the line `warning: down --now can stop the broker before it revokes its token` with the hint `run '<PROG> down' without --now to let the broker revoke it`, and the command still runs; a project without a broker prints no warning
   - `--now` does not promise token revocation or a graceful stop of the proxy; plain `down` keeps the stop grace periods of the compose files
   - the broker lock of IM-13 applies as for plain `down`
 - IM-13 Broker commands (`docs/spec-gh-token-broker.md`, CMD-01 to CMD-05, CMD-31 to CMD-35)
@@ -989,7 +990,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
        - `[agent] working_dir = "/workspaces/<repo>"`, when step 3 cloned the repo or found its folder (O72, O86); after a failed clone it stays commented out, because `up` refuses a missing folder
        - this step comes after the clone (O85), so an interrupted clone leaves no `sbxctr.toml` and `init --here` can run again
     5. fetch `sbx-base/` (SY-06) unless it exists with `MANIFEST`, a slow step: `sbx-base/  Fetching  <base-repo> at <base-ref>`, then `Fetched  <version>`; an existing snapshot: `sbx-base/  Exists  <version>`
-  - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph, after the label lines
+  - a host Git older than 2.48 adds the line `git  Outdated  <version> is older than 2.48; 'up' cannot set worktree.useRelativePaths` with the warning glyph and the hint `install Git 2.48 or later on the host`, after the label lines
   - failures (O52): a failed step 1, 2, or 4 prints its error line (OUT-01, `Error`) and stops `init` with exit 1, because the later steps need its result; a failed clone or fetch prints its error line and the run continues, ending with exit 1
     - the error line is the status line `✘ <object>  Error  <reason>`; no `<PROG>: error:` line repeats it
       - for a clone, `<reason>` is Git's last output line without a leading `fatal: ` or `error: `
@@ -1019,7 +1020,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
-- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=8`; `-v` prints `<PROG> version 8`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
+- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=<n>`, or `<n>-dev` between two releases; `-v` prints `<PROG> version <VERSION>`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
 - V7-21 Config sections of version 8 (T10, `docs/spec-toml-config.md`, S13, AD-74):
@@ -1029,7 +1030,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - `build` gets the option `--pull` (BI-04 of `docs/spec-layout-v2.md`); completion offers it for `build` and `pm build`
   - every help text, message, and completion text that says `broker = "on"` says `[broker] enabled = "on"`; in the verbatim help of V7-02 and H-06 the suffix `(needs broker = "on")` becomes `(needs [broker] enabled)`
 
-## OUT – output conventions (version 8, AD-77)
+## OUT – output conventions (AD-77, AD-82, AD-83)
 
 These rules hold for every `sbxctr` command; they replace the message texts that the rules listed in OUT-10 quote.
 They follow Docker Compose: a glyph, the object, then a capitalized status word ([compose](https://github.com/docker/compose): `cmd/display/tty_layout.go`, `cmd/display/plain.go`, `pkg/api/event.go`).
@@ -1039,32 +1040,49 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - plain form: `<object> <Status> <details>`, with single spaces and no glyph
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
-  - color in the tty form, by the rule of CF-09: `✔` green, `!` yellow, `✘` red, `-` plain
+  - color by the rule of OUT-04: `✔` green, `!` yellow, `✘` red, `-` plain
 - OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it
   - plain: the working line is a line of its own, before the status line
   - no line shows an elapsed time (O77, replaces O59), so the output of two equal runs is equal; a `TODO` comment in the code notes that a later `--verbose` or `--debug` option could show it
-- OUT-04 Progress mode: option `--progress <mode>` and env `SBXCTR_PROGRESS`, with `auto` (default), `plain`, or `tty`, as in BuildKit
-  - `auto` is `tty` when stdout is a terminal, else `plain`
-  - the option beats the env; an invalid option value is a usage error, `<cmd>: --progress takes auto, plain, or tty`, exit 2; an invalid env value warns `SBXCTR_PROGRESS is '<v>'; using auto` (O60)
-  - help lists `--progress <mode>` with the text `progress output: auto, plain, or tty`; completion offers `--progress` and, after it, `auto plain tty`
-  - commands with status lines take the option: `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `images lock`, `images update`, `install`, `completion` (its install form), and `doctor`; commands whose output comes from `docker-compose` do not
+- OUT-04 Console form (AD-82): option `--console <form>` and env `SBXCTR_CONSOLE`, with `auto` (default), `tty`, or `plain`
+  - `tty` and `plain` are the two forms; `auto` only picks one of them: `tty` when the stream is a terminal and `TERM` is not `dumb`, else `plain`
+  - with `auto`, stdout and stderr each pick by their own stream; an explicit form holds for both
+  - the option beats the env; an invalid option value is a usage error, `<cmd>: --console takes auto, tty, or plain`, exit 2; an invalid env value warns `SBXCTR_CONSOLE is '<v>'; using auto` (O60) with the hint `set SBXCTR_CONSOLE to auto, tty, or plain`
+  - help lists `--console <form>` with the text `output form: auto, tty, or plain`; completion offers `--console` and, after it, `auto tty plain`
+  - every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the env holds for all commands
+  - color needs the `tty` form, a terminal, and an unset `NO_COLOR`, on each stream for itself; `NO_COLOR` removes only the color
 - OUT-05 Label lines: `<Label>: <value>`, padded after the colon to the longest label of the block plus one space, as `git log` writes `Date:   ` next to `Author: `
 - OUT-06 Command blocks: a blank line (O67), `Next steps:` or another title line, then indented commands without a prefix and text as `# ` comments (AD-70); a `cd <dir>` line appears only when `pwd -P` is not `<dir>`
 - OUT-07 Diagnostics stay on stderr: `<PROG>: error: ...` for every error, with exit 1 and 2 (O106), `<PROG>: warning: ...`, and `hint: ...` (HN-01 of `docs/spec-layout-v2.md`); the program name shows who speaks between the lines of podman, Compose, and Git; status lines never carry the `<PROG>:` prefix (O62)
-- OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed; they print no `hint:` lines (O63, O65)
-  - every error line of `config validate` therefore says in its own text how to fix the problem (O99): the text that other commands print as the hint follows after `;`, for example `sbxctr.toml  Error  [project] name is not set in <root>/sbxctr.toml; add name = "app" under [project]`
-  - a warning without a specific word uses `Warning`, with its old text as details (O69): `<file>:<n>  Warning  line not checked: <line>`, `<target>  Warning  mount can expose personal gh credentials, which bypass the broker`, `<var>  Warning  IMAGES.lock pins <ref>, not <ref>; run '<PROG> images update'`; other commands keep these warnings on stderr
+  - the hints of status lines (OUT-08) and the hint of OUT-13 belong to the table, so they go to stdout
+- OUT-08 Check commands (`doctor`, `config validate`) report each check as a status line: `OK`, or `Missing`, `Outdated`, `Stale`, `Error` with the glyph `!` for a warning and `✘` for an error; the exit status is 1 when any `✘` line was printed
+  - every status line with `!` or `✘`, of any command, has a hint (AD-83): the details say what is wrong, and a line `hint: <step>` below says what to do; with hints off, only this line is gone
+  - tty form: the hint starts in the details column, or further left when a quoted command would not fit in W, cyan by the color rule of OUT-04; plain form: a line of its own, without indentation
+  - consecutive status lines with the same hint print it once, below the last of them (HN-07)
+  - a warning without a specific word uses `Warning`, with its text as details (O69), for example `<file>:<n>  Warning  line not checked: <line>`; other commands keep these warnings on stderr
+  - the failed steps of `init` keep their hint on stderr, after the output of Git (V7-14)
 - OUT-09 Output that comes from other tools (`docker-compose`, `git diff`, `podman`) is passed through unchanged
+- OUT-11 Width (AD-82): the `tty` form uses the width W of the terminal, at least 80 and at most 120 columns, and 120 when it is unknown; the `plain` form has no limit and never cuts or wraps
+- OUT-12 A table is the status lines of a command, or the lines of `config show`, `config path`, and `config keys`; in the `tty` form no line of a table is wider than W
+  - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr.sh`, because its end tells paths apart
+  - status lines: the object column leaves room for the longest detail or hint, but at most 40 columns, or 25 with the prefix `DRY-RUN MODE - `; without details it leaves room for the status word only
+  - the details of `!` and `✘` lines, and all hints, are not cut but wrap at blanks, with later lines under the details column; a single longer word stays whole
+  - `config show`: the VALUE column shrinks until KEY and SCOPE fit; the marks `[missing]`, `[shadow]`, and the like stay whole
+  - lengths count characters, never escape codes
+- OUT-13 When a cell was cut, one line `hint: use '--console plain' to see the full content` follows the last line of the table on stdout, also before an error exit; not with hints off
+- OUT-14 Errors, warnings, and hints on stderr wrap at blanks to W in the `tty` form, with later lines indented by two spaces
+  - text in single quotes, such as a command, is never broken, and neither is a word; such a line may be wider than W
+  - never cut or wrapped: the label lines (OUT-05), the command blocks (OUT-06), and the later lines of a hint block, because they are there to be copied; the output of other tools (OUT-09), diffs, generated files, completion scripts, and help texts (H-03)
 - OUT-10 Message map: the new lines replace these texts
 
   | Rule | Old text | New status line |
   |---|---|---|
   | SH-02 | `<PROG>: shadowed <f>: edit sbx-local/<f>` | `<f>  Shadowed  sbx-local/<f>`, then `Next steps:` with `# edit sbx-local/<f>, then:` and `sbxctr up` |
   | SH-03 | `<PROG>: acknowledged <f> at <version>` | `<f>  Acknowledged  <version>` |
-  | SH-03 | `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file` | `<f>  Extra  no longer in the base` (warning glyph) |
+  | SH-03 | `<PROG>: <f> is no longer in the base; sbx-local/<f> is now an extra file` | `<f>  Extra  no longer in the base` (warning glyph), with the hint `remove sbx-local/<f> if you do not need it` |
   | WS-04 | `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<r>` | `mnt-workspaces/<r>/  Set  worktree.useRelativePaths` |
   | CM-09 | `<PROG>: <file> OK`, `<PROG>: <file> not found; nothing to check` | `<file>  OK`, `<file>  Skipped  not found` |
   | CM-09 | `<PROG>: local files OK (<n> mounts, <m> shadows)` | `local files  OK  <n> mounts, <m> shadows` |
@@ -1077,12 +1095,29 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>`, printed like IM-06 only after `IMAGES.lock` is written |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
   | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>`, `sbx-base/  Fetched  <version>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |
-  | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  see '<PROG> diff <f>'`, with the warning glyph |
+  | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  base changed since the shadow`, with the warning glyph and the hint `run '<PROG> diff <f>'` |
   | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line and working line starts with `DRY-RUN MODE - `, in the tty form after the glyph, as in Docker Compose (`cmd/display/dryrun.go`) |
   | V7-13 | `added: <source>`, `enabled: <source>`, `disabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled`, `<source>  Disabled` on stdout |
   | CM-05 | `changed:` and the indented file list | after the `Updated` line, one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
+
+- OUT-15 Hints of `doctor`:
+
+  | Line | Hint |
+  |---|---|
+  | a tool is `Missing` or `Outdated` | `install <tool> with the package manager of your system`, with `<version> or later` after the tool when it has a minimum |
+  | `GNU tools  Missing` (macOS) | `install coreutils, findutils, and gnu-sed with Homebrew` |
+  | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
+  | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |
+  | `XDG_RUNTIME_DIR  Missing  not set` | `log in as this user, not with su or sudo` |
+
+## PA – folder paths from the user
+
+- PA-01 `--install-dir`, and the keys `install_dir` and `code_dir` from the user file or the environment: repeated slashes become one, and slashes at the end are removed (`/` stays `/`)
+  - the completion folders of `install` and `completion --write` (`BASH_COMPLETION_USER_DIR`, `XDG_DATA_HOME`, or `HOME`) follow the same rule
+  - only the text changes: symlinks and `..` stay as they are
+  - so no target that `init`, `install`, or `completion --write` prints holds `//`
 
 ## Not in scope
 

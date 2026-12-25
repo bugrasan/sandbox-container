@@ -37,7 +37,7 @@ custom_image() {
   write_broker_proj '[project]' 'broker_refresh = "600"'
   run "$SCRIPT" pm start
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$PROJFILE:5: 'broker_refresh' belongs in [broker]"* ]]
+  [[ "$output" == *"$PROJFILE:5: 'broker_refresh' is not a key of [project]"$'\nhint: move it to [broker]'* ]]
   [[ $(env_of_compose) == *$'\nSBXI_BROKER_REFRESH=2700\n'* ]]
 }
 
@@ -70,8 +70,8 @@ custom_image() {
   cd "$DEMO"
   run "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
-  output_has_line '# enabled = "off"'
-  output_has_line '# broker_refresh = "2700"'
+  output_has_line '#enabled = "off"'
+  output_has_line '#broker_refresh = "2700"'
 }
 
 @test "broker config: env beats project file beats user file; empty counts as unset" {
@@ -193,7 +193,7 @@ expect_config_error() {
   write_conf '[broker]' 'gh_apps_installation_id = "12345"'
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
-  [[ "$output" == *"gh_apps_client_id is not set; set it in [broker] of $CONF"* ]]
+  [[ "$output" == *"gh_apps_client_id is not set"$'\n'"hint: set it in [broker] of $CONF"* ]]
   write_conf '[broker]' 'gh_apps_client_id = "x"'
   run "$SCRIPT" pm start
   [ "$status" -eq 1 ]
@@ -244,7 +244,8 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
     'gh_apps_installation_id = "12345"'
   run --separate-stderr "$SCRIPT" pm start
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'gh_apps_token_repos' is a project setting; put it in the sbxctr.toml of the project"
+  warned "$CONF:2: 'gh_apps_token_repos' is a project setting" \
+    "put it in the sbxctr.toml of the project"
   stderr_has_line "sbxctr.sh: error: $REPOS_UNSET"
   no_compose_call
 }
@@ -281,7 +282,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   for c in up start broker-restart; do
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"sbx-local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: see 'sbxctr.sh diff squid.conf'"* ]] ||
+    [[ "$output" == *"sbx-local/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker)"$'\n'"hint: add the listener of the base file; see 'sbxctr.sh diff squid.conf'"* ]] ||
       { echo "$c: $output" >&2; return 1; }
   done
   no_compose_call
@@ -295,7 +296,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   base_lock
   run "$SCRIPT" pm up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sbx-base/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker); update it: run 'sbxctr.sh update'"* ]]
+  [[ "$output" == *"sbx-base/squid.conf has no broker listener (http_port 127.0.0.1:3129 name=broker)"$'\n'"hint: run 'sbxctr.sh update'"* ]]
   no_compose_call
 }
 
@@ -737,7 +738,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   write_proj '[broker]' 'enabled = "on"'
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "settings Error $REPOS_UNSET; $REPOS_HINT"
+  output_has_status "settings Error $REPOS_UNSET" "$REPOS_HINT"
   [ "$(error_count)" -eq 1 ]
 }
 
@@ -773,7 +774,7 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   for c in up start broker-restart; do
     run "$SCRIPT" pm "$c"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"gh_apps_client_id is not set; set it in [broker] of $CONF"* ]]
+    [[ "$output" == *"gh_apps_client_id is not set"$'\n'"hint: set it in [broker] of $CONF"* ]]
     [[ "$output" == *"key file $HOME/.config/sbxctr/gh-app.pem.age is not a readable file"* ]]
   done
   no_compose_call
@@ -794,7 +795,8 @@ REPOS_HINT='list the repos the token may use, for example gh_apps_token_repos = 
   export SBXCTR_GH_APPS_TOKEN_PERMS=contents:read,contents:write
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "settings Error gh_apps_token_perms lists 'contents' twice; remove one of them"
+  output_has_status "settings Error gh_apps_token_perms lists 'contents' twice" \
+    "remove one of them"
   run --separate-stderr "$SCRIPT" up
   assert_error_hint "gh_apps_token_perms lists 'contents' twice" 'remove one of them'
 }

@@ -31,7 +31,7 @@ The parser accepts exactly these sections:
 - Sections organize keys; they do not change env names (S5)
 - There is no `[project]` section: the file decides the scope (S6); a `[project]` header is an unknown section
 - Both files may hold every section; the file scope of a key (S3) decides which file may hold the key
-- Any other section name prints a warning and skips every key until the next valid header
+- Any other section name prints a warning and skips every key until the next valid header; all unknown sections of a file are one warning (HN-08 of `docs/spec-layout-v2.md`)
 - A key before the first section header prints a warning and is skipped
 - A section that appears twice in one file prints a warning; keys in the repeated section are still read, and a key repeated in the same section and file is a duplicate (S4)
 
@@ -40,7 +40,7 @@ The parser accepts exactly these sections:
 Keys are lowercase, separated by `_`, and have no `SBXCTR_` prefix.
 Each key lists the files and the sections that allow it.
 A key in a section that does not allow it prints a warning and is skipped.
-An unknown key prints a warning and is skipped.
+An unknown key prints a warning and is skipped; all unknown keys of a file are one warning (HN-08).
 
 Implemented now:
 
@@ -83,8 +83,8 @@ The value is a whole number of seconds from 10 through 600; `up`, `start`, and `
 
 File scope (the `files` column):
 - `user`: the key is read only from the user file; `user, project`: from both files
-- A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting; put it in <user file>` and is skipped; `<user file>` is the real path of the user file
-  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting; put it in /home/u/.config/sbxctr/config.toml`
+- A user-only key in the project file prints the warning `<file>:<n>: '<key>' is a user setting` with the hint `put it in <user file>` and is skipped; `<user file>` is the real path of the user file
+  - example: `sbxctr: warning: /home/u/code/demo/sbxctr.toml:2: 'code_dir' is a user setting`, then `hint: put it in /home/u/.config/sbxctr/config.toml`
   - `config validate` reports the same text as an error (`docs/spec-cli.md`, CF-55)
 - The checks run in this order, and only the first failed one warns: unknown key, file scope, section
 - The env variable (S5) still overrides every key; the file scope limits only the files
@@ -113,16 +113,22 @@ Accepted:
   - integers `[+-]?[0-9]+` (stored as their text)
   - booleans `true` and `false` (stored as their text)
 
-Rejected with a warning `<file>:<n>: <reason>`; the line is skipped:
+Rejected with a warning `<file>:<n>: <reason>` and a hint that says how to write it; the line is skipped:
 - arrays `[…]`, with the reason `arrays are not supported yet`
 - inline tables `{…}`
 - multiline strings `"""` and `'''`
 - dotted or quoted keys
-- unquoted values other than integers and booleans (for example `runtime = podman`), with the reason `value must be quoted`
+- unquoted values other than integers and booleans (for example `runtime = podman`), with the reason `value must be quoted` and the hint `put the value in double quotes`
 - unterminated strings and any other text that does not match
 - a key repeated in the same section of the same file (the first value stays)
 
-Path values (`code_dir`, `install_dir`, and the broker keys `gh_apps_key_file` and `age_identity`) expand a leading `~` or `~/` to `$HOME`, as today.
+A config file that the user cannot read is an error with the hint `make it readable for your user, for example 'chmod u+r <file>'`:
+
+- a command that needs its values stops with `cannot read <file>`, because it would run with wrong settings
+- `config validate` reports it as an `Error` line, and skips the project checks when it is `sbxctr.toml`
+- `config validate --project` ignores an unreadable user file, because its problems belong to `--user`
+
+Path values (`code_dir`, `install_dir`, and the broker keys `gh_apps_key_file` and `age_identity`) expand a leading `~` or `~/` to `$HOME`, from the config files and from the environment; so do `--dir` and `--code-dir` of `init`, and `--install-dir`.
 A relative value of `gh_apps_key_file` or `age_identity` resolves against `~/` when it comes from the user file, and against the project root when it comes from the project file; an absolute value stays as is.
 
 ## S5 – environment variables
@@ -302,9 +308,9 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `[proxy]` | both, as `[project]` | the `proxy` service |
 | `[broker]` | both, as `[project]` | the token broker service |
 
-- Every key belongs to exactly one section; a key in another section warns `<file>:<n>: '<key>' belongs in [<section>]` and is skipped
-- `[user]` in the project file warns once `<file>:<n>: [user] belongs in <user file>` and its keys are skipped
-- `[general]`, `[container]`, and `[container.<name>]` are unknown sections (warning; their keys are skipped until the next valid header), so a v6 config file warns once per old section; `CHANGELOG.md` names the moves
+- Every key belongs to exactly one section; a key in another section warns `<file>:<n>: '<key>' is not a key of [<this section>]` with the hint `move it to [<section>]` and is skipped
+- `[user]` in the project file warns once `<file>:<n>: [user] is allowed in the user file only` with the hint `move it to <user file>`, and its keys are skipped
+- `[general]`, `[container]`, and `[container.<name>]` are unknown sections (warning; their keys are skipped until the next valid header), so a v6 config file gets one warning that lists its old sections; `CHANGELOG.md` names the moves
 - The `socket` service has no section
 
 ### S13.2 Keys
@@ -314,7 +320,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `code_dir` | user | user | `~/code` | folder that holds the project folders |
 | `install_dir` | user | user | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
 | `aliases` | user | user | empty | extra command names for install and completion, comma-separated |
-| `hints` | user | user | `on` | print a hint line after each error: on or off |
+| `hints` | user | user | `on` | print a hint line after each error and warning: on or off |
 | `name` | project | project | none, required | project name, used for the containers (WS-07 of `docs/spec-layout-v2.md`) |
 | `runtime` | project | user, project | `podman` | container runtime for top-level commands: podman or docker |
 | `base_repo` | project | user, project | `bugrasan/sandbox-container` | Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path |
@@ -331,20 +337,21 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `build` | agent, proxy, broker | user, project | empty | folder with a Dockerfile; set, the service is built (Compose `build`) |
 | `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
-| `enabled` | broker | user, project | `off` | GitHub token broker: on or off (was `broker`) |
+| `enabled` | broker | user, project | `off` | GitHub token broker: on or off |
+| `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
+| `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |
 | `gh_apps_token_repos` | broker | project | empty | repos the broker token may use, separated by ','; required when the broker is on |
+| `gh_apps_key_file` | broker | user, project | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
+| `age_identity` | broker | user, project | empty | age identity file for the key (empty: passphrase) |
 | `gh_apps_token_perms` | broker | user, project | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | broker token permissions as `name:level` pairs |
 | `broker_refresh` | broker | user, project | `2700` | seconds before the broker mints a new token, 300 to 3300 |
 | `broker_max_runtime` | broker | user, project | `4h` | longest broker run, a whole number with optional `s`, `m`, `h`, or `d`; `0` for no limit |
 | `broker_revoke_grace` | broker | user, project | `600` | seconds the broker keeps the old token valid after a refresh, 60 to 3600 − `broker_refresh` − 60 |
-| `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
-| `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |
-| `gh_apps_key_file` | broker | user, project | `~/.config/sbxctr/gh-app.pem.age` | age-encrypted private key of the GitHub App |
-| `age_identity` | broker | user, project | empty | age identity file for the key (empty: passphrase) |
 | `broker_key_timeout` | broker | user, project | `120` | seconds the broker waits for the key, 10 to 600 |
 
+- The rows are in the order of `config keys`, `config show`, and the generated files, apart from `image`, `build`, and `pull_policy`, which come after `age_identity` in `[broker]`: the keys that a user must set come first
 - Removed: `primary` (now `[agent] working_dir`), `broker` (now `[broker] enabled`), `images` (now the image keys), `base_source`, and `sandbox_url`; each is an unknown key (warning, skipped)
-- A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
+- A key of file scope `project` in the user file warns `<file>:<n>: '<key>' is a project setting` with the hint `put it in the sbxctr.toml of the project` and is skipped
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, WS-07, WS-08, ST-01, IM-03, HN-02); the broker keys as in `docs/spec-gh-token-broker.md`, section 8
 
 ### S13.3 Environment names (O47)
@@ -365,18 +372,19 @@ For a key: command-line option where one exists, then the env name of S13.3, the
 
 ### S13.5 Generated files
 
-The headers of S9 stay. User body (`config gen --user`), each key commented out with its explanation and default:
+The headers of S9 stay. User body (`config gen --user`), each key commented out with its explanation and default.
+A key has `#` without a blank, `#image = "..."`, and an explanation has `# `, so the two are easy to tell apart (AD-84):
 
 ```toml
 [user]
 # folder that holds the project folders
-# code_dir = "~/code"
+#code_dir = "~/code"
 # folder that 'install' copies sbxctr.sh to
-# install_dir = "~/.local/bin"
+#install_dir = "~/.local/bin"
 # extra command names for install and completion, comma-separated
-# aliases = ""
-# print a hint line after each error: on or off
-# hints = "on"
+#aliases = ""
+# print a hint line after each error and warning: on or off
+#hints = "on"
 
 [project]
 # (every [project] key except name; these are defaults for all projects)
@@ -391,6 +399,7 @@ The headers of S9 stay. User body (`config gen --user`), each key commented out 
 # (every [broker] key except gh_apps_token_repos)
 ```
 
-Project body (`config gen --project` and `init`): `[project]` (with an active `name = "<name>"` line), `[agent]` (with `# working_dir = "/workspaces/<repo>"`), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
-The `name` line of `config gen --project` keeps the current valid name (RV-13), also with `--force`; without one it holds the suggestion of WS-07, and without a suggestion it stays commented out.
+Project body (`config gen --project` and `init`): `[project]` (with an active `name = "<name>"` line), `[agent]` (with `#working_dir = "/workspaces/<repo>"`), `[proxy]`, and `[broker]`, each with every key of its section whose file scope includes the project file; no `[user]` section.
+The `name` line of `config gen --project` keeps the current valid name (RV-13), also with `--force`; without one it holds the suggestion of WS-07, and without a suggestion it stays commented out (`#name = ""`).
+`init` passes its values for `base_repo`, `base_ref`, `relative_worktrees`, and `working_dir` to the generator, which writes these keys without `#`, as it does for `name`; nothing searches the generated text for a line to replace (AD-84).
 

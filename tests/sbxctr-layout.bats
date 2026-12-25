@@ -232,7 +232,7 @@ log_git() {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
+  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
   file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
   run grep -E '^base_ref' "$PROJ/sbxctr.toml"
   [ "$status" -eq 1 ]
@@ -259,7 +259,7 @@ log_git() {
     "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v8"
   output_has_status "sbx-base/ Fetched v8"
   [ "${lines[2]}" = "mnt-home/ Created" ]
-  file_has_line "$d/sbxctr.toml" '# working_dir = "/workspaces/<repo>"'
+  file_has_line "$d/sbxctr.toml" '#working_dir = "/workspaces/<repo>"'
   output_has_line "Next steps:"
   # OUT-06: the current folder is the project folder, so no cd line
   n=${#lines[@]}
@@ -416,7 +416,7 @@ log_git() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
   [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
-  file_has_line "$PROJ/sbxctr.toml" '# base_ref = "v8"'
+  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
 }
 
 @test "V7-14 S13 init reads base_repo and base_ref from [project] of the user file" {
@@ -815,7 +815,8 @@ refused_writable() {
   sed -i 's/^format\t1$/format\t2/' "$BASE/MANIFEST"
   base_lock
   sbx shadow squid.conf
-  assert_runtime_error "sbx-base/MANIFEST has format 2; this sbxctr.sh supports 1; install a newer sbxctr.sh"
+  assert_error_hint "sbx-base/MANIFEST has format 2; this sbxctr.sh supports 1" \
+    "install a newer sbxctr.sh"
   [ ! -e "$LOCAL/squid.conf" ]
 }
 
@@ -862,13 +863,13 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; run '$RUN_HINT update'"
+  warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update'"
   rewrite_manifest v10 "$DEFAULT_SOURCE"
   : >"$STUB_LOG"
   STUB_UP_BROKER_RC=1 STUB_CONFIG_RC=1 sbx up
   [ "$status" -eq 1 ]
-  [ "$(head -n 1 <<<"$stderr")" = \
-    "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 8; install a newer sbxctr" ] ||
+  [ "$(head -n 2 <<<"$stderr")" = "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 8
+hint: install a newer sbxctr" ] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -877,20 +878,22 @@ readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
   set_key project base_ref v6
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; set base_ref = \"v8\" or remove it, then run '$RUN_HINT update'"
+  warned "sbx-base/ v6 is older than sbxctr 8" \
+    "set base_ref = \"v8\" or remove it, then run '$RUN_HINT update'"
   set_key project base_ref v8
   sbx up
-  stderr_has_line "sbxctr.sh: warning: sbx-base/ v6 is older than sbxctr 8; run '$RUN_HINT update'"
+  warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update'"
 }
 
 @test "MF-06 config validate prints an Outdated warning line and exits 0" {
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8; run '$RUN_HINT update'"
+  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8" \
+    "run '$RUN_HINT update'"
   output_has_status "local files OK 0 mounts, 0 shadows"
   [ -z "$stderr" ]
-  sbx config validate --progress tty
+  sbx config validate --console tty
   grep -Eq '^ ! sbx-base/ +Outdated +v6 is older' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
@@ -1063,7 +1066,7 @@ no_container_action() {
   output_has_line "squid.conf Changed"
   [[ $output != *"changed:"* ]]
   # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
-  output_has_line "squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  output_has_status "squid.conf Stale base changed since the shadow" "run '$RUN_HINT diff squid.conf'"
   lacks_line_re '^compose\.yaml Stale'
   [[ $output != *"stale shadows:"* ]]
 }
@@ -1072,9 +1075,10 @@ no_container_action() {
   make_shadow squid.conf
   release_v9_squid
   set_key project base_ref v9
-  sbx update --progress tty
+  sbx update --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq "^ ! squid\.conf +Stale +see '$RUN_HINT diff squid\.conf'\$" <<<"$(tty_lines)" ||
+  grep -A1 -E '^ ! squid\.conf +Stale +base changed since the shadow$' <<<"$(tty_lines)" |
+    grep -Eq "^ +hint: run '$RUN_HINT diff squid\.conf'\$" ||
     { echo "$output" >&2; return 1; }
   grep -Eq '^ ✔ sbx-base/ +Updated +v8 -> v9$' <<<"$(tty_lines)"
 }
@@ -1088,7 +1092,8 @@ no_container_action() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "DRY-RUN MODE - sbx-base/ Updated v8 -> v9"
   output_has_line "DRY-RUN MODE - squid.conf Changed"
-  output_has_line "DRY-RUN MODE - squid.conf Stale see '$RUN_HINT diff squid.conf'"
+  output_has_status "DRY-RUN MODE - squid.conf Stale base changed since the shadow" \
+    "run '$RUN_HINT diff squid.conf'"
   # no status line without the prefix, and no old words
   lacks_line_re '^(sbx-base/ (Updated|Fetched|Up to date)|squid\.conf (Changed|Stale))'
   [[ $output != *"would update"* && $output != *"changed:"* && $output != *"stale shadows:"* ]]
@@ -1255,7 +1260,7 @@ no_container_action() {
     /workspaces/demo/../x /workspaces/./demo /workspaces//demo /workspacesx/demo; do
     set_key agent working_dir "$v"
     sbx up
-    assert_runtime_error "[agent] working_dir '$v' is invalid: use /workspaces/<repo>[/<path>]" ||
+    assert_error_hint "[agent] working_dir '$v' is invalid" 'use /workspaces/<repo>[/<path>]' ||
       { echo "value: $v" >&2; return 1; }
   done
   no_compose_call
@@ -1278,7 +1283,7 @@ no_container_action() {
   set_key agent working_dir Bad
   for c in start build test proxy-restart; do
     sbx "$c"
-    assert_runtime_error "[agent] working_dir 'Bad' is invalid: use /workspaces/<repo>[/<path>]" ||
+    assert_error_hint "[agent] working_dir 'Bad' is invalid" 'use /workspaces/<repo>[/<path>]' ||
       { echo "command: $c" >&2; return 1; }
   done
   no_compose_call
@@ -1306,7 +1311,8 @@ no_container_action() {
   set_key agent working_dir /workspaces/demo
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "mnt-workspaces/demo missing; clone the repo there, or set [agent] working_dir in sbxctr.toml"
+  output_has_error "mnt-workspaces/demo missing" \
+    "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   no_hint
 }
 
@@ -1314,7 +1320,8 @@ no_container_action() {
   write_conf '[agent]' 'working_dir = "/workspaces/nope"'
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: $CONF:2: 'working_dir' is a project setting; put it in the sbxctr.toml of the project"
+  warned "$CONF:2: 'working_dir' is a project setting" \
+    "put it in the sbxctr.toml of the project"
   [ "$(ovr '.services.agent | has("working_dir")')" = false ]
 }
 
@@ -1346,10 +1353,14 @@ agent_volumes() {
   { echo '    volumes:'; printf '      %s\n' "$@"; } >>"$LOCAL/compose.podman.yaml"
 }
 
-NO_HOST_NAME="git user.name is not set in your global Git config; the agent gets none; run 'git config --global user.name \"<name>\"' and 'up' again"
-NO_HOST_EMAIL="git user.email is not set in your global Git config; the agent gets none; run 'git config --global user.email \"<email>\"' and 'up' again"
-NO_APP_NAME='git_author is app, but git_app_name is not set; the agent gets no user.name; set it in [agent]'
-NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no user.email; set it in [agent]'
+NO_HOST_NAME="git user.name is not set in your global Git config; the agent gets none"
+NO_HOST_EMAIL="git user.email is not set in your global Git config; the agent gets none"
+HOST_NAME_FIX="run 'git config --global user.name \"<name>\"', then '$RUN_HINT up' again"
+HOST_EMAIL_FIX="run 'git config --global user.email \"<email>\"', then '$RUN_HINT up' again"
+NO_APP_NAME='git_author is app, but git_app_name is not set; the agent gets no user.name'
+NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no user.email'
+APP_NAME_FIX="set git_app_name in [agent], then run '$RUN_HINT up' again"
+APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
 
 @test "WS-08 the default none does not touch the agent's git config" {
   host_identity 'Host User' host@example.com
@@ -1403,7 +1414,7 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   git config --global include.path "$HOME/inc"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: $NO_HOST_EMAIL"
+  warned "$NO_HOST_EMAIL" "$HOST_EMAIL_FIX"
   [[ $stderr != *'user.name is not set'* ]]
   assert_identity_calls 'user.name Host User' '--unset-all user.email'
   output_has_status 'git identity Set host'
@@ -1414,8 +1425,8 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   # 5 is the exit status of --unset-all for a value that is not set
   STUB_EXEC_RC=5 sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: $NO_HOST_NAME"
-  stderr_has_line "sbxctr.sh: warning: $NO_HOST_EMAIL"
+  warned "$NO_HOST_NAME" "$HOST_NAME_FIX"
+  warned "$NO_HOST_EMAIL" "$HOST_EMAIL_FIX"
   assert_identity_calls '--unset-all user.name' '--unset-all user.email'
   lacks_line_re 'could not (set|remove) ' "$stderr"
   [[ $output != *'git identity'* ]]
@@ -1425,13 +1436,13 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   write_proj '[agent]' 'git_author = "app"' 'git_app_email = "bot@example.com"'
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: $NO_APP_NAME"
+  warned "$NO_APP_NAME" "$APP_NAME_FIX"
   assert_identity_calls '--unset-all user.name' 'user.email bot@example.com'
   : >"$STUB_LOG"
   write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  stderr_has_line "sbxctr.sh: warning: $NO_APP_EMAIL"
+  warned "$NO_APP_EMAIL" "$APP_EMAIL_FIX"
   assert_identity_calls 'user.name bot' '--unset-all user.email'
 }
 
@@ -1557,7 +1568,8 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   set_key agent git_author bot
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_status "settings Error [agent] git_author is 'bot'; use \"none\", \"host\", or \"app\""
+  output_has_status "settings Error [agent] git_author is 'bot'" \
+    "use \"none\", \"host\", or \"app\""
   [ "$(error_count)" -eq 1 ]
 }
 
@@ -1565,14 +1577,14 @@ NO_APP_EMAIL='git_author is app, but git_app_email is not set; the agent gets no
   set_key agent git_author host
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  output_has_status "git identity Warning $NO_HOST_NAME"
-  output_has_status "git identity Warning $NO_HOST_EMAIL"
+  output_has_status "git identity Warning $NO_HOST_NAME" "$HOST_NAME_FIX"
+  output_has_status "git identity Warning $NO_HOST_EMAIL" "$HOST_EMAIL_FIX"
   [ -z "$stderr" ]
   set_key agent git_author app
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  output_has_status "git identity Warning $NO_APP_NAME"
-  output_has_status "git identity Warning $NO_APP_EMAIL"
+  output_has_status "git identity Warning $NO_APP_NAME" "$APP_NAME_FIX"
+  output_has_status "git identity Warning $NO_APP_EMAIL" "$APP_EMAIL_FIX"
   [ -z "$(identity_calls)" ]
 }
 
@@ -1632,7 +1644,8 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
   git init -q "$DEMO"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  output_has_status "mnt-workspaces/.github/ Missing worktree.useRelativePaths is not true; 'up' sets it"
+  output_has_status "mnt-workspaces/.github/ Missing worktree.useRelativePaths is not true" \
+    "run '$RUN_HINT up', which sets it"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(relpath_calls | LC_ALL=C sort)" = "docker-compose exec -T agent git -C /workspaces/..x config worktree.useRelativePaths true
@@ -1678,8 +1691,8 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   chmod +x "$TMP/wrap/docker-compose"
   PATH=$TMP/wrap:$PATH sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^sbxctr.sh: warning: ' <<<"$stderr"
-  no_hint
+  warned "could not set worktree.useRelativePaths in mnt-workspaces/demo; worktrees will not resolve in the container" \
+    "run 'git -C $WS/demo config worktree.useRelativePaths true'"
 }
 
 @test "WS-04 config validate warns when useRelativePaths is not true" {
@@ -1687,8 +1700,8 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # CM-09, OUT-08: a warning status line (not Error) for the repo
-  grep -Eq "^mnt-workspaces/demo/? [A-Z][a-z]+( [a-z]+)*( .*)?worktree\.useRelativePaths is not true; 'up' sets it\$" <<<"$output" ||
-    { echo "$output" >&2; return 1; }
+  output_has_status 'mnt-workspaces/demo/ Missing worktree.useRelativePaths is not true' \
+    "run '$RUN_HINT up', which sets it"
   [ "$(error_count)" -eq 0 ]
 }
 
@@ -1706,7 +1719,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
     set_key project relative_worktrees "$v"
     sbx config validate
     [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
-    output_has_error "[project] relative_worktrees is '$v'; use \"on\" or \"off\"" || return 1
+    output_has_error "[project] relative_worktrees is '$v'" "use \"on\" or \"off\"" || return 1
   done
 }
 
@@ -1867,7 +1880,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   write_mounts_file .gone
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.gone; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
 }
 
 @test "WS-06 a mount entry maps mnt-home/<source> to /home/vscode/<target>" {
@@ -2214,11 +2227,11 @@ EOF
     { echo "$got" >&2; return 1; }
 }
 
-@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --progress, and the base file names" {
+@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --console, and the base file names" {
   gen_completion
   # shellcheck disable=SC2086
-  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --progress $BASE_FILES)" ]
-  [ "$(bash_complete sbxctr shadow --progress '')" = "$(words auto plain tty)" ]
+  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --console $BASE_FILES)" ]
+  [ "$(bash_complete sbxctr shadow --console '')" = "$(words auto tty plain)" ]
 }
 
 @test "V7-15 completion: diff offers --help and the shadowed file names" {
@@ -2234,8 +2247,8 @@ EOF
 
 @test "V7-15 completion: up offers --unsafe; init offers --base-repo and --base-ref" {
   gen_completion
-  [ "$(bash_complete sbxctr up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --help)" ]
-  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --help)" ]
+  [ "$(bash_complete sbxctr up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --console --help)" ]
+  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --console --help)" ]
   local got
   got=$(bash_complete sbxctr init '')
   [[ " $got" == *" --base-repo "* && " $got" == *" --base-ref "* &&
@@ -2257,11 +2270,11 @@ EOF
   [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
 }
 
-@test "V7-18 -v prints version 8" {
+@test "V7-18 -v prints the repository version 9-dev" {
+  repo_version
   sbx -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 8" ]
-  grep -qx 'readonly VERSION=8' "$SCRIPT"
+  [ "$output" = "sbxctr.sh version 9-dev" ]
 }
 
 # --- keys and sections (S13, V7-21) ---
@@ -2275,7 +2288,7 @@ EOF
     $'base_ref\n  env:       SBXCTR_BASE_REF\n  files:     user, project\n  section:   project\n' \
     $'stale_shadow\n  env:       SBXCTR_STALE_SHADOW\n  files:     user, project\n  section:   project\n  default:   refuse\n  up with a stale shadow: refuse or warn' \
     $'relative_worktrees\n  env:       SBXCTR_RELATIVE_WORKTREES\n  files:     user, project\n  section:   project\n  default:   on\n' \
-    $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error: on or off' \
+    $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error and warning: on or off' \
     $'working_dir\n  env:       SBXCTR_AGENT_WORKING_DIR\n  files:     project\n  section:   agent\n  default:   ""\n' \
     $'enabled\n  env:       SBXCTR_BROKER_ENABLED\n  files:     user, project\n  section:   broker\n  default:   off\n' \
     $'proxy_timeout\n  env:       SBXCTR_PROXY_TIMEOUT\n  files:     user, project\n  section:   proxy\n'; do
@@ -2320,8 +2333,8 @@ EOF
   write_proj '[agent]' 'stale_shadow = "warn"' '[project]' 'working_dir = "/workspaces/x"'
   sbx config show
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: $PROJFILE:2: 'stale_shadow' belongs in [project]"
-  stderr_has_line "sbxctr.sh: warning: $PROJFILE:4: 'working_dir' belongs in [agent]"
+  warned "$PROJFILE:2: 'stale_shadow' is not a key of [agent]" 'move it to [project]'
+  warned "$PROJFILE:4: 'working_dir' is not a key of [project]" 'move it to [agent]'
 }
 
 @test "S13.1 [user] in the project file warns once and its keys are skipped" {
@@ -2329,12 +2342,12 @@ EOF
   sbx config show
   [ "$status" -eq 0 ]
   local err=$stderr
-  run grep -c "belongs in" <<<"$err"
+  run grep -c "user file only" <<<"$err"
   [ "$output" = 1 ]
-  [[ $err == *"$PROJFILE:1: [user] belongs in $CONF"* ]] || { echo "$err" >&2; return 1; }
+  [[ $err == *"$PROJFILE:1: [user] is allowed in the user file only"$'\n'"hint: move it to $CONF"* ]] || { echo "$err" >&2; return 1; }
 }
 
-@test "S13.1 the v6 sections are unknown and warn once each" {
+@test "S13.1 the v6 sections are unknown and share one warning (HN-08)" {
   write_conf '[general]' 'code_dir = "/x"' 'runtime = "podman"' '[container]' \
     '[container.agent]' 'git_author = "app"' '[container.proxy]' '[container.broker]'
   sbx config show
@@ -2344,6 +2357,7 @@ EOF
     run grep -c "\[$sec\]" <<<"$err"
     [ "$output" = 1 ] || { echo "[$sec]: $err" >&2; return 1; }
   done
+  [ "$(grep -c ' warning: ' <<<"$err")" -eq 1 ]
   [[ $err != *"unknown key"* ]]
 }
 
@@ -2383,19 +2397,19 @@ EOF
   sed -n '/^\[proxy\]$/,/^\[broker\]$/p' <<<"$output" >"$TMP/proxy"
   sed -n '/^\[broker\]$/,$p' <<<"$output" >"$TMP/broker"
   local l
-  for l in '# base_repo = "bugrasan/sandbox-container"' '# base_ref = "v8"' \
-    '# stale_shadow = "refuse"' '# relative_worktrees = "on"' '# runtime = "podman"' \
-    '# down_now_timeout = "3"'; do
+  for l in '#base_repo = "bugrasan/sandbox-container"' '#base_ref = "v8"' \
+    '#stale_shadow = "refuse"' '#relative_worktrees = "on"' '#runtime = "podman"' \
+    '#down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
-  for l in '# working_dir = "/workspaces/<repo>"' '# git_author = "none"' '# base_image = ""' \
-    '# build = ""' '# pull_policy = "missing"'; do
+  for l in '#working_dir = "/workspaces/<repo>"' '#git_author = "none"' '#base_image = ""' \
+    '#build = ""' '#pull_policy = "missing"'; do
     file_has_line "$TMP/agent" "$l" || { echo "[agent] lacks: $l" >&2; return 1; }
   done
-  file_has_line "$TMP/proxy" '# proxy_timeout = "60"'
-  file_has_line "$TMP/proxy" '# pull_policy = "missing"'
-  file_has_line "$TMP/broker" '# enabled = "off"'
-  file_has_line "$TMP/broker" '# pull_policy = "missing"'
+  file_has_line "$TMP/proxy" '#proxy_timeout = "60"'
+  file_has_line "$TMP/proxy" '#pull_policy = "missing"'
+  file_has_line "$TMP/broker" '#enabled = "off"'
+  file_has_line "$TMP/broker" '#pull_policy = "missing"'
   [[ $output != *code_dir* && $output != *hints* && $output != *primary* ]]
 }
 
@@ -2406,13 +2420,13 @@ EOF
   cat >"$TMP/want" <<'EOF2'
 [user]
 # folder that holds the project folders
-# code_dir = "~/code"
+#code_dir = "~/code"
 # folder that 'install' copies sbxctr.sh to
-# install_dir = "~/.local/bin"
+#install_dir = "~/.local/bin"
 # extra command names for install and completion, comma-separated
-# aliases = ""
-# print a hint line after each error: on or off
-# hints = "on"
+#aliases = ""
+# print a hint line after each error and warning: on or off
+#hints = "on"
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"
@@ -2420,7 +2434,7 @@ EOF2
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
-  file_has_line "$TMP/project" '# base_repo = "bugrasan/sandbox-container"'
+  file_has_line "$TMP/project" '#base_repo = "bugrasan/sandbox-container"'
   [[ $output != *sandbox_url* ]]
 }
 
@@ -2437,17 +2451,18 @@ EOF2
   no_hint
 }
 
-@test "HN-01 warnings get no hint line" {
+@test "HN-01 a warning is followed by its hint line" {
   make_shadow squid.conf
   change_base squid.conf '# changed'
   set_key project stale_shadow warn
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^sbxctr\.sh: warning: stale shadow: squid.conf' <<<"$stderr"
-  no_hint
+  warned 'stale shadow: squid.conf' "run '$RUN_HINT diff squid.conf'"
+  # the general hint of HN-04 is never the hint of a warning
+  [[ $stderr != *'to check the project'* ]]
 }
 
-@test "HN-01 CM-09 config validate problem lines get no hint line" {
+@test "HN-01 CM-09 config validate problem lines get their hints on stdout" {
   write_mounts_file .gone .dup .dup
   mkdir -p "$DEMO/mnt-home/.dup"
   set_key project stale_shadow maybe
@@ -2456,11 +2471,11 @@ EOF2
   cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.gone; create it, or remove the entry"
-  output_has_error "duplicate source '.dup'; remove one of them"
-  output_has_error_start "mnt-workspaces/nowhere missing; clone the repo there"
-  output_has_error_start "stale_shadow 'maybe' is invalid"
-  output_has_error_start "[project] relative_worktrees is 'no'"
+  output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
+  output_has_error "duplicate source '.dup'" "remove one of them"
+  output_has_error_start "mnt-workspaces/nowhere missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
+  output_has_error "stale_shadow 'maybe' is invalid" 'use refuse or warn'
+  output_has_error "[project] relative_worktrees is 'no'" 'use "on" or "off"'
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   no_hint
 }
@@ -2473,19 +2488,21 @@ EOF2
   [ "$status" -eq 1 ]
   hint_after "source missing: mnt-home/.gone" 'create it, or remove the entry'
   hint_after "source mnt-home/link is a symlink" 'use the real file or folder'
-  hint_after "duplicate source '.dup'" 'remove one of them'
-  hint_after "nested sources '.dup' and '.dup/sub'" 'remove one of them'
+  # HN-07: errors in a row with the same hint share it
+  next_hint "sbxctr.sh: error: duplicate source '.dup'" 'remove one of them' "$stderr"
+  next_hint "sbxctr.sh: error: nested sources '.dup' and '.dup/sub'" 'remove one of them' "$stderr"
+  [ "$(grep -c '^hint: remove one of them$' <<<"$stderr")" -eq 1 ]
   # every error has its own step, so there is no default hint
   [[ $stderr != *"to check the project"* ]]
   no_compose_call
 }
 
-@test "HN-01 HN-04 a mount problem that states its rule keeps the default hint in up" {
+@test "HN-01 a mount problem that states its rule has a hint of its own in up" {
   write_mounts_file
   entry ../x x >>"$MOUNTS_FILE"
   sbx up
   assert_error_hint "invalid source '../x': must be relative, without '..' components or '\\'" \
-    "run '$RUN_HINT config validate' to check the project, or '$RUN_HINT help up' for the command"
+    'correct the source path of this entry'
 }
 
 @test "HN-02 [user] hints = off drops only the hint lines" {
@@ -2506,7 +2523,7 @@ EOF2
   write_conf '[user]' 'hints = "maybe"'
   sbx shadow nope.conf
   [ "$status" -eq 1 ]
-  [ "$(grep -c "warning: hints 'maybe' is invalid; use on or off" <<<"$stderr")" -eq 1 ] ||
+  [ "$(grep -c "warning: hints 'maybe' is invalid; using on" <<<"$stderr")" -eq 1 ] ||
     { echo "$stderr" >&2; return 1; }
   hint_after "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
 }
@@ -2515,8 +2532,217 @@ EOF2
   write_proj '[project]' 'hints = "off"'
   sbx shadow nope.conf
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: warning: $PROJFILE:2: 'hints' is a user setting; put it in $CONF"
+  warned "$PROJFILE:2: 'hints' is a user setting" "put it in $CONF"
   hint_after "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
+}
+
+@test "HN-02 a user file with a warning and no hints key does not recurse" {
+  write_conf '[nope]' 'x = "1"'
+  sbx config show
+  [ "$status" -eq 0 ] || { echo "$status $stderr" >&2; return 1; }
+  warned "$CONF:1: unknown section [nope]; skipping its keys" \
+    "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section"
+  [ "$(wc -l <<<"$stderr")" -eq 2 ]
+  # the quiet read of the hint switch prints none of the file's warnings
+  sbx shadow
+  [ "$status" -eq 2 ]
+  SBXCTR_CONSOLE=loud run --separate-stderr "$SCRIPT" bogus
+  [ "$status" -eq 2 ]
+  [[ $stderr != *nope* ]]
+}
+
+@test "HN-02 a warning and an invalid hints value in one file: each warns once, with a hint" {
+  write_conf '[nope]' '[user]' 'hints = "maybe"'
+  sbx config show
+  [ "$status" -eq 0 ] || { echo "$status $stderr" >&2; return 1; }
+  [ "$stderr" = "sbxctr.sh: warning: hints 'maybe' is invalid; using on
+hint: set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off
+sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
+hint: move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" ] ||
+    { echo "$stderr" >&2; return 1; }
+  # config validate shows it as a warning line; it is no error
+  write_conf '[user]' 'hints = "maybe"'
+  sbx config validate --user
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  output_has_status "settings Warning hints 'maybe' is invalid; using on" \
+    "set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off"
+}
+
+@test "HN-02 hints = off holds for the warnings of the same file, also above the key" {
+  write_conf '[nope]' '[broker]' 'enabled = on' '[user]' 'hints = "off"'
+  sbx config show
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
+sbxctr.sh: warning: $CONF:3: value must be quoted" ] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "HN-08 several unknown sections and keys of a file are one warning each" {
+  write_proj '[one]' 'a = "1"' '[two] # old' '[project]' 'x = "1"' 'runtime = podman' 'y = "1"'
+  local secs="unknown sections [one] (line 1), [two] (line 3); skipping their keys"
+  local keys="unknown keys 'x' (line 5), 'y' (line 7)"
+  local secfix="move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown sections"
+  local keyfix="see '$RUN_HINT config keys' for the valid keys, or remove the unknown keys"
+  sbx config show
+  warned "$PROJFILE: $secs" "$secfix"
+  warned "$PROJFILE: $keys" "$keyfix"
+  warned "$PROJFILE:6: value must be quoted" 'put the value in double quotes'
+  [ "$(grep -c ' warning: ' <<<"$stderr")" -eq 3 ]
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_status "$PROJFILE Error $secs" "$secfix"
+  output_has_status "$PROJFILE Error $keys" "$keyfix"
+}
+
+@test "HN-07 collected messages in a row share an equal hint, others keep their own" {
+  write_proj '[project]' 'runtime = podman' 'base_ref = v8' '[agent]' 'code_dir = "x"' '[agent]' \
+    'working_dir = [1]'
+  sbx config show
+  [ "$stderr" = "sbxctr.sh: warning: $PROJFILE:2: value must be quoted
+sbxctr.sh: warning: $PROJFILE:3: value must be quoted
+hint: put the value in double quotes
+sbxctr.sh: warning: $PROJFILE:6: 'code_dir' is a user setting
+hint: put it in $CONF
+sbxctr.sh: warning: $PROJFILE:7: section [agent] appears twice
+hint: remove one of them
+sbxctr.sh: warning: $PROJFILE:8: arrays are not supported yet
+hint: write the items in one string, separated by commas" ] || { echo "$stderr" >&2; return 1; }
+  sbx config validate
+  [ "$(head -n 8 <<<"$output" | tail -n 7)" = "$PROJFILE:2 Error value must be quoted
+$PROJFILE:3 Error value must be quoted
+hint: put the value in double quotes
+$PROJFILE:6 Error 'code_dir' is a user setting
+hint: put it in $CONF
+$PROJFILE:7 Error section [agent] appears twice
+hint: remove one of them" ] || { echo "$output" >&2; return 1; }
+}
+
+@test "HN-02 OUT-08 config validate and doctor: hints off drops the hint lines and nothing else" {
+  write_conf '[nope]' '[user]' 'bogus = "1"'
+  write_mounts_file .gone .dup .dup
+  set_key project stale_shadow maybe
+  # doctor needs a finding, too
+  fake_git_version 2.43.0
+  local c form on rc
+  for c in 'config validate' doctor; do
+    for form in plain tty; do
+      # shellcheck disable=SC2086
+      run "$SCRIPT" $c --console "$form"
+      on=$output rc=$status
+      # shellcheck disable=SC2086
+      SBXCTR_HINTS=off run "$SCRIPT" $c --console "$form"
+      [ "$status" -eq "$rc" ]
+      [[ $output != *hint:* ]]
+      if [ "$form" = plain ]; then
+        [[ $on == *$'\nhint: '* ]]
+        [ "$(grep -v '^hint: ' <<<"$on")" = "$output" ] ||
+          { diff <(echo "$on") <(echo "$output") >&2; return 1; }
+      else
+        # every line without hints is there, in this order; the rest are hints
+        [ "$(diff <(echo "$on") <(echo "$output") | grep -c '^>')" -eq 0 ] ||
+          { diff <(echo "$on") <(echo "$output") >&2; return 1; }
+      fi
+    done
+  done
+}
+
+# Prints the calls of stdin that have fewer words than their function needs
+CALL_WORDS=$(cat <<'EOF3'
+import re, shlex, sys
+need = {'warn': 2, 'check_warn': 3, 'st_line': 5, 'override_failed': 2,
+        'mount_problem': 2, 'conf_warn': 3}
+for line in sys.stdin:
+    call = line.strip(' ;|{(\n')
+    # a command substitution counts as one plain word
+    while re.search(r'\$\([^()]*\)', call):
+        call = re.sub(r'\$\([^()]*\)', 'X', call)
+    lex = shlex.shlex(call, posix=True, punctuation_chars=';|&(){}')
+    lex.whitespace_split, lex.commenters = True, ''
+    name, n = lex.get_token(), 0
+    if name not in need:
+        continue
+    while (word := lex.get_token()) is not None and word[:1] not in (';', '|', '&', '}', ')'):
+        n += 1
+    if n < need[name]:
+        print(n, line.strip())
+EOF3
+)
+
+@test "HN-01 OUT-08 static: every warning and every ! or ✘ line passes a hint" {
+  # joins continued lines, then looks at the words of each call; the failed
+  # steps of init print their hint themselves, on stderr
+  local calls bad
+  calls=$(sed -E '/^(init_fail|init_stop)\(\) \{/,/^\}/d; /^ *#/d' "$SCRIPT" |
+    sed -e ':a' -e '/\\$/N; s/\\\n */ /; ta' |
+    grep -vE '(^| )warn( \| err)?( \]|\))' |
+    grep -oE '(^|[ ;|{(])(warn|check_warn|st_line (warn|err)|override_failed|mount_problem|conf_warn) .*')
+  [ "$(wc -l <<<"$calls")" -gt 70 ]
+  bad=$(python3 -c "$CALL_WORDS" <<<"$calls")
+  [ -z "$bad" ] || { echo "$bad" >&2; return 1; }
+}
+
+@test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
+  command -v script >/dev/null || skip "script not installed"
+  local cmd f files=(compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml)
+  make_shadow squid.conf
+  make_shadow compose.podman.yaml
+  for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
+  release_v9_squid
+  set_key project base_ref v9
+  printf -v cmd 'cd %q && NO_COLOR=1 %q update --dry-run' "$DEMO" "$SCRIPT"
+  run run_in_cols 80 "$cmd"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  max_columns 80
+  for f in "${files[@]}"; do
+    tty_lines | grep -Eq "^ ✔ DRY-RUN MODE - ${f//./\\.} +Changed\$" || { echo "$output" >&2; return 1; }
+  done
+  tty_lines | grep -Eq '^ ! DRY-RUN MODE - squid\.conf +Stale ' || { echo "$output" >&2; return 1; }
+  tty_lines | grep -Eq "^ +'$RUN_HINT diff compose\.podman\.yaml'\$" || { echo "$output" >&2; return 1; }
+  [[ $output != *"--console plain"* ]]
+}
+
+@test "OUT-08 a hint wraps under the details column, and its quoted command stays whole" {
+  command -v script >/dev/null || skip "script not installed"
+  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
+  local line col cmd n=0
+  printf -v cmd 'cd %q && NO_COLOR=1 %q config validate' "$DEMO" "$SCRIPT"
+  run run_in_cols 80 "$cmd"
+  [ "$status" -eq 1 ]
+  tty_lines | grep -A9 'yaml overrides$' >"$TMP/rows" || { echo "$output" >&2; return 1; }
+  # the hint and its later lines start where the details start
+  line=$(head -n 1 "$TMP/rows")
+  [[ $line =~ ^(.*\ Error\ +) ]]
+  col=${#BASH_REMATCH[1]}
+  sed -n '/hint: /,$p' "$TMP/rows" | sed -E '/^ ?[^ ]/,$d' >"$TMP/hint"
+  while IFS= read -r line; do
+    [[ $line =~ ^\ * ]]
+    [ "${#BASH_REMATCH[0]}" -eq "$col" ] || { cat "$TMP/rows" >&2; return 1; }
+    n=$((n + 1))
+  done <"$TMP/hint"
+  [ "$n" -ge 2 ] || { cat "$TMP/rows" >&2; return 1; }
+  grep -Fq "'$RUN_HINT shadow compose.podman.yaml'" "$TMP/hint" || { cat "$TMP/hint" >&2; return 1; }
+}
+
+@test "OUT-08 a quoted command that is wider than the details column is not broken" {
+  command -v script >/dev/null || skip "script not installed"
+  set_key project git_author host
+  local cmd
+  set_key agent git_author host
+  printf -v cmd 'cd %q && %q config validate' "$DEMO" "$SCRIPT"
+  run run_in_cols 80 "$cmd"
+  tty_lines | grep -Fq "'git config --global user.email \"<email>\"'" || { echo "$output" >&2; return 1; }
+  # and the hint moves left, so that the terminal does not break it either
+  max_columns 80
+}
+
+@test "HN-06 OUT-08 the hint of a status line is cyan on a terminal" {
+  command -v script >/dev/null || skip "script not installed"
+  make_shadow squid.conf
+  change_base squid.conf '# changed'
+  local cmd
+  printf -v cmd 'cd %q && env -u NO_COLOR %q config validate' "$DEMO" "$SCRIPT"
+  run run_in_tty "$cmd"
+  [[ $output =~ $'\e[36m'\ +"hint: run '$RUN_HINT diff squid.conf'"$'\e[0m' ]] || { echo "$output" | od -c | head -40 >&2; return 1; }
 }
 
 @test "HN-06 hint: is cyan on a terminal without NO_COLOR, plain when captured" {

@@ -48,8 +48,8 @@ Statements marked "unverified" or "untested" have not been run.
 **Why does `sbxctr.sh` warn that `[user]` or a key belongs elsewhere?**
 - `[user]` holds `code_dir`, `install_dir`, `aliases`, and `hints`; only `config.toml` may hold it (AD-74)
 - These keys describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
-- `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] belongs in <user file>` once, and its keys are skipped
-- A key under the wrong section prints `<file>:<n>: '<key>' belongs in [<section>]` and is skipped, for example `base_ref` under `[agent]`
+- `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
+- A key under the wrong section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped, for example `base_ref` under `[agent]`
 - Fix: move the line to the file and section that the message names; `sbxctr config path --user` prints the real path of the user file
 - `[project] name`, `[agent] working_dir`, and `[broker] gh_apps_token_repos` are project-only keys; in the user file, `working_dir` for example prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
 - The scope limits only the files: an env variable overrides both, but `name` and `gh_apps_token_repos` have none
@@ -211,15 +211,16 @@ Statements marked "unverified" or "untested" have not been run.
 - Scripts and tests that parse the diff direction must follow it
 
 **How does `sbxctr.sh` decide whether to color a diff or a status line?**
-- Color is on only when stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
-- The script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
+- Color is on only when the stream has the terminal form (`--console`, OUT-04), is a terminal (`[ -t 1 ]` or `[ -t 2 ]`), and `NO_COLOR` is unset; an empty `NO_COLOR=` also turns it off
+- One function, `con_color <1|2>`, answers this for stdout and for stderr
+- For a diff, the script decides once, in its own shell, never inside a `$(...)`: a command substitution would hide the terminal and turn the color off
 - So a pipe, a file, a captured run, and a test harness get plain `diff -u` output, byte for byte
 - The script never calls `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
 - One `awk` filter colors every diff: the two header lines bold, `@@` lines cyan, `-` lines red, `+` lines green
 - The header rule is positional (the first two lines), so a removed line `-- x` inside a hunk is red, not bold
-- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same test: their glyph is colored only in the tty form, with stdout a terminal and `NO_COLOR` unset; `✔` is green, `!` yellow, `✘` red, and `-` plain
-- `--progress tty` in a pipe gives glyphs and columns, but no color
-- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` on stderr is cyan under the same test for stderr
+- Status lines (OUT-01 in `docs/spec-cli.md`, AD-77) use the same function; `✔` is green, `!` yellow, `✘` red, and `-` plain
+- `--console tty` in a pipe gives glyphs, columns, and the width limit of 120 columns, but no color; `--console plain` on a terminal gives no color either
+- Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` is cyan under the same test for its stream
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
 **Can I reload Squid with a HUP instead of restarting?**
@@ -356,7 +357,7 @@ Statements marked "unverified" or "untested" have not been run.
 ## Testing `sbxctr.sh`
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- The repository script has the plain version `8`, so `install` and `completion --write` run without `--force`; without `--force`, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- A release has a plain version such as `8`, so `install` and `completion --write` run without `--force`; between releases the repository script is a tagged build such as `9-dev`, which needs `--force`; without it, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
 - `--force` also skips the existing-target check (`<target> exists; use --force to replace it`); the bats tests cover that check and the install paths without `--force` on a copy pinned to `VERSION=5` (`plain_version` in `tests/sbxctr.bats`, `setup` in `tests/sbxctr-completion.bats`, `plain_installed` in `tests/sbxctr-help.bats`), so they do not depend on the repository version
 - Only the VE-05 tests in `tests/sbxctr.bats` and `tests/sbxctr-completion.bats` run `install` and `completion bash --write` on the repository version
@@ -472,10 +473,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 **How is a release made?**
 - Set `readonly VERSION=<n>` in `sbxctr.sh` and add the changes to `CHANGELOG.md`, then push the tag `v<n>`; the tag must equal `v` plus `VERSION` (AD-62)
+- Between releases, `VERSION` is `<n>-dev` of the next release, for example `9-dev`; do not push a tag for it, as the release workflow accepts only `v<n>`
 - `.github/workflows/release.yaml` runs on the tag: it fails unless the tag matches `^v[0-9]+$` and equals `v` plus `VERSION`
 - It creates the GitHub release `v<n>` with `sbxctr.sh` as its only asset (RL-01 to RL-03); projects fetch the base files from Git, not from the release (AD-67)
 - The default `base_ref` of a `sbxctr.sh` is its own tag `v<VERSION>`, so the script and the base come from the same release (AD-71)
-- Until the tag exists, a dev build fails with `ref 'v<VERSION>' not found in <url>`; set `base_ref`, for example to the branch
+- Until the tag exists, a dev build fails with `ref 'v<VERSION>' not found in <url>`; set `base_ref`, for example to `main` or a commit
 
 **How do I bump an image version?**
 - Each image has its own semantic version in `images/<image>/VERSION`, starting at `1.0.0` (AD-57)

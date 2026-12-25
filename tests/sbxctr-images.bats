@@ -144,14 +144,13 @@ build_args() {
 }
 
 # Fails unless the last compose call ran subcommand $1 without the override
-# and stderr warns with reason $2 (stop, down, and ps on a broken setup)
+# and stderr warns with reason $2 and hint $3 (stop, down, and ps on a broken setup)
 ran_without_override() {
   [ "$status" -eq 0 ] || { echo "$1: status $status: $stderr" >&2; return 1; }
   grep -q "^docker-compose $1 " "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
   [[ $(compose_var COMPOSE_FILE) != *compose.override.yaml* ]] ||
     { echo "$1: $(compose_var COMPOSE_FILE)" >&2; return 1; }
-  grep -q "^sbxctr.sh: warning: $2" <<<"$stderr" || { echo "$1: $stderr" >&2; return 1; }
-  no_hint
+  warned "$2; running without the image override" "$3" || { echo "$1" >&2; return 1; }
 }
 
 @test "BI-03 without jq, stop, down, and ps warn and run without the override" {
@@ -160,7 +159,7 @@ ran_without_override() {
   for c in stop down ps; do
     : >"$STUB_LOG"
     sbx "$c"
-    ran_without_override "$c" 'jq not found'
+    ran_without_override "$c" 'jq not found' "install it; '$RUN_HINT doctor' lists the required tools"
   done
 }
 
@@ -169,7 +168,8 @@ ran_without_override() {
   for c in stop down ps; do
     : >"$STUB_LOG"
     run --separate-stderr env TMPDIR="$TMP/no/such/dir" "$SCRIPT" "$c"
-    ran_without_override "$c" 'cannot create a temp folder for the compose override'
+    ran_without_override "$c" 'cannot create a temp folder for the compose override' \
+      "check that you can write to $TMP/no/such/dir"
   done
 }
 
@@ -262,7 +262,8 @@ ran_without_override() {
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # O69: up keeps the stderr warning; only config validate prints Warning
-  stderr_has_line "sbxctr.sh: warning: IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  warned "IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5" \
+    "run '$RUN_HINT images update'"
   lacks_line_re ' Warning '
   [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
 }
@@ -271,7 +272,8 @@ ran_without_override() {
   write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
   set_key agent image ghcr.io/me/agent:5
   sbx config validate
-  output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5; run '$RUN_HINT images update'"
+  output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5" \
+    "run '$RUN_HINT images update'"
   lacks_line_re 'warning: ' "$stderr"
 }
 
@@ -364,7 +366,8 @@ ran_without_override() {
   # O99: config validate holds the same step in its error line
   sbx config validate
   [ "$status" -eq 1 ]
-  output_has_error "sbx-local/images/agent/Dockerfile missing; add it, or change build in [agent]"
+  output_has_error "sbx-local/images/agent/Dockerfile missing" \
+    "add it, or change build in [agent]"
 }
 
 @test "BI-03 O33 agent build args: AGENT_UID, AGENT_GID, and BASE_IMAGE only when set" {
@@ -543,8 +546,8 @@ ran_without_override() {
   grep -Eq "^SBX_AGENT_IMAGE Locked [^ ]+\$" <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
-@test "IM-06 OUT-03 images lock --progress tty ends each Pulling line with a newline" {
-  sbx images lock --progress tty
+@test "IM-06 OUT-03 images lock --console tty ends each Pulling line with a newline" {
+  sbx images lock --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # BUG-15: each working line ends before its pull, since podman writes to
   # the terminal; the Locked lines come after the lock file is written
@@ -585,19 +588,19 @@ STUB
   lacks_line_re 'stub-pull-'
 }
 
-@test "IM-06 OUT-03 images lock --progress tty: podman's pull output never lands in a working line" {
+@test "IM-06 OUT-03 images lock --console tty: podman's pull output never lands in a working line" {
   stub_noisy_pull
   # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" images lock --progress tty
+  run "$SCRIPT" images lock --console tty
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline before podman writes
   local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'"stub-pull-out $(ere "$AGENT_REF")"$'\n'"stub-pull-err $(ere "$AGENT_REF")"$'\n'" … SBX_PROXY_IMAGE +Pulling "
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
-@test "IM-06 OUT-03 images lock --progress tty: a failed pull ends its working line, then podman's output and the error" {
+@test "IM-06 OUT-03 images lock --console tty: a failed pull ends its working line, then podman's output and the error" {
   stub_noisy_pull "$PROXY_REF"
-  run "$SCRIPT" images lock --progress tty
+  run "$SCRIPT" images lock --console tty
   [ "$status" -eq 1 ]
   # podman's output as it wrote it (not indented), then the error and a hint
   local re=" … SBX_PROXY_IMAGE +Pulling +$(ere "$PROXY_REF") *"$'\n'"stub-pull-out $(ere "$PROXY_REF")"$'\n'"stub-pull-err $(ere "$PROXY_REF")"$'\n'"sbxctr\\.sh: (error: )?cannot pull $(ere "$PROXY_REF")"$'\n'"hint: "
@@ -631,7 +634,7 @@ STUB
 @test "IM-06 OUT-03 images lock plain: each working line and podman's output, then the Locked lines in variable order" {
   stub_noisy_pull
   # stdout and stderr in one stream, as in a log
-  run "$SCRIPT" images lock --progress plain
+  run "$SCRIPT" images lock --console plain
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local order
   order=$(grep -Eo '^(SBX_[A-Z]+_IMAGE (Pulling|Locked)|stub-pull-out [^:]+)' <<<"$output" |
@@ -640,11 +643,11 @@ STUB
     { echo "$order: $output" >&2; return 1; }
 }
 
-@test "OUT-04 images lock and images update refuse an invalid --progress value" {
-  sbx images lock --progress 1
-  assert_usage_error 'images lock: --progress takes auto, plain, or tty' images
-  sbx images update --progress 1
-  assert_usage_error 'images update: --progress takes auto, plain, or tty' images
+@test "OUT-04 images lock and images update refuse an invalid --console value" {
+  sbx images lock --console 1
+  assert_usage_error 'images lock: --console takes auto, tty, or plain' images
+  sbx images update --console 1
+  assert_usage_error 'images update: --console takes auto, tty, or plain' images
   log_lacks 'podman pull'
 }
 
@@ -674,7 +677,7 @@ STUB
 
 @test "IM-06 OUT-01 the Skipped line of a built service has the skipped glyph in the tty form" {
   set_key agent build sbx-base/images/agent
-  sbx images lock --progress tty
+  sbx images lock --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq '^ - SBX_AGENT_IMAGE +Skipped +built locally$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
@@ -740,7 +743,7 @@ STUB
     assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx config validate
     [ "$status" -eq 1 ]
-    output_has_error "sbx-local/IMAGES.lock:3: malformed record; $fix" || { echo "record: $bad" >&2; return 1; }
+    output_has_error "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
   done
   log_lacks 'docker-compose up'
 }

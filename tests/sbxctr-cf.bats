@@ -68,7 +68,7 @@ KEY_TABLE=(
   'code_dir|SBXCTR_CODE_DIR|user|user|~/code|folder that holds the project folders'
   "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
   'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
-  'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error: on or off'
+  'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
@@ -83,24 +83,24 @@ KEY_TABLE=(
   'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
   'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)'
   'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:1|image name of the service (Compose image)'
-  'image|SBX_BROKER_IMAGE|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)'
   'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
   'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'
-  'build|SBXCTR_BROKER_BUILD|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)'
   'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
-  'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
-  'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off (was broker)'
+  'enabled|SBXCTR_BROKER_ENABLED|user,project|broker|off|GitHub token broker: on or off'
+  'gh_apps_client_id|SBXCTR_GH_APPS_CLIENT_ID|user,project|broker||client ID of the GitHub App'
+  'gh_apps_installation_id|SBXCTR_GH_APPS_INSTALLATION_ID|user,project|broker||installation ID of the GitHub App'
   "gh_apps_token_repos|none|project|broker||repos the broker token may use, separated by ','; required when the broker is on"
+  'gh_apps_key_file|SBXCTR_GH_APPS_KEY_FILE|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
+  'age_identity|SBXCTR_AGE_IDENTITY|user,project|broker||age identity file for the key (empty: passphrase)'
+  'image|SBX_BROKER_IMAGE|user,project|broker|ghcr.io/bugrasan/sbx-broker:1|image name of the service (Compose image)'
+  'build|SBXCTR_BROKER_BUILD|user,project|broker||folder with a Dockerfile; set, the service is built (Compose build)'
+  'pull_policy|SBXCTR_BROKER_PULL_POLICY|user,project|broker|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   "gh_apps_token_perms|SBXCTR_GH_APPS_TOKEN_PERMS|user,project|broker|$GH_PERMS|broker token permissions as name:level pairs"
   'broker_refresh|SBXCTR_BROKER_REFRESH|user,project|broker|2700|seconds before the broker mints a new token, 300 to 3300'
   'broker_max_runtime|SBXCTR_BROKER_MAX_RUNTIME|user,project|broker|4h|longest broker run, a whole number with optional s, m, h, or d; 0 for no limit'
   'broker_revoke_grace|SBXCTR_BROKER_REVOKE_GRACE|user,project|broker|600|seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60'
-  'gh_apps_client_id|SBXCTR_GH_APPS_CLIENT_ID|user,project|broker||client ID of the GitHub App'
-  'gh_apps_installation_id|SBXCTR_GH_APPS_INSTALLATION_ID|user,project|broker||installation ID of the GitHub App'
-  'gh_apps_key_file|SBXCTR_GH_APPS_KEY_FILE|user,project|broker|~/.config/sbxctr/gh-app.pem.age|age-encrypted private key of the GitHub App'
-  'age_identity|SBXCTR_AGE_IDENTITY|user,project|broker||age identity file for the key (empty: passphrase)'
   'broker_key_timeout|SBXCTR_BROKER_KEY_TIMEOUT|user,project|broker|120|seconds the broker waits for the key, 10 to 600'
 )
 
@@ -143,7 +143,7 @@ gen_body() {
     fi
     # S13.5: an example value, as the default is empty
     [ "$name" != working_dir ] || def='/workspaces/<repo>'
-    printf '# %s\n# %s = "%s"\n' "$help" "$name" "$def"
+    printf '# %s\n#%s = "%s"\n' "$help" "$name" "$def"
   done
 }
 
@@ -365,43 +365,39 @@ expected_gen() {
   output_has_line "$(opt_line '--force' 'overwrite an existing target; keep a backup')"
 }
 
-@test "OUT-04 H-10 gen, mounts, and validate list --progress; show, path, and keys do not" {
+@test "OUT-04 H-10 every config command lists --console" {
   local v
-  for v in gen mounts validate; do
+  for v in show path gen keys validate mounts; do
     run "$SCRIPT" config "$v" -h
-    output_has_line "$(opt_line '--progress <mode>' 'progress output: auto, plain, or tty')" ||
+    output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')" ||
       { echo "config $v: $output" >&2; return 1; }
-  done
-  for v in show path keys; do
-    run "$SCRIPT" config "$v" -h
-    [[ $output != *--progress* ]] || { echo "config $v: $output" >&2; return 1; }
   done
 }
 
 # --- output conventions of the config commands (OUT-01, OUT-04, OUT-08) ---
 
-@test "OUT-04 config gen, mounts, and validate refuse an invalid --progress value" {
+@test "OUT-04 config gen, mounts, and validate refuse an invalid --console value" {
   local v
   for v in "gen --user" mounts validate; do
     # shellcheck disable=SC2086
-    run --separate-stderr "$SCRIPT" config $v --progress always
-    usage_err_is "config ${v%% *}: --progress takes auto, plain, or tty" config ||
+    run --separate-stderr "$SCRIPT" config $v --console always
+    usage_err_is "config ${v%% *}: --console takes auto, tty, or plain" config ||
       { echo "config $v" >&2; return 1; }
   done
   [ ! -e "$USER_CFG" ]
   [ ! -e "$MOUNTS_FILE" ]
 }
 
-@test "OUT-01 OUT-10 config gen --progress tty prints the Written line with the done glyph" {
-  run --separate-stderr "$SCRIPT" config gen --user --progress tty
+@test "OUT-01 OUT-10 config gen --console tty prints the Written line with the done glyph" {
+  run --separate-stderr "$SCRIPT" config gen --user --console tty
   [ "$status" -eq 0 ]
-  [[ $output =~ ^\ ✔\ $(ere "$USER_CFG")\ \ +Written\ *$ ]] || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$USER_CFG")  +Written *\$" <<<"$output" || { echo "$output" >&2; return 1; }
   no_color_codes
 }
 
-@test "OUT-01 OUT-10 config mounts --progress tty: Shadowed and Written lines line up" {
+@test "OUT-01 OUT-10 config mounts --console tty: Shadowed and Written lines line up" {
   mkdir "$DEMO/mnt-home/.claude"
-  run --separate-stderr "$SCRIPT" config mounts --progress tty
+  run --separate-stderr "$SCRIPT" config mounts --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq '^ ✔ compose\.mounts\.yaml +Shadowed +sbx-local/compose\.mounts\.yaml$' <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
@@ -409,28 +405,28 @@ expected_gen() {
   assert_tty_columns
 }
 
-@test "OUT-10 config mounts with SBXCTR_PROGRESS=plain prints plain status lines" {
-  export SBXCTR_PROGRESS=plain
+@test "OUT-10 config mounts with SBXCTR_CONSOLE=plain prints plain status lines" {
+  export SBXCTR_CONSOLE=plain
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "compose.mounts.yaml Written 0 mounts"
   no_prog_prefix
 }
 
-@test "OUT-08 CM-09 validate --progress tty: OK lines with the done glyph, aligned" {
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+@test "OUT-08 CM-09 validate --console tty: OK lines with the done glyph, aligned" {
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 0 ]
   local t
   t=$(tty_lines)
-  grep -Eq "^ - $(ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$PROJ_CFG") +OK *\$" <<<"$t"
+  grep -Eq "^ - $(cell_ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$PROJ_CFG") +OK *\$" <<<"$t"
   grep -Eq '^ ✔ local files +OK +0 mounts, 0 shadows$' <<<"$t"
   assert_tty_columns
 }
 
-@test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1, no hint" {
+@test "OUT-08 CM-09 validate: an error is a status line with the error glyph on stdout, exit 1" {
   write_mounts_file .nope
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
   grep -Eq '^ ✘ .+ +Error +.*source missing' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   no_hint
@@ -442,7 +438,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   no_prog_prefix
-  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope" "create it, or remove the entry"
 }
 
 # Sets up a validate run whose error has a two-line detail: a repo list with
@@ -451,9 +447,9 @@ multiline_detail() {
   write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "one\ntwo"'
 }
 
-@test "OUT-01 OUT-08 validate --progress tty: a multi-line detail keeps its later lines, under the details column" {
+@test "OUT-01 OUT-08 validate --console tty: a multi-line detail keeps its later lines, under the details column" {
   multiline_detail
-  run --separate-stderr "$SCRIPT" config validate --progress tty
+  run --separate-stderr "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
   local first next pre pad
   first=$(grep -E "^ ✘ settings +Error +gh_apps_token_repos 'one\$" <<<"$output") ||
@@ -461,19 +457,19 @@ multiline_detail() {
   next=$(grep -A1 -F -- "$first" <<<"$output" | tail -n 1)
   pre=${first%%gh_apps_token_repos*}
   printf -v pad '%*s' "${#pre}" ''
-  [ "$next" = "${pad}two' is invalid; use repo names separated by ','" ] ||
+  [[ $next == "${pad}two' is invalid" ]] ||
     { printf '%q\n' "$output" >&2; return 1; }
-  # the line after the detail is the next status line
-  grep -A2 -F -- "$first" <<<"$output" | tail -n 1 | grep -Eq '^ ✘ settings +Error +key file '
+  # the first status line after the detail
+  grep -A9 -F -- "$first" <<<"$output" | sed 1d | grep -m1 '^ [^ ]' | grep -Eq '^ ✘ settings +Error +key file'
 }
 
 @test "OUT-01 OUT-08 validate plain: a multi-line detail indents its later lines under the details" {
   multiline_detail
-  run --separate-stderr "$SCRIPT" config validate --progress plain
+  run --separate-stderr "$SCRIPT" config validate --console plain
   [ "$status" -eq 1 ]
   local want
   printf -v want '%s\n%15s%s' "settings Error gh_apps_token_repos 'one" '' \
-    "two' is invalid; use repo names separated by ','"
+    "two' is invalid"$'\n'"hint: use repo names separated by ','"
   [[ $output == *"$want"* ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -648,7 +644,8 @@ multiline_detail() {
   write_proj '[user]' 'code_dir = "/p"' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] belongs in $USER_CFG" ]
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] is allowed in the user file only
+hint: move it to $USER_CFG" ]
   grep -Eq '^user\.code_dir +/u +user$' <<<"$output"
   grep -Eq '^user\.aliases +"" +default$' <<<"$output"
   [ "$(grep -c ' project$' <<<"$output")" -eq 1 ]
@@ -660,7 +657,8 @@ multiline_detail() {
   printf '[agent]\nworking_dir = "/workspaces/x"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting; put it in the sbxctr.toml of the project" ]
+  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting
+hint: put it in the sbxctr.toml of the project" ]
   grep -Eq '^agent\.working_dir +"" +default$' <<<"$output"
 }
 
@@ -679,10 +677,10 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"$PROJ_CFG:2: 'code_dir' is a user setting"* ]]
-  [[ "$stderr" != *"belongs in"* ]]
+  [[ "$stderr" != *"is not a key of"* ]]
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$USER_CFG:2: 'code_dir' belongs in [user]"* ]]
+  [[ "$stderr" == *"$USER_CFG:2: 'code_dir' is not a key of [project]"$'\n'"hint: move it to [user]" ]]
   [[ "$stderr" != *"is a user setting"* ]]
 }
 
@@ -727,7 +725,8 @@ multiline_detail() {
   write_proj '[project]' 'runtime = podman'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted" ]
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted
+hint: put the value in double quotes" ]
 }
 
 @test "S1 show reads config.toml, not sbxctr.conf in the XDG folder" {
@@ -916,11 +915,11 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   expected_gen user | assert_file_is "$USER_CFG"
   [[ "$(sed -n 1p "$USER_CFG")" == '# sbxctr config file (user); parsed, never sourced;'* ]]
-  file_has_line "$USER_CFG" '# code_dir = "~/code"'
-  file_has_line "$USER_CFG" '# base_repo = "bugrasan/sandbox-container"'
-  file_has_line "$USER_CFG" '# aliases = ""'
-  file_has_line "$USER_CFG" '# install_dir = "~/.local/bin"'
-  file_has_line "$USER_CFG" '# runtime = "podman"'
+  file_has_line "$USER_CFG" '#code_dir = "~/code"'
+  file_has_line "$USER_CFG" '#base_repo = "bugrasan/sandbox-container"'
+  file_has_line "$USER_CFG" '#aliases = ""'
+  file_has_line "$USER_CFG" '#install_dir = "~/.local/bin"'
+  file_has_line "$USER_CFG" '#runtime = "podman"'
   file_has_line "$USER_CFG" '[broker]'
   file_has_line "$USER_CFG" '[project]'
   file_lacks "$USER_CFG" '[general]'
@@ -935,20 +934,56 @@ multiline_detail() {
   file_lacks "$PROJ_CFG" '[user]'
 }
 
+@test "S13.5 AD-84 gen writes keys as #<key> and explanations as '# <text>'" {
+  local scope
+  for scope in --user --project; do
+    run "$SCRIPT" config gen "$scope" --dry-run
+    [ "$status" -eq 0 ]
+    grep -Eq '^#[a-z][a-z0-9_]* = "' <<<"$output"
+    # no key line with a blank after '#'
+    lacks_line_re '^# [a-z][a-z0-9_]* = "'
+    # no other line than a key, a '# ' text, a section, a name, or a blank
+    lacks_line_re '^#([^a-z ]|$)|^#[a-z][a-z0-9_]*( [^=]|$)|^[^#[n]'
+  done
+}
+
+# The keys of [broker] in the order of S13.2: what a user must set comes first
+BROKER_ORDER="enabled gh_apps_client_id gh_apps_installation_id gh_apps_token_repos \
+gh_apps_key_file age_identity image build pull_policy gh_apps_token_perms \
+broker_refresh broker_max_runtime broker_revoke_grace broker_key_timeout "
+
+@test "S13.2 config gen lists the [broker] keys in the order of the key table" {
+  run "$SCRIPT" config gen --project --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(section_lines "$output" broker | sed -n 's/^#\([a-z_]*\) = .*/\1/p' | tr '\n' ' ')" = "$BROKER_ORDER" ]
+  # the user file has no gh_apps_token_repos
+  run "$SCRIPT" config gen --user --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(section_lines "$output" broker | sed -n 's/^#\([a-z_]*\) = .*/\1/p' | tr '\n' ' ')" = "${BROKER_ORDER/gh_apps_token_repos /}" ]
+}
+
+@test "S13.2 config keys lists the [broker] keys in the order of the key table" {
+  run "$SCRIPT" config keys
+  [ "$status" -eq 0 ]
+  [ "$(awk '/^[a-z]/ { k = $1 } $1 == "section:" && $2 == "broker" { printf "%s ", k }' <<<"$output")" = "$BROKER_ORDER" ]
+  output_has_line '  GitHub token broker: on or off'
+  [[ $output != *"was broker"* ]]
+}
+
 @test "CF-38 S13.5 gen --user and gen --project differ by the scope-only keys" {
   run "$SCRIPT" config gen --user
   run "$SCRIPT" config gen --project --force
   local k
   for k in code_dir aliases install_dir hints; do
-    grep -q "^# $k = " "$USER_CFG"
-    file_lacks "$PROJ_CFG" "# $k = "
+    grep -q "^#$k = " "$USER_CFG"
+    file_lacks "$PROJ_CFG" "#$k = "
   done
-  file_has_line "$PROJ_CFG" '# working_dir = "/workspaces/<repo>"'
-  file_lacks "$USER_CFG" '# working_dir = '
-  file_has_line "$PROJ_CFG" '# gh_apps_token_repos = ""'
+  file_has_line "$PROJ_CFG" '#working_dir = "/workspaces/<repo>"'
+  file_lacks "$USER_CFG" '#working_dir = '
+  file_has_line "$PROJ_CFG" '#gh_apps_token_repos = ""'
   file_lacks "$USER_CFG" gh_apps_token_repos
-  file_has_line "$PROJ_CFG" '# runtime = "podman"'
-  file_has_line "$USER_CFG" '# runtime = "podman"'
+  file_has_line "$PROJ_CFG" '#runtime = "podman"'
+  file_has_line "$USER_CFG" '#runtime = "podman"'
   # one line per key and section of the file's scope
   local row n v f s d h nu=0 np=0
   for row in "${KEY_TABLE[@]}"; do
@@ -956,8 +991,8 @@ multiline_detail() {
     [[ ,$f, != *,user,* ]] || nu=$((nu + 1))
     [[ ,$f, != *,project,* ]] || np=$((np + 1))
   done
-  [ "$(grep -c '^# [a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
-  [ "$(grep -Ec '^(# )?[a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
+  [ "$(grep -c '^#[a-z_]* = ' "$USER_CFG")" -eq "$nu" ]
+  [ "$(grep -Ec '^#?[a-z_]* = ' "$PROJ_CFG")" -eq "$np" ]
 }
 
 @test "CF-38 gen --dry-run prints the body of its scope" {
@@ -986,7 +1021,7 @@ multiline_detail() {
   run "$SCRIPT" config gen --project --force
   [ "$status" -eq 0 ]
   file_has_line sbxctr.toml 'name = "0my_app"'
-  file_has_line sbxctr.toml '# working_dir = "/workspaces/<repo>"'
+  file_has_line sbxctr.toml '#working_dir = "/workspaces/<repo>"'
 }
 
 @test "WS-07 S13.5 gen --project without a valid name writes the suggestion" {
@@ -1009,8 +1044,8 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config gen --project --dry-run
   [ "$status" -eq 0 ]
   output_has_line '# project name, used for the containers'
-  output_has_line '# name = ""'
-  output_has_line '# working_dir = "/workspaces/<repo>"'
+  output_has_line '#name = ""'
+  output_has_line '#working_dir = "/workspaces/<repo>"'
   lacks_line_re '^name'
 }
 
@@ -1267,7 +1302,8 @@ hint: use --force to replace it (a backup is kept)" ]
   : >sbxctr.toml
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "sbxctr.toml Error [project] name is not set in $TMP/My.App/sbxctr.toml; add name = \"my-app\" under [project]"
+  output_has_status "sbxctr.toml Error [project] name is not set in $TMP/My.App/sbxctr.toml" \
+    "add name = \"my-app\" under [project]"
   # no other check fails because of the missing name
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
   [ -z "$stderr" ]
@@ -1277,7 +1313,8 @@ hint: use --force to replace it (a backup is kept)" ]
   write_proj '[project]' 'name = "Bad Name"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31"
+  output_has_status "sbxctr.toml Error [project] name 'Bad Name' is invalid: use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31" \
+    'set name = "bad-name" under [project]'
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
   [ -z "$stderr" ]
 }
@@ -1286,7 +1323,8 @@ hint: use --force to replace it (a backup is kept)" ]
   printf '[agent]\nworking_dir = "/workspaces/nowhere"\n' >"$PROJ_CFG"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "mnt-workspaces/nowhere missing; clone the repo there, or set [agent] working_dir in sbxctr.toml"
+  output_has_error "mnt-workspaces/nowhere missing" \
+    "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
 }
 
@@ -1310,41 +1348,43 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error_start "$USER_CFG:1:"
 }
 
-# Runs config validate on a project file with the lines $2..., and fails unless
-# line 3 is an error with the text $1, and the only one
+# Runs config validate on a project file with the lines $3..., and fails unless
+# line 3 is an error with the text $1 and the hint $2, and the only one
 proj_line_error() {
-  local want=$1
-  shift
+  local want=$1 hint=$2
+  shift 2
   write_proj "$@"
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ] || { echo "status $status" >&2; return 1; }
-  output_has_status "$PROJ_CFG:3 Error $want" || return 1
+  output_has_status "$PROJ_CFG:3 Error $want" "$hint" || return 1
   [ "$(error_count)" -eq 1 ] || { echo "$output" >&2; return 1; }
 }
 
 @test "CM-09 O99 validate names the fix of an unknown or duplicate section or key" {
-  local see="remove it, or see '$RUN_HINT config keys'" one='remove one of them'
-  proj_line_error "unknown key 'bogus'; $see" '[project]' '# x' 'bogus = "1"'
-  proj_line_error "invalid key 'Bad'; $see" '[project]' '# x' 'Bad = "1"'
-  proj_line_error "unknown section [nope]; skipping its keys; $see" \
+  local see="see '$RUN_HINT config keys' for the valid keys, or remove the" one='remove one of them'
+  proj_line_error "unknown key 'bogus'" "$see unknown key" '[project]' '# x' 'bogus = "1"'
+  proj_line_error "invalid key 'Bad'" "$see line" '[project]' '# x' 'Bad = "1"'
+  proj_line_error "unknown section [nope]; skipping its keys" \
+    "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" \
     '[project]' 'name = "demo"' '[nope]'
-  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays; $one" \
+  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays" "$one" \
     '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
-  proj_line_error "section [agent] appears twice; $one" '[agent]' '# x' '[agent]'
+  proj_line_error "section [agent] appears twice" "$one" '[agent]' '# x' '[agent]'
 }
 
-@test "CM-09 O99 other commands keep the warnings of the config file as they are" {
+@test "CM-09 HN-01 other commands print the same texts as warnings with hints" {
   write_proj '[project]' 'bogus = "1"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: $PROJ_CFG:2: unknown key 'bogus'"
+  warned "$PROJ_CFG:2: unknown key 'bogus'" \
+    "see '$RUN_HINT config keys' for the valid keys, or remove the unknown key"
 }
 
 @test "CF-55 validate: a user-only key in the project file is an error, exit 1" {
   write_proj '[project]' 'code_dir = "/p"'
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting; put it in $USER_CFG"
+  output_has_error "$PROJ_CFG:2: 'code_dir' is a user setting" "put it in $USER_CFG"
   [ "$(error_count)" -eq 1 ]
   [[ "$output" != *"$PROJ_CFG OK"* ]]
 }
@@ -1355,7 +1395,7 @@ proj_line_error() {
   write_proj '[project]' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: 'aliases' is a user setting; put it in $USER_CFG"
+  output_has_error "$PROJ_CFG:2: 'aliases' is a user setting" "put it in $USER_CFG"
   [ "$(error_count)" -eq 1 ]
   run --separate-stderr "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1440,7 +1480,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope; create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope" "create it, or remove the entry"
 }
 
 @test "validation: symlink source exits 1" {
@@ -1449,7 +1489,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file link
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source mnt-home/link is a symlink; use the real file or folder"
+  output_has_error "source mnt-home/link is a symlink" "use the real file or folder"
 }
 
 @test "validation: a symlinked parent of a source exits 1" {
@@ -1474,7 +1514,7 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .claude .claude
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "duplicate source '.claude'; remove one of them"
+  output_has_error "duplicate source '.claude'" "remove one of them"
 }
 
 @test "validation: all errors are reported before exit 1" {
@@ -1482,9 +1522,11 @@ hint: run 'sbxctr.sh update'" ]
   write_mounts_file .nope1 .claude .claude .nope2
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "source missing: mnt-home/.nope1; create it, or remove the entry"
-  output_has_error "source missing: mnt-home/.nope2; create it, or remove the entry"
-  output_has_error "duplicate source '.claude'; remove one of them"
+  output_has_error "source missing: mnt-home/.nope1" \
+    "create it, or remove the entry"
+  output_has_error "source missing: mnt-home/.nope2" \
+    "create it, or remove the entry"
+  output_has_error "duplicate source '.claude'" "remove one of them"
 }
 
 @test "validation: commented entries are ignored" {
@@ -1549,7 +1591,7 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "duplicate target 'x'; remove one of them"
+  output_has_error "duplicate target 'x'" "remove one of them"
 }
 
 @test "validation: loose line with a duplicate target exits 1 (O69)" {
@@ -1578,7 +1620,8 @@ hint: run 'sbxctr.sh update'" ]
   } >"$MOUNTS_FILE"
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  grep -Eq " Error nested targets '.*' and '.*'; remove one of them\$" <<<"$output"
+  grep -A1 -E " Error nested targets '.*' and '.*'\$" <<<"$output" |
+    grep -Fxq 'hint: remove one of them'
 }
 
 # --- CF-07: TOML warnings of the other verbs ---
@@ -2172,7 +2215,7 @@ section_lines() {
     printf '[%s]\nbroker_revoke_grace = "300"\n' "$sec" >"$USER_CFG"
     run "$SCRIPT" config show
     [ "$status" -eq 0 ]
-    [[ $output == *"$USER_CFG:2: 'broker_revoke_grace' belongs in [broker]"* ]] || {
+    [[ $output == *"$USER_CFG:2: 'broker_revoke_grace' is not a key of [$sec]"$'\nhint: move it to [broker]\n'* ]] || {
       echo "[$sec]: $output" >&2
       return 1
     }
@@ -2203,7 +2246,7 @@ section_lines() {
     [ "$status" -eq 0 ]
     tpl=$output
     for sec in broker; do
-      [[ $(section_lines "$tpl" "$sec") == *$'\n# broker_revoke_grace = "600"'* ]] || {
+      [[ $(section_lines "$tpl" "$sec") == *$'\n#broker_revoke_grace = "600"'* ]] || {
         echo "$scope [$sec]: no commented broker_revoke_grace" >&2
         return 1
       }
@@ -2214,7 +2257,245 @@ section_lines() {
         return 1
       }
     done
-    [ "$(grep -c '^# broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
+    [ "$(grep -c '^#broker_revoke_grace = "600"$' <<<"$tpl")" -eq 1 ]
     ! grep -q '^broker_revoke_grace' <<<"$tpl"
   done
+}
+
+# --- console form and width (OUT-04, OUT-11 to OUT-14, AD-82) ---
+
+CUT_HINT="hint: use '--console plain' to see the full content"
+
+# Moves the user config to a path of more than 120 columns
+long_config_home() {
+  local d=$TMP/a-very-long-folder-name-to-fill-the-line
+  d+=/another-very-long-folder-name-to-fill-the-line/and-one-more-folder
+  export XDG_CONFIG_HOME=$d
+  USER_CFG=$d/sbxctr/config.toml
+  mkdir -p "${USER_CFG%/*}"
+}
+
+# Runs function $1 of the script with the arguments $2..., then prints
+# variable WRAP; only the functions are loaded, not the main program
+wrap_text() {
+  bash -c 'eval "$(sed -n "/^con_wrap() {/,/^}/p" "$1")"; shift; con_wrap "$@"; printf "%s\n" "$WRAP"' \
+    _ "$SCRIPT" "$@"
+}
+
+@test "OUT-04 auto: TERM=dumb takes the plain form on a terminal; tty beats it" {
+  command -v script >/dev/null || skip "script missing"
+  run_tty_clean "TERM=dumb '$SCRIPT' config validate"
+  output_has_line "$PROJ_CFG OK"
+  no_escape "$output"
+  run_tty_clean "TERM=dumb '$SCRIPT' config validate --console tty"
+  grep -q '^ .*✔' <<<"$output"
+}
+
+@test "OUT-04 auto: stdout and stderr each pick by their own stream" {
+  command -v script >/dev/null || skip "script missing"
+  unset NO_COLOR
+  mkdir -p "${USER_CFG%/*}"
+  printf '[nope]\n' >"$USER_CFG"
+  # stdout is a file: plain; stderr is the terminal: color
+  run_tty_clean "'$SCRIPT' config gen --user --force >'$TMP/out'; '$SCRIPT' bogus"
+  no_escape "$(<"$TMP/out")"
+  grep -q '^.* Written$' "$TMP/out"
+  printf '[nope]\n' >"$USER_CFG"
+  run_tty_clean "'$SCRIPT' config show 2>&1 >'$TMP/out'"
+  [[ $output == *$'\e[38;5;208m'* ]]
+  # stderr is a file: plain, a line each for warning and hint; stdout is the terminal: glyphs
+  run_tty_clean "'$SCRIPT' config gen --user --force 2>'$TMP/err'"
+  [[ $output == *✔* ]]
+  long_config_home
+  printf '[nope]\n' >"$USER_CFG"
+  run_tty_clean "'$SCRIPT' config keys >/dev/null; '$SCRIPT' config show 2>'$TMP/err'"
+  no_escape "$(<"$TMP/err")"
+  [ "$(wc -l <"$TMP/err")" -eq 2 ]
+}
+
+@test "OUT-11 OUT-12 config show on a terminal: W is the width, from 80 to 120" {
+  command -v script >/dev/null || skip "script missing"
+  long_config_home
+  local c w
+  for c in 60:80 100:100 200:120 0:120; do
+    w=${c#*:}
+    run run_in_cols "${c%:*}" "'$SCRIPT' config show"
+    [ "$status" -eq 0 ]
+    max_columns "$w"
+    # the header line is exactly W wide, so W is not smaller
+    [ "$(tty_lines | awk '/^user:/ { print length($0) }')" -eq "$w" ] ||
+      { echo "$c: $output" >&2; return 1; }
+    # the path keeps its end and its mark, KEY and SCOPE stay whole
+    tty_lines | grep -Eq '^user: +\.\.\..*/sbxctr/config\.toml   \[missing\]$'
+    tty_lines | grep -Eq '^broker\.gh_apps_token_perms +contents:write.*\.\.\. +default$' ||
+      [ "$w" -eq 120 ]
+    [ "$(tty_lines | grep -Fxc "$CUT_HINT")" -eq 1 ]
+    [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+  done
+}
+
+@test "OUT-11 OUT-12 --console tty in a pipe has 120 columns; plain has no limit" {
+  long_config_home
+  run --separate-stderr "$SCRIPT" config show --console tty
+  max_columns 120
+  output_has_line "$CUT_HINT"
+  run --separate-stderr "$SCRIPT" config show
+  output_has_line "user:        $USER_CFG   [missing]"
+  [[ $output != *"$CUT_HINT"* ]]
+}
+
+@test "OUT-13 no cut hint with hints off, and none when nothing is cut" {
+  long_config_home
+  SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" config show --console tty
+  [[ $output == *"user:        ..."* ]]
+  [[ $output != *hint:* ]]
+  # a short path on every system, also below the long temp folder of macOS
+  XDG_CONFIG_HOME=$(mktemp -d /tmp/sbx.XXXXXX)
+  mkdir "$XDG_CONFIG_HOME/sbxctr"
+  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
+  run --separate-stderr "$SCRIPT" config show --user --console tty
+  rm -r "$XDG_CONFIG_HOME"
+  output_has_line "user:        $XDG_CONFIG_HOME/sbxctr/config.toml"
+  [[ $output != *hint:* ]]
+}
+
+@test "OUT-12 OUT-13 config path cuts paths at the start" {
+  long_config_home
+  run --separate-stderr "$SCRIPT" config path --console tty
+  max_columns 120
+  grep -Eq '^user:    \.\.\..*/config\.toml$' <<<"$output"
+  [ "${lines[-1]}" = "$CUT_HINT" ]
+  run --separate-stderr "$SCRIPT" config path --user --console tty
+  [[ ${lines[0]} == ...*/config.toml ]]
+  [ "${#lines[0]}" -eq 120 ]
+  # captured, as in $(sbxctr config path --user), it is whole
+  [ "$("$SCRIPT" config path --user)" = "$USER_CFG" ]
+}
+
+@test "OUT-12 config keys: the explanation wraps under itself, a long default is cut" {
+  command -v script >/dev/null || skip "script missing"
+  run run_in_cols 80 "'$SCRIPT' config keys"
+  max_columns 80
+  tty_lines | grep -Eq '^  default:   contents:write.*\.\.\.$'
+  tty_lines | grep -A1 '^  Git repo of sbx-base/' | tail -n 1 | grep -Eq '^  [^ ]'
+  [ "$(tty_lines | tr -s ' \n' ' ' | grep -c 'https:// or ssh:// URL, git@host:path, or path')" -eq 1 ]
+  [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+}
+
+@test "OUT-12 OUT-13 validate: no line over W, error details wrap, the cut hint is last" {
+  command -v script >/dev/null || skip "script missing"
+  long_config_home
+  printf '[user]\n' >"$USER_CFG"
+  write_mounts_file .nope-with-a-long/name
+  run run_in_cols 80 "'$SCRIPT' config validate"
+  [ "$status" -eq 1 ]
+  max_columns 80
+  tty_lines | grep -Eq '^ ✔ \.\.\..*/config\.toml +OK$'
+  # the whole text of the error is there, on two lines
+  [[ $(tty_lines | tr -s ' \n' ' ') == *"source missing: mnt-home/.nope-with-a-long/name hint: create it, or remove the entry"* ]]
+  ! tty_lines | grep -q 'source missing.*name$'
+  [ "$(tty_lines | tail -n 1)" = "$CUT_HINT" ]
+  [ "$(tty_lines | grep -Fc "$CUT_HINT")" -eq 1 ]
+}
+
+@test "OUT-12 validate: a wrapped detail goes on under the details column" {
+  write_mounts_file .nope-with-a-long-name/and-more .nope
+  command -v script >/dev/null || skip "script missing"
+  run run_in_cols 80 "'$SCRIPT' config validate"
+  local first next pre
+  first=$(tty_lines | grep -m1 'source missing')
+  next=$(tty_lines | grep -m1 -A1 'source missing' | tail -n 1)
+  pre=${first%%source missing*} pre=${pre/✘/x}
+  [[ $next =~ ^(\ +)[^\ ] ]]
+  [ "${#BASH_REMATCH[1]}" -eq "${#pre}" ] || { echo "$output" >&2; return 1; }
+}
+
+@test "OUT-13 the cut hint comes before the error of a command that fails later" {
+  long_config_home
+  printf '[user]\n' >"$USER_CFG"
+  chmod -R u+w "$BASE"
+  rm -rf "$BASE"
+  run "$SCRIPT" config validate --console tty
+  [ "$status" -eq 1 ]
+  [ "$(grep -Fc "$CUT_HINT" <<<"$output")" -eq 1 ]
+  [ "$(grep -Fn "$CUT_HINT" <<<"$output" | cut -d: -f1)" -lt \
+    "$(grep -n 'error: ' <<<"$output" | cut -d: -f1)" ]
+}
+
+@test "OUT-14 an error and its hint wrap on a terminal, inside one color" {
+  command -v script >/dev/null || skip "script missing"
+  unset NO_COLOR
+  # the message names the folder, and a word wider than W stays whole
+  cd /
+  run run_in_cols 80 "'$SCRIPT' config path --project"
+  [ "$status" -eq 1 ]
+  max_columns 80
+  tty_lines | grep -Eq '^sbxctr\.sh: error: no project root found: '
+  [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
+  tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
+  [[ $output == *"'sbxctr.sh init --here'"* ]]
+}
+
+@test "OUT-14 wrapping: quoted text is never broken, apostrophes and unclosed quotes are plain" {
+  [ "$(wrap_text "run 'one two three' now" 12 2)" = $'run\n  \'one two three\'\n  now' ]
+  [ "$(wrap_text "use it ('one two three'), then go" 12 2)" = $'use it\n  (\'one two three\'),\n  then go' ]
+  [ "$(wrap_text "the agent's old file isn't here" 12 2)" = $'the agent\'s\n  old file\n  isn\'t here' ]
+  [ "$(wrap_text "an 'open quote goes on" 12 2)" = $'an \'open\n  quote goes\n  on' ]
+  [ "$(wrap_text "a verylongwordhere b" 8 2)" = $'a\n  verylongwordhere\n  b' ]
+  # only the first line wraps; the later ones are commands
+  [ "$(wrap_text $'one two three\n  a command that is long' 9 2)" = $'one two\n  three\n  a command that is long' ]
+  # with break (the details of a table) a quote wider than the cell breaks
+  [ "$(wrap_text "run 'one two three' now" 12 0 break)" = $'run \'one two\nthree\' now' ]
+}
+
+@test "S13.4 config show: a leading ~ in the env value of every path key is the home folder" {
+  local row
+  SBXCTR_CODE_DIR='~' SBXCTR_INSTALL_DIR='~/b' SBXCTR_GH_APPS_KEY_FILE='~/k.age' \
+    SBXCTR_AGE_IDENTITY='~/id' sbx config show
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  for row in "user.code_dir $HOME" "user.install_dir $HOME/b" \
+    "broker.gh_apps_key_file $HOME/k.age" "broker.age_identity $HOME/id"; do
+    grep -Eq "^${row/ / +} +env\$" <<<"$output" || { echo "$row: $output" >&2; return 1; }
+  done
+}
+
+# Makes config file $1 unreadable; root reads every file, so skip then
+lock_file() {
+  chmod 0000 "$1"
+  [ ! -r "$1" ] || skip "root can read every file"
+}
+
+@test "S13.1 an unreadable user file: commands fail with a hint, validate reports it, --project ignores it" {
+  local f=$HOME/.config/sbxctr/config.toml c
+  write_conf '[user]' 'hints = "on"'
+  lock_file "$f"
+  for c in 'config show' ps; do
+    sbx $c
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "sbxctr.sh: error: cannot read $f
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$c: $stderr" >&2; return 1; }
+  done
+  for c in 'config validate' 'config validate --user'; do
+    sbx $c
+    [ "$status" -eq 1 ]
+    output_has_status "$f Error cannot read the file" "make it readable for your user, for example 'chmod u+r $f'"
+    [ -z "$stderr" ] || { echo "$c: $stderr" >&2; return 1; }
+  done
+  sbx config validate --project
+  [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
+  output_has_line "$DEMO/sbxctr.toml OK"
+}
+
+@test "S13.1 an unreadable sbxctr.toml: commands fail with a hint, validate reports only that" {
+  local f=$DEMO/sbxctr.toml
+  lock_file "$f"
+  sbx ps
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "sbxctr.sh: error: cannot read $f
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$stderr" >&2; return 1; }
+  sbx config validate --project
+  [ "$status" -eq 1 ]
+  [ "$output" = "$f Error cannot read the file
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$output" >&2; return 1; }
+  [ -z "$stderr" ]
 }

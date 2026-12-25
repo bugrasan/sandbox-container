@@ -146,7 +146,7 @@ completion_help() {
     '--aliases <list>' 'extra command names, comma-separated (key aliases)' \
     '--write' 'install into the user completion folder' \
     '--force' 'allow tagged builds and replace existing targets' \
-    '--progress <mode>' 'progress output: auto, plain, or tty' \
+    '--console <form>' 'output form: auto, tty, or plain' \
     '-h, --help' 'show this help'
   printf '\n%s\n' 'Exit codes: 0 ok, 1 error, 2 usage'
 }
@@ -497,35 +497,35 @@ bash_names() {
 @test "CO-07 V7-15 init options" {
   gen_completion
   check_line "init " --here --name --dir --code-dir --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --progress --help
+    --no-relative-worktrees --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --here hides --dir and --code-dir, not --name" {
   gen_completion
   check_line "init --here " --name --repo --base-repo --base-ref --no-relative-worktrees \
-    --interactive --progress --help
+    --interactive --console --help
   check_line "init --repo r --here " --name --base-repo --base-ref --no-relative-worktrees \
-    --interactive --progress --help
+    --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --dir and --code-dir hide the other folder options; --name hides none" {
   gen_completion
   check_line "init --name x " --here --dir --code-dir --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --progress --help
+    --no-relative-worktrees --interactive --console --help
   check_line "init --code-dir d " --name --repo --base-repo --base-ref \
-    --no-relative-worktrees --interactive --progress --help
+    --no-relative-worktrees --interactive --console --help
   check_line "init --dir d " --name --repo --base-repo --base-ref --no-relative-worktrees \
-    --interactive --progress --help
+    --interactive --console --help
   check_line "init --dir d --repo r " --name --base-repo --base-ref --no-relative-worktrees \
-    --interactive --progress --help
+    --interactive --console --help
 }
 
 @test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --base-repo --base-ref --progress --help
+    --dir --code-dir --repo --base-repo --base-ref --console --help
   check_line "init --base-ref v8 " --here --name --dir --code-dir \
-    --repo --base-repo --no-relative-worktrees --interactive --progress --help
+    --repo --base-repo --no-relative-worktrees --interactive --console --help
 }
 
 @test "CO-07 V7-15 init offers nothing after --name, --repo, --base-repo, --base-ref" {
@@ -537,11 +537,11 @@ bash_names() {
   check_line "init --here --repo "
 }
 
-@test "OUT-04 CO-07 init offers --progress once, then auto plain tty" {
+@test "OUT-04 CO-07 init offers --console once, then auto tty plain" {
   gen_completion
-  check_line "init --progress " auto plain tty
-  check_line "init --progress p" plain
-  check_line "init --progress tty " --here --name --dir --code-dir --repo --base-repo \
+  check_line "init --console " auto tty plain
+  check_line "init --console p" plain
+  check_line "init --console tty " --here --name --dir --code-dir --repo --base-repo \
     --base-ref --no-relative-worktrees --interactive --help
 }
 
@@ -569,33 +569,42 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 OUT-04 update offers --dry-run, --progress, and --help, never --rebuild" {
+@test "CO-07 OUT-04 update offers --dry-run, --console, and --help, never --rebuild" {
   gen_completion
-  check_line "update " --dry-run --progress --help
-  check_line "update --dry-run " --progress --help
-  check_line "update --" --dry-run --progress --help
+  check_line "update " --dry-run --console --help
+  check_line "update --dry-run " --console --help
+  check_line "update --" --dry-run --console --help
   check_line "update --re"
-  check_line "update -" --dry-run --progress --help
-  check_line "update --progress " auto plain tty
-  check_line "update --progress plain " --dry-run --help
+  check_line "update -" --dry-run --console --help
+  check_line "update --console " auto tty plain
+  check_line "update --console plain " --dry-run --help
 }
 
-@test "OUT-04 CO-07 doctor, images lock, and images update offer --progress and --help" {
+@test "OUT-04 CO-07 doctor, images lock, and images update offer --console and --help" {
   gen_completion
-  check_line "doctor " --progress --help
-  check_line "doctor --progress " auto plain tty
-  check_line "doctor --progress auto " --help
-  check_line "images lock " --progress --help
-  check_line "images update " --progress --help
-  check_line "images lock --progress " auto plain tty
+  check_line "doctor " --console --help
+  check_line "doctor --console " auto tty plain
+  check_line "doctor --console auto " --help
+  check_line "images lock " --console --help
+  check_line "images update " --console --help
+  check_line "images lock --console " auto tty plain
 }
 
-@test "OUT-04 CO-07 diff, exec, and the pm commands do not offer --progress" {
+@test "OUT-04 CO-07 the pm and config commands offer --console, then auto tty plain" {
+  gen_completion
+  local c
+  for c in up "pm build" "podman ps" stop start "pm down" proxy-restart \
+    broker-restart broker-check "pm test" "config show" "cf path" "cf keys"; do
+    check_line "$c --con" --console
+    check_line "$c --console " auto tty plain
+  done
+}
+
+@test "OUT-04 CO-07 exec and a group alone do not offer --console" {
   gen_completion
   check_line "exec " --service --help
-  check_line "up " --build --unsafe --max-runtime --revoke-grace --help
-  check_line "pm down " --now --help
-  check_line "config show " --user --project --help
+  check_line "exec --console " --service --help
+  check_line "pm --console "
 }
 
 @test "CO-07 exec offers --service and --help; --service takes agent|proxy|broker" {
@@ -621,11 +630,11 @@ bash_names() {
 
 @test "CO-12 completion offers --force only after --write" {
   gen_completion
-  # OUT-04: the install form (--write) takes --progress
-  check_line "completion bash --write " --aliases --force --progress --help
+  # OUT-04: the install form (--write) takes --console
+  check_line "completion bash --write " --aliases --force --console --help
   check_line "completion zsh --write --f" --force
-  check_line "completion --write zsh " --aliases --force --progress --help
-  check_line "completion bash --write --progress " auto plain tty
+  check_line "completion --write zsh " --aliases --force --console --help
+  check_line "completion bash --write --console " auto tty plain
   check_line "completion bash --force " --aliases --write --help
   check_line "completion bash --f"
 }
@@ -635,8 +644,8 @@ bash_names() {
   check_line "completion bash --aliases "
   check_line "completion --aliases s"
   check_line "completion bash --aliases sc " --write --help
-  check_line "completion bash --aliases sc --write " --force --progress --help
-  check_line "completion bash --write --aliases sc " --force --progress --help
+  check_line "completion bash --aliases sc --write " --force --console --help
+  check_line "completion bash --write --aliases sc " --force --console --help
 }
 
 @test "CO-07 V7-15 pm and podman commands and up --build" {
@@ -645,12 +654,12 @@ bash_names() {
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --unsafe --max-runtime --revoke-grace --help
-    check_line "$g up --build " --unsafe --max-runtime --revoke-grace --help
-    check_line "$g ps " --help
+    check_line "$g up " --build --unsafe --max-runtime --revoke-grace --console --help
+    check_line "$g up --build " --unsafe --max-runtime --revoke-grace --console --help
+    check_line "$g ps " --console --help
     check_line "$g p" ps proxy-restart
     check_line "$g broker-c" broker-check
-    check_line "$g broker-check " --help
+    check_line "$g broker-check " --console --help
   done
 }
 
@@ -659,14 +668,14 @@ bash_names() {
   local g c
   # pm and podman share one completion branch; the test above covers podman
   for g in "" "pm "; do
-    check_line "${g}up " --build --unsafe --max-runtime --revoke-grace --help
-    check_line "${g}up --max-runtime 2h " --build --unsafe --revoke-grace --help
-    check_line "${g}up --build --revoke-grace 600 " --unsafe --max-runtime --help
-    check_line "${g}up --max-runtime=2h --revoke-grace=600 --unsafe " --build --help
+    check_line "${g}up " --build --unsafe --max-runtime --revoke-grace --console --help
+    check_line "${g}up --max-runtime 2h " --build --unsafe --revoke-grace --console --help
+    check_line "${g}up --build --revoke-grace 600 " --unsafe --max-runtime --console --help
+    check_line "${g}up --max-runtime=2h --revoke-grace=600 --unsafe " --build --console --help
     for c in start broker-restart; do
-      check_line "${g}$c " --max-runtime --revoke-grace --help
-      check_line "${g}$c --max-runtime 2h " --revoke-grace --help
-      check_line "${g}$c --revoke-grace=600 " --max-runtime --help
+      check_line "${g}$c " --max-runtime --revoke-grace --console --help
+      check_line "${g}$c --max-runtime 2h " --revoke-grace --console --help
+      check_line "${g}$c --revoke-grace=600 " --max-runtime --console --help
       check_line "${g}$c --max" --max-runtime
       check_line "${g}$c --rev" --revoke-grace
     done
@@ -677,8 +686,8 @@ bash_names() {
   gen_completion
   local g
   for g in "" "pm " "podman "; do
-    check_line "${g}down " --now --help
-    check_line "${g}down --now " --help
+    check_line "${g}down " --now --console --help
+    check_line "${g}down --now " --console --help
     check_line "${g}down --n" --now
   done
 }
@@ -691,32 +700,32 @@ bash_names() {
   check_line "broker-restart --max-runtime "
   check_line "pm up --revoke-grace "
   for c in ps stop proxy-restart broker-check test; do
-    check_line "$c " --help
-    check_line "pm $c " --help
+    check_line "$c " --console --help
+    check_line "pm $c " --console --help
   done
-  check_line "build --pull " --help
-  check_line "pm build --pull " --help
+  check_line "build --pull " --console --help
+  check_line "pm build --pull " --console --help
 }
 
 @test "V7-21 build and pm build offer --pull and --help" {
   gen_completion
   local g
   for g in "" "pm " "podman "; do
-    check_line "${g}build " --pull --help
-    check_line "${g}build --pull " --help
+    check_line "${g}build " --pull --console --help
+    check_line "${g}build --pull " --console --help
   done
 }
 
 @test "CO-07 V7-15 top-level up offers --build and --unsafe, other commands --help" {
   gen_completion
-  check_line "up " --build --unsafe --max-runtime --revoke-grace --help
-  check_line "up --build " --unsafe --max-runtime --revoke-grace --help
-  check_line "up --unsafe " --build --max-runtime --revoke-grace --help
-  check_line "start " --max-runtime --revoke-grace --help
-  check_line "broker-restart " --max-runtime --revoke-grace --help
-  check_line "broker-check " --help
-  check_line "ps " --help
-  check_line "test " --help
+  check_line "up " --build --unsafe --max-runtime --revoke-grace --console --help
+  check_line "up --build " --unsafe --max-runtime --revoke-grace --console --help
+  check_line "up --unsafe " --build --max-runtime --revoke-grace --console --help
+  check_line "start " --max-runtime --revoke-grace --console --help
+  check_line "broker-restart " --max-runtime --revoke-grace --console --help
+  check_line "broker-check " --console --help
+  check_line "ps " --console --help
+  check_line "test " --console --help
 }
 
 @test "CO-07 V7-15 cf and config offer the same verbs" {
@@ -725,7 +734,7 @@ bash_names() {
   for g in config cf; do
     # shellcheck disable=SC2086
     check_line "$g " $CONFIG_WORDS --help
-    check_line "$g keys " --help
+    check_line "$g keys " --console --help
   done
   check_line "config m" mounts
   check_line "cf p" path
@@ -737,28 +746,27 @@ bash_names() {
   gen_completion
   local v
   for v in show path; do
-    check_line "config $v " --user --project --help
-    check_line "config $v --user " --help
-    check_line "cf $v --project " --help
+    check_line "config $v " --user --project --console --help
+    check_line "config $v --user " --console --help
+    check_line "cf $v --project " --console --help
   done
-  # OUT-04: validate also takes --progress
-  check_line "config validate " --user --project --progress --help
-  check_line "config validate --user " --progress --help
-  check_line "cf validate --project " --progress --help
-  check_line "config validate --progress " auto plain tty
+  check_line "config validate " --user --project --console --help
+  check_line "config validate --user " --console --help
+  check_line "cf validate --project " --console --help
+  check_line "config validate --console " auto tty plain
 }
 
 @test "CO-07 config gen: scope flags and mode flags" {
   gen_completion
-  check_line "config gen " --user --project --dry-run --diff --force --progress --help
-  check_line "config gen --user " --dry-run --diff --force --progress --help
-  check_line "config gen --project " --dry-run --diff --force --progress --help
-  check_line "config gen --dry-run " --user --project --progress --help
-  check_line "config gen --diff " --user --project --progress --help
-  check_line "config gen --force " --user --project --progress --help
-  check_line "config gen --user --force " --progress --help
-  check_line "cf gen --project --diff " --progress --help
-  check_line "config gen --progress " auto plain tty
+  check_line "config gen " --user --project --dry-run --diff --force --console --help
+  check_line "config gen --user " --dry-run --diff --force --console --help
+  check_line "config gen --project " --dry-run --diff --force --console --help
+  check_line "config gen --dry-run " --user --project --console --help
+  check_line "config gen --diff " --user --project --console --help
+  check_line "config gen --force " --user --project --console --help
+  check_line "config gen --user --force " --console --help
+  check_line "cf gen --project --diff " --console --help
+  check_line "config gen --console " auto tty plain
 }
 
 @test "V7-15 config policy offers nothing" {
@@ -769,27 +777,27 @@ bash_names() {
 
 @test "CO-07 config mounts: --update and --force hide each other" {
   gen_completion
-  check_line "config mounts " --update --force --diff --progress --help
-  check_line "config mounts --update " --diff --progress --help
-  check_line "config mounts --force " --diff --progress --help
-  check_line "config mounts --diff " --update --force --progress --help
-  check_line "cf mounts --update --diff " --progress --help
-  check_line "config mounts --progress " auto plain tty
+  check_line "config mounts " --update --force --diff --console --help
+  check_line "config mounts --update " --diff --console --help
+  check_line "config mounts --force " --diff --console --help
+  check_line "config mounts --diff " --update --force --console --help
+  check_line "cf mounts --update --diff " --console --help
+  check_line "config mounts --console " auto tty plain
 }
 
 @test "CO-12 install offers its options once; --completion and --no-completion hide each other" {
   gen_completion
   check_line "install " --install-dir --aliases --completion --no-completion \
-    --force --progress --help
+    --force --console --help
   check_line "install --force " --install-dir --aliases --completion \
-    --no-completion --progress --help
+    --no-completion --console --help
   check_line "install --install-dir d " --aliases --completion \
-    --no-completion --force --progress --help
+    --no-completion --force --console --help
   check_line "install --force --install-dir d --aliases sc " --completion \
-    --no-completion --progress --help
-  check_line "install --completion bash " --install-dir --aliases --force --progress --help
-  check_line "install --no-completion " --install-dir --aliases --force --progress --help
-  check_line "install --progress " auto plain tty
+    --no-completion --console --help
+  check_line "install --completion bash " --install-dir --aliases --force --console --help
+  check_line "install --no-completion " --install-dir --aliases --force --console --help
+  check_line "install --console " auto tty plain
   check_line "install --comp" --completion
   check_line "install --no" --no-completion
 }
@@ -845,7 +853,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SCRIPT check_line "pm up " --build --unsafe --max-runtime --revoke-grace --help
+  CMD=$SCRIPT check_line "pm up " --build --unsafe --max-runtime --revoke-grace --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -873,9 +881,9 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--build\n--help\n--max-runtime\n--revoke-grace\n--unsafe' ]
+  [ "$output" = $'--build\n--console\n--help\n--max-runtime\n--revoke-grace\n--unsafe' ]
   run zsh_interactive 'sbxctr cf mounts --force '
-  [ "$output" = $'--diff\n--help\n--progress' ]
+  [ "$output" = $'--console\n--diff\n--help' ]
 }
 
 # Types $1 and two Tabs into an interactive bash (python3 pty) with the
@@ -917,18 +925,18 @@ EOF
 
 # --- completion bash --write (CO-10, CO-11) ---
 
-@test "OUT-01 OUT-10 completion bash --write --progress tty: done glyphs and aligned columns" {
+@test "OUT-01 OUT-10 completion bash --write --console tty: done glyphs and aligned columns" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
-  run --separate-stderr "$SCRIPT" completion bash --write --progress tty
+  run --separate-stderr "$SCRIPT" completion bash --write --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
   assert_tty_columns
 }
 
-@test "OUT-04 completion --write: an invalid --progress is a usage error and writes nothing" {
-  run --separate-stderr "$SCRIPT" completion bash --write --progress x
-  assert_usage_error 'completion: --progress takes auto, plain, or tty' completion
+@test "OUT-04 completion --write: an invalid --console is a usage error and writes nothing" {
+  run --separate-stderr "$SCRIPT" completion bash --write --console x
+  assert_usage_error 'completion: --console takes auto, tty, or plain' completion
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
 
@@ -955,13 +963,14 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "V7-18 bash --write: the plain repository version writes without --force" {
-  local dir=$XDG_DATA_HOME/bash-completion/completions line
-  # Restores the repository VERSION line that setup pins to 5
-  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
-  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
-  grep -qx 'readonly VERSION=8' "$SCRIPT"
-  run "$SCRIPT" completion bash --write
+@test "V7-18 bash --write: the repository version 9-dev writes only with --force" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions
+  repo_version
+  run --separate-stderr "$SCRIPT" completion bash --write
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"completion: version 9-dev is a tagged build"* ]]
+  [ ! -e "$dir/sbxctr.sh" ]
+  run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
   output_has_line "$dir/sbxctr.sh Written"
   [ -f "$dir/sbxctr.sh" ]
@@ -1405,8 +1414,10 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   local why="use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'"
-  [[ "$stderr" == *"warning: skipping alias 'bad/name': $why"* ]]
-  [[ "$stderr" == *"warning: skipping alias '\$(x)': $why"* ]]
+  warned "skipping alias 'bad/name': the name is invalid" "$why"
+  warned "skipping alias '\$(x)': the name is invalid" "$why"
+  # HN-07: warnings in a row with the same hint share it
+  [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 1 ]
   [[ "$output" != *"bad/name"* && "$output" != *'$(x)'* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok.1" ]
 }
@@ -1420,7 +1431,7 @@ $dir/sbx Linked" ]
   [ "$status" -eq 0 ]
   local n
   for n in '*' . .. -p; do
-    [[ "$stderr" == *"warning: skipping alias '$n': use letters"* ]]
+    [[ "$stderr" == *"warning: skipping alias '$n': the name is invalid"* ]]
   done
   [[ "$stderr" != *afile* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok" ]
@@ -1498,7 +1509,7 @@ $dir/sbx Linked" ]
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting; put it in $(readlink -f "$CONF")"* ]]
+  [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting"$'\n'"hint: put it in $(readlink -f "$CONF")"* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr userone" ]
   [[ "$output" != *projone* ]]
 }
