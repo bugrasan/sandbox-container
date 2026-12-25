@@ -30,6 +30,7 @@ Changes for version 9: one option for the output form, a maximum width, and a hi
 ### Fixed
 
 - `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
+- A leading `~` in the environment value of a path key, such as `SBXCTR_CODE_DIR='~/code'`, and in `--dir` and `--code-dir` of `init` means the home folder; before, `init` created a folder named `~`
 
 ## [8] - 2026-12-24
 

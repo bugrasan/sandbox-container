@@ -138,7 +138,7 @@ working_dir = "/workspaces/api"
 - Integers and the booleans `true` and `false`; they are stored as their text
 - Not supported, with a warning `<file>:<n>: <reason>`: arrays (`arrays are not supported yet`), inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
 - A key repeated in the same section of the same file keeps the first value and prints a warning
-- A value of `code_dir`, `install_dir`, `gh_apps_key_file`, or `age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder
+- A value of `code_dir`, `install_dir`, `gh_apps_key_file`, or `age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder, in a config file and in the environment
 - `sbxctr` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine
 

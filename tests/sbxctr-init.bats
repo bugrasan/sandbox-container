@@ -901,6 +901,18 @@ Next steps:
   [ -f "$want/two/sbxctr.toml" ]
 }
 
+@test "S13.4 init: a literal ~ in SBXCTR_CODE_DIR, --code-dir, and --dir is the home folder" {
+  local n
+  SBXCTR_CODE_DIR='~/x' run_init --name one --repo "$REPO"
+  output_has_line "Project folder: $HOME/x/one"
+  run_init --code-dir='~/x' --name two --repo "$REPO"
+  output_has_line "Project folder: $HOME/x/two"
+  run_init --dir='~/x/three' --repo "$REPO"
+  output_has_line "Project folder: $HOME/x/three"
+  for n in one two three; do [ -f "$HOME/x/$n/sbxctr.toml" ]; done
+  [ ! -e "$TMP/~" ]
+}
+
 @test "PA-01 init: only the text of code_dir changes; / stays /, and .. and symlinks stay" {
   mkdir -p "$TMP/real"
   ln -s real "$TMP/link"

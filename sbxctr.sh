@@ -2645,7 +2645,7 @@ clean_slashes() {
   [ "$_path" = / ] || _path=${_path%/}
 }
 
-# Expands a leading ~ of default $1 to $HOME
+# Prints path $1 with a leading ~ as $HOME
 expand_home() {
   if [[ $1 == '~' ]]; then echo "$HOME"
   elif [[ $1 == \~/* ]]; then echo "$HOME/${1#\~/}"
@@ -4214,13 +4214,15 @@ key_env() {
 
 # Prints the env value of key $1 in section $2 and succeeds when it is set
 # and not empty; an image variable counts as the caller set it (IM-04
-# step 1), since sbxctr exports the image variables itself (IM-08)
+# step 1), since sbxctr exports the image variables itself (IM-08). A leading
+# ~ of a path key is $HOME, as in the config files
 env_value() {
   local env v
   env=$(key_env "$1" "$2")
   [ "$env" != none ] || return 1
   if [ "$1" = image ]; then v=${USER_IMAGES[$env]-}; else v=${!env:-}; fi
-  [ -n "$v" ] && echo "$v"
+  [ -n "$v" ] || return 1
+  if [[ $PATH_KEYS == *" $1 "* ]]; then expand_home "$v"; else echo "$v"; fi
 }
 
 user_config_path() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml"; }
@@ -4649,13 +4651,15 @@ init_target() {
     return
   fi
   if [ -n "${OPTS[--dir]-}" ]; then
-    INIT_DIR=$(realpath -m -- "${OPTS[--dir]}")
+    # Bash keeps the ~ of --dir=~/x
+    INIT_DIR=$(realpath -m -- "$(expand_home "${OPTS[--dir]}")")
     INIT_NAME=${INIT_NAME:-${INIT_DIR##*/}}
     init_check_name --dir
     parent=$(dirname "$INIT_DIR")
     [ -d "$parent" ] || die "$parent missing; create it first"
   else
-    if opt_set --code-dir; then code_dir=$(realpath -m -- "${OPTS[--code-dir]}")
+    if opt_set --code-dir; then
+      code_dir=$(realpath -m -- "$(expand_home "${OPTS[--code-dir]}")")
     else
       code_dir=$(setting code_dir "$HOME/code")
       clean_slashes code_dir

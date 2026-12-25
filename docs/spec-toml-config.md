@@ -122,7 +122,7 @@ Rejected with a warning `<file>:<n>: <reason>` and a hint that says how to write
 - unterminated strings and any other text that does not match
 - a key repeated in the same section of the same file (the first value stays)
 
-Path values (`code_dir`, `install_dir`, and the broker keys `gh_apps_key_file` and `age_identity`) expand a leading `~` or `~/` to `$HOME`, as today.
+Path values (`code_dir`, `install_dir`, and the broker keys `gh_apps_key_file` and `age_identity`) expand a leading `~` or `~/` to `$HOME`, from the config files and from the environment; so do `--dir` and `--code-dir` of `init`, and `--install-dir`.
 A relative value of `gh_apps_key_file` or `age_identity` resolves against `~/` when it comes from the user file, and against the project root when it comes from the project file; an absolute value stays as is.
 
 ## S5 – environment variables

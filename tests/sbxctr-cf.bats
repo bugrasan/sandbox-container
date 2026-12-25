@@ -2444,3 +2444,14 @@ wrap_text() {
   # with break (the details of a table) a quote wider than the cell breaks
   [ "$(wrap_text "run 'one two three' now" 12 0 break)" = $'run \'one two\nthree\' now' ]
 }
+
+@test "S13.4 config show: a leading ~ in the env value of every path key is the home folder" {
+  local row
+  SBXCTR_CODE_DIR='~' SBXCTR_INSTALL_DIR='~/b' SBXCTR_GH_APPS_KEY_FILE='~/k.age' \
+    SBXCTR_AGE_IDENTITY='~/id' sbx config show
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  for row in "user.code_dir $HOME" "user.install_dir $HOME/b" \
+    "broker.gh_apps_key_file $HOME/k.age" "broker.age_identity $HOME/id"; do
+    grep -Eq "^${row/ / +} +env\$" <<<"$output" || { echo "$row: $output" >&2; return 1; }
+  done
+}
