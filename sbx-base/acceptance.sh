@@ -28,7 +28,14 @@ c() { agent curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-tim
 
 ip=$(getent hosts api.github.com | awk '{print $1; exit}')
 
-check AT-01 200 "$(c https://api.github.com | cut -d/ -f2)"
+at01=$(c https://api.github.com | cut -d/ -f2)
+check AT-01 200 "$at01"
+# squid.conf refuses an allowed name that resolves to a private address, so a
+# failure shows the addresses the proxy gets and what it logged
+if [ "$at01" != 200 ]; then
+  echo "INFO AT-01: api.github.com in the proxy: $(dc exec -T proxy getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
+  dc logs proxy 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
+fi
 check AT-02 403 "$(c https://example.com | cut -d/ -f2)"
 check AT-03 403/000 "$(c http://github.com:22/)"
 check AT-04 403 "$(c https://github.com:22/ | cut -d/ -f2)"
