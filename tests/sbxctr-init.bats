@@ -1287,9 +1287,9 @@ Next steps:
   run_here --repo "$REPO" --console tty
   [ "$status" -eq 0 ]
   local re
-  re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v8"$'\n'
+  re=" … sbx-base/ +Fetching +$(cell_ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Fetched +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  re=" … mnt-workspaces/project/ +Cloning +$(ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/project/ +Cloned +$(ere "$REPO")"$'\n'
+  re=" … mnt-workspaces/project/ +Cloning +$(cell_ere "$REPO") *"$'\r\e'"\\[2K ✔ mnt-workspaces/project/ +Cloned +$(cell_ere "$REPO")"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1306,7 +1306,7 @@ STUB
   run "$SCRIPT" init --here --console tty </dev/null
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the working line ends with a newline before the note; the status line follows
-  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v8"$'\n'
+  local re=" … sbx-base/ +Fetching +$(cell_ere "$BASE_REPO") at v8 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 

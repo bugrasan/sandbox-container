@@ -391,7 +391,7 @@ expected_gen() {
 @test "OUT-01 OUT-10 config gen --console tty prints the Written line with the done glyph" {
   run --separate-stderr "$SCRIPT" config gen --user --console tty
   [ "$status" -eq 0 ]
-  [[ $output =~ ^\ ✔\ $(ere "$USER_CFG")\ \ +Written\ *$ ]] || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$USER_CFG")  +Written *\$" <<<"$output" || { echo "$output" >&2; return 1; }
   no_color_codes
 }
 
@@ -418,8 +418,8 @@ expected_gen() {
   [ "$status" -eq 0 ]
   local t
   t=$(tty_lines)
-  grep -Eq "^ - $(ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$PROJ_CFG") +OK *\$" <<<"$t"
+  grep -Eq "^ - $(cell_ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$PROJ_CFG") +OK *\$" <<<"$t"
   grep -Eq '^ ✔ local files +OK +0 mounts, 0 shadows$' <<<"$t"
   assert_tty_columns
 }
@@ -1010,8 +1010,8 @@ broker_refresh broker_max_runtime broker_revoke_grace broker_key_timeout "
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$USER_CFG")" ]
-  [ "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$PROJ_CFG")" = 'name = "demo"' ]
+  [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\])?$' "$USER_CFG")" ]
+  [ "$(grep -Ev '^(#.*|\[[a-z.]+\])?$' "$PROJ_CFG")" = 'name = "demo"' ]
 }
 
 @test "WS-07 S13.5 gen --project --force keeps the current valid name" {
@@ -2349,11 +2349,13 @@ wrap_text() {
   SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" config show --console tty
   [[ $output == *"user:        ..."* ]]
   [[ $output != *hint:* ]]
-  export XDG_CONFIG_HOME=$HOME/c
-  mkdir -p "$HOME/c/sbxctr"
-  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$HOME/c/sbxctr/config.toml"
+  # a short path on every system, also below the long temp folder of macOS
+  XDG_CONFIG_HOME=$(mktemp -d /tmp/sbx.XXXXXX)
+  mkdir "$XDG_CONFIG_HOME/sbxctr"
+  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
   run --separate-stderr "$SCRIPT" config show --user --console tty
-  output_has_line "user:        $HOME/c/sbxctr/config.toml"
+  rm -r "$XDG_CONFIG_HOME"
+  output_has_line "user:        $XDG_CONFIG_HOME/sbxctr/config.toml"
   [[ $output != *hint:* ]]
 }
 
@@ -2423,8 +2425,8 @@ wrap_text() {
 @test "OUT-14 an error and its hint wrap on a terminal, inside one color" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
-  mkdir -p "$TMP/no-project"
-  cd "$TMP/no-project"
+  # the message names the folder, and a word wider than W stays whole
+  cd /
   run run_in_cols 80 "'$SCRIPT' config path --project"
   [ "$status" -eq 1 ]
   max_columns 80

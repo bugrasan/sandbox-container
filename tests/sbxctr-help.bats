@@ -884,7 +884,8 @@ EOF
 
 @test "OUT-04 every command refuses an invalid --console value, before it looks for a project" {
   local words topic
-  cd "$PLAIN"
+  mkdir -p "$TMP/no-project"
+  cd "$TMP/no-project"
   for words in init update shadow "config mounts" "config validate" "images lock" \
     "images update" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart broker-restart broker-check test \
@@ -900,7 +901,8 @@ EOF
 
 @test "OUT-04 the old option --progress and the exempt commands with --console are unknown options" {
   local c
-  cd "$PLAIN"
+  mkdir -p "$TMP/no-project"
+  cd "$TMP/no-project"
   for c in init update up "config show"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $c --progress plain

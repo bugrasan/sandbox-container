@@ -511,12 +511,23 @@ no_color_codes() {
   }
 }
 
+# Prints an ERE for path $1 in a table cell: whole, or cut at its start
+# (OUT-12) with at least its last 25 characters. The temp folders of macOS are
+# so long that paths below them do not fit in 120 columns
+cell_ere() {
+  local tail=$1
+  ((${#1} <= 25)) || tail=${1: -25}
+  printf '(%s|\.\.\.[^ ]*%s)' "$(ere "$1")" "$(ere "$tail")"
+}
+
 # Prints stdout of the tty form (OUT-01, OUT-03) as the terminal shows it:
 # per line only the part after the last \r (a working line that a status
-# line erased), and without a trailing \r of a pseudo terminal
+# line erased), and without a trailing \r of a pseudo terminal. macOS script
+# writes "^D" and two backspaces before the first line (see run_tty_clean)
 tty_lines() {
   local l
   while IFS= read -r l; do
+    l=${l//'^D'$'\b\b'/}
     l=${l%$'\r'}
     l=${l##*$'\r'}
     l=${l#$'\e[2K'}

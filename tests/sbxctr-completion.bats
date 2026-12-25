@@ -929,8 +929,8 @@ EOF
   local dir=$XDG_DATA_HOME/bash-completion/completions
   run --separate-stderr "$SCRIPT" completion bash --write --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
-  grep -Eq "^ ✔ $(ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
   assert_tty_columns
 }
 
