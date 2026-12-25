@@ -1736,10 +1736,27 @@ compose_config() {
 @test "helper: hide_command hides the tool, keeps the rest, and is fast" {
   stub_tool_fake() { printf '#!/usr/bin/env bash\necho stub\n' >"$TMP/stubs/$1"; chmod +x "$TMP/stubs/$1"; }
   stub_tool_fake jq
-  local start=$EPOCHREALTIME
+  # Fast means a few commands per PATH folder, not some per file: count them,
+  # because the run time depends on the machine and its load. The count stops
+  # above the limit, so a slow helper fails at once
+  local n max
+  local -a dirs
+  IFS=: read -ra dirs <<<"$PATH"
+  max=$((4 * ${#dirs[@]} + 10))
+  n=$(
+    set -T
+    n=0
+    trap '((++n <= max)) || { echo "$n"; exit; }' DEBUG
+    hide_command jq
+    trap - DEBUG
+    echo "$n"
+  )
+  [ "$n" -ge "${#dirs[@]}" ]
+  [ "$n" -le "$max" ] || {
+    echo "hide_command ran more than $max commands for ${#dirs[@]} folders" >&2
+    return 1
+  }
   hide_command jq
-  local ms=$(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 ))
   run ! command -v jq
   command -v bash sed awk git
-  [ "$ms" -lt 1000 ] || { echo "hide_command took ${ms} ms" >&2; return 1; }
 }
