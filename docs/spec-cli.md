@@ -835,7 +835,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 The layout, file formats, and messages of the new behavior are in `docs/spec-layout-v2.md`; this section names the command-line changes.
 
-- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `images`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts; `images` is a group (`images lock`, `images update`); bare `images` prints its group help (exit 0); an unknown verb is `images: unknown command '<verb>'`, exit 2
+- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts
 - V7-02 Replaces H-12 (short help), verbatim:
 
   ```text
@@ -843,7 +843,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   Project:
     init           create a project folder (--here: use the current folder)
-    update         fetch the base snapshot again and list stale shadows
+    update         update the base snapshot and the image lock, after a question
     shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
     diff           3-way diff of a shadow, its ancestor, and the base file
     exec           run a command in a container (default: bash in agent)
@@ -865,7 +865,6 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   Config (see 'sbxctr help config'):
     config         show, generate, and validate config and policy files
-    images         lock the image digests (see 'sbxctr help images')
 
   Other:
     completion     print or install shell completion for bash or zsh
@@ -876,7 +875,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     -h, --help     show this help
     -v, --version  show the version
 
-  Groups: config (alias cf), images, pm (alias podman)
+  Groups: config (alias cf), pm (alias podman)
   Exit codes: 0 ok, 1 error, 2 usage
   Run 'sbxctr help <group>' for the commands of a group.
   ```
@@ -887,35 +886,15 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   - `validate  check the config, base, shadows, mounts, and broker settings`
   - `mounts    generate or merge sbx-local/compose.mounts.yaml`
   - `--diff       gen, mounts: print a diff; write nothing` and `--force      gen, mounts: overwrite; keep a backup`
-- V7-05 Group help of `images` (`sbxctr help images`, `sbxctr images`, `sbxctr images -h`), verbatim:
-
-  ```text
-  Usage: sbxctr images <command> [options]
-
-  Lock the published images of this project to their digests.
-  The lock is sbx-local/IMAGES.lock; up uses it unless an image variable is set.
-
-  Commands:
-    lock      pull the images and write their digests to the lock
-    update    pull the images again and rewrite the lock
-
-  Options:
-    -h, --help   show this help
-
-  Exit codes: 0 ok, 1 error, 2 usage
-  Run 'sbxctr images <command> -h' for the options of one command.
-  ```
-
+- V7-05 Removed: the group `images` (AD-85 in `docs/arch-decisions.md`); `images` is an unknown command
 - V7-06 Replaces these rows of H-09 and adds new ones:
 
   | words | `<usage>` | `<description>` |
   |---|---|---|
   | `init` | `init [--here\|--dir <p>] [--name <n>] [--repo <url>] [options]` | `Create a project folder with the base snapshot and the repo.` |
-  | `update` | `update [--dry-run]` | `Fetch the base snapshot again and list the shadows that became stale.` |
+  | `update` | `update [--base] [--images] [--dry-run] [--yes]` | `Show new versions of the base snapshot and the images, then ask and apply.` |
   | `shadow` | `shadow [--ack] <file>` | `Copy a base file to sbx-local/ to edit it, or accept a changed base.` |
   | `diff` | `diff <file>` | `Show a 3-way merge of the shadow, its ancestor, and the base file.` |
-  | `images lock` | `images lock` | `Pull the published images and write their digests to the lock.` |
-  | `images update` | `images update` | `Pull the images again and rewrite the lock.` |
   | `config validate` | `config validate [--user\|--project]` | `Check the config files; in a project also base, shadows, and mounts.` |
   | `config mounts` | `config mounts [--update\|--force] [--diff]` | `Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.` |
   | `pm build`, `build` | `pm build` | `Build the local images.` |
@@ -935,7 +914,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 
   - `--sandbox-url` is removed; `--force` and `--diff` no longer list `config policy`
   - `--repo <url>` reads `repo to clone into mnt-workspaces/<repo>`
-- V7-08 Changes H-11: the topics add `shadow`, `diff`, `images`, `images lock`, and `images update`; `config policy` is no longer a topic
+- V7-08 Changes H-11: the topics add `shadow` and `diff`; `config policy` is no longer a topic
 - V7-09 Changes CF-02, CF-05, and CF-06: there is no `policy` verb (`config: unknown command 'policy'`, exit 2); `mounts` needs a project and the checks of `load_context` (`docs/spec-layout-v2.md`, CM-02) and runs from `<root>`
 - V7-10 Replaces CF-08 and CF-09 for `config mounts --diff`: the labels are `a/sbx-local/compose.mounts.yaml` and `b/sbx-local/compose.mounts.yaml`; the rows `config policy` and `update` are gone; color rules stay
 - V7-11 Replaces CF-53: the project part of `config validate` is CM-09 of `docs/spec-layout-v2.md`
@@ -1017,11 +996,11 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
       - `# fix base_repo ...` and `sbxctr update`: only after a failed fetch
       - the clone and `working_dir` lines: only without `--repo` or after a failed clone; after a failed clone the comment reads `# clone the repo into mnt-workspaces/:`, and the command and the path hold the real URL and `<repo>` (a relative local path is printed as an absolute one)
     - without `--repo`, `<repo-url>` and `<repo>` stay these literal texts; the same command-block rule holds for every multi-line hint of `sbxctr` (HN-03 of `docs/spec-layout-v2.md`)
-- V7-15 Changes CO-07: word 1 adds `shadow diff images`; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `images`: `lock update --help`; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
-- V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
+- V7-15 Changes CO-07: word 1 adds `shadow diff`; `update`: `--base --images --dry-run --yes -y --console --help`, where `--yes` and `--dry-run` hide each other; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
+- V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05 and UL; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=<n>`, or `<n>-dev` between two releases; `-v` prints `<PROG> version <VERSION>`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
-- V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2; `images lock` and `images update` take none
+- V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
 - V7-21 Config sections of version 8 (T10, `docs/spec-toml-config.md`, S13, AD-74):
   - `config show` prints each key as `<section>.<key>` in the KEY column (for example `project.base_ref`, `agent.working_dir`), and the SCOPE column as today
@@ -1091,14 +1070,13 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | V7-13 | `<PROG>: wrote sbx-local/compose.mounts.yaml (<n> mounts)` | `compose.mounts.yaml  Written  <n> mounts` |
   | ER-05 (`config gen`) | `<PROG>: wrote <file>` | `<file>  Written` |
   | ER-05 (backups) | `saved <backup>` | `<backup>  Saved  backup of <file>` |
-  | IM-06 | `<PROG>: locked <var> <ref>` | `<var>  Locked  <repo>@<short digest>`; a service that builds: `<var>  Skipped  built locally`; each pull shows a `Pulling` working line (tty: ended with a newline before the pull, so it stays as in the plain form), and the status lines print in variable order only after `IMAGES.lock` is written; podman's own output (stdout and stderr) goes unchanged to stderr below the working line (OUT-09), so on a failed pull it is already shown before the error and its hint |
-  | IM-07 | `<PROG>: <var> unchanged`, `<PROG>: <var> <old> -> <new>` | `<var>  Unchanged`, `<var>  Updated  <old> -> <new>`, printed like IM-06 only after `IMAGES.lock` is written |
   | CM-05 | `<PROG>: sbx-base is up to date (<version>)` | `sbx-base/  Up to date  <version>` |
+  | CM-05, UL (report) | – | `sbx-base/  Outdated  <old> -> <new>`, `<image>  Outdated\|Rebuilt  <version> (<date>) -> <version> (<date>)`, `<image>  Not locked  <version> (<date>)`, all with the warning glyph; `<image>  Up to date  <version>`, `<image>  Skipped  <reason>`; after the answer `IMAGES.lock  Written` |
   | CM-05 | `<PROG>: updated sbx-base: <old> -> <new>`, `<PROG>: fetched sbx-base: <version>` | `sbx-base/  Updated  <old> -> <new>`, `sbx-base/  Fetched  <version>`; with `--rebuild` the working line ends before `pm down`, and these lines print only after the swap |
   | CM-05 | `stale shadows:` and the indented `<f>   (run '<PROG> diff <f>')` lines | `<f>  Stale  base changed since the shadow`, with the warning glyph and the hint `run '<PROG> diff <f>'` |
   | CM-05 (`--dry-run`) | `would update`, `would fetch` | every status line and working line starts with `DRY-RUN MODE - `, in the tty form after the glyph, as in Docker Compose (`cmd/display/dryrun.go`) |
   | V7-13 | `added: <source>`, `enabled: <source>`, `disabled: <source>` on stderr | `<source>  Added`, `<source>  Enabled`, `<source>  Disabled` on stdout |
-  | CM-05 | `changed:` and the indented file list | after the `Updated` line, one `<f>  Changed` line per changed base file |
+  | CM-05 | `changed:` and the indented file list | in the report, one `<f>  Changed` line per changed base file |
   | ER-05 (`install`, `completion`) | `<PROG>: installed <t>`, `linked <t>`, `wrote <t>` | `<t>  Installed`, `<t>  Linked`, `<t>  Written` |
   | CM-10 (doctor) | `ok     <text>`, `failed <text>` | `<tool>  OK  <version>`, `<tool>  Missing`, an optional tool: `<tool>  Skipped  optional, not found` |
 

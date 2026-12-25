@@ -44,7 +44,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
   └── sbx-local/
       ├── SHADOWS
-      ├── IMAGES.lock            # optional (IM-*)
+      ├── IMAGES.lock            # image digests (IM-05, UL)
       ├── .ancestor/<f>          # one per shadow
       ├── images/<image>/        # optional custom Dockerfile (BI-*)
       └── <f>                    # shadows and extra files
@@ -65,7 +65,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - no merge: a shadow replaces the whole file
   - removing `sbx-local/<f>` makes `sbx-base/<f>` effective again
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
-- RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update'`, exit 1
+- RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Compose files are passed as absolute resolved paths in `COMPOSE_FILE`, in this order (F5):
   1. `compose.yaml`
   2. `compose.podman.yaml`
@@ -168,8 +168,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
   | Case | `sbx-base/  Outdated` | Hint |
   |---|---|---|
-  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8` | `run '<PROG> update'` |
-  | older, `base_ref` is something else | `v7 is older than sbxctr 8` | `set base_ref = "v8" or remove it, then run '<PROG> update'` |
+  | older, `base_ref` is already `v8` (the default) | `v7 is older than sbxctr 8` | `run '<PROG> update --base'` |
+  | older, `base_ref` is something else | `v7 is older than sbxctr 8` | `set base_ref = "v8" or remove it, then run '<PROG> update --base'` |
   | newer | `v8 is newer than sbxctr 7` | `install a newer sbxctr` |
 
   - `config validate` prints the status line; `up` prints the same text as a warning on stderr, `<PROG>: warning: sbx-base/ <text>`, with the same hint, before any Compose call
@@ -263,7 +263,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
 - IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start; fix the compose files or pass --unsafe`; the hint `fix the compose files in sbx-local/` follows once (HN-07)
 - IV-04 `up --unsafe` prints the failures as warnings with the hint of IV-03, then `warning: --unsafe: starting despite failed invariant checks` with the hint `fix the listed checks, then run '<PROG> up' without --unsafe`, and continues
-- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update'`, exit 1 (`validate`: an error status line with this hint)
+- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update --base'`, exit 1 (`validate`: an error status line with this hint)
   - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
 - IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
 
@@ -282,7 +282,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - IM-04 The image of a service, first match wins (F8, O46, AD-72):
   1. the variable `SBX_<IMAGE>_IMAGE` set in the environment of `sbxctr` (not empty); it ignores `build` and the lock
   2. with `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (BI-02); the lock does not apply
-  3. without `build`: `image`, else the default of IM-02; a matching record of `IMAGES.lock` (IM-05) replaces it with the pinned digest
+  3. without `build`: `image`, else the default of IM-02; a record of `IMAGES.lock` (IM-05) replaces it with the pinned digest by the rules UP-A1 to UP-A4 (UL)
 - IM-05 `IMAGES.lock` format (D25, AD-72):
 
   ```text
@@ -290,14 +290,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   SBX_AGENT_IMAGE	<reference>	<repo>@sha256:<64 hex>
   ```
 
-  - `<reference>` is the image of IM-04 step 3 before the lock (the `image` key or the default of IM-02); a record applies only when it equals the current reference; else `up` warns `IMAGES.lock pins <old reference>, not <reference>` with the hint `run '<RUN> images update'` and uses the unpinned reference
+  - `<reference>` is the image name that was locked (IL-01, IL-02 in UL)
   - only the three image variables; the `socket` image is never locked; a service with `build` is never locked
-  - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up`, `images update`, and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, exit 1 (Copilot finding 4936577823, AD-75)
-- IM-06 `images lock` writes `IMAGES.lock` for every service whose image IM-04 resolves through step 3
-  - the reference is pulled with `podman pull` and resolved with `podman image inspect --format '{{.Digest}}'`; the record is `<VAR>`, the reference, and `<repo>@<digest>`, where `<repo>` is the reference without its tag
-  - `IMAGES.lock` exists: `sbx-local/IMAGES.lock exists`, with the hint `run '<RUN> images update'`, exit 1
-  - prints one line `<PROG>: locked <VAR> <repo>@<short digest>` per record
-- IM-07 `images update` needs `IMAGES.lock` (`sbx-local/IMAGES.lock missing`, hint `run '<RUN> images lock'`, exit 1), resolves as IM-06 with the lock ignored, rewrites the file, and prints `<PROG>: <VAR> <old short> -> <new short>` or `<PROG>: <VAR> unchanged`
+  - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, with the hint `run '<RUN> update --images'`, exit 1 (AD-75)
+- IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
+- IM-07 Removed: `images update` (AD-85)
 - IM-08 `up` exports the variables resolved by IM-04 before any compose command (D25)
 
 ## BI – local builds
@@ -316,21 +313,93 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the file is generated for every command in a temp folder and removed at exit; its content depends only on the config
   - with the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API (verified with docker-compose 5.8.1 and Podman 6.2.1, AD-72)
 - BI-04 `build [--pull]` runs `docker-compose build [--pull]` for the services with a `build` key (T8 folded into T7)
-  - no service with `build`: `build: nothing to build`, with the hint `set build in [agent], [proxy], or [broker] of sbxctr.toml`, exit 2 (DF9)
+  - no service with `build`: the usage error of UP-A5 (UL), exit 2 (DF9)
 - BI-05 `up --build` runs `docker-compose up --build`; without a service with `build` it is the usage error of BI-04, exit 2
 - BI-06 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`
 - BI-07 Removed: the key `images` (AD-72)
 
+## UL – `update` with a question, and the image lock (AD-85)
+
+Rule: `update` changes files, `up` changes containers.
+
+The question of `update`:
+
+- UQ-01 Nothing in the project changes before the answer; `n`, an empty answer, and end of input change nothing and exit 0
+- UQ-02 Without changes there is no question, exit 0
+- UQ-03 With changes, without a terminal on stdin, and without `--yes`: print the report, change nothing, name `--yes` in the hint, exit 1
+- UQ-04 `--base --images` equals neither; `--yes` and `--dry-run` exclude each other (exit 2)
+- UQ-05 The text above the question names the services the next `up` recreates, also when only the lock of a service is removed (IL-03)
+  - when the agent image, `compose.yaml`, `compose.podman.yaml`, or `compose.mounts.yaml` changes, it adds: `the agent may be recreated; its files outside the mounts are lost`
+  - the same holds when the agent builds from `sbx-base/` and the new `VERSION` changes its tag (BI-02)
+- UQ-06 Warnings about edited, missing, or extra files in `sbx-base/` come before the question
+- UQ-07 The project lock is held until the answer, so `up` and `down` in another terminal fail with the existing lock message
+- UQ-08 A failed image check (registry not reachable, tag not found, login needed) stops before the question, exit 1; the hint names `update --base`, which needs no registry
+- UQ-09 `update --base` that leaves images behind says so and names `update --images`; without a lock it shows them as `Not locked`
+- UQ-10 The hidden `--rebuild` keeps its steps after the question; it pulls the locked images
+- UQ-11 An image without a build date shows its short digest instead: `Rebuilt  1.0.2 (89b2146) -> 1.0.2 (4c1d9e0)`
+
+The images that are locked:
+
+- IL-01 Default images: the locked reference is `ghcr.io/bugrasan/sbx-<image>:<version>`, where `<version>` is the first line of `sbx-base/images/<image>/VERSION`
+- IL-02 `image` set in `[agent]`, `[proxy]`, or `[broker]`: that reference is locked, for example `docker.io/library/debian:trixie`; the report shows the digest and, if the image has one, the build date, because the base has no version for it
+- IL-03 Not locked, shown as `Skipped`: a service with `build`, a `localhost/` image, an image from an `SBX_<IMAGE>_IMAGE` variable, an `image` that already has a digest, and a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, which asks for a moving tag
+  - a record of such a service is not used: `up` warns `IMAGES.lock pins <reference>, but pull_policy is <v>; using <image>` until `update` removes it
+- IL-04 All three images are locked, also the broker while it is off, so turning it on needs no update
+- IL-05 There is no `IMAGES` file in the base: digests and build dates exist only after publishing, and a fixed base would never show a rebuild
+- IL-06 There is no second place for overrides: `SHADOWS` and `IMAGES.lock` are written by `sbxctr` only
+
+The lock file `sbx-local/IMAGES.lock` (IM-05):
+
+- LF-01 A record holds the variable, the reference, and the pinned image, separated by tabs
+- LF-02 The build date is not stored; the report reads it from the registry for the old and the new digest
+- LF-03 It is written to a temp file and renamed; the base is swapped first, then the lock
+
+The lock in `up` and `build`:
+
+- UP-A1 `up` uses the locked digest; Compose downloads it only when it is missing, and recreates a service only when its image or its configuration changed
+- UP-A2 Default image and the lock names another version than the base: warn, and still use the lock; the hint names `update --images`
+- UP-A3 The `image` key changed since the lock: warn and use the new image without a digest
+- UP-A4 No lock: `up` uses the major tag of IM-02, because another image name recreates the agent
+- UP-A5 `up --build` and `build` without a `build` key say that the images are published ones, and the hint names `update`
+
+The lock in `init`, and projects without one:
+
+- IN-A1 `init` writes the lock right after it fetches the base
+- IN-A2 A failed image check is a failed step: error status line, the hint `run '<RUN> update --images'`, and exit 1; the other steps continue
+- IN-A3 `init --here` with an existing `sbx-base/` writes no lock, because containers may exist
+- EP-01 A project without a lock is never locked silently; `update` shows its images as `Not locked` and asks
+- EP-02 The first lock recreates every service, also when the image is the same; the text of UQ-05 then applies to the agent
+
+Digest and date, read without a download:
+
+- RD-01 Digest: `docker-compose config --resolve-image-digests` on a temporary compose file with the references to check
+  - Compose asks the container engine, so it works for the runtimes `podman` and `docker`, with the login of Compose
+  - Podman supports this request from version 6.2.0 ([6.1.0](https://raw.githubusercontent.com/containers/podman/v6.1.0/pkg/api/server/register_distribution.go) does not, [6.2.0](https://raw.githubusercontent.com/containers/podman/v6.2.0/pkg/api/server/register_distribution.go) does)
+- RD-02 Date: `podman manifest inspect <repo>@<digest>`, annotation [`org.opencontainers.image.created`](https://raw.githubusercontent.com/opencontainers/image-spec/main/annotations.md) of the platform entries
+  - it reads the digest of RD-01, not the tag, so both values belong to the same image
+  - only for images that changed
+  - a missing date or a failed read is never an error (UQ-11)
+- RD-03 CI sets this annotation on the platform entries of `sbx-agent`, `sbx-proxy`, and `sbx-broker` (`annotations` of `docker/build-push-action` in `images.yaml`)
+  - images built before this rule have none, and show a digest
+
+The minimum version of Podman:
+
+- PV-01 `doctor` reports a Podman older than 6.2 as `Outdated` with `✘`, exit 1
+- PV-02 `update`, `update --images`, and the lock step of `init` check the version first and name the needed one
+- PV-03 `up`, `update --base`, and all other commands do not check it, so existing setups keep running
+- PV-04 On macOS, the version of the server in the Podman machine counts, not that of the client
+- PV-05 With the runtime `docker`, there is no Podman check
+- PV-06 `README.md` and `INSTRUCTIONS.md` name the minimum; Ubuntu 26.04 ships 5.7.0, so its users need another source, such as Homebrew
+
 ## CM – commands
 
 - CM-01 Every project command finds `<root>` by walking up (unchanged) and runs from `<root>`; the project holds no `sbxctr.sh` copy, so the project-copy version warning is gone
-- CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update'`, exit 1
+- CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update --base'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update --base'`, exit 1
 - CM-03 New top-level commands and a new group:
   - `shadow [--ack] <f>` (SH-02, SH-03)
   - `diff <f>` (DF-*)
-  - `images lock`, `images update` (IM-06, IM-07); `images` alone prints the group help
 - CM-04 `up` gets `--unsafe` (IV-04)
-- CM-05 `update [--dry-run]` (F2)
+- CM-05 `update [--base] [--images] [--dry-run] [--yes]` (F2); the question and the images are in UL
   - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
@@ -338,13 +407,15 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
       - missing: `warning: sbx-base/<f> is missing; update restores it` with the hint `to change a base file, run '<PROG> shadow <file>' instead of removing it`
       - a file that cannot be read counts as edited: the warning only, no error line (review finding of round 2)
       - extra: `warning: sbx-base/<f> is not in MANIFEST; update removes it` with the hint `to keep such files, copy them away before the update; '<PROG> update --dry-run' lists them`
-  - same `commit` and the same `file` records as before: prints `<PROG>: sbx-base is up to date (<version>)`
-  - else prints `<PROG>: updated sbx-base: <old version> -> <new version>`, then `changed:` with one line `  <f>` per added, removed, or changed base file (suffix `   [added]`, `   [removed]`), then every shadow that is stale against the new base (SH-04) as `stale shadows:` and `  <f>   (run '<RUN> diff <f>')`
-  - `--dry-run` fetches into the temp folder, prints the same lines with `would update` for `updated`, and writes nothing
+  - then it reports the changes and asks once (UL); the lines below print before the question, and `Updated` after it
+  - same `commit`, `source`, `ref`, and `file` records, and no edited, missing, or extra file: prints `sbx-base/  Up to date  <version>` and leaves `sbx-base/` alone
+  - else prints `sbx-base/  Outdated  <old version> -> <new version>`, one `<f>  Changed` line per added, removed, or changed base file (details `added` or `removed`), and `<f>  Stale  base changed since the shadow` with the hint `run '<RUN> diff <f>'` per shadow that is stale against the new base (SH-04)
+  - after the swap it prints `sbx-base/  Updated  <old version> -> <new version>`, or `Fetched  <version>` when `sbx-base/` was missing
+  - `--dry-run` fetches into the temp folder, prints the report with the prefix `DRY-RUN MODE - `, and writes nothing
   - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
     - before the lock it checks that the containers belong to this folder (CM-11), `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
     - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
-    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base, it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
+    - with `stale_shadow = "refuse"` and a shadow that is stale against the new base (with `--images`: the installed one), it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
     - it builds the services with a `build` key (BI-04) and pulls the others
     - a service whose image the caller set in the environment (IM-04 step 1) to a `localhost/` reference is neither built nor pulled
 - CM-06 `init` (F1) is specified in `docs/spec-cli.md`, IN-*
@@ -365,13 +436,13 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
     | Problem | Fix |
     |---|---|
-    | step 1: a base file is missing | `run '<PROG> update'` |
-    | step 1: a base file is edited | `to keep the edits, copy the file away, run '<PROG> update', then '<PROG> shadow <f>', and reapply them` (`update` alone would drop them); below `images/`: `copy the file away, run '<PROG> update', and put the changes into an image of your own (INSTRUCTIONS.md, "Custom images")` (a copy of the folder would not build: its context is `sbx-base/`, BI-01) |
-    | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update' would remove it` |
-    | step 1: `MANIFEST` is not valid | `run '<PROG> update'` |
+    | step 1: a base file is missing | `run '<PROG> update --base'` |
+    | step 1: a base file is edited | `to keep the edits, copy the file away, run '<PROG> update --base', then '<PROG> shadow <f>', and reapply them` (`update` alone would drop them); below `images/`: `copy the file away, run '<PROG> update', and put the changes into an image of your own (INSTRUCTIONS.md, "Custom images")` (a copy of the folder would not build: its context is `sbx-base/`, BI-01) |
+    | step 1: a file is not in `MANIFEST` | `move it away; '<PROG> update --base' would remove it` |
+    | step 1: `MANIFEST` is not valid | `run '<PROG> update --base'` |
     | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
     | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> config validate' again` (it then says how to record the file, SH-06) |
-    | step 4: a record of `IMAGES.lock` is malformed | `delete the file and run '<PROG> images lock'` |
+    | step 4: a record of `IMAGES.lock` is malformed | `run '<PROG> update --images'` |
     | step 4: `<folder>/Dockerfile` is missing | `add it, or change build in [<section>]` |
     | step 5: a mount source is missing | `create it, or remove the entry` |
     | step 5: a mount source is a symlink | `use the real file or folder` |
@@ -431,6 +502,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the weekly rebuild pushes the same four tags with a new date and run number
   - each image carries the label `org.opencontainers.image.source` with the repo URL
 - RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`
+- RL-10 Each platform entry of the image index has the annotation `org.opencontainers.image.created` with the build time in UTC; `update` shows it as the build date (AD-85)
 
 ## HN – hints on errors (T1, T5, AD-68)
 
@@ -445,7 +517,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - an invalid value prints `warning: hints '<v>' is invalid; using on` once, with its hint, and counts as `on`
   - the warnings of a config file are printed after the whole file is read, so its own `hints` key already holds for them
 - HN-03 Message split: an error line says what failed; the next step goes to the hint line
-  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
+  - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update --base'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)
   - a hint with more than one step continues on the next lines, indented by two spaces, as a command block: commands without a prefix, text lines as `# ` comments (as in V7-14 of `docs/spec-cli.md`)
   - every rule of this spec and of section V7 of `docs/spec-cli.md` that quotes a message with `; run ...`, `; use ...`, or `; see ...` follows this split; the tests change with it
 - HN-04 An error without a specific next step gets the default hint `hint: run '<PROG> config validate' to check the project, or '<PROG> help <command>' for the command`

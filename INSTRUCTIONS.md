@@ -1,7 +1,7 @@
 # Run the agent sandbox: step by step
 
 Run all commands as your normal user, never with `sudo`.
-`sbxctr.sh` needs Bash 4 or newer, Git, util-linux `getopt`, `docker-compose`, `sha256sum`, and `jq`; Podman runs through its user API socket.
+`sbxctr.sh` needs Bash 4.3 or newer, Podman 6.2 or newer, Git, util-linux `getopt`, `docker-compose`, `sha256sum`, and `jq`; Podman runs through its user API socket.
 Linux has `getopt` in the `util-linux` package.
 On macOS, run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`; the formula is keg-only, so Homebrew does not link it (see `docs/arch-decisions.md`, AD-27).
 Without it, `sbxctr.sh` stops with `util-linux getopt not found`.
@@ -194,7 +194,7 @@ For a key, the first value that is set wins:
 ### Output
 
 Commands that change or check files print one status line per object on stdout, when its step ends, in the form of Docker Compose.
-These commands are `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `images lock`, `images update`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
+These commands are `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
@@ -351,6 +351,7 @@ Project name:   demo
  ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git
  ✔ sbxctr.toml                Created
  ✔ sbx-base/                  Fetched   v8
+ ✔ sbx-local/IMAGES.lock      Created
 
 Next steps:
   cd /home/u/code/demo
@@ -358,6 +359,9 @@ Next steps:
   sbxctr config mounts
   sbxctr up
 ```
+
+`init` looks up the digests of the published images right after the fetch and writes `sbx-local/IMAGES.lock` (section 7, "Images"); it downloads no image.
+When the lookup fails, the line reads `Error`, `init` ends with exit code 1, and the hint names `sbxctr update --images` to repeat only this step.
 
 The `cd` line appears only when the current folder is not the project folder, so never with `--here`.
 
@@ -596,7 +600,9 @@ cd <project folder>
 
 ## 3. Podman: one-time setup (rootless)
 
-1. Install `docker-compose` and enable Podman's API socket:
+1. Install Podman 6.2 or later and `docker-compose`, and enable Podman's API socket.
+   Many distributions ship an older Podman (Ubuntu 26.04 has 5.7.0); Homebrew has a newer one.
+   `sbxctr doctor` checks the version.
    ```bash
    systemctl --user start podman.socket
    export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
@@ -805,7 +811,7 @@ It writes nothing.
 | `sbxctr pm broker-check` | Only with the broker on: report the broker state and test the token and `gh` in the agent; changes nothing (section 12) |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
 
-- Every `pm` command needs `sbx-base/` with `MANIFEST`; without it, the command stops with `<root>/sbx-base missing` and the hint `run 'sbxctr update'`
+- Every `pm` command needs `sbx-base/` with `MANIFEST`; without it, the command stops with `<root>/sbx-base missing` and the hint `run 'sbxctr update --base'`
 - Every `pm` command needs a valid `[project] name`, and all except `pm ps` stop when another folder uses that name (section 2, "Project names must be unique on a machine")
 - `pm up` and `pm start` stop when `[agent] working_dir` is set and its host folder is missing (section 2, "Working directory")
 - After the start, `pm up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/` (section 2, "Relative worktrees") and the Git identity (section 2, "Git identity of the agent")
@@ -868,6 +874,8 @@ image = "ghcr.io/<owner>/sbx-proxy:1"
 pull_policy = "daily"
 ```
 
+Such a `pull_policy` follows a moving tag, so the image lock does not hold this service (see "Image lock").
+
 For each service, the first match wins:
 1. The variable of the table above, set in the environment of `sbxctr` and not empty; it ignores `build` and the lock
 2. With `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (see "Local builds"); the lock does not apply
@@ -878,24 +886,24 @@ It sets `image` and `pull_policy` of each service, and `build` of each service w
 It also sets the `working_dir` of the agent when `[agent] working_dir` is set.
 The file lives in a temporary folder for the run of one command.
 
-Lock the images to their digests, so a moved major tag does not change the project:
+#### Image lock
 
-| Command | Effect |
-|---|---|
-| `sbxctr images lock` | Pull each image that step 3 resolves with `podman pull` and write `sbx-local/IMAGES.lock`, one record `<variable><TAB><reference><TAB><repo>@sha256:<digest>` per image; refuses when the file exists |
-| `sbxctr images update` | Pull the images again and rewrite the lock; prints `<variable>  Updated  <old> -> <new>` or `<variable>  Unchanged` per image |
+`sbx-local/IMAGES.lock` pins the images to their digests, so a moved tag does not change the project.
+`init` writes it, and `sbxctr update` changes it after a question (section "Update the sandbox").
 
-- `images lock` prints `<variable>  Locked  <repo>@<short digest>` per record, and `<variable>  Skipped  built locally` for a service with `build`
-- Each pull is a slow step with a `Pulling` working line; the status lines follow when `IMAGES.lock` is written
-- `<reference>` is the image that the record pins: the `image` key or the published default
-- `up` uses a record only while its reference is the current one; else it warns `IMAGES.lock pins <old reference>, not <reference>` with a hint to run `sbxctr images update`, and uses the unpinned image
-- A line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up`, `images update`, and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`
-- `up` uses the lock unless the variable is set in the environment
-- The lock never holds a service with `build` or the `socket` image
-- To stop using the lock, delete `sbx-local/IMAGES.lock`
+- One record per image: `<variable><TAB><reference><TAB><repo>@sha256:<digest>`
+- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:1.1.0`; with the `image` key, it is that image
+- The broker image is locked also while the broker is off
+- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, and the `socket` image
+- `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
+- When the base names another image version than the lock, `up` warns and still uses the locked image; run `sbxctr update --images`
+- When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update --images`
+- A line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`
+- A project without a lock, for example one from version 8, uses the major tag such as `:1` until you accept the question of `sbxctr update`; `up` then does not notice newer images, because `pull_policy` is `missing`
+- Only the newest version of each image gets the weekly rebuild; a lock on an older version gets no more security updates until you run `sbxctr update`
 
 A new image, for example one that a fork publishes to `ghcr.io/<owner>/sbx-<image>` for the first time, is not public until the owner of the package sets it.
-After its first CI run, the owner opens the package settings in GHCR and sets the visibility to public; until then, `up` and `images lock` cannot pull it without a login.
+After its first CI run, the owner opens the package settings in GHCR and sets the visibility to public; until then, `init`, `update`, and `up` cannot read it without a login.
 
 ### Local builds (`build`)
 
@@ -920,7 +928,7 @@ A service builds when its `build` key is set:
 - The agent build gets the build arguments `AGENT_UID=1000`, `AGENT_GID=1000`, and `BASE_IMAGE` when `[agent] base_image` is set
 - With the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API
 - The broker builds only with the broker on
-- Without a service with `build`, `build` and `up --build` stop with `build: nothing to build` and the hint `set build in [agent], [proxy], or [broker] of sbxctr.toml` (exit code 2)
+- Without a service with `build`, `build` and `up --build` stop with `nothing to build; the images are published ones` (exit code 2); the hint names `sbxctr update` for newer images
 
 To build the images of the fetched base, for example to test a change of the repo before a release:
 
@@ -971,7 +979,7 @@ A shadowed compose file can weaken the isolation of the agent.
 - no bind mount of `agent` has a source inside or containing the user config folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr`
 
 When `docker-compose config` itself fails, both commands show the last line of its error output: `docker-compose config failed: <Compose message>`.
-The hint is `sbx-base/ may be older than this sbxctr; run 'sbxctr update'`; a mistake in a file of `sbx-local/` is the other common cause.
+The hint is `sbx-base/ may be older than this sbxctr; run 'sbxctr update --base'`; a mistake in a file of `sbx-local/` is the other common cause.
 
 Each failed check prints `invariant: <text>`; then `up` stops with `refusing to start; fix the compose files or pass --unsafe` (exit code 1).
 `config validate` prints each failed check as the error line `invariants  Error  <text>`, with the hint `fix the compose files in sbx-local/`.
@@ -988,7 +996,6 @@ Each group has a long and a short name; both run the same code:
 | `podman` | `pm` | Compose on rootless Podman |
 | `docker` | `dk` | Compose on Docker; not implemented yet, planned after `pm` is stable |
 | `config` | `cf` | Show, write, and check the config files; manage mounts |
-| `images` | – | Lock the image digests (see "Images") |
 
 The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` also work without a group.
 `init`, `update`, `shadow`, `diff`, `exec`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 12).
@@ -1055,7 +1062,7 @@ add this line to ~/.zshrc before compinit:
 Every copy of the script finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
 2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
-3. It runs from the project root and needs `sbx-base/` with `MANIFEST`; a missing one stops it with `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`, and the hint `run 'sbxctr update'`
+3. It runs from the project root and needs `sbx-base/` with `MANIFEST`; a missing one stops it with `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`, and the hint `run 'sbxctr update --base'`
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' in the project folder, or create a project with 'init'` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the script, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
 
@@ -1093,34 +1100,64 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
 
 ## Update the sandbox
 
-`sbxctr update [--dry-run]` fetches the base snapshot again from `base_repo` at `base_ref` and replaces `sbx-base/`:
-- A branch resolves to its newest commit at each fetch; a tag or a commit hash gets the same snapshot again, so change `base_ref` in `sbxctr.toml` to move to another one
-- A local `base_repo` gives its newest committed state; commit a change before you run `update`
-- First it compares the current `sbx-base/` with the `MANIFEST` hashes and warns about each edited, missing, or extra file; then it continues and replaces them
-- It builds the new snapshot in a temporary folder and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
-- The fetch is a slow step with a `Fetching` working line
-- With the same commit and the same files, it prints `sbx-base/  Up to date  <version>`
-- Otherwise it prints `sbx-base/  Updated  <old> -> <new>`, then a `Changed` line per changed base file and a `Stale` warning line per shadow that is stale against the new base (example below); an added or removed base file gets the details `added` or `removed`
-- When `sbx-base/` is missing, for example after a failed fetch in `init`, it prints `sbx-base/  Fetched  <version>`
-- `--dry-run` fetches into a temporary folder, prints the same lines with the prefix `DRY-RUN MODE - ` before the object, as Docker Compose does, and writes nothing; for example `✔ DRY-RUN MODE - sbx-base/  Updated  v8 -> v9`
-- It never edits `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
-- Apply the new files afterwards: `sbxctr up` for compose files, `sbxctr proxy-restart` for `squid.conf`
-- It changes neither the images nor the script: `up` keeps an image that exists (see section 7, "Images"), and a new `sbxctr.sh` comes from a release (section 7, "Install a copy and run it from any folder")
+`sbxctr update` checks the base files and the images, shows all changes, and asks once before it applies them.
+It changes files only; the next `sbxctr up` changes the containers.
+
+| Option | Effect |
+|---|---|
+| none | Check `sbx-base/` and the images |
+| `--base` | Only `sbx-base/`; needs no registry |
+| `--images` | Only `sbx-local/IMAGES.lock`, for the installed base |
+| `--dry-run` | Show the changes and end, exit code 0; every line starts with `DRY-RUN MODE - ` |
+| `--yes`, `-y` | Apply without the question |
 
 ```text
- ✔ sbx-base/     Updated   v8 -> v9
- ✔ compose.yaml  Changed
- ✔ squid.conf    Changed
- ! squid.conf    Stale     base changed since the shadow
-                           hint: run 'sbxctr diff squid.conf'
+ ! sbx-base/     Outdated    v8 -> v9
+ ! compose.yaml  Changed
+ ! squid.conf    Changed
+ ! squid.conf    Stale       base changed since the shadow
+                             hint: run 'sbxctr diff squid.conf'
+ ✔ agent         Up to date  1.0.0
+ ! proxy         Outdated    1.0.0 (2026-12-23) -> 1.1.0 (2026-12-25)
+ - broker        Skipped     built locally
+
+The next 'sbxctr up' downloads missing images and recreates: proxy
+With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost
+Apply? [y/N] y
+ ✔ sbx-base/     Updated     v8 -> v9
+ ✔ IMAGES.lock   Written
 ```
+
+- Without changes, there is no question
+- `n`, an empty answer, and the end of input change nothing, exit code 0
+- Without a terminal, for example in a script, it shows the changes, changes nothing, and ends with exit code 1; use `--yes` there
+- Until you answer, the project is locked: `up` and `down` in another terminal stop with an error
+
+Base files:
+- `update` fetches the snapshot from `base_repo` at `base_ref` and replaces `sbx-base/` as a whole
+- A branch resolves to its newest commit at each fetch; a tag or a commit hash gets the same snapshot again, so change `base_ref` in `sbxctr.toml` to move to another one
+- A local `base_repo` gives its newest committed state; commit a change before you run `update`
+- It warns about each edited, missing, or extra file in `sbx-base/` before the question, because the update drops these changes
+- It builds the new snapshot in a temporary folder and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
+- It never edits your files in `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
+- Apply the new files afterwards: `sbxctr up` for compose files, `sbxctr proxy-restart` for `squid.conf`
+
+Images:
+- `update` reads the digests from the registry and downloads no image; it needs Podman 6.2 or later and its API socket
+- `Outdated` is another version, `Rebuilt` is a new build of the same version, and `Not locked` is an image without a record in `IMAGES.lock`
+- The date in parentheses is the build date; an image without one shows the start of its digest
+- The first lock recreates every service at the next `up`, also when the image stays the same
+- When the registry cannot be read, nothing changes and the exit code is 1; `sbxctr update --base` updates the base files alone
+  - This also happens with a branch as `base_ref` that raises an image version before CI has published it, even for a broker that is off
+
+The script itself does not change: a new `sbxctr.sh` comes from a release (section 7, "Install a copy and run it from any folder").
 
 `sbxctr.sh` and `sbx-base/` are updated separately, so they can differ.
 `up` and `config validate` warn when the release tag of `sbx-base/` is not the version of `sbxctr`; the warning never stops them:
 
 ```text
  ! sbx-base/  Outdated  v7 is older than sbxctr 8
-                        hint: run 'sbxctr update'
+                        hint: run 'sbxctr update --base'
 ```
 
 - When `base_ref` names another version, the hint says to set `base_ref = "v9"` or remove it first
@@ -1181,12 +1218,11 @@ Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `update`, `shadow`, `diff`, `images`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
+| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options, including `--base-repo` and `--base-ref`; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
-| `update` | `--dry-run`, `--help` |
+| `update` | `--base`, `--images`, `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
 | `shadow` | `--ack`, `--help`, then the base file names of the project |
 | `diff` | `--help`, then the shadowed file names |
-| `images` | `lock`, `update`, `--help` |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
 | `pm`, `podman` | `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `--help` |
 | `build`, `pm build` | `--pull`, `--help` |
@@ -1606,6 +1642,7 @@ Extra reachable repos are reported but do not fail the check.
 It prints one status line per check under the headings `required`, `optional`, and `info`, and exits 1 if a required check fails:
 - `<tool>  OK  <version>` when the check passes
 - `<tool>  Missing` with `✘` when a required tool is missing
+- `<tool>  Outdated  <version>` with `✘` when bash or Podman is too old
 - `<tool>  Skipped  optional, not found` with `-` when an optional tool is missing
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
 - Below each `!` and `✘` line, a hint says what to do, such as `install jq with the package manager of your system`
@@ -1614,7 +1651,7 @@ It prints one status line per check under the headings `required`, `optional`, a
 sbxctr version 8
 required
  ✔ bash                OK       5.2 (needs 4.3 or later)
- ✔ podman              OK       5.4.0
+ ✔ podman              OK       6.2.1 (needs 6.2 or later)
  ✔ docker-compose      OK       2.33.1
  ✔ git                 OK       2.49.0 (2.48 or later for relative worktrees)
  ✔ jq                  OK       1.7
@@ -1632,13 +1669,16 @@ swap: no swap
 ```
 
 - Required: `bash` 4.3 or later, `podman`, `docker-compose`, `git`, `jq`, `age`, and `sha256sum`
+- `podman` needs 6.2 or later, because `init` and `update` read image digests through its API; `up` and the other commands still run with an older one
+  - On macOS, the version of the Podman machine counts
+  - With `runtime = "docker"`, `podman` is optional
 - `git` older than 2.48 gives a warning, not a failure: relative worktrees need 2.48 or later
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
 - Required on macOS: the Homebrew GNU tools on `PATH`, and a running Podman machine
 - Optional: `age-plugin-yubikey`, `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it)
 - Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-07 in `docs/tech-debt.md`)
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
-- Only Git 2.48 and bash 4.3 are verified minimums; other tools show their version with no minimum
+- Only Git 2.48, bash 4.3, and Podman 6.2 are verified minimums; other tools show their version with no minimum
 
 ### macOS (Podman machine)
 
@@ -1732,11 +1772,13 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
 - `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
 - `invariant: <text>` and `refusing to start; fix the compose files or pass --unsafe`: a shadowed compose file breaks an isolation check; fix the shadow (section 7, "Invariant checks")
-- `build: nothing to build`: no service has a `build` key; set `build` in `[agent]`, `[proxy]`, or `[broker]` of `sbxctr.toml` (section 7, "Local builds")
+- `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]`, `[proxy]`, or `[broker]` of `sbxctr.toml` (section 7, "Local builds")
 - `<build>/Dockerfile missing`: the `build` folder of a service holds no `Dockerfile`; fix the key or add the file
 - `[<section>] pull_policy '<v>' is invalid`: use `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`
-- `sbx-local/IMAGES.lock:<n>: malformed record`: each record needs three tab-separated fields; fix the line, or delete the file and run `sbxctr images lock`
-- `IMAGES.lock pins <old reference>, not <reference>`: the `image` key changed since the lock; run `sbxctr images update`
+- `sbx-local/IMAGES.lock:<n>: malformed record`: each record needs three tab-separated fields; fix the line, or run `sbxctr update --images`, which writes the file again
+- `IMAGES.lock pins <old reference>, not <reference>`: the `image` key or the version of the base changed since the lock; run `sbxctr update --images`
+- `cannot check the images: <reason>`: the registry was not reachable, the tag does not exist, or the image needs a login; fix it, or run `sbxctr update --base` to update only the base files
+- `podman <version> cannot look up image digests; 6.2 or later is needed`: install a newer Podman; on macOS, also update the Podman machine
 - `mnt-workspaces/<path> missing`: the host folder of `[agent] working_dir` does not exist; clone the repo there, or set `[agent] working_dir` to an existing folder (section 2, "Working directory")
 - `git user.name is not set in your global Git config` (or `user.email`): `git_author = "host"` found no value; run `git config --global user.name "<name>"` on the host, then `sbxctr up` again.
   Git does not follow `[include]` lines with `--global`, so a value in an included file does not count.

@@ -7,7 +7,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 9-dev, the development build of version 9; needs util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` fetches the base snapshot again and lists stale shadows; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `images` locks the image digests; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `sbxctr.sh` | Sandbox control (version 9-dev, the development build of version 9; needs Podman 6.2 or later, util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy` and `agent` (published images `ghcr.io/bugrasan/sbx-proxy:1` and `ghcr.io/bugrasan/sbx-agent:1`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `sbx-base/compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
@@ -51,7 +51,7 @@ The folder name does not have to match it, so you can move or rename the folder.
 │   └── images/<image>/        # build trees of the repo's images/
 └── sbx-local/                 # your changes
     ├── SHADOWS                # one record per shadowed base file
-    ├── IMAGES.lock            # optional image digests
+    ├── IMAGES.lock            # image digests
     ├── .ancestor/<f>          # the base file at shadow time, one per shadow
     ├── images/<image>/        # optional custom Dockerfile
     └── <f>                    # shadows and extra files
@@ -229,7 +229,7 @@ Images:
 - `[agent]`, `[proxy]`, and `[broker]` take Compose's `image`, `build`, and `pull_policy` (default `missing`) for their service
 - `build` names a folder with a `Dockerfile`: `build = "sbx-base/images/agent"` builds the fetched agent image, and `build = "sbx-local/images/agent"` a custom one
 - `sbxctr build` builds every service with `build` (`--pull` pulls newer base images), and `sbxctr up --build` builds first; without `image`, the tag is `localhost/sbx-<image>:<name>-<version>`
-- `sbxctr images lock` pins the other images to their digests in `sbx-local/IMAGES.lock`; `sbxctr images update` refreshes the lock
+- `init` pins the other images to their digests in `sbx-local/IMAGES.lock`; `sbxctr update` shows newer versions and rebuilds, asks, and changes the lock
 - Details: `INSTRUCTIONS.md`, section 7
 
 Install options:

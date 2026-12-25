@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 8 images: the image of each service (IM-04),
-# the generated Compose override (BI-03), IMAGES.lock (images lock,
-# images update), and builds (build, up --build). Rule IDs come from
-# docs/spec-layout-v2.md (IM, BI) and docs/spec-toml-config.md (S13);
-# podman is stubbed (inspect prints fake digests); the override is read from
+# Tests of the images of sbxctr.sh: the image of each service (IM-04), the
+# generated Compose override (BI-03), IMAGES.lock and the check against the
+# registry, and builds (build, up --build). Rule IDs come from
+# docs/spec-layout-v2.md (IM, BI) and docs/spec-toml-config.md (S13); podman
+# and docker-compose are stubbed (fake digests); the override is read from
 # the copy the docker-compose stub keeps (ovr)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
@@ -25,6 +25,10 @@ teardown() {
 AGENT_REF=ghcr.io/bugrasan/sbx-agent:1
 PROXY_REF=ghcr.io/bugrasan/sbx-proxy:1
 BROKER_REF=ghcr.io/bugrasan/sbx-broker:1
+# The references of a lock: the versions of sbx-base/images/ of the fixture
+AGENT_VREF=ghcr.io/bugrasan/sbx-agent:$(head -n 1 "$BATS_TEST_DIRNAME/../images/agent/VERSION")
+PROXY_VREF=ghcr.io/bugrasan/sbx-proxy:$(head -n 1 "$BATS_TEST_DIRNAME/../images/proxy/VERSION")
+BROKER_VREF=ghcr.io/bugrasan/sbx-broker:$(head -n 1 "$BATS_TEST_DIRNAME/../images/broker/VERSION")
 # Pinned references for hand-written locks
 LOCKED_AGENT=ghcr.io/bugrasan/sbx-agent@sha256:$(printf 'a%.0s' {1..64})
 LOCKED_PROXY=ghcr.io/bugrasan/sbx-proxy@sha256:$(printf 'b%.0s' {1..64})
@@ -50,24 +54,11 @@ write_lock() {
   } >"$LOCAL/IMAGES.lock"
 }
 
-# The lock record of variable $1 for the reference $2 as images lock writes
-# it: <VAR>, <reference>, and <repo>@<digest> with the digest the podman stub
-# reports (salt $3)
+# The lock record of variable $1 for the reference $2 as the script writes
+# it: <VAR>, <reference>, and <repo>@<digest> with the digest the
+# docker-compose stub reports (salt $3)
 lock_record() {
   printf '%s\t%s\t%s@%s' "$1" "$2" "${2%:*}" "$(stub_digest "$2" "${3-}")"
-}
-
-# The records of IMAGES.lock, sorted
-lock_records() {
-  grep -v -e '^#' -e '^$' "$LOCAL/IMAGES.lock" | LC_ALL=C sort
-}
-
-# Fails unless $1 is a short form (7 or more hex digits, optional sha256:)
-# of digest $2
-is_short_of() {
-  local s=${1#sha256:} d=${2#sha256:}
-  [[ ${#s} -ge 7 && $s =~ ^[0-9a-f]+$ && $d == "$s"* ]] ||
-    { echo "'$1' is not a short form of '$2'" >&2; return 1; }
 }
 
 # The build context of service $1 in the logged override (of subcommand $2),
@@ -238,9 +229,10 @@ ran_without_override() {
 }
 
 @test "IM-04 IM-08 AC9 up uses the locked digest of a matching record" {
-  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|$PROXY_REF|$LOCKED_PROXY"
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|$PROXY_VREF|$LOCKED_PROXY"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
   [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
   [ "$(ovr .services.proxy.image)" = "$LOCKED_PROXY" ]
   [ "$(compose_var SBX_AGENT_IMAGE)" = "$LOCKED_AGENT" ]
@@ -263,7 +255,7 @@ ran_without_override() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # O69: up keeps the stderr warning; only config validate prints Warning
   warned "IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5" \
-    "run '$RUN_HINT images update'"
+    "run '$RUN_HINT update --images'"
   lacks_line_re ' Warning '
   [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
 }
@@ -273,8 +265,124 @@ ran_without_override() {
   set_key agent image ghcr.io/me/agent:5
   sbx config validate
   output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins $AGENT_REF, not ghcr.io/me/agent:5" \
-    "run '$RUN_HINT images update'"
+    "run '$RUN_HINT update --images'"
   lacks_line_re 'warning: ' "$stderr"
+}
+
+@test "UP-A2 up keeps the locked image and warns when the base has another version" {
+  local v
+  # :1 is the record of an older sbxctr
+  for v in 0.9.0 1; do
+    write_lock "SBX_AGENT_IMAGE|${AGENT_REF%:*}:$v|$LOCKED_AGENT"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+    warned "IMAGES.lock pins ${AGENT_REF%:*}:$v, not $AGENT_VREF of sbx-base/; using the locked image" \
+      "run '$RUN_HINT update --images'"
+    [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+    # no record: the default stays (UP-A4)
+    [ "$(ovr .services.proxy.image)" = "$PROXY_REF" ]
+  done
+  # the other commands use the same image, without the warning
+  sbx ps
+  [ "$status" -eq 0 ]
+  [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "UP-A2 config validate reports a lock of another base version as a Warning line" {
+  write_lock "SBX_AGENT_IMAGE|${AGENT_REF%:*}:0.9.0|$LOCKED_AGENT"
+  sbx config validate
+  output_has_status "SBX_AGENT_IMAGE Warning IMAGES.lock pins ${AGENT_REF%:*}:0.9.0, not $AGENT_VREF of sbx-base/; using the locked image" \
+    "run '$RUN_HINT update --images'"
+  lacks_line_re 'warning: ' "$stderr"
+}
+
+@test "UP-A2 a lock of another broker version warns only with the broker on" {
+  write_lock "SBX_BROKER_IMAGE|${BROKER_REF%:*}:0.9.0|${BROKER_REF%:*}@${LOCKED_AGENT##*@}"
+  sbx config validate
+  lacks_line_re 'IMAGES\.lock'
+  broker_fixture
+  sbx config validate
+  output_has_status "SBX_BROKER_IMAGE Warning IMAGES.lock pins ${BROKER_REF%:*}:0.9.0, not $BROKER_VREF of sbx-base/; using the locked image"
+}
+
+@test "UP-A2 IL-01 up keeps the locked image and warns when the base has no valid version" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|other.example/p:1|$LOCKED_PROXY"
+  base_unlock
+  chmod u+w "$BASE/images/agent"
+  rm "$BASE/images/agent/VERSION"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  warned "sbx-base/images/agent/VERSION is missing" "run '$RUN_HINT update --base'"
+  [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+  # UP-A3 without a key: the lock names another repository than the default
+  warned "IMAGES.lock pins other.example/p:1, not $PROXY_REF" "run '$RUN_HINT update --images'"
+  [ "$(ovr .services.proxy.image)" = "$PROXY_REF" ]
+}
+
+@test "UP-A3 the image key with another tag of the default repository is used without the lock" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT"
+  set_key agent image "${AGENT_REF%:*}:0.8.0"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  warned "IMAGES.lock pins $AGENT_VREF, not ${AGENT_REF%:*}:0.8.0" "run '$RUN_HINT update --images'"
+  [ "$(ovr .services.agent.image)" = "${AGENT_REF%:*}:0.8.0" ]
+  # the key that the lock names is pinned, without a warning
+  write_lock "SBX_AGENT_IMAGE|${AGENT_REF%:*}:0.8.0|$LOCKED_AGENT"
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ]
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "IL-03 up uses the unpinned image of a pull_policy for a moving tag and warns about its record" {
+  local v
+  for v in always daily weekly every_12h; do
+    write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT" "SBX_PROXY_IMAGE|$PROXY_VREF|$LOCKED_PROXY"
+    set_key agent pull_policy "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    warned "IMAGES.lock pins $AGENT_VREF, but pull_policy is $v; using $AGENT_REF" \
+      "run '$RUN_HINT update --images'" || { echo "value: $v" >&2; return 1; }
+    [ "$(ovr .services.agent.image)" = "$AGENT_REF" ]
+    [ "$(compose_var SBX_AGENT_IMAGE)" = "$AGENT_REF" ]
+    [ "$(ovr .services.proxy.image)" = "$LOCKED_PROXY" ]
+  done
+  # an image key as well, also when the record names it
+  set_key agent image ghcr.io/me/agent:5
+  write_lock "SBX_AGENT_IMAGE|ghcr.io/me/agent:5|$LOCKED_AGENT"
+  sbx up
+  warned "IMAGES.lock pins ghcr.io/me/agent:5, but pull_policy is every_12h; using ghcr.io/me/agent:5" \
+    "run '$RUN_HINT update --images'"
+  [ "$(ovr .services.agent.image)" = ghcr.io/me/agent:5 ]
+  # without a record there is nothing to say
+  rm "$LOCAL/IMAGES.lock"
+  sbx up
+  [ "$status" -eq 0 ]
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "IL-03 up uses the lock with pull_policy missing, never, and build" {
+  local v
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT"
+  for v in missing never build; do
+    set_key agent pull_policy "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
+    [ "$(ovr .services.agent.image)" = "$LOCKED_AGENT" ] || { echo "value: $v" >&2; return 1; }
+    [[ $stderr != *IMAGES.lock* ]] || { echo "$v: $stderr" >&2; return 1; }
+  done
+}
+
+@test "IL-03 config validate reports a record that pull_policy leaves unused, for the broker only with it on" {
+  write_lock "SBX_BROKER_IMAGE|$BROKER_VREF|${BROKER_REF%:*}@${LOCKED_AGENT##*@}"
+  export SBXCTR_BROKER_PULL_POLICY=daily
+  sbx config validate
+  lacks_line_re 'IMAGES\.lock'
+  broker_fixture
+  sbx config validate
+  output_has_status "SBX_BROKER_IMAGE Warning IMAGES.lock pins $BROKER_VREF, but pull_policy is daily; using $BROKER_REF" \
+    "run '$RUN_HINT update --images'"
 }
 
 @test "IM-04 step 1: a variable in the environment beats the lock" {
@@ -457,12 +565,13 @@ ran_without_override() {
   [ "$(compose_args)" = "build broker" ]
 }
 
-@test "BI-04 DF9 nothing to build is a usage error with the hint" {
+@test "BI-04 DF9 UP-A5 nothing to build is a usage error with the hint" {
   sbx build
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
-  [[ $stderr == *"set build in [agent], [proxy], or [broker] of sbxctr.toml"* ]]
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build; the images are published ones" ] || { echo "$stderr" >&2; return 1; }
+  hint_after "build: nothing to build; the images are published ones" \
+    "run '$RUN_HINT update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
   no_compose_call
 }
 
@@ -481,10 +590,12 @@ ran_without_override() {
   [ "$(build_ctx agent up)" = "$BASE" ]
 }
 
-@test "BI-05 up --build without a build key is the usage error of build" {
+@test "BI-05 UP-A5 up --build without a build key is the usage error of build" {
   sbx up --build
   [ "$status" -eq 2 ]
-  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build" ] || { echo "$stderr" >&2; return 1; }
+  [ "${stderr%%$'\n'*}" = "sbxctr.sh: error: build: nothing to build; the images are published ones" ] || { echo "$stderr" >&2; return 1; }
+  hint_after "build: nothing to build; the images are published ones" \
+    "run '$RUN_HINT update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
   log_lacks 'docker-compose up'
 }
 
@@ -496,250 +607,246 @@ ran_without_override() {
   [ "$(ovr .services.agent.image)" = "$AGENT_REF" ]
 }
 
-# --- images lock and images update (IM-05 to IM-07) ---
+# --- the lock file and the check against the registry ---
 
-@test "IM-05 IM-06 images lock pulls the published images and writes reference and digest" {
-  sbx images lock
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(head -n 1 "$LOCAL/IMAGES.lock")" = '# sbxctr image lock' ]
+# Runs the functions of the script, without its commands: check_images for
+# base folder $1 (default sbx-base/), then the shell code $2, if any. Prints
+# a line "<image>|<state>|<reference>|<pin>|<why>|<old date>|<new date>" per
+# image, or "failed: <error>" with exit 3 when check_images returns 1
+check() {
+  mkdir -p "$TMP/fn"
   {
-    lock_record SBX_AGENT_IMAGE "$AGENT_REF"; echo
-    lock_record SBX_BROKER_IMAGE "$BROKER_REF"; echo
-    lock_record SBX_PROXY_IMAGE "$PROXY_REF"; echo
-  } >"$TMP/want"
-  lock_records | assert_file_is "$TMP/want"
-  local r
-  for r in "$AGENT_REF" "$PROXY_REF" "$BROKER_REF"; do
-    grep -Eq "^podman pull (.* )?$(re_escape "$r")$" "$STUB_LOG" ||
-      { echo "no pull of $r" >&2; return 1; }
-  done
-  [[ $(cat "$LOCAL/IMAGES.lock") != *debian* ]]
+    sed '/^main "\$@"$/,$d' "$SCRIPT"
+    cat <<'BODY'
+OS=$(uname)
+load_config
+load_context
+check_images "${1:-$BASE_DIR}" || { echo "failed: $IMG_ERR"; exit 3; }
+for i in agent proxy broker; do
+  echo "$i|${IMG_STATE[$i]}|${IMG_REF[$i]-}|${IMG_PIN[$i]-}|${IMG_WHY[$i]-}|${IMG_OLD_DATE[$i]-}|${IMG_NEW_DATE[$i]-}"
+done
+eval "${2-}"
+BODY
+  } >"$TMP/fn/sbxctr.sh"
+  run --separate-stderr bash "$TMP/fn/sbxctr.sh" "$@"
 }
 
-@test "IM-06 OUT-10 images lock prints one Locked line per record with a short digest" {
-  sbx images lock
+# The pin of reference $1 as the check returns it (salt $2)
+pin_of() { printf '%s@%s' "${1%:*}" "$(stub_digest "$1" "${2-}")"; }
+
+# Fails unless the last check printed the line $1
+has_row() {
+  output_has_line "$1" || { printf 'no line: %s\n%s\n%s\n' "$1" "$output" "$stderr" >&2; return 1; }
+}
+
+# Fails unless the last check looked up no digest
+no_lookup() { log_lacks '--resolve-image-digests'; }
+
+@test "IL-01 IL-04 RD-01 the check without a lock: Unlocked, the versions of sbx-base/, one lookup, no pull" {
+  check
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(grep -c ' Locked ' <<<"$output")" -eq 3 ]
-  local var ref re
-  for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
-    ref=${var#*:} var=${var%%:*}
-    re="^$var Locked $(ere "${ref%:*}")@([^ ]+)\$"
-    grep -Eq "$re" <<<"$output" || { echo "no line for $var: $output" >&2; return 1; }
-    [[ $(grep -E "$re" <<<"$output") =~ $re ]]
-    is_short_of "${BASH_REMATCH[1]}" "$(stub_digest "$ref")"
-  done
-  no_prog_prefix
-}
-
-@test "IM-06 OUT-03 images lock: each pull is a slow step with a Pulling working line" {
-  sbx images lock
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local var ref
-  for var in SBX_AGENT_IMAGE:$AGENT_REF SBX_PROXY_IMAGE:$PROXY_REF SBX_BROKER_IMAGE:$BROKER_REF; do
-    ref=${var#*:} var=${var%%:*}
-    output_has_line "$var Pulling $ref" || return 1
-    # the working line comes before the status line of the same object
-    [ "$(grep -n "^$var Pulling " <<<"$output" | cut -d: -f1)" -lt \
-      "$(grep -n "^$var Locked " <<<"$output" | cut -d: -f1)" ] || { echo "$output" >&2; return 1; }
-  done
-  # OUT-03 O77: no elapsed time, so the reference is the last word
-  grep -Eq "^SBX_AGENT_IMAGE Locked [^ ]+\$" <<<"$output" || { echo "$output" >&2; return 1; }
-}
-
-@test "IM-06 OUT-03 images lock --console tty ends each Pulling line with a newline" {
-  sbx images lock --console tty
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # BUG-15: each working line ends before its pull, since podman writes to
-  # the terminal; the Locked lines come after the lock file is written
-  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'" … SBX_PROXY_IMAGE +Pulling "
-  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  re=" … SBX_BROKER_IMAGE +Pulling +$(ere "$BROKER_REF") *"$'\n'" ✔ SBX_AGENT_IMAGE +Locked +"
-  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  [[ $output != *$'\r\e[2K'* ]] || { printf '%q\n' "$output" >&2; return 1; }
-  assert_tty_columns
-}
-
-# Wraps the podman stub: a pull prints "stub-pull-out <ref>" on stdout and
-# "stub-pull-err <ref>" on stderr; the pull of reference $1, if given, fails
-stub_noisy_pull() {
-  mv "$TMP/stubs/podman" "$TMP/stubs/podman-orig"
-  cat >"$TMP/stubs/podman" <<STUB
-#!/usr/bin/env bash
-if [ "\${1-}" = pull ]; then
-  echo "stub-pull-out \$2"
-  echo "stub-pull-err \$2" >&2
-  [ "\$2" != "${1-}" ] || exit 125
-fi
-exec "\${0%/*}/podman-orig" "\$@"
-STUB
-  chmod +x "$TMP/stubs/podman"
-}
-
-@test "IM-06 OUT-09 images lock: podman's pull output reaches the command's stderr" {
-  stub_noisy_pull
-  sbx images lock
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # BUG-15: podman's stdout and stderr both go to the user's stderr, unchanged
-  local ref
-  for ref in "$AGENT_REF" "$PROXY_REF" "$BROKER_REF"; do
-    stderr_has_line "stub-pull-out $ref" || return 1
-    stderr_has_line "stub-pull-err $ref" || return 1
-  done
-  lacks_line_re 'stub-pull-'
-}
-
-@test "IM-06 OUT-03 images lock --console tty: podman's pull output never lands in a working line" {
-  stub_noisy_pull
-  # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" images lock --console tty
-  [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
-  # the working line ends with a newline before podman writes
-  local re=" … SBX_AGENT_IMAGE +Pulling +$(ere "$AGENT_REF") *"$'\n'"stub-pull-out $(ere "$AGENT_REF")"$'\n'"stub-pull-err $(ere "$AGENT_REF")"$'\n'" … SBX_PROXY_IMAGE +Pulling "
-  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-}
-
-@test "IM-06 OUT-03 images lock --console tty: a failed pull ends its working line, then podman's output and the error" {
-  stub_noisy_pull "$PROXY_REF"
-  run "$SCRIPT" images lock --console tty
-  [ "$status" -eq 1 ]
-  # podman's output as it wrote it (not indented), then the error and a hint
-  local re=" … SBX_PROXY_IMAGE +Pulling +$(ere "$PROXY_REF") *"$'\n'"stub-pull-out $(ere "$PROXY_REF")"$'\n'"stub-pull-err $(ere "$PROXY_REF")"$'\n'"sbxctr\\.sh: (error: )?cannot pull $(ere "$PROXY_REF")"$'\n'"hint: "
-  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-  lacks_line_re '^    stub-pull-'
-}
-
-@test "IM-06 OUT-10 images lock: a failed second pull prints no Locked line and writes no lock" {
-  stub_noisy_pull "$PROXY_REF"
-  sbx images lock
-  [ "$status" -eq 1 ]
-  lacks_line_re ' Locked( |$)'
+  has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
+  has_row "proxy|Unlocked|$PROXY_VREF|$(pin_of "$PROXY_VREF")|||"
+  has_row "broker|Unlocked|$BROKER_VREF|$(pin_of "$BROKER_VREF")|||"
+  [ "$(grep -c -- '--resolve-image-digests' "$STUB_LOG")" -eq 1 ]
+  grep -q "^docker-compose config --resolve-image-digests --format json | DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock " "$STUB_LOG"
+  log_lacks 'podman pull'
   [ ! -e "$LOCAL/IMAGES.lock" ]
-  # the pull of the first image happened; its line would claim a lock
-  output_has_line "SBX_AGENT_IMAGE Pulling $AGENT_REF"
+  # the temp folder of the compose file is gone
+  local f
+  f=$(sed -n 's/.*--resolve-image-digests.* COMPOSE_FILE=//p' "$STUB_LOG")
+  [ -n "$f" ] && [ ! -e "${f%/*}" ]
 }
 
-@test "IM-07 OUT-10 images update: a failed second pull prints no Unchanged or Updated line" {
-  sbx images lock
-  [ "$status" -eq 0 ]
-  local before
-  before=$(checksum "$LOCAL/IMAGES.lock")
-  stub_noisy_pull "$PROXY_REF"
-  export STUB_DIGEST_SALT=2
-  sbx images update
+@test "IL-01 the check takes the versions of the given base folder" {
+  mkdir -p "$TMP/new"
+  cp -r "$BASE/images" "$TMP/new/"
+  chmod -R u+w "$TMP/new"
+  echo 7.8.9 >"$TMP/new/images/agent/VERSION"
+  check "$TMP/new"
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row "agent|Unlocked|${AGENT_REF%:*}:7.8.9|$(pin_of "${AGENT_REF%:*}:7.8.9")|||"
+  # an invalid or missing version of a fetched base has its own hint
+  echo latest >"$TMP/new/images/agent/VERSION"
+  check "$TMP/new"
+  assert_error_hint "images/agent/VERSION of the fetched base holds 'latest', not a version X.Y.Z" \
+    "correct it in the base repo, or change base_ref"
+}
+
+@test "IL-01 the check dies when VERSION of sbx-base/ is invalid or missing" {
+  base_unlock
+  chmod u+w "$BASE/images/agent"
+  local v
+  for v in 1.0 '1.0.0-rc1' '' 'x:1.0.0'; do
+    printf '%s\n' "$v" >"$BASE/images/agent/VERSION"
+    check
+    assert_error_hint "sbx-base/images/agent/VERSION holds '$v', not a version X.Y.Z" \
+      "run '$RUN_HINT update --base'"
+  done
+  rm "$BASE/images/agent/VERSION"
+  check
+  assert_error_hint "sbx-base/images/agent/VERSION is missing" "run '$RUN_HINT update --base'"
+  no_lookup
+}
+
+@test "IL-02 the check takes the image key as it is and needs no VERSION for it" {
+  set_key agent image docker.io/library/debian:trixie
+  set_key proxy image reg.example:5000/me/p:2
+  base_unlock
+  chmod u+w "$BASE/images/agent"
+  rm "$BASE/images/agent/VERSION"
+  check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row "agent|Unlocked|docker.io/library/debian:trixie|$(pin_of docker.io/library/debian:trixie)|||"
+  has_row "proxy|Unlocked|reg.example:5000/me/p:2|$(pin_of reg.example:5000/me/p:2)|||"
+}
+
+@test "IL-03 the check skips images that need no lock, with the reason" {
+  set_key agent build sbx-base/images/agent
+  set_key proxy image localhost/my-proxy:1
+  set_key broker image "$LOCKED_PROXY"
+  check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row 'agent|Skipped|||built locally||'
+  has_row 'proxy|Skipped|||local image||'
+  has_row 'broker|Skipped|||already has a digest||'
+  # nothing to look up, so an old Podman does not matter
+  no_lookup
+  STUB_PODMAN_SERVER=5.4.0 SBX_AGENT_IMAGE=docker.io/me/a:1 check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row 'agent|Skipped|||set by SBX_AGENT_IMAGE||'
+}
+
+@test "IL-03 the check skips a service whose pull_policy asks for a moving tag" {
+  local v
+  for v in always daily weekly every_1h30m; do
+    set_key agent pull_policy "$v"
+    check
+    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+    has_row "agent|Skipped|||pull_policy is $v||" || return 1
+  done
+  for v in missing never build; do
+    set_key agent pull_policy "$v"
+    check
+    has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||" || { echo "value: $v" >&2; return 1; }
+  done
+}
+
+@test "IL-01 the check ignores a CR at the end of the VERSION line, as CI does" {
+  local v=${AGENT_VREF##*:}
+  base_unlock
+  printf '%s\r\n' "$v" >"$BASE/images/agent/VERSION"
+  check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
+}
+
+@test "RD-01 RD-02 the check compares the lock: Up to date, Rebuilt, and Outdated with both dates" {
+  local old=${BROKER_REF%:*}@${LOCKED_AGENT##*@}
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$(pin_of "$AGENT_VREF")" \
+    "SBX_PROXY_IMAGE|$PROXY_VREF|$LOCKED_PROXY" "SBX_BROKER_IMAGE|$BROKER_REF|$old"
+  STUB_CREATED="${LOCKED_PROXY##*@}=2026-12-23T10:11:12Z ${old##*@}=2026-11-01T00:00:00Z $(stub_digest "$PROXY_VREF")=2026-12-25T23:59:59+02:00" check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  has_row "agent|Up to date|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
+  has_row "proxy|Rebuilt|$PROXY_VREF|$(pin_of "$PROXY_VREF")||2026-12-23|2026-12-25"
+  # the new broker image has no date
+  has_row "broker|Outdated|$BROKER_VREF|$(pin_of "$BROKER_VREF")||2026-11-01|"
+  # only changed images are read, by digest
+  log_lacks "podman manifest inspect ${AGENT_REF%:*}"
+  grep -qxF "podman manifest inspect $(pin_of "$PROXY_VREF")" "$STUB_LOG"
+}
+
+@test "RD-02 a failed or unreadable date lookup is no error" {
+  mv "$TMP/stubs/podman" "$TMP/stubs/podman-orig"
+  local how
+  for how in 'exit 125' 'echo "not json"; exit 0' 'echo "{}"; exit 0'; do
+    printf '#!/usr/bin/env bash\n[ "${1-}" != manifest ] || { %s; }\nexec "${0%%/*}/podman-orig" "$@"\n' "$how" >"$TMP/stubs/podman"
+    chmod +x "$TMP/stubs/podman"
+    check
+    [ "$status" -eq 0 ] || { echo "$how: $stderr" >&2; return 1; }
+    has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
+    [ -z "$stderr" ] || { echo "$how: $stderr" >&2; return 1; }
+  done
+}
+
+@test "RD-01 a failed lookup returns the last line of the error to the caller" {
+  STUB_RESOLVE_ERR=$'warning: x\nfailed to resolve digest: manifest unknown' check
+  [ "$status" -eq 3 ]
+  [ "$output" = 'failed: failed to resolve digest: manifest unknown' ] || { echo "$output" >&2; return 1; }
+  [ -z "$stderr" ]
+}
+
+@test "PV-02 the check dies with a Podman server older than 6.2 and names the needed version" {
+  STUB_PODMAN_SERVER=6.1.9 check
+  assert_error_hint "podman 6.1.9 cannot look up image digests; 6.2 or later is needed" \
+    "install podman 6.2 or later with the package manager of your system"
+  no_lookup
+}
+
+@test "PV-04 the check reads the version of the server, else that of the client" {
+  STUB_PODMAN_CLIENT=5.0.0 STUB_PODMAN_SERVER=6.2.0 check
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  STUB_PODMAN_CLIENT=5.0.0 STUB_PODMAN_SERVER='' check
   [ "$status" -eq 1 ]
-  lacks_line_re ' (Unchanged|Updated)( |$)'
-  [ "$(checksum "$LOCAL/IMAGES.lock")" = "$before" ]
+  [[ $stderr == *"podman 5.0.0 cannot look up"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
-@test "IM-06 OUT-03 images lock plain: each working line and podman's output, then the Locked lines in variable order" {
-  stub_noisy_pull
-  # stdout and stderr in one stream, as in a log
-  run "$SCRIPT" images lock --console plain
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  local order
-  order=$(grep -Eo '^(SBX_[A-Z]+_IMAGE (Pulling|Locked)|stub-pull-out [^:]+)' <<<"$output" |
-    sed 's/^stub-pull-out .*sbx-\([a-z]*\)$/pull \1/' | tr '\n' ',')
-  [ "$order" = "SBX_AGENT_IMAGE Pulling,pull agent,SBX_PROXY_IMAGE Pulling,pull proxy,SBX_BROKER_IMAGE Pulling,pull broker,SBX_AGENT_IMAGE Locked,SBX_PROXY_IMAGE Locked,SBX_BROKER_IMAGE Locked," ] ||
-    { echo "$order: $output" >&2; return 1; }
-}
-
-@test "OUT-04 images lock and images update refuse an invalid --console value" {
-  sbx images lock --console 1
-  assert_usage_error 'images lock: --console takes auto, tty, or plain' images
-  sbx images update --console 1
-  assert_usage_error 'images update: --console takes auto, tty, or plain' images
-  log_lacks 'podman pull'
-}
-
-@test "IM-05 IM-06 images lock records the image key as the reference" {
-  set_key agent image ghcr.io/me/agent:5
-  sbx images lock
+@test "PV-04 RD-01 on macOS the check asks the Podman machine" {
+  STUB_UNAME=Darwin check
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -qxF "$(lock_record SBX_AGENT_IMAGE ghcr.io/me/agent:5)" "$LOCAL/IMAGES.lock"
+  grep -q -- '--resolve-image-digests .* DOCKER_HOST=unix:///tmp/podman-machine.sock ' "$STUB_LOG"
 }
 
-@test "IM-06 images lock skips a service whose image the environment sets" {
-  SBX_AGENT_IMAGE=docker.io/me/agent:2 run --separate-stderr "$SCRIPT" images lock
+@test "PV-05 with the runtime docker the check has no Podman minimum and keeps the engine of Docker" {
+  STUB_PODMAN_SERVER=5.4.0 SBXCTR_RUNTIME=docker check
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
-  log_lacks 'podman pull docker.io/me/agent'
+  has_row "agent|Unlocked|$AGENT_VREF|$(pin_of "$AGENT_VREF")|||"
+  grep -q -- '--resolve-image-digests .* DOCKER_HOST=(unset) ' "$STUB_LOG"
 }
 
-@test "IM-05 IM-06 images lock never locks a service with build" {
-  set_key agent build sbx-base/images/agent
-  sbx images lock
+@test "LF-01 LF-03 write_lock writes the records in variable order; the next up uses them" {
+  set_key proxy image localhost/my-proxy:1
+  check "$BASE" write_lock
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(lock_records | cut -f1 | tr '\n' ' ')" = "SBX_BROKER_IMAGE SBX_PROXY_IMAGE " ]
-  # OUT-10 IM-06: a service that builds gets a Skipped line
-  output_has_line "SBX_AGENT_IMAGE Skipped built locally"
-  lacks_line_re '^SBX_AGENT_IMAGE (Pulling|Locked)'
-}
-
-@test "IM-06 OUT-01 the Skipped line of a built service has the skipped glyph in the tty form" {
-  set_key agent build sbx-base/images/agent
-  sbx images lock --console tty
+  {
+    echo '# sbxctr image lock'
+    lock_record SBX_AGENT_IMAGE "$AGENT_VREF"; echo
+    lock_record SBX_BROKER_IMAGE "$BROKER_VREF"; echo
+  } >"$TMP/want"
+  assert_file_is "$TMP/want" <"$LOCAL/IMAGES.lock"
+  [ ! -e "$LOCAL/IMAGES.lock.new" ]
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq '^ - SBX_AGENT_IMAGE +Skipped +built locally$' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  [ "$(ovr .services.agent.image)" = "$(pin_of "$AGENT_VREF")" ]
+  [[ $stderr != *IMAGES.lock* ]] || { echo "$stderr" >&2; return 1; }
 }
 
-@test "IM-06 HN-03 images lock refuses an existing lock" {
-  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|$LOCKED_AGENT"
+@test "LF-03 write_lock dies and leaves the old lock when it cannot write" {
+  write_lock "SBX_AGENT_IMAGE|$AGENT_VREF|$LOCKED_AGENT"
   local before
   before=$(checksum "$LOCAL/IMAGES.lock")
-  sbx images lock
-  assert_error_hint "sbx-local/IMAGES.lock exists" "run '$RUN_HINT images update'"
+  mkdir "$LOCAL/IMAGES.lock.new"
+  check "$BASE" write_lock
+  [ "$status" -eq 1 ]
+  hint_after 'cannot write sbx-local/IMAGES.lock' 'check that you can write to sbx-local/'
   [ "$(checksum "$LOCAL/IMAGES.lock")" = "$before" ]
-  log_lacks 'podman pull'
 }
 
-@test "IM-07 HN-03 images update needs the lock" {
-  sbx images update
-  assert_error_hint "sbx-local/IMAGES.lock missing" "run '$RUN_HINT images lock'"
-  log_lacks 'podman pull'
-}
-
-@test "IM-07 OUT-10 images update prints Unchanged for the same digests" {
-  sbx images lock
-  [ "$status" -eq 0 ]
-  sbx images update
+@test "LF-01 the check reads a malformed lock and write_lock repairs it" {
+  printf 'SBX_AGENT_IMAGE x\n' >"$LOCAL/IMAGES.lock"
+  check "$BASE" 'echo "bad: $LOCK_BAD"; write_lock'
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "SBX_AGENT_IMAGE Unchanged"
-  output_has_status "SBX_PROXY_IMAGE Unchanged"
-  output_has_status "SBX_BROKER_IMAGE Unchanged"
-  no_prog_prefix
+  has_row 'bad: 1'
+  grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_VREF")" "$LOCAL/IMAGES.lock"
+  file_lacks "$LOCAL/IMAGES.lock" 'SBX_AGENT_IMAGE x'
 }
 
-@test "IM-07 OUT-10 images update rewrites the lock and prints Updated old -> new" {
-  sbx images lock
-  [ "$status" -eq 0 ]
-  export STUB_DIGEST_SALT=2
-  sbx images update
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local re="^SBX_AGENT_IMAGE Updated ([^ ]+) -> ([^ ]+)\$"
-  [[ $(grep -E "$re" <<<"$output") =~ $re ]] || { echo "$output" >&2; return 1; }
-  # is_short_of runs =~ itself, which replaces BASH_REMATCH
-  local old=${BASH_REMATCH[1]} new=${BASH_REMATCH[2]}
-  is_short_of "$old" "$(stub_digest "$AGENT_REF")"
-  is_short_of "$new" "$(stub_digest "$AGENT_REF" 2)"
-  grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_REF" 2)" "$LOCAL/IMAGES.lock"
-}
-
-@test "IM-07 images update resolves with the lock ignored" {
-  write_lock "SBX_AGENT_IMAGE|$AGENT_REF|ghcr.io/bugrasan/sbx-agent@sha256:$(printf '0%.0s' {1..64})"
-  sbx images update
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq "^podman pull (.* )?$(re_escape "$AGENT_REF")$" "$STUB_LOG"
-  grep -qxF "$(lock_record SBX_AGENT_IMAGE "$AGENT_REF")" "$LOCAL/IMAGES.lock"
-}
-
-@test "IM-05 AD-75 a malformed IMAGES.lock record is an error in up, images update, and config validate" {
-  local bad fix="delete the file and run '$RUN_HINT images lock'"
+@test "IM-05 AD-75 a malformed IMAGES.lock record is an error in up and config validate" {
+  local bad fix="run '$RUN_HINT update --images'"
   for bad in "SBX_AGENT_IMAGE	$LOCKED_AGENT" "SBX_AGENT_IMAGE $AGENT_REF $LOCKED_AGENT" \
     "SBX_SOCKET_IMAGE	x:1	$LOCKED_AGENT" "SBX_AGENT_IMAGE	$AGENT_REF	ghcr.io/x:1"; do
     printf '# sbxctr image lock\n\n%s\n' "$bad" >"$LOCAL/IMAGES.lock"
     sbx up
-    assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
-    sbx images update
     assert_error_hint "sbx-local/IMAGES.lock:3: malformed record" "$fix" || { echo "record: $bad" >&2; return 1; }
     sbx config validate
     [ "$status" -eq 1 ]

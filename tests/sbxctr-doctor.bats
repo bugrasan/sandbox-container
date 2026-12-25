@@ -60,7 +60,7 @@ dm_entry() {
   # OUT-10 CM-10: <tool> OK <version>
   local l
   for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'jq OK 1\.7\.1' 'age OK 1\.2\.1' \
-    'podman OK 5\.4\.0' 'docker-compose OK 2\.40\.0'; do
+    'podman OK 6\.2\.1' 'docker-compose OK 2\.40\.0'; do
     grep -Eq "^$l( |\$)" <<<"$output" || { echo "no line $l: $output" >&2; return 1; }
   done
   [[ "$output" != *failed* ]]
@@ -84,6 +84,47 @@ dm_entry() {
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
     grep -Eq "^$t Missing( |\$)" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
   done
+}
+
+@test "PV-01 doctor: a Podman older than 6.2 is Outdated, an error with exit 1" {
+  STUB_PODMAN_SERVER=5.7.0 run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  output_has_status 'podman Outdated 5.7.0 (needs 6.2 or later)' \
+    'install podman 6.2 or later with the package manager of your system'
+  STUB_PODMAN_SERVER=6.1.0 run --separate-stderr "$SCRIPT" doctor --console tty
+  [ "$status" -eq 1 ]
+  grep -Eq '^ ✘ podman +Outdated +6\.1\.0 ' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  STUB_PODMAN_SERVER=6.2.0 run "$SCRIPT" doctor
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "PV-04 doctor: the version of the Podman server counts, else that of the client" {
+  export STUB_UNAME=Darwin
+  STUB_PODMAN_CLIENT=6.3.0 STUB_PODMAN_SERVER=5.7.0 run "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  grep -Eq '^podman Outdated 5\.7\.0 ' <<<"$output" || { echo "$output" >&2; return 1; }
+  STUB_PODMAN_CLIENT=6.3.0 STUB_PODMAN_SERVER='' run "$SCRIPT" doctor
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  grep -Eq '^podman OK 6\.3\.0 ' <<<"$output"
+}
+
+@test "PV-05 doctor: with the runtime docker Podman is optional and has no minimum" {
+  export STUB_PODMAN_SERVER=5.7.0
+  mkdir -p "$TMP/proj"
+  printf '[project]\nname = "demo"\nruntime = "docker"\nbogus = "x"\n' >"$TMP/proj/sbxctr.toml"
+  cd "$TMP/proj"
+  run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status 'podman OK 5.7.0'
+  # config validate reports the problems of the config
+  [ -z "$stderr" ] || { echo "$stderr" >&2; return 1; }
+  STUB_UNAME=Darwin STUB_MACHINE_STATE=stopped run "$SCRIPT" doctor
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status 'podman machine Skipped runtime is docker'
+  hide_command podman
+  run "$SCRIPT" doctor
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  output_has_status 'podman Skipped optional, not found'
 }
 
 @test "CM-10 AD-67 doctor: curl and tar are no longer required" {

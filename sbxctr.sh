@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # sbxctr.sh – sandbox control: set up a project folder (init), fetch its base
 # snapshot (update), shadow base files (shadow, diff), run the sandbox with
-# rootless Podman (pm), manage config files (config), lock images (images),
-# and print completion
+# rootless Podman (pm), manage config files (config), and print completion
 # Messages and generated code contain literal $(...) and backticks on purpose
 # shellcheck disable=SC2016
 
@@ -207,7 +206,7 @@ Usage: $PROG <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         fetch the base snapshot again and list stale shadows
+  update         update the base snapshot and the image lock, after a question
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
@@ -229,7 +228,6 @@ Sandbox (see '$PROG help pm'):
 
 Config (see '$PROG help config'):
   config         show, generate, and validate config and policy files
-  images         lock the image digests (see '$PROG help images')
 
 Other:
   completion     print or install shell completion for bash or zsh
@@ -240,7 +238,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), images, pm (alias podman)
+Groups: config (alias cf), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$PROG help <group>' for the commands of a group.
 HELP
@@ -314,25 +312,6 @@ Run '$PROG config <command> -h' for the options of one command.
 HELP
 }
 
-images_help() {
-  cat <<HELP
-Usage: $PROG images <command> [options]
-
-Lock the published images of this project to their digests.
-The lock is sbx-local/IMAGES.lock; up uses it unless an image variable is set.
-
-Commands:
-  lock      pull the images and write their digests to the lock
-  update    pull the images again and rewrite the lock
-
-Options:
-  -h, --help   show this help
-
-Exit codes: 0 ok, 1 error, 2 usage
-Run '$PROG images <command> -h' for the options of one command.
-HELP
-}
-
 # Sets CI_USAGE, CI_DESC, and CI_OPTS ("<spec>|<description>" per option) of
 # command $1, in canonical words: init, config show, pm up, or up. The option
 # specs are also the source of the getopt options (see parse_opts)
@@ -359,9 +338,12 @@ cmd_info() {
         '--no-relative-worktrees|skip git worktree.useRelativePaths'
         '--interactive|ask for missing values and confirm the inputs' "$con") ;;
     update)
-      CI_USAGE='update [--dry-run]'
-      CI_DESC='Fetch the base snapshot again and list the shadows that became stale.'
-      CI_OPTS=('--dry-run|update: change nothing; gen: print to stdout' "$con") ;;
+      CI_USAGE='update [--base] [--images] [--dry-run] [--yes]'
+      CI_DESC='Show new versions of the base snapshot and the images, then ask and apply.'
+      CI_OPTS=('--base|only the base snapshot sbx-base/; needs no registry'
+        '--images|only sbx-local/IMAGES.lock, for the installed base'
+        '--dry-run|update: change nothing; gen: print to stdout'
+        '-y, --yes|apply the changes without the question' "$con") ;;
     shadow)
       CI_USAGE='shadow [--ack] <file>'
       CI_DESC='Copy a base file to sbx-local/ to edit it, or accept a changed base.'
@@ -369,14 +351,6 @@ cmd_info() {
     diff)
       CI_USAGE='diff <file>'
       CI_DESC='Show a 3-way merge of the shadow, its ancestor, and the base file.' ;;
-    'images lock')
-      CI_USAGE='images lock'
-      CI_DESC='Pull the published images and write their digests to the lock.'
-      CI_OPTS=("$con") ;;
-    'images update')
-      CI_USAGE='images update'
-      CI_DESC='Pull the images again and rewrite the lock.'
-      CI_OPTS=("$con") ;;
     exec)
       CI_USAGE='exec [--service agent|proxy|broker] [--] [<command>...]'
       CI_DESC='Run a command in a running container of this project (default: bash).'
@@ -490,12 +464,13 @@ declare -A OPTS=()
 GIVEN=() ARGS=()
 
 # Parses the arguments $3... of command $1 (canonical words; $2 is the topic
-# of the 'see' line) with getopt, using the option specs of cmd_info; short
-# options other than -h do not exist. Sets OPTS, GIVEN, and ARGS. -h or --help
-# before '--' prints the help and exits 0 before anything else is checked
+# of the 'see' line) with getopt, using the option specs of cmd_info; a spec
+# "-y, --yes" also takes the short form, which counts as the long one. Sets
+# OPTS, GIVEN, and ARGS. -h or --help before '--' prints the help and exits 0
+# before anything else is checked
 parse_opts() {
   local display=$1 tok name val i o longs='' parsed expect=0 stop=0 optstr=''
-  local -A takes=() seen=()
+  local -A takes=() seen=() long=()
   local -a args
   CMD_NAME=$display SEE=$2
   shift 2
@@ -506,6 +481,10 @@ parse_opts() {
   [ "$display" != update ] || CI_OPTS+=('--rebuild|hidden')
   for o in ${CI_OPTS[@]+"${CI_OPTS[@]}"}; do
     [ "${o%%|*}" != -- ] || continue
+    if [[ $o == -[a-z],\ * ]]; then
+      name=${o#*, }
+      long[${o:0:2}]=${name%%[ |]*} o=$name
+    fi
     name=${o%%[ |]*}
     if [[ ${o%%|*} == *' <'* ]]; then takes[$name]=1; else takes[$name]=0; fi
     longs+=${longs:+,}${name#--}
@@ -526,6 +505,9 @@ parse_opts() {
   done
   for ((i = 0; i < ${#args[@]}; i++)); do
     tok=${args[i]}
+    if [[ $tok == -[a-z] && -n ${long[$tok]-} ]]; then
+      tok=${long[$tok]} args[i]=$tok
+    fi
     case $tok in
       --) break ;;
       --*)
@@ -610,7 +592,6 @@ excl() {
 group_cmds() {
   case $1 in
     config) echo 'show path gen keys validate mounts' ;;
-    images) echo 'lock update' ;;
     pm) echo 'build up ps stop start down proxy-restart broker-restart broker-check test' ;;
   esac
 }
@@ -622,7 +603,7 @@ help_main() {
   a=${ARGS[0]-} b=${ARGS[1]-}
   if [ ${#ARGS[@]} -eq 0 ]; then short_help; return; fi
   case $a in
-    config | cf | pm | podman | images)
+    config | cf | pm | podman)
       case $a in cf) g=config ;; podman) g=pm ;; *) g=$a ;; esac
       if [ -z "$b" ]; then
         "${g}_help"
@@ -1105,8 +1086,8 @@ project_paths() {
 load_context() {
   project_paths
   [ "${1-}" = lax ] || project_name
-  [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update'"
-  [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update'"
+  [ -d "$BASE_DIR" ] || die "$BASE_DIR missing; run '$RUN update --base'"
+  [ -f "$BASE_DIR/MANIFEST" ] || die "$BASE_DIR/MANIFEST missing; run '$RUN update --base'"
   [ "${1-}" = lax ] || load_manifest
 }
 
@@ -1171,7 +1152,7 @@ read_manifest() {
   local file=$1 label=$2 line rec a b err='' r
   local -A seen=()
   M_FORMAT='' M_VERSION='' M_SOURCE='' M_REF='' M_COMMIT='' M_ERR=''
-  M_FILES=() M_NAMES=() M_FIX="run '$RUN update'"
+  M_FILES=() M_NAMES=() M_FIX="run '$RUN update --base'"
   while IFS= read -r line || [ -n "$line" ]; do
     [[ -z $line || $line == '#'* ]] && continue
     IFS=$'\t' read -r rec a b <<<"$line"
@@ -1219,7 +1200,7 @@ load_manifest() {
 # (only a release tag of the default repo has the numbers of sbxctr, and a
 # tagged build such as 8-my_tag is no number)
 base_version_text() {
-  local v fix="run '$RUN update'"
+  local v fix="run '$RUN update --base'"
   [[ $VERSION =~ ^[0-9]+$ ]] || return 0
   [ "$M_SOURCE" = "$(base_url "$DEFAULT_BASE_REPO")" ] || return 0
   [[ $M_VERSION =~ ^v[0-9]+$ ]] || return 0
@@ -1267,7 +1248,7 @@ list_image_files() {
 resolve() {
   if [ -f "$LOCAL_DIR/$1" ]; then EFF_REL=sbx-local/$1
   elif [ -f "$BASE_DIR/$1" ]; then EFF_REL=sbx-base/$1
-  else die "$1 missing in sbx-base/ and sbx-local/; run '$RUN update'"
+  else die "$1 missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   fi
   EFF=$PROJECT_DIR/$EFF_REL
 }
@@ -2249,7 +2230,7 @@ check_mounts() {
     warn_broker_mounts
   else
     ENTRY_SRC=()
-    problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update'"
+    problem "compose.mounts.yaml missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   fi
 }
 
@@ -2261,7 +2242,7 @@ compose_config() {
 
 # IV-05: prints the error of a failed compose_config with the last line that
 # Compose wrote; CONFIG_HINT is its hint
-readonly CONFIG_HINT="sbx-base/ may be older than this sbxctr; run '$RUN update'"
+readonly CONFIG_HINT="sbx-base/ may be older than this sbxctr; run '$RUN update --base'"
 config_error() {
   local e
   e=$(<"$OVERRIDE_DIR/config.err")
@@ -2346,9 +2327,9 @@ up_invariants() {
 # folder does not build, so the changes belong into an image of your own
 edited_fix() {
   if [[ $1 != images/* ]]; then
-    echo "to keep the edits, copy the file away, run '$RUN update', then '$RUN shadow $1', and reapply them"
+    echo "to keep the edits, copy the file away, run '$RUN update --base', then '$RUN shadow $1', and reapply them"
   else
-    echo "copy the file away, run '$RUN update', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
+    echo "copy the file away, run '$RUN update --base', and put the changes into an image of your own (INSTRUCTIONS.md, \"Custom images\")"
   fi
 }
 
@@ -2362,7 +2343,7 @@ validate_project() {
   if read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
     for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
       if [ ! -f "$BASE_DIR/$f" ]; then
-        problem "sbx-base/$f missing" "run '$RUN update'"
+        problem "sbx-base/$f missing" "run '$RUN update --base'"
       elif [ "$(sha256_of "$BASE_DIR/$f")" != "${M_FILES[$f]}" ]; then
         problem "sbx-base/$f was edited (hash differs from MANIFEST)" "$(edited_fix "$f")"
       fi
@@ -2406,7 +2387,7 @@ validate_project() {
   elif ! command -v jq >/dev/null; then
     problem "jq not found" "$TOOL_FIX"
   elif f=$(missing_compose_file); then
-    problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update'"
+    problem "$f missing in sbx-base/ and sbx-local/; run '$RUN update --base'"
   else
     compose_env
     if check_invariants placeholders; then
@@ -2958,11 +2939,8 @@ compose_env() {
   export SBX_SQUID_CONF=$EFF
 }
 
-export_compose_env() {
-  compose_env
-  # BI-03: the classic builder uses Podman's build API and local images
-  export DOCKER_BUILDKIT=0
-  [ "$BROKER" != on ] || export_broker_env
+# Exports DOCKER_HOST with the socket of Podman, so that Compose talks to it
+export_podman_host() {
   if [ "$OS" = Darwin ]; then
     machine_socket
   else
@@ -2971,6 +2949,14 @@ export_compose_env() {
     ((SKIP_SOCKET_START)) || systemctl --user start podman.socket
     export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
   fi
+}
+
+export_compose_env() {
+  compose_env
+  # BI-03: the classic builder uses Podman's build API and local images
+  export DOCKER_BUILDKIT=0
+  [ "$BROKER" != on ] || export_broker_env
+  export_podman_host
 }
 
 # --- images (IM) and local builds (BI) ---
@@ -2991,9 +2977,9 @@ done
 unset _v
 
 # Per service, set by resolve_images: the image (IM-04), its step (env,
-# build, or published), the reference before the lock (IM-05), the pull
-# policy (IM-03), and the build context and Dockerfile of a build (BI-01)
-declare -A SVC_IMAGE=() SVC_STEP=() SVC_REF=() SVC_PULL=() SVC_CTX=() SVC_DF=()
+# build, or published), the pull policy (IM-03), and the build context and
+# Dockerfile of a build (BI-01)
+declare -A SVC_IMAGE=() SVC_STEP=() SVC_PULL=() SVC_CTX=() SVC_DF=()
 IMAGES_RESOLVED=0
 
 # Prints the default of key $1 in section $2 from the key table
@@ -3010,11 +2996,12 @@ key_default() {
 
 # Reads sbx-local/IMAGES.lock (IM-05) into LOCK_REF and LOCK_PIN (variable
 # -> reference, pinned reference); $1 = check makes a malformed record a
-# problem (AD-75), else it is skipped
+# problem (AD-75), else it is skipped and only counted in LOCK_BAD
 declare -A LOCK_REF=() LOCK_PIN=()
+LOCK_BAD=0
 read_lock() {
   local line n=0
-  LOCK_REF=() LOCK_PIN=()
+  LOCK_REF=() LOCK_PIN=() LOCK_BAD=0
   [ -f "$LOCK_FILE" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -3022,11 +3009,44 @@ read_lock() {
     if [[ $line =~ $LOCK_RE ]]; then
       LOCK_REF[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
       LOCK_PIN[${BASH_REMATCH[1]}]=${BASH_REMATCH[3]}
-    elif [ "${1-}" = check ]; then
-      problem "$LOCK_FILE:$n: malformed record" \
-        "delete the file and run '$RUN images lock'"
+    else
+      LOCK_BAD=$((LOCK_BAD + 1))
+      [ "${1-}" != check ] ||
+        problem "$LOCK_FILE:$n: malformed record" "run '$RUN update --images'"
     fi
   done <"$LOCK_FILE"
+}
+
+# IM-03: the problem of image key $2 in section $1
+bad_image_key() {
+  problem "[$1] image '$2' is invalid; use an image name without whitespace"
+}
+
+# IL-01: sets REF to the reference that the lock holds for the default image
+# $1: its repository with the version of base folder $2 (sbx-base/ or a
+# fetched snapshot). Without a version X.Y.Z it fails and sets REF_ERR and
+# its hint REF_FIX
+REF='' REF_ERR='' REF_FIX=''
+default_reference() {
+  local ver='' f=images/$1/VERSION where
+  REF='' REF_ERR='' REF_FIX=''
+  { IFS= read -r ver <"$2/$f"; } 2>/dev/null || true
+  # a CRLF file: CI drops the CR as well, so the tag has none
+  ver=${ver%$'\r'}
+  if [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    REF=$(image_repo "$(key_default image "$1")"):$ver
+    return 0
+  fi
+  if [ "$2" = "$BASE_DIR" ]; then
+    where=sbx-base/$f REF_FIX="run '$RUN update --base'"
+  else
+    where="$f of the fetched base"
+    REF_FIX='correct it in the base repo, or change base_ref'
+  fi
+  if [ -f "$2/$f" ]; then REF_ERR="$where holds '$ver', not a version X.Y.Z"
+  else REF_ERR="$where is missing"
+  fi
+  return 1
 }
 
 # BI-01: the problem of build folder $1 without a Dockerfile, a value of the
@@ -3035,11 +3055,20 @@ dockerfile_missing() {
   problem "$1/Dockerfile missing" "add it, or change build in [$2]"
 }
 
+# BI-02: prints the version in the local tag of an image that is built from
+# folder $1: the first line of its VERSION, without that file "custom"
+build_version() {
+  local ver=''
+  [ ! -f "$1/VERSION" ] || { IFS= read -r ver <"$1/VERSION" || true; }
+  ver=${ver//[[:space:]]/}
+  echo "${ver:-custom}"
+}
+
 # BI-01, BI-02: sets SVC_CTX, SVC_DF, and the local tag SVC_IMAGE of service
 # $1 from build folder $2; fails when the Dockerfile is missing (a problem
 # when $3 = 1). The context of a folder below sbx-base/images/ is sbx-base/
 build_folder() {
-  local img=$1 b=${2%%+(/)} abs ver=''
+  local img=$1 b=${2%%+(/)} abs
   [ -n "$b" ] || b=/
   if [[ $b == /* ]]; then abs=$b; else abs=$PROJECT_DIR/$b; fi
   if [ ! -f "$abs/Dockerfile" ]; then
@@ -3050,25 +3079,29 @@ build_folder() {
   if [[ $(realpath -m -- "$abs") == "$(realpath -m -- "$BASE_DIR")"/images/?* ]]; then
     SVC_CTX[$img]=$BASE_DIR
   fi
-  [ ! -f "$abs/VERSION" ] || { IFS= read -r ver <"$abs/VERSION" || true; }
-  ver=${ver//[[:space:]]/}
-  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-${ver:-custom}
+  SVC_IMAGE[$img]=localhost/sbx-$img:$NAME-$(build_version "$abs")
 }
 
-# IM-03, IM-04: sets the SVC_* values of every service. $1 = check: invalid
-# keys and malformed lock records are problems and a lock record for another
-# reference warns (up, validate); build: keys only; prefetch: as build, but
-# a missing Dockerfile below sbx-base/ is no problem; else an invalid key
-# counts as unset and a malformed record is skipped (the other commands)
+# IL-03: succeeds when pull policy $1 checks the registry again and again, so
+# it asks for a moving tag; a digest never changes and would make it useless
+moving_policy() {
+  [[ $1 == @(always|daily|weekly|every_*) && $1 =~ $PULL_POLICY_RE ]]
+}
+
+# IM-03, IM-04: sets the SVC_* values of every service. $1 = check (up,
+# validate): invalid keys and malformed records are problems, a lock that
+# differs from the key or the base warns; build: keys only; prefetch: as
+# build, but a missing Dockerfile below sbx-base/ is no problem; else an
+# invalid key counts as unset and a malformed record is skipped
 resolve_images() {
-  local mode=${1-} keys=0 pair img var v b on=0 strict base abs msg
+  local mode=${1-} keys=0 pair img var v b on=0 strict base abs ref lock warns
   [[ $mode != check && $mode != build && $mode != prefetch ]] || keys=1
   [ "$(setting enabled off broker)" != on ] || on=1
   read_lock "$mode"
   warn_hold
   for pair in "${IMAGE_VARS[@]}"; do
     img=${pair%%:*} var=${pair#*:}
-    SVC_CTX[$img]='' SVC_DF[$img]='' SVC_REF[$img]=''
+    SVC_CTX[$img]='' SVC_DF[$img]=''
     v=$(setting pull_policy missing "$img")
     if [[ ! $v =~ $PULL_POLICY_RE ]]; then
       ((!keys)) || problem "[$img] pull_policy '$v' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>"
@@ -3082,7 +3115,7 @@ resolve_images() {
     fi
     v=$(setting image '' "$img")
     if [[ $v == *[[:space:]]* ]]; then
-      ((!keys)) || problem "[$img] image '$v' is invalid; use an image name without whitespace"
+      ((!keys)) || bad_image_key "$img" "$v"
       v=''
     fi
     b=$(setting build '' "$img")
@@ -3106,16 +3139,32 @@ resolve_images() {
       [ -z "$v" ] || SVC_IMAGE[$img]=$v
       continue
     fi
-    # step 3: the image key or the default, pinned by a matching record
+    # step 3: the image key or the default, pinned by its lock record
     SVC_STEP[$img]=published
-    SVC_REF[$img]=${v:-$(key_default image "$img")}
-    SVC_IMAGE[$img]=${SVC_REF[$img]}
-    [ -n "${LOCK_REF[$var]-}" ] || continue
-    if [ "${LOCK_REF[$var]}" = "${SVC_REF[$img]}" ]; then
+    ref=${v:-$(key_default image "$img")} lock=${LOCK_REF[$var]-} warns=0
+    SVC_IMAGE[$img]=$ref
+    [ -n "$lock" ] || continue
+    if [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then warns=1; fi
+    if moving_policy "${SVC_PULL[$img]}"; then
+      # IL-03: not locked; a record is left from before the key was set
+      ((!warns)) || check_warn "$var" \
+        "IMAGES.lock pins $lock, but pull_policy is ${SVC_PULL[$img]}; using $ref" \
+        "run '$RUN update --images'"
+    elif [ "$lock" = "$ref" ] && [ -n "$v" ]; then
       SVC_IMAGE[$img]=${LOCK_PIN[$var]}
-    elif [ "$mode" = check ] && { ((on)) || [ "$img" != broker ]; }; then
-      msg="IMAGES.lock pins ${LOCK_REF[$var]}, not ${SVC_REF[$img]}"
-      check_warn "$var" "$msg" "run '$RUN images update'"
+    elif [ -z "$v" ] && [ "$(image_repo "$lock")" = "$(image_repo "$ref")" ]; then
+      # UP-A2: the default image stays locked when the base has another
+      # version, so an update of the base alone recreates no container
+      SVC_IMAGE[$img]=${LOCK_PIN[$var]}
+      ((warns)) || continue
+      if ! default_reference "$img" "$BASE_DIR"; then
+        check_warn "$var" "$REF_ERR" "$REF_FIX"
+      elif [ "$lock" != "$REF" ]; then
+        check_warn "$var" "IMAGES.lock pins $lock, not $REF of sbx-base/; using the locked image" \
+          "run '$RUN update --images'"
+      fi
+    elif ((warns)); then
+      check_warn "$var" "IMAGES.lock pins $lock, not $ref" "run '$RUN update --images'"
     fi
   done
   warn_flush
@@ -3195,8 +3244,9 @@ build_services() {
   done
   ((${#BUILD_SVCS[@]} == 0)) || return 0
   if [[ $CMD_NAME == pm\ * ]]; then CMD_NAME='pm build'; else CMD_NAME=build SEE=build; fi
-  err_line "$CMD_NAME: nothing to build"
-  print_hint "set build in [agent], [proxy], or [broker] of sbxctr.toml"
+  # UP-A5: --build is often tried to get newer images, which update does
+  err_line "$CMD_NAME: nothing to build; the images are published ones"
+  print_hint "run '$RUN update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml"
   con_err "see '$PROG help${SEE:+ $SEE}'"
   exit 2
 }
@@ -3209,81 +3259,10 @@ compose_image() {
   jq -r --arg s "$1" '.services[$s].image // ""' <<<"$json"
 }
 
-# The short form of a digest in messages: sha256: and 12 hex digits
+# UQ-11: the short form of the digest of pin $1: its first 7 hex digits
 short_digest() {
-  local d=${1##*@}
-  echo "${d:0:19}"
-}
-
-# IM-05 to IM-07: pulls the reference of every service that IM-04 resolves
-# through step 3, the lock ignored, and writes the digests to
-# sbx-local/IMAGES.lock; $1 is lock or update
-images_lock_main() {
-  local verb=$1 pair img var ref digest old tmp i
-  local -a vars=() lines=()
-  local -A new=()
-  shift
-  parse_opts "images $verb" images "$@"
-  load_config
-  load_context
-  if [ "$verb" = lock ]; then
-    [ ! -e "$LOCK_FILE" ] || die "$LOCK_FILE exists; run '$RUN images update'"
-  else
-    [ -f "$LOCK_FILE" ] || die "$LOCK_FILE missing; run '$RUN images lock'"
-  fi
-  command -v podman >/dev/null || die "podman not found"
-  # the old records stay in LOCK_PIN; step 3 references are SVC_REF
-  resolve_images build
-  read_lock check
-  # OUT-01, OUT-03: each pull is a slow step, so the columns are set up front
-  for pair in "${IMAGE_VARS[@]}"; do vars+=("${pair#*:}"); done
-  if [ "$verb" = lock ]; then
-    st_cols "${vars[@]}" -- Pulling Locked Skipped
-  else
-    st_cols "${vars[@]}" -- Pulling Unchanged Updated Skipped
-  fi
-  # the status lines (kind, object, word, details; 4 entries each) wait for
-  # the lock file, so that no line claims a lock that a later failure undoes
-  for pair in "${IMAGE_VARS[@]}"; do
-    img=${pair%%:*} var=${pair#*:}
-    if [ "${SVC_STEP[$img]}" = build ]; then
-      lines+=(skip "$var" Skipped 'built locally')
-      continue
-    fi
-    [ "${SVC_STEP[$img]}" = published ] || continue
-    ref=${SVC_REF[$img]}
-    st_work "$var" Pulling "$ref"
-    # BUG-15: podman writes to the terminal (prompts, warnings; OUT-09), so
-    # the working line ends with a newline first and stays, as in the plain
-    # form (OUT-03); on a failure podman's own output is already shown
-    st_close
-    podman pull "$ref" >&2 || die "cannot pull $ref"
-    digest=$(podman image inspect --format '{{.Digest}}' "$ref") || digest=
-    [[ $digest == sha256:* ]] || die "cannot read the digest of $ref"
-    new[$var]=$ref$'\t'$(image_repo "$ref")@$digest
-    ref=$(image_repo "$ref")@$digest
-    if [ "$verb" = lock ]; then
-      lines+=(ok "$var" Locked "${ref%@*}@$(short_digest "$ref")")
-    elif [ "${LOCK_PIN[$var]-}" = "$ref" ]; then
-      lines+=(ok "$var" Unchanged '')
-    else
-      old=none
-      [ -z "${LOCK_PIN[$var]-}" ] || old=$(short_digest "${LOCK_PIN[$var]}")
-      lines+=(ok "$var" Updated "$old -> $(short_digest "$ref")")
-    fi
-  done
-  tmp=$LOCK_FILE.new
-  {
-    echo '# sbxctr image lock'
-    for pair in "${IMAGE_VARS[@]}"; do
-      var=${pair#*:}
-      [ -z "${new[$var]-}" ] || printf '%s\t%s\n' "$var" "${new[$var]}"
-    done
-  } >"$tmp"
-  mv -f "$tmp" "$LOCK_FILE"
-  # OUT-01: the lock is written; now the status lines are true
-  for ((i = 0; i < ${#lines[@]}; i += 4)); do st_line "${lines[@]:i:4}"; done
-  cut_hint
+  local d=${1##*@sha256:}
+  echo "${d:0:7}"
 }
 
 # The repository of image reference $1: without its tag or digest
@@ -3294,18 +3273,186 @@ image_repo() {
   echo "$ref"
 }
 
-images_main() {
-  local verb=${1:-}
-  CMD_NAME=images SEE=images
-  if [ $# -eq 0 ] || [ "$verb" = -h ] || [ "$verb" = --help ]; then
-    images_help
-    return
+# --- image check and lock (IL, RD, LF) ---
+
+# RD-01: the first Podman whose API looks up the digest of an image in its
+# registry
+readonly PODMAN_MIN=6.2
+
+# Set by check_images, per image that can be locked: the reference (IL-01,
+# IL-02), the pin <repo>@sha256:<hex>, and for a changed image the build
+# dates (YYYY-MM-DD, or empty) of the locked and the new digest
+declare -A IMG_REF=() IMG_PIN=() IMG_OLD_DATE=() IMG_NEW_DATE=()
+# Per image: Skipped, Unlocked, Up to date, Rebuilt (the same reference with
+# another digest), or Outdated (another reference); and why it is Skipped
+declare -A IMG_STATE=() IMG_WHY=()
+# The error of a failed lookup of the digests (UQ-08)
+IMG_ERR=''
+
+# Sets RUNTIME to the runtime key, podman or docker; another value dies
+RUNTIME=''
+read_runtime() {
+  RUNTIME=$(setting runtime podman)
+  [[ $RUNTIME == podman || $RUNTIME == docker ]] ||
+    die "runtime is '$RUNTIME'; use podman or docker (key runtime in sbxctr.toml or config.toml, or env SBXCTR_RUNTIME)"
+}
+
+# PV-04: prints the version of the Podman server, which on macOS runs in the
+# Podman machine and answers the registry requests, else that of the client
+podman_version() {
+  local v
+  v=$(podman version --format '{{.Server.Version}}' 2>/dev/null) || v=''
+  if [[ $v =~ [0-9]+(\.[0-9]+)+ ]]; then echo "${BASH_REMATCH[0]}"
+  else tool_version podman
   fi
-  shift
-  case $verb in
-    lock | update) images_lock_main "$verb" "$@" ;;
-    *) uerr "unknown command '$verb'" ;;
-  esac
+}
+
+# Text that the caller of check_images adds to the hint of an old Podman:
+# another way that needs no lookup
+CHECK_ALT=''
+
+# Makes Compose ask the engine of the runtime key. A Podman that cannot look
+# up digests dies here, as its own error is only "Not Found" (PV-02)
+export_check_engine() {
+  local v
+  read_runtime
+  [ "$RUNTIME" = podman ] || return 0
+  command -v podman >/dev/null || die "podman not found" "$TOOL_FIX"
+  v=$(podman_version)
+  version_ge "$v" "$PODMAN_MIN" ||
+    die "podman ${v:-of unknown version} cannot look up image digests; $PODMAN_MIN or later is needed" \
+      "$(install_fix "podman $PODMAN_MIN or later")$CHECK_ALT"
+  export_podman_host
+}
+
+# RD-01: prints "<image>TAB<repo>@<digest>" for each entry of IMG_REF, in the
+# repository form of Compose, with one request to the engine and no download.
+# A failure prints the last line of the error instead and returns 1. The body
+# is a subshell, so its trap does not replace the traps of the command
+image_digests() (
+  local tmp img found err rc=0
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbxctr.XXXXXX") || {
+    echo "cannot create a temp folder in ${TMPDIR:-/tmp}"
+    exit 1
+  }
+  trap 'rm -rf -- "$tmp"' EXIT
+  # the name of the caller's project does not matter here; $ is doubled, as
+  # Compose interpolates
+  unset COMPOSE_PROJECT_NAME
+  for img in "${!IMG_REF[@]}"; do
+    printf '%s\t%s\n' "$img" "${IMG_REF[$img]}"
+  done | jq -Rn '{name: "sbxctr", services: ([inputs | split("\t")
+    | {(.[0]): {image: (.[1] | gsub("\\$"; "$$"))}}] | add)}' >"$tmp/compose.yaml"
+  COMPOSE_FILE=$tmp/compose.yaml docker-compose config \
+    --resolve-image-digests --format json >"$tmp/out" 2>"$tmp/err" || rc=1
+  if ((rc)); then
+    err=$(<"$tmp/err")
+    err=${err##*$'\n'}
+    echo "${err:-docker-compose config failed}"
+    exit 1
+  fi
+  for img in "${!IMG_REF[@]}"; do
+    found=$(jq -r --arg s "$img" '.services[$s].image // ""' "$tmp/out") || found=''
+    if [[ ! $found =~ @sha256:[0-9a-f]{64}$ ]]; then
+      echo "docker-compose returned no digest for ${IMG_REF[$img]}"
+      exit 1
+    fi
+    printf '%s\t%s%s\n' "$img" "$(image_repo "$found")" "${BASH_REMATCH[0]}"
+  done
+)
+
+# RD-02: prints the build date YYYY-MM-DD of pin $1 from the first platform
+# entry that has one; an attestation entry has the platform unknown. Prints
+# nothing on a failure: an image without a date is no error
+image_date() {
+  local d
+  d=$(podman manifest inspect "$1" 2>/dev/null | jq -r 'first(.manifests[]?
+    | select(.platform.os != "unknown")
+    | .annotations["org.opencontainers.image.created"] // empty)' 2>/dev/null) || return 0
+  [[ ! $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2} ]] || echo "${BASH_REMATCH[0]}"
+}
+
+# IL-03: prints why the image $1 of variable $2 is not locked, or nothing
+unlocked_reason() {
+  local v pull
+  v=$(setting image '' "$1") pull=$(setting pull_policy missing "$1")
+  if [ -n "${USER_IMAGES[$2]-}" ]; then echo "set by $2"
+  elif [ -n "$(setting build '' "$1")" ]; then echo 'built locally'
+  elif [[ $v == localhost/* ]]; then echo 'local image'
+  elif [[ $v == *@* ]]; then echo 'already has a digest'
+  elif moving_policy "$pull"; then echo "pull_policy is $pull"
+  fi
+}
+
+# RD-01, RD-02: compares IMAGES.lock with the registry for the images of base
+# folder $1 (sbx-base/ or a fetched snapshot) and sets the IMG_* values, also
+# of the broker while it is off (IL-04). Downloads and changes nothing. A
+# failed lookup sets IMG_ERR and returns 1; a wrong setup dies
+check_images() {
+  local pair img var v out pin
+  IMG_REF=() IMG_PIN=() IMG_OLD_DATE=() IMG_NEW_DATE=()
+  IMG_STATE=() IMG_WHY=() IMG_ERR=''
+  # the check repairs a malformed lock, so a bad record is no error here
+  read_lock
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    v=$(unlocked_reason "$img" "$var")
+    if [ -n "$v" ]; then
+      IMG_STATE[$img]=Skipped IMG_WHY[$img]=$v
+      continue
+    fi
+    v=$(setting image '' "$img")
+    [[ $v != *[[:space:]]* ]] || bad_image_key "$img" "$v"
+    if [ -z "$v" ]; then
+      default_reference "$img" "$1" || die "$REF_ERR" "$REF_FIX"
+      v=$REF
+    fi
+    IMG_REF[$img]=$v
+  done
+  ((${#IMG_REF[@]})) || return 0
+  command -v docker-compose >/dev/null || die "docker-compose not found" "$TOOL_FIX"
+  command -v jq >/dev/null || die "jq not found" "$TOOL_FIX"
+  export_check_engine
+  out=$(image_digests) || { IMG_ERR=$out; return 1; }
+  while IFS=$'\t' read -r img pin; do IMG_PIN[$img]=$pin; done <<<"$out"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    [ -n "${IMG_REF[$img]-}" ] || continue
+    pin=${IMG_PIN[$img]} v=${LOCK_PIN[$var]-}
+    if [ -z "$v" ]; then IMG_STATE[$img]=Unlocked
+    elif [ "${LOCK_REF[$var]}" != "${IMG_REF[$img]}" ]; then IMG_STATE[$img]=Outdated
+    elif [ "${v##*@}" != "${pin##*@}" ]; then IMG_STATE[$img]=Rebuilt
+    else IMG_STATE[$img]='Up to date'; continue
+    fi
+    IMG_NEW_DATE[$img]=$(image_date "$pin")
+    [ -z "$v" ] || IMG_OLD_DATE[$img]=$(image_date "$v")
+  done
+}
+
+# Succeeds when the record of variable $1 stays although its image is Skipped:
+# a variable of the environment holds for one command only (IL-03)
+keeps_record() { [ -n "${USER_IMAGES[$1]-}" ] && [ -n "${LOCK_PIN[$1]-}" ]; }
+
+# LF-01, LF-03: writes sbx-local/IMAGES.lock from the values of check_images,
+# by a rename, so that no other command reads half a file. Another Skipped
+# image than that of keeps_record gets no record. $1 is what the command has
+# already done, for the error
+write_lock() {
+  local pair img var tmp=$LOCK_FILE.new text='# sbxctr image lock'
+  local fix='check that you can write to sbx-local/'
+  [ -z "${1-}" ] || fix+=", then run '$RUN update --images'"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    if [ -n "${IMG_PIN[$img]-}" ]; then
+      text+=$'\n'$var$'\t'${IMG_REF[$img]}$'\t'${IMG_PIN[$img]}
+    elif keeps_record "$var"; then
+      text+=$'\n'$var$'\t'${LOCK_REF[$var]}$'\t'${LOCK_PIN[$var]}
+    fi
+  done
+  if ! printf '%s\n' "$text" >"$tmp" || ! mv -f -- "$tmp" "$LOCK_FILE"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die "cannot write $LOCK_FILE${1:+; $1}" "$fix"
+  fi
 }
 
 # --- broker settings (CFG-10, CFG-11, CFG-21) ---
@@ -3449,7 +3596,7 @@ broker_placeholders() {
 # Checks before up, start, and broker-restart (CFG-21, PRX-07); records every
 # problem in BR_PROBLEMS; $1 = host skips squid.conf, which is a base file
 broker_preflight() {
-  local update="run '$RUN update'" hint
+  local update="run '$RUN update --base'" hint
   hint=$update
   if [ "${1-}" = host ]; then
     : # update --rebuild checks it in pm up, after the swap
@@ -4784,6 +4931,33 @@ init_fetch() {
   fi
 }
 
+# IN-A1: writes sbx-local/IMAGES.lock for the fetched sbx-base/, a slow step
+# (OUT-03). Check and write run in one subshell, so a wrong setup, which dies
+# there, is a failed step as well (IN-A2): the hint names its fix, if any,
+# and the command to repeat. A lock that exists stays, as every item does
+init_lock() {
+  local out fix
+  if [ -e "$INIT_DIR/$LOCK_FILE" ]; then st_line ok "$LOCK_FILE" Exists; return; fi
+  st_work "$LOCK_FILE" Checking 'the registry for the images of sbx-base/'
+  if out=$({
+    DIE_WHOLE=1
+    cd "$INIT_DIR" || die "cannot open $INIT_DIR"
+    check_images "$BASE_DIR" || die "$IMG_ERR"
+    write_lock
+  } 2>&1); then
+    if [ -n "$out" ]; then st_close; printf '%s\n' "$out" >&2; fi
+    st_line ok "$LOCK_FILE" Created
+    return
+  fi
+  # the message of die is the last line
+  split_fix "${out##*$'\n'}"
+  fix="run '$RUN update --images'"
+  [ "$(pwd -P)" = "$INIT_DIR" ] || fix+=" in $INIT_DIR"
+  [ -z "$ERR_HINT" ] || fix="$ERR_HINT, then $fix"
+  [[ $out == *$'\n'* ]] || out=''
+  init_fail "$LOCK_FILE" "${ERR_MSG#"$PROG: "}" "$fix" "${out%$'\n'*}"
+}
+
 # Step 3 of V7-14, a slow step: clones INIT_REPO unless its folder exists.
 # Git's output is hidden; on a failure its last lines follow the error line
 # (O54). AD-69: init sets no worktree.useRelativePaths
@@ -4888,9 +5062,9 @@ init_main() {
   fi
   # OUT-01: the objects and status words are known up front, so the tty
   # columns are set before the first status line
-  st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml \
+  st_cols mnt-home/ mnt-workspaces/worktrees/ sbx-local/SHADOWS .hidden sbxctr.toml "$LOCK_FILE" \
     "mnt-workspaces/${INIT_REPO_DIR:+$INIT_REPO_DIR/}" sbx-base/ git -- Created \
-    Exists Skipped Cloning Cloned Fetching Fetched Outdated Error
+    Exists Skipped Cloning Cloned Fetching Fetched Checking Outdated Error
   # OUT-05: the label lines; --interactive adds what it will clone and fetch
   local -a labels=('Project folder' "$dir" 'Project name' "$INIT_NAME")
   if ((inter)); then
@@ -4942,6 +5116,8 @@ init_main() {
     st_line ok sbx-base/ Exists "$M_VERSION"
   else
     init_fetch
+    # IN-A3: only for a new base, as containers may exist for a kept one
+    ((INIT_FETCH_FAILED)) || init_lock
   fi
   cut_hint
   init_next_steps
@@ -5055,7 +5231,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff images exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -5070,7 +5246,7 @@ _sbxctr_pick() {
   # OUT-04: the value of --console; only the commands that take it offer it
   if [[ $prev == --console ]]; then
     f=$sub
-    case $sub in images|pm|podman|cf|config) f="group $verb" ;; esac
+    case $sub in pm|podman|cf|config) f="group $verb" ;; esac
     case $f in
       help|dk|docker|exec|diff|'group '|'group -'*) ;;
       *) _sbxctr_K=words; _sbxctr_R='auto tty plain'; return 0 ;;
@@ -5090,17 +5266,14 @@ _sbxctr_pick() {
       for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --console --help; do
         _sbxctr_opt $f
       done ;;
-    update) _sbxctr_K=words; _sbxctr_opt --dry-run; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    update)
+      _sbxctr_K=words; _sbxctr_opt --base; _sbxctr_opt --images
+      _sbxctr_opt --dry-run --yes -y; _sbxctr_opt --yes -y --dry-run
+      _sbxctr_opt --console; _sbxctr_opt --help ;;
     shadow)
       _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --console; _sbxctr_opt --help
       _sbxctr_base_files ;;
     diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
-    images)
-      _sbxctr_K=words
-      case $verb in
-        lock|update) _sbxctr_opt --console; _sbxctr_opt --help ;;
-        *) if (( n == 2 )); then _sbxctr_R='lock update --help'; else _sbxctr_K=none; fi ;;
-      esac ;;
     exec)
       _sbxctr_K=words
       if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
@@ -5177,11 +5350,10 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff images exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
+        _sbxctr_R='init update shadow diff exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts' ;;
-          images) _sbxctr_R='lock update' ;;
           pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test' ;;
         esac
       fi ;;
@@ -5433,7 +5605,7 @@ doctor_tool() {
       "$(install_fix "$name${floor:+ $floor or later}")"
     return
   fi
-  v=$(tool_version "$name")
+  if [ "$name" = podman ]; then v=$(podman_version); else v=$(tool_version "$name"); fi
   if [ -n "$floor" ]; then
     version_ge "$v" "$floor" || rc=1
     doctor_check "$rc" "$name" Outdated "${v:-of unknown version} (needs $floor or later)" \
@@ -5511,10 +5683,14 @@ swap_info() {
   esac
 }
 
-# Checks the tools and settings of this host; starts nothing (CMD-10)
+# Checks the tools and settings of this host; starts nothing (CMD-10). The
+# config decides only whether Podman is needed (PV-05); its problems belong
+# to config validate, so it is read quietly
 doctor_main() {
-  local rc=0 have
+  local rc=0 have runtime
   parse_opts doctor doctor "$@"
+  WARN_MODE=quiet load_config
+  runtime=$(setting runtime podman)
   echo "$PROG version $VERSION"
   # one column layout for the status lines of all sections (OUT-01)
   st_hold
@@ -5523,7 +5699,9 @@ doctor_main() {
   version_ge "$have" "$BASH_MIN" || rc=1
   doctor_check "$rc" bash Outdated "$have (needs $BASH_MIN or later)" \
     "$(install_fix "bash $BASH_MIN or later")" || true
-  doctor_tool podman || rc=1
+  if [ "$runtime" = docker ]; then doctor_tool podman '' optional
+  else doctor_tool podman "$PODMAN_MIN" || rc=1
+  fi
   doctor_tool docker-compose || rc=1
   doctor_git || rc=1
   doctor_tool jq || rc=1
@@ -5537,7 +5715,9 @@ doctor_main() {
       doctor_check 1 'GNU tools' Missing 'realpath -m, readlink -f, find -printf' \
         'install coreutils, findutils, and gnu-sed with Homebrew' || rc=1
     fi
-    if command -v podman >/dev/null 2>&1 &&
+    if [ "$runtime" = docker ]; then
+      st_line skip 'podman machine' Skipped 'runtime is docker'
+    elif command -v podman >/dev/null 2>&1 &&
       [ "$(podman machine inspect --format '{{.State}}' 2>/dev/null)" = running ]; then
       doctor_check 0 'podman machine' '' running
     else
@@ -5565,18 +5745,14 @@ doctor_main() {
 
 # Forwards a top-level command to the group of the configured runtime
 run_runtime() {
-  local runtime cmd=$1
+  local cmd=$1
   shift
   CMD_NAME=$cmd SEE=$cmd
   parse_opts "$cmd" "$cmd" "$@"
   load_config
   load_project_config
-  runtime=$(setting runtime podman)
-  case $runtime in
-    podman) pm_exec "$cmd" ;;
-    docker) dk_main ;;
-    *) die "runtime is '$runtime'; use podman or docker (key runtime in sbxctr.toml or config.toml, or env SBXCTR_RUNTIME)" ;;
-  esac
+  read_runtime
+  if [ "$RUNTIME" = docker ]; then dk_main; else pm_exec "$cmd"; fi
 }
 
 dk_main() {
@@ -5701,149 +5877,320 @@ rebuild_warning() {
   print_hint "to keep the containers, run '$RUN update' without --rebuild"
 }
 
-update_main() {
-  local self dry=0 rebuild=0 f old_version='' old_commit='' have_old=0 same=1 img
-  local h diff=0
-  local -A old_files=()
-  local -a changed=() stale=() pull=() build=() con=()
-  parse_opts update update "$@"
-  # OUT-04: the pm commands of --rebuild read the env themselves
-  ! opt_set --console || con=(--console "${OPTS[--console]}")
-  excl '--rebuild --dry-run'
-  ! opt_set --dry-run || dry=1
-  # OUT-10 CM-05: every line of a dry run starts with the prefix
-  ((!dry)) || ST_DRY='DRY-RUN MODE - '
-  ! opt_set --rebuild || rebuild=1
-  self=$(realpath -- "$0")
-  load_config
-  project_paths
-  load_base_source
-  if ((rebuild)); then
-    # CM-05: the checks of up come before any change; only the rebuild acts
-    # on containers and needs the name (WS-07)
-    project_name
-    check_container_folder
-    check_working_dir
-    check_working_dir_host
-    BROKER=off
-    ! broker_is_on || BROKER=on
-    # IM-03, IM-05: the keys and the lock format; pm up warns about the lock.
-    # A build folder below sbx-base/ is checked after the fetch (prefetch)
-    resolve_images prefetch
-    read_lock check
-    stale_mode
-    relative_worktrees_mode
-    # the settings checks of pm up; the squid.conf listener of the broker
-    # depends on the new base, so only the host part of the preflight
-    if [ "$BROKER" = on ]; then
-      check_settings '' proxy broker host || exit 1
+# The scope of update as options for a hint: empty, --base, or --images, and
+# --rebuild if given (with a leading blank each)
+update_opts() {
+  ((images)) || printf ' --base'
+  ((base)) || printf ' --images'
+  ((!rebuild)) || printf ' --rebuild'
+}
+
+# CM-05: the checks of up, before any change of update --rebuild; only the
+# rebuild acts on containers and needs the name (WS-07). Uses the locals of
+# update_main, as all update_* functions do
+update_rebuild_checks() {
+  project_name
+  check_container_folder
+  check_working_dir
+  check_working_dir_host
+  BROKER=off
+  ! broker_is_on || BROKER=on
+  # IM-03: the keys. A build folder below sbx-base/ is checked after the
+  # fetch, if there is one (prefetch)
+  if ((base)); then resolve_images prefetch; else resolve_images build; fi
+  # IM-05: a malformed lock stops pm up, unless this run repairs it
+  ((images)) || read_lock check
+  stale_mode
+  relative_worktrees_mode
+  # the settings checks of pm up; the squid.conf listener of the broker
+  # depends on the new base, so only the host part of the preflight
+  if [ "$BROKER" = on ]; then
+    check_settings '' proxy broker host || exit 1
+  else
+    check_settings '' proxy || exit 1
+  fi
+  # BI-03: pm up needs jq and a temp folder for the override, while pm
+  # down runs without them (OVERRIDE_LAX); write it once, strict
+  write_override "$BROKER"
+  remove_override
+}
+
+# Reads the installed sbx-base/ to compare with; a missing or unreadable one
+# counts as none. UQ-06, CM-05: warns about edited, missing, or extra files,
+# which the swap drops; a shadow made now would record the edited file as
+# its ancestor
+update_old_base() {
+  local f h
+  { [ -f "$BASE_DIR/MANIFEST" ] &&
+    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; } || return 0
+  have_old=1 old_version=$M_VERSION
+  old_id=$M_VERSION$'\t'$M_SOURCE$'\t'$M_REF$'\t'$M_COMMIT
+  for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
+  warn_hold
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ -z "${old_files[$f]+x}" ]; then
+      warn "sbx-base/$f is not in MANIFEST; update removes it" \
+        "to keep such files, copy them away before the update; '$RUN update --dry-run' lists them"
+    elif [ ! -f "$BASE_DIR/$f" ]; then
+      warn "sbx-base/$f is missing; update restores it" \
+        "to change a base file, run '$RUN shadow <file>' instead of removing it"
+    # a file that cannot be read counts as edited: the warning only
+    elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
+      [ "${h%% *}" != "${old_files[$f]}" ]; then
+      warn "sbx-base/$f was edited; update replaces it" "$(edited_fix "$f")"
     else
-      check_settings '' proxy || exit 1
+      continue
     fi
-    # BI-03: pm up needs jq and a temp folder for the override, while pm
-    # down runs without them (OVERRIDE_LAX); write it once, strict
-    write_override "$BROKER"
-    remove_override
-  fi
-  # CMD-33: no lifecycle command may run during the fetch and the swap;
-  # --dry-run writes nothing
-  ((dry)) || acquire_lock
-  # the snapshot to compare with; a missing or unreadable one counts as none
-  if [ -f "$BASE_DIR/MANIFEST" ] &&
-    read_manifest "$BASE_DIR/MANIFEST" sbx-base/MANIFEST; then
-    have_old=1 old_version=$M_VERSION
-    old_commit=$M_COMMIT
-    for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do old_files[$f]=${M_FILES[$f]}; done
-    # CM-05: edited, missing, or extra files are lost in the swap; a
-    # shadow made now would record the edited file as its ancestor
-    warn_hold
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      if [ -z "${old_files[$f]+x}" ]; then
-        warn "sbx-base/$f is not in MANIFEST; update removes it" \
-          "to keep such files, copy them away before the update; '$RUN update --dry-run' lists them"
-      elif [ ! -f "$BASE_DIR/$f" ]; then
-        warn "sbx-base/$f is missing; update restores it" \
-          "to change a base file, run '$RUN shadow <file>' instead of removing it"
-      # a file that cannot be read counts as edited: the warning only
-      elif ! h=$( { sha256sum <"$BASE_DIR/$f"; } 2>/dev/null) ||
-        [ "${h%% *}" != "${old_files[$f]}" ]; then
-        warn "sbx-base/$f was edited; update replaces it" "$(edited_fix "$f")"
-      fi
-    done < <({
-      printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
-      find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
-    } | LC_ALL=C sort -u)
-    warn_flush
-  fi
-  # OUT-03: the fetch is a slow step; update_report prints its status line
-  st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
-  fetch_base
-  # CM-05: added, removed, and changed base files in name order ("<f>" and
-  # its details, tab-separated); a changed file below images/ is not listed,
-  # but the base is not up to date
+    edited+=("$f")
+  done < <({
+    printf '%s\n' ${M_NAMES[@]+"${M_NAMES[@]}"}
+    find "$BASE_DIR" -type f ! -path "$BASE_DIR/MANIFEST" -printf '%P\n' 2>/dev/null
+  } | LC_ALL=C sort -u)
+  warn_flush
+}
+
+# CM-05: compares the fetched snapshot with the old one. Sets same, and
+# changed: the added, removed, and changed base files in name order ("<f>"
+# and its details, tab-separated); a changed file below images/ is not
+# listed, but the base is not up to date
+update_compare() {
+  local f
+  # MANIFEST records the source and the ref too, so a new base_ref with the
+  # same commit is a change
+  [ "$old_id" = "$M_VERSION"$'\t'"$M_SOURCE"$'\t'"$M_REF"$'\t'"$M_COMMIT" ] || same=0
   for f in ${M_NAMES[@]+"${M_NAMES[@]}"}; do
     if [ -z "${old_files[$f]+x}" ]; then
-      diff=1
+      same=0
       [[ $f == images/* ]] || changed+=("$f"$'\tadded')
     elif [ "${old_files[$f]}" != "${M_FILES[$f]}" ]; then
-      diff=1
+      same=0
       [[ $f == images/* ]] || changed+=("$f"$'\t')
     fi
   done
   for f in "${!old_files[@]}"; do
     [ -z "${M_FILES[$f]+x}" ] || continue
-    diff=1
+    same=0
     [[ $f == images/* ]] || changed+=("$f"$'\tremoved')
   done
   if ((${#changed[@]})); then
     mapfile -t changed < <(printf '%s\n' "${changed[@]}" | LC_ALL=C sort)
   fi
-  ((have_old && !diff)) && [ "$old_commit" = "$M_COMMIT" ] || same=0
-  # ST-03: the shadows that are stale against the new snapshot
+}
+
+# ST-03: sets stale to the shadows that are stale against base folder $1.
+# ST-02: pm up would refuse them after pm down has removed the containers, so
+# rebuild=2 updates without a rebuild
+update_stale() {
+  local f
   read_shadows
   while IFS= read -r f; do
-    ! is_stale "$f" "$FETCH_NEW/$f" || stale+=("$f")
+    ! is_stale "$f" "$1/$f" || stale+=("$f")
   done < <(live_shadows)
-  # ST-02: pm up would refuse a stale shadow; update, but do not rebuild
   if ((rebuild && ${#stale[@]})) && [ "$STALE_MODE" = refuse ]; then rebuild=2; fi
-  # CM-05: build folders below sbx-base/ against the new snapshot, before
-  # pm down; a failure exits 1 and the exit trap removes the temp folders
-  ((rebuild != 1)) || check_new_build_folders
-  if ((dry)); then
-    cleanup_fetch
-    trap - EXIT INT TERM
-  else
-    if ((rebuild == 1)); then
-      # OUT-03: rebuild_warning ends the working line neutrally; the status
-      # lines wait for swap_base, so a failing pm down claims no update
-      rebuild_warning
-      # CM-05: down with the old compose files, so that a service the new
-      # base removes or renames goes too; pm down takes the lock itself
-      release_lock
-      "$self" pm down ${con[@]+"${con[@]}"} || exit 1
-      acquire_lock
-      trap 'cleanup_fetch; on_exit' EXIT
+}
+
+# OUT-10 CM-05: the report of the base: its state, then a Changed line per
+# changed base file and a Stale line per stale shadow. Sets new_base when
+# sbx-base/ is to be replaced, also to restore an edited file. The hint of
+# the ! lines is the question below the report
+update_report_base() {
+  local f
+  new_base=1
+  if ((!have_old)); then
+    if [ -f "$BASE_DIR/MANIFEST" ]; then
+      st_line warn sbx-base/ Unreadable "-> $M_VERSION" ''
+    else
+      st_line warn sbx-base/ Missing "-> $M_VERSION" ''
     fi
-    swap_base
-    # pm up of --rebuild takes the lock itself
-    release_lock
+  elif ((!same)); then
+    if [ "$old_version" = "$M_VERSION" ]; then
+      st_line warn sbx-base/ Outdated "$M_VERSION with another commit, base_repo, or base_ref" ''
+    else
+      st_line warn sbx-base/ Outdated "$old_version -> $M_VERSION" ''
+    fi
+    for f in ${changed[@]+"${changed[@]}"}; do
+      st_line warn "${f%%$'\t'*}" Changed "${f#*$'\t'}" ''
+    done
+  elif ((${#edited[@]})); then
+    st_line warn sbx-base/ Edited "$M_VERSION" ''
+  else
+    new_base=0
+    st_line ok sbx-base/ 'Up to date' "$M_VERSION"
   fi
-  update_report
-  # the messages of ST-02, against the new snapshot
-  ((rebuild != 2)) || check_stale refuse
-  ((rebuild)) || return 0
-  # UP-09 with the steps of CM-05: down (above), build of the services with
-  # a build key, pull of the others, up; the images of the new base
+  for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
+}
+
+# UQ-09: a line per default image that has no lock, or whose lock has another
+# version than the fetched base; update --base leaves it so
+update_report_behind() {
+  local pair img ref word text
+  read_lock
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} ref=${LOCK_REF[${pair#*:}]-}
+    { [ -z "$(setting image '' "$img")" ] &&
+      [ -z "$(unlocked_reason "$img" "${pair#*:}")" ]; } || continue
+    { default_reference "$img" "$FETCH_NEW" && [ "$ref" != "$REF" ]; } || continue
+    word=Outdated
+    if [ -z "$ref" ]; then
+      word='Not locked' text="the base has ${REF##*:}"
+    elif [ "$(image_repo "$ref")" = "$(image_repo "$REF")" ]; then
+      text="locked at ${ref##*:}, the base has ${REF##*:}"
+    else
+      # versions of different images say nothing without their names
+      text="locked at $ref, the base has $REF"
+    fi
+    st_line warn "$img" "$word" "$text" "run '$RUN update --images'"
+  done
+}
+
+# UQ-11, IL-02: prints image $1 with reference $2, pin $3, and build date $4:
+# "<version> (<date or digest>)" for the default image, else, as the base has
+# no version for it, "<digest> (<date>)"
+image_label() {
+  local repo
+  repo=$(image_repo "$(key_default image "$1")")
+  if [ -z "$(setting image '' "$1")" ] && [ "$(image_repo "$2")" = "$repo" ]; then
+    echo "${2#"$repo":} (${4:-$(short_digest "$3")})"
+  else
+    echo "$(short_digest "$3")${4:+ ($4)}"
+  fi
+}
+
+# IL-04: succeeds when image $1 has a container: the broker is locked also
+# while it is off, but not running
+image_runs() { [ "$1" != broker ] || [ "$(setting enabled off broker)" = on ]; }
+
+# UQ-08: checks the images against the snapshot $1 and prints a line per
+# image. Sets new_lock when IMAGES.lock is to be written, and recreate to the
+# services with another image; a failed lookup dies before any change
+update_report_images() {
+  local pair img var old new fix
+  st_work images Checking 'the registry for new versions and rebuilds'
+  if ((base)); then
+    CHECK_ALT=", or run '$RUN update --base', which checks no images"
+    fix="to update only sbx-base/, run '$RUN update --base', which needs no registry"
+  else
+    fix="check the network and the login of the registry, then run '$RUN update --images' again"
+  fi
+  check_images "$1" || die "cannot check the images: $IMG_ERR; nothing was changed" "$fix"
+  for pair in "${IMAGE_VARS[@]}"; do
+    img=${pair%%:*} var=${pair#*:}
+    if [ "${IMG_STATE[$img]}" = Skipped ]; then
+      # a record that is no longer used would make up warn (UP-A3)
+      if keeps_record "$var" || [ -z "${LOCK_REF[$var]-}" ]; then
+        st_line skip "$img" Skipped "${IMG_WHY[$img]}"
+      else
+        new_lock=1
+        st_line warn "$img" Skipped "${IMG_WHY[$img]}; its lock is removed" ''
+        # another image name recreates the service (UQ-05)
+        ! image_runs "$img" || recreate+=("$img")
+      fi
+      continue
+    fi
+    new=$(image_label "$img" "${IMG_REF[$img]}" "${IMG_PIN[$img]}" "${IMG_NEW_DATE[$img]-}")
+    if [ "${IMG_STATE[$img]}" = 'Up to date' ]; then
+      # the version is enough, as the digest is the locked one
+      st_line ok "$img" 'Up to date' "${new%% (*}"
+      continue
+    fi
+    new_lock=1
+    ! image_runs "$img" || recreate+=("$img")
+    if [ "${IMG_STATE[$img]}" = Unlocked ]; then
+      st_line warn "$img" 'Not locked' "$new" ''
+      continue
+    fi
+    old=$(image_label "$img" "${LOCK_REF[$var]}" "${LOCK_PIN[$var]}" "${IMG_OLD_DATE[$img]-}")
+    if [ "$old" = "$new" ]; then
+      # two builds of one day differ only in their digests
+      old=$(image_label "$img" "${LOCK_REF[$var]}" "${LOCK_PIN[$var]}")
+      new=$(image_label "$img" "${IMG_REF[$img]}" "${IMG_PIN[$img]}")
+    fi
+    st_line warn "$img" "${IMG_STATE[$img]}" "$old -> $new" ''
+  done
+  ((LOCK_BAD)) || return 0
+  new_lock=1
+  st_line warn IMAGES.lock Malformed 'its unusable lines are dropped' ''
+}
+
+# UQ-05, BI-02: succeeds when the agent is built from a folder of sbx-base/
+# and the fetched base gives its image another tag, which the next up builds.
+# With the same tag, up keeps the image that exists
+update_agent_tag() {
+  local b base
+  ((new_base)) && [ -z "${USER_IMAGES[SBX_AGENT_IMAGE]-}" ] &&
+    [ -z "$(setting image '' agent)" ] || return 1
+  b=$(setting build '' agent)
+  [ -n "$b" ] || return 1
+  [[ $b == /* ]] || b=$PROJECT_DIR/$b
+  b=$(realpath -m -- "$b") base=$(realpath -m -- "$BASE_DIR")
+  [[ $b == "$base" || $b == "$base"/* ]] || return 1
+  b=${b#"$base"}
+  [ "$(build_version "$BASE_DIR$b")" != "$(build_version "$FETCH_NEW$b")" ]
+}
+
+# UQ-05: the text below the report: the services that the next up recreates,
+# and the loss of files in the agent when it can be one of them. A shadowed
+# compose file hides the one of the base, so its change has no effect
+update_effect() {
+  local f agent=0 list
+  local -a text=()
+  if ((${#recreate[@]})); then
+    printf -v list '%s, ' "${recreate[@]}"
+    text+=("The next '$RUN up' downloads missing images and recreates: ${list%, }")
+    [ "${recreate[0]}" != agent ] || agent=1
+  fi
+  for f in ${changed[@]+"${changed[@]%%$'\t'*}"} ${edited[@]+"${edited[@]}"}; do
+    [[ $f == compose.@(yaml|podman.yaml|mounts.yaml) ]] || continue
+    [ -f "$LOCAL_DIR/$f" ] || agent=1
+  done
+  ! update_agent_tag || agent=1
+  ((!agent)) ||
+    text+=("With the next '$RUN up', the agent may be recreated; its files outside the mounts are lost")
+  ((${#text[@]})) || return 0
+  echo
+  for f in "${text[@]}"; do
+    WRAP=$ST_DRY$f
+    ! con_tty 1 || con_wrap "$WRAP" "${CON_W[1]}" 0
+    printf '%s\n' "$WRAP"
+  done
+}
+
+# LF-03: applies the report: the base first, then the lock, with a status
+# line for each, so that a failure of the second shows what was done
+update_apply() {
+  local note=''
+  if ((new_base)); then
+    swap_base
+    # swap_base drops the traps, but this command still holds the lock
+    lock_traps
+    if ((!have_old)); then st_line ok sbx-base/ Fetched "$M_VERSION"
+    elif [ "$old_version" = "$M_VERSION" ]; then st_line ok sbx-base/ Updated "$M_VERSION"
+    else st_line ok sbx-base/ Updated "$old_version -> $M_VERSION"
+    fi
+    note='sbx-base/ is updated'
+  else
+    cleanup_fetch
+  fi
+  ((new_lock)) || return 0
+  write_lock "$note"
+  st_line ok IMAGES.lock Written
+}
+
+# UP-09 with the steps of CM-05 after pm down and the changes: build of the
+# services with a build key, pull of the others, up; the images of the
+# installed base and lock (UQ-10)
+update_rebuild() {
+  local f img
+  local -a pull=(socket) build=()
   load_manifest
   BROKER=off
   ! broker_is_on || BROKER=on
   resolve_images build
-  pull=(socket)
   for f in "${IMAGE_VARS[@]}"; do
     img=${f%%:*}
     [ "$img" != broker ] || [ "$BROKER" = on ] || continue
-    # a localhost/ image the caller set exists only here, as in images lock
+    # a localhost/ image the caller set exists only here
     [[ ${SVC_STEP[$img]} != env || ${SVC_IMAGE[$img]} != localhost/* ]] || continue
     if [ "${SVC_STEP[$img]}" = build ]; then build+=("$img"); else pull+=("$img"); fi
   done
@@ -5855,26 +6202,91 @@ update_main() {
   "$self" pm up ${con[@]+"${con[@]}"}
 }
 
-# OUT-10 CM-05: the status lines of update, with the locals of update_main:
-# the base (Up to date, Updated, or Fetched), then a Changed line per changed
-# base file and a Stale line per stale shadow
-update_report() {
-  local f
+# CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks
+# once, and applies them. Nothing in the project changes before the answer;
+# the traps remove the temp folders and the project lock on every exit
+update_main() {
+  local self dry=0 rebuild=0 base=1 images=1 answer='' f
+  local have_old=0 old_version='' old_id='' same=1 new_base=0 new_lock=0
+  local -A old_files=()
+  local -a edited=() changed=() stale=() recreate=() con=()
+  parse_opts update update "$@"
+  # OUT-04: the pm commands of --rebuild read the env themselves
+  ! opt_set --console || con=(--console "${OPTS[--console]}")
+  excl '--rebuild --dry-run' '--yes --dry-run'
+  # UQ-04: both are the same as neither
+  if opt_set --base && ! opt_set --images; then images=0; fi
+  if opt_set --images && ! opt_set --base; then base=0; fi
+  ! opt_set --dry-run || dry=1
+  # OUT-10 CM-05: every line of a dry run starts with the prefix
+  ((!dry)) || ST_DRY='DRY-RUN MODE - '
+  ! opt_set --rebuild || rebuild=1
+  self=$(realpath -- "$0")
+  load_config
+  project_paths
+  ((!base)) || load_base_source
+  ((!rebuild)) || update_rebuild_checks
+  # CMD-33, UQ-07: no lifecycle command may run until the changes are done;
+  # --dry-run writes nothing
+  ((dry)) || acquire_lock
+  # OUT-01: known up front, as the lines of the base come before the check
+  ((!images)) || st_cols images agent proxy broker IMAGES.lock -- Checking \
+    'Not locked' 'Up to date'
   st_hold
-  if ((same)); then
-    st_line ok sbx-base/ 'Up to date' "$M_VERSION"
-  elif ((have_old)); then
-    st_line ok sbx-base/ Updated "$old_version -> $M_VERSION"
-  else
-    st_line ok sbx-base/ Fetched "$M_VERSION"
+  if ((base)); then
+    update_old_base
+    # OUT-03: the fetch is a slow step; the report prints its status line
+    st_work sbx-base/ Fetching "$BASE_URL at $BASE_REF"
+    fetch_base
+    update_compare
+    update_stale "$FETCH_NEW"
+    # CM-05: build folders below sbx-base/ against the new snapshot, before
+    # any change
+    ((rebuild != 1)) || check_new_build_folders
+    update_report_base
+  elif ((rebuild)); then
+    # the installed base stays, and pm up checks the shadows against it
+    update_stale "$BASE_DIR"
+    for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
   fi
-  if ((have_old)); then
-    for f in ${changed[@]+"${changed[@]}"}; do
-      st_line ok "${f%%$'\t'*}" Changed "${f#*$'\t'}"
-    done
+  if ((!images)); then update_report_behind
+  elif ((base)); then update_report_images "$FETCH_NEW"
+  else update_report_images "$BASE_DIR"
   fi
-  for f in ${stale[@]+"${stale[@]}"}; do st_stale "$f"; done
   st_end
+  if ((new_base || new_lock)); then
+    # the warning of --rebuild says more than the effect of a later up
+    ((rebuild == 1)) || update_effect
+    ((!dry)) || return 0
+    if ! opt_set --yes && [ ! -t 0 ]; then
+      # UQ-03
+      die "no terminal for the question; nothing was changed" \
+        "run '$RUN update$(update_opts) --yes' to apply the changes"
+    fi
+    ((rebuild != 1)) || rebuild_warning
+    if ! opt_set --yes; then
+      ask answer 'Apply? [y/N] '
+      # UQ-01: also an empty answer and the end of input
+      case ${answer,,} in y | yes) ;; *) return 0 ;; esac
+    fi
+  elif ((rebuild == 1)); then
+    rebuild_warning
+  fi
+  ((!dry)) || return 0
+  if ((rebuild == 1)); then
+    # CM-05: down with the old compose files, so that a service the new
+    # base removes or renames goes too; pm down takes the lock itself
+    release_lock
+    "$self" pm down ${con[@]+"${con[@]}"} || exit 1
+    acquire_lock
+    trap 'cleanup_fetch; on_exit' EXIT
+  fi
+  update_apply
+  # pm up of --rebuild takes the lock itself
+  release_lock
+  # the messages of ST-02, against the base as it is now
+  ((rebuild != 2)) || check_stale refuse
+  ((!rebuild)) || update_rebuild
 }
 
 completion_main() {
@@ -5948,7 +6360,6 @@ main() {
     update) update_main "$@" ;;
     shadow) shadow_main "$@" ;;
     diff) diff_main "$@" ;;
-    images) images_main "$@" ;;
     completion) completion_main "$@" ;;
     *) uerr "unknown command '$group'" ;;
   esac

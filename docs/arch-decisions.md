@@ -1061,6 +1061,8 @@ Consequences:
 
 ## AD-58 – optional image digest lock
 
+Superseded by AD-85: `init` and `update` write the lock, and the commands `images lock` and `images update` are gone.
+
 Decision:
 - `images lock` writes `sbx-local/IMAGES.lock` with the digests of the published images; `up` exports them unless an image variable is set; `images update` refreshes the lock
 
@@ -1440,3 +1442,31 @@ Decision:
 
 Alternatives:
 - `yq`: adds the key as a new line and keeps the commented one; Homebrew and Debian ship two different tools under this name; and it accepts a duplicate key without a message
+
+## AD-85 – `update` asks once, and images are locked by default
+
+Context:
+- The compose files use the major tag of the published images, and `pull_policy` is `missing`, so an image that exists on the machine was never replaced; new images did not reach existing projects, and nothing said so
+- The major tag follows `main`, so a project on an older base could get images made for a newer one
+- `sbx-base/` is pinned to a commit, but the images floated unless the user ran a separate command
+
+Decision (CM-05, IM-04 to IM-08, and RL-10 of `docs/spec-layout-v2.md`):
+- `update` changes files, `up` changes containers: `update` reports all changes of the base and the images, asks once, and then replaces `sbx-base/` and writes `IMAGES.lock`; `up` downloads and recreates
+- The version of a locked default image is the `VERSION` file in `sbx-base/images/<image>/`, so base and images belong together
+- `init` writes the lock right after it fetches the base; a project without a lock is asked, never locked silently, because the first lock changes the image name and so recreates every container, and files of the agent outside its mounts are lost
+- Without a terminal, `update` changes nothing unless `--yes` is given, so that a script does not believe it has updated
+- Digests come from `docker-compose config --resolve-image-digests`, which downloads nothing; Podman answers it from version 6.2, so 6.2 is the minimum for `doctor` and for locking
+- The build date comes from the annotation `org.opencontainers.image.created`, which CI sets
+- The command group `images` is gone, without an alias
+
+Alternatives:
+- `update` that only checks, with options that apply: an `update` that updates nothing surprises
+- A question per part: a "no" to one of them leaves a new base with old images
+- `skopeo`: reads digest and date in one call, but is one more required tool
+- An `IMAGES` file with digests in the base: digests exist only after publishing, and a fixed base would never show a rebuild
+- A second place for image overrides in `sbx-local/`: the key `image` in `sbxctr.toml` does this already
+
+Consequences:
+- Supersedes AD-58
+- CI rebuilds only the versions named on `main`, so a project on an older base gets no later fixes of the packages in its images; updating the base brings them
+- Ubuntu 26.04 ships Podman 5.7.0, so its users need a newer one, for example from Homebrew

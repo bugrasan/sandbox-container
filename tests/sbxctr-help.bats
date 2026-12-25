@@ -51,7 +51,7 @@ Usage: $p <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         fetch the base snapshot again and list stale shadows
+  update         update the base snapshot and the image lock, after a question
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
@@ -73,7 +73,6 @@ Sandbox (see '$p help pm'):
 
 Config (see '$p help config'):
   config         show, generate, and validate config and policy files
-  images         lock the image digests (see '$p help images')
 
 Other:
   completion     print or install shell completion for bash or zsh
@@ -84,7 +83,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), images, pm (alias podman)
+Groups: config (alias cf), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$p help <group>' for the commands of a group.
 EOF
@@ -288,7 +287,7 @@ assert_getopt_failure() {
 
 @test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update shadow diff images exec doctor completion install config cf pm podman dk docker \
+  for w in help init update shadow diff exec doctor completion install config cf pm podman dk docker \
     build up ps stop start down proxy-restart broker-restart broker-check test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
@@ -486,8 +485,7 @@ plain_installed() {
   for args in "init -h" "init --here -h" "update -h" "exec -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
     "config validate -h" "config mounts -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
-    "dk -h" "docker -h" "shadow -h" "diff -h" "images -h" "images lock -h" \
-    "images update -h"; do
+    "dk -h" "docker -h" "shadow -h" "diff -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -739,8 +737,11 @@ CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
     '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the inputs' "$CONSOLE_OPT"
-  check_cmd_help update 'update [--dry-run]' \
-    'Fetch the base snapshot again and list the shadows that became stale.' \
+  check_cmd_help update 'update [--base] [--images] [--dry-run] [--yes]' \
+    'Show new versions of the base snapshot and the images, then ask and apply.' \
+    '--base|only the base snapshot sbx-base/; needs no registry' \
+    '--images|only sbx-local/IMAGES.lock, for the installed base' \
+    '-y, --yes|apply the changes without the question' \
     '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
   check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
@@ -866,7 +867,7 @@ EOF
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
   for words in init update shadow "config mounts" "config gen" "config validate" \
-    "images lock" "images update" install completion doctor "config show" \
+    install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
     broker-restart broker-check "pm test" "pm up"; do
     # shellcheck disable=SC2086
@@ -886,8 +887,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow "config mounts" "config validate" "images lock" \
-    "images update" install doctor "config show" "config path" "config keys" \
+  for words in init update shadow "config mounts" "config validate" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart broker-restart broker-check test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
     "pm broker-restart" "pm broker-check" "pm test"; do
@@ -1021,8 +1021,7 @@ all_help_calls() {
     'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
-    'help shadow' 'help diff' 'help images' 'help images lock' 'help images update' \
-    images 'shadow -h' 'diff -h' 'images -h' 'images lock -h' 'images update --help'
+    'help shadow' 'help diff' 'shadow -h' 'diff -h'
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
@@ -1093,7 +1092,6 @@ CHILD
   run_help pm
   run_help config
   run_help config mounts -h
-  run_help images lock -h
   run_help pm up -h
   no_compose_call
 }
