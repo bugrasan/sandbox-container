@@ -73,12 +73,13 @@ project_sum() {
 }
 
 # Runs update with the words $1 on a terminal and, when its question is there,
-# the shell code $2, whose stdout is typed; then comes the end of input. Sets
-# output and status. python3 sets SIGINT to its default, as a background
-# shell, such as that of bats --jobs, ignores it (see spawn_session)
+# the shell code $2, whose stdout is typed. The input ends after update, as a
+# terminal stays open, too; with $2 = : it ends at the question. Sets output
+# and status. python3 sets SIGINT to its default, as a background shell, such
+# as that of bats --jobs, ignores it (see spawn_session)
 at_question() {
-  local out=$TMP/tty.out i
-  local dfl='import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
+  local out=$TMP/tty.out pid=$TMP/tty.pid i
+  local dfl='import os,signal,sys; open(sys.argv.pop(1), "w").write(str(os.getpid())); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
   : >"$out"
   {
     for ((i = 0; i < 400; i++)); do
@@ -86,7 +87,12 @@ at_question() {
       command -p sleep 0.05
     done
     eval "$2"
-  } | run_in_tty "python3 -c '$dfl' '$SCRIPT' update $1" >"$out" && status=0 || status=$?
+    [ "$2" != : ] || exit 0
+    for ((i = 0; i < 400; i++)); do
+      kill -0 "$(<"$pid")" 2>/dev/null || break
+      command -p sleep 0.05
+    done
+  } | run_in_tty "python3 -c '$dfl' '$pid' '$SCRIPT' update $1" >"$out" && status=0 || status=$?
   output=$(<"$out")
   grep -qF 'Apply? [y/N]' "$out" || { echo "no question: $output" >&2; return 1; }
 }
@@ -473,7 +479,8 @@ broker Up to date $(image_version broker)" ] || { echo "$output" >&2; return 1; 
 @test "OUT-01 OUT-04 update --console tty: the done glyph, and the working line erased" {
   run --separate-stderr "$SCRIPT" update --console tty
   [ "$status" -eq 0 ]
-  local re=" … sbx-base/ +Fetching +$(ere "$BASE_REPO") at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v8"$'\n'
+  # a long path is cut at its start (OUT-11)
+  local re=" … sbx-base/ +Fetching +($(ere "$BASE_REPO")|\\.\\.\\.[^ ]*$(ere "/${BASE_REPO##*/}")) at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v8"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   no_color_codes
 }
