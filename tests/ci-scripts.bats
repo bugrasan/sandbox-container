@@ -263,6 +263,37 @@ assert_errors() {
     LC_ALL=C sort | tr '\n' ' ')" = "$BASE_FILES " ]
 }
 
+# Runs acceptance.sh with a stub compose command; $1 is the answer of curl
+# for api.github.com, as <http code>/<connect code>
+run_acceptance() {
+  cat >"$TMP/compose" <<STUB
+#!/usr/bin/env bash
+case "\$*" in
+  *"proxy getent ahosts api.github.com") printf '10.1.0.4 STREAM api.github.com\n10.1.0.4 DGRAM\n' ;;
+  *"agent curl"*--noproxy*) printf 000/000 ;;
+  *"agent curl"*https://api.github.com) printf $1 ;;
+  "logs proxy") printf '%s\n' 'TCP_DENIED/403 CONNECT example.com:443' 'TCP_DENIED/403 CONNECT api.github.com:443' ;;
+esac
+STUB
+  chmod +x "$TMP/compose"
+  COMPOSE=$TMP/compose COMPOSE_FILE=x SBXI_NAME=demo SBXI_MOUNT_TARGETS='' \
+    run bash "$REPO_ROOT/sbx-base/acceptance.sh"
+}
+
+@test "AT-01 a failure shows the addresses the proxy gets and its log lines" {
+  run_acceptance 000/403
+  grep -Fx "FAIL AT-01: expected '200', got '403'" <<<"$output"
+  grep -Fx 'INFO AT-01: api.github.com in the proxy: 10.1.0.4' <<<"$output"
+  grep -Fx 'INFO AT-01: proxy log: TCP_DENIED/403 CONNECT api.github.com:443' <<<"$output"
+  [[ $output != *'INFO'*example.com* ]]
+}
+
+@test "AT-01 a pass prints no INFO lines" {
+  run_acceptance 200/200
+  grep -Fx 'PASS AT-01' <<<"$output"
+  [[ $output != *INFO* ]]
+}
+
 @test "LY-03 acceptance.sh lives in sbx-base/, not in tests/" {
   [ -f "$REPO_ROOT/sbx-base/acceptance.sh" ]
   [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
