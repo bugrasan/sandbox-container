@@ -1205,6 +1205,8 @@ both_change() {
   base_change b-version 'echo 7.8.9 >images/agent/VERSION'
   base_change b-file 'printf "# x\n" >>images/agent/Dockerfile'
   set_key agent build sbx-base/images/agent/
+  # no record of the agent, as removing one recreates it as well
+  lock_images "$(lock_line proxy)" "$(lock_line broker)"
   SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
