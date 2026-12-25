@@ -25,7 +25,7 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 - Podman 6.2 or later is required; `doctor` reports an older one as `Outdated`, `init` and `update` need it to look up images, and `up` still runs without it
 - `up --build` and `build` without a `build` key say that the images are published ones
 - Error lines are red on a terminal, and usage errors end with a `hint:` line, which `hints = "off"` drops (AD-86)
-- The step of an error is always in its hint, no longer in the error text; the errors about an old Bash, a missing `getopt`, and a sourced script have a hint too
+- Errors that had their step in the error text now have it in the hint; the errors about an old Bash, a missing `getopt`, and a sourced script have a hint too
 - On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
 - `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
 - Unknown sections of a config file are one warning with their line numbers, and so are unknown keys

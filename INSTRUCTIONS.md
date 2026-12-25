@@ -1744,7 +1744,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `cannot list the containers of '<name>'`: Podman did not answer, so `sbxctr` cannot check the name; check it with `podman ps -a`
 - `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the hint says so (section "Update the sandbox")
 - `docker-compose config failed: <Compose message>`: Compose cannot read the compose files; run `sbxctr update`, as `sbx-base/` may be older than `sbxctr`; else fix the file in `sbx-local/` that the message points to
-- `<dir>/sbxctr.toml exists`: `init --here` keeps an existing marker; edit the file by hand
+- `<dir>/sbxctr.toml exists`: `init --here` never overwrites a project; use another folder for a new project, or edit the file by hand to change this one
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
 - `<cmd>: version <VERSION> is a tagged build; use --force to continue`: `install` and `completion --write` refuse a tagged build without `--force`; `--force` allows it and also replaces existing targets, with no backup
 - `<dir> is not on PATH`: `install` wrote its targets, but your shell does not search `<dir>`; add it to `PATH`
