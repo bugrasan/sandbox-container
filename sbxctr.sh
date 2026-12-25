@@ -2866,7 +2866,8 @@ cf_validate() {
     CONF_REPORT=status parse_config_file "$f" "$map" "${scopes[i]}"
     if ((CONF_WARNS == 0)); then st_line ok "$f" OK; else rc=1; fi
   done
-  if [ "$scope" != user ] && [ -n "${PROJECT_DIR:-}" ]; then
+  # without the values of sbxctr.toml the checks would report wrong problems
+  if [ "$scope" != user ] && [ -r "${PROJECT_DIR:-}/sbxctr.toml" ]; then
     # Already parsed above; load_context must not report the file again
     PCONF_LOADED=1
     load_context lax
@@ -4318,6 +4319,17 @@ conf_unknown() {
   warns[at]=$subj$'\x1f'"unknown $what $list$more"$'\x1f'$fix
 }
 
+# S13.1: the user cannot read $file of parse_config_file. config validate
+# reports it like the other problems of a file; a quiet read goes on without
+# its values; any other command stops, as it would run with wrong settings
+conf_unreadable() {
+  local fix="make it readable for your user, for example 'chmod u+r $file'"
+  if [ "$WARN_MODE" = quiet ]; then return 0; fi
+  [ "$CONF_REPORT" = status ] || die "cannot read $file" "$fix"
+  conf_warn "$file" 'cannot read the file' "$fix"
+  conf_flush
+}
+
 # Prints the collected warns. They wait for the end of the file, as its key
 # hints decides about their hints (HN-02) and their order about HN-07
 conf_flush() {
@@ -4348,6 +4360,7 @@ parse_config_file() {
   [ -n "${3:-}" ] || [ "$2" != PCONF ] || scope=project
   CONF_WARNS=0
   [ -f "$file" ] || return 0
+  if [ ! -r "$file" ]; then conf_unreadable; return; fi
   ufile=$(readlink -m "$(user_config_path)")
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))

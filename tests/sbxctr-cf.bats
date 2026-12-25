@@ -2455,3 +2455,44 @@ wrap_text() {
     grep -Eq "^${row/ / +} +env\$" <<<"$output" || { echo "$row: $output" >&2; return 1; }
   done
 }
+
+# Makes config file $1 unreadable; root reads every file, so skip then
+lock_file() {
+  chmod 0000 "$1"
+  [ ! -r "$1" ] || skip "root can read every file"
+}
+
+@test "S13.1 an unreadable user file: commands fail with a hint, validate reports it, --project ignores it" {
+  local f=$HOME/.config/sbxctr/config.toml c
+  write_conf '[user]' 'hints = "on"'
+  lock_file "$f"
+  for c in 'config show' ps; do
+    sbx $c
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "sbxctr.sh: error: cannot read $f
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$c: $stderr" >&2; return 1; }
+  done
+  for c in 'config validate' 'config validate --user'; do
+    sbx $c
+    [ "$status" -eq 1 ]
+    output_has_status "$f Error cannot read the file" "make it readable for your user, for example 'chmod u+r $f'"
+    [ -z "$stderr" ] || { echo "$c: $stderr" >&2; return 1; }
+  done
+  sbx config validate --project
+  [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
+  output_has_line "$DEMO/sbxctr.toml OK"
+}
+
+@test "S13.1 an unreadable sbxctr.toml: commands fail with a hint, validate reports only that" {
+  local f=$DEMO/sbxctr.toml
+  lock_file "$f"
+  sbx ps
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "sbxctr.sh: error: cannot read $f
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$stderr" >&2; return 1; }
+  sbx config validate --project
+  [ "$status" -eq 1 ]
+  [ "$output" = "$f Error cannot read the file
+hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$output" >&2; return 1; }
+  [ -z "$stderr" ]
+}
