@@ -975,8 +975,8 @@ multiline_detail() {
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$USER_CFG")" ]
-  [ "$(grep -Ev '^(#.*|\[[a-z.]+\]|)$' "$PROJ_CFG")" = 'name = "demo"' ]
+  [ -z "$(grep -Ev '^(#.*|\[[a-z.]+\])?$' "$USER_CFG")" ]
+  [ "$(grep -Ev '^(#.*|\[[a-z.]+\])?$' "$PROJ_CFG")" = 'name = "demo"' ]
 }
 
 @test "WS-07 S13.5 gen --project --force keeps the current valid name" {
