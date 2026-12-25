@@ -134,7 +134,7 @@ teardown() {
   local before cmd
   before=$(tree_sum "$DEMO")
   for cmd in "config show --project" "config mounts" "pm up" "ps" "update" \
-    "shadow squid.conf" "diff squid.conf" "images lock"; do
+    "shadow squid.conf" "diff squid.conf"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "no project root found: no sbxctr.toml in $DEMO or above" \
@@ -180,7 +180,7 @@ teardown() {
   cd "$TMP/_My..App-"
   : >sbxctr.toml
   local cmd
-  for cmd in up ps down "exec" "config mounts" "shadow squid.conf" "diff squid.conf" "images lock"; do
+  for cmd in up ps down "exec" "config mounts" "shadow squid.conf" "diff squid.conf"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \

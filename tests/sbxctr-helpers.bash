@@ -123,8 +123,9 @@ setup_fixture() {
     SBXCTR_BROKER_BUILD SBXCTR_AGENT_PULL_POLICY SBXCTR_PROXY_PULL_POLICY \
     SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
-    STUB_PULL_RC STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
-    SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC
+    STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
+    SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC \
+    STUB_PODMAN_CLIENT STUB_PODMAN_SERVER STUB_RESOLVE_ERR STUB_CREATED
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -643,11 +644,14 @@ assert_tty_columns() {
 #                       com.docker.compose.project.working_dir of each
 #                       container, one per line (default: no containers), and
 #                       exits $STUB_PS_RC (default 0)
-#   podman pull         exits $STUB_PULL_RC (default 0)
-#   podman image inspect --format '{{.Digest}}' <ref>  prints the fake digest
-#                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> (see
-#                       stub_digest); change STUB_DIGEST_SALT to make a pull
-#                       return a new digest
+#   podman version      prints $STUB_PODMAN_SERVER (default 6.2.1; empty: it
+#                       fails); --version names $STUB_PODMAN_CLIENT
+#   podman manifest inspect <repo>@<digest>  an index with the build date that
+#                       $STUB_CREATED holds for the digest, if any
+#   docker-compose config --resolve-image-digests  adds the fake digest
+#                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> to each
+#                       image (see stub_digest); change STUB_DIGEST_SALT for
+#                       a rebuilt image; $STUB_RESOLVE_ERR is a failure
 # There is no curl stub: version 8 fetches with Git only (SY-03)
 write_stubs() {
   local real_sleep real_date real_compose
@@ -777,6 +781,20 @@ if [ "$sub" = ps ] && [[ " $* " == *" -q "* ]]; then
     agent) [ "${STUB_AGENT_RUNNING:-1}" = 0 ] || echo agent1 ;;
     *) echo "$svc-1" ;;
   esac
+  exit 0
+fi
+# The digest lookup (RD-01): the real docker-compose reads the file, and this
+# stub adds the digests in place of the engine and its registry
+if [[ $sub == config && " $* " == *" --resolve-image-digests "* ]]; then
+  echo "docker-compose $* | DOCKER_HOST=${DOCKER_HOST-(unset)} COMPOSE_FILE=${COMPOSE_FILE-}" >>"$STUB_LOG"
+  cat "$COMPOSE_FILE" >"$STUB_LOG.digests"
+  [ -z "${STUB_RESOLVE_ERR-}" ] || { printf '%s\n' "$STUB_RESOLVE_ERR" >&2; exit 1; }
+  json=$("$REAL_COMPOSE" config --format json) || exit 1
+  while read -r svc ref; do
+    d=$(printf '%s%s' "$ref" "${STUB_DIGEST_SALT-}" | sha256sum)
+    json=$(jq --arg s "$svc" --arg i "$ref@sha256:${d%% *}" '.services[$s].image = $i' <<<"$json")
+  done < <(jq -r '.services | to_entries[] | "\(.key) \(.value.image)"' <<<"$json")
+  printf '%s\n' "$json"
   exit 0
 fi
 # The merged config comes from the real docker-compose, which needs no engine
@@ -940,27 +958,28 @@ STUB
 # shellcheck source=/dev/null
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "podman $*" >>"$STUB_LOG"
-[ "${1-}" != --version ] || { echo "podman version 5.4.0"; exit 0; }
+[ "${1-}" != --version ] || { echo "podman version ${STUB_PODMAN_CLIENT:-6.2.1}"; exit 0; }
 case ${1-} in
+  version)
+    # an empty STUB_PODMAN_SERVER is a server that does not answer
+    [ -n "${STUB_PODMAN_SERVER-6.2.1}" ] || { echo 'Error: unable to connect' >&2; exit 125; }
+    echo "${STUB_PODMAN_SERVER-6.2.1}"
+    exit 0 ;;
+  manifest)
+    # STUB_CREATED: words "<digest>=<time>"; other images have no build date
+    created=''
+    for a in ${STUB_CREATED-}; do
+      [[ ${*: -1} != *"@${a%%=*}" ]] || created=${a#*=}
+    done
+    jq -n --arg c "$created" '{manifests: [
+      {platform: {os: "unknown", architecture: "unknown"},
+        annotations: {"org.opencontainers.image.created": "1999-01-01T00:00:00Z"}},
+      {platform: {os: "linux", architecture: "amd64"}} +
+        if $c == "" then {} else {annotations: {"org.opencontainers.image.created": $c}} end]}'
+    exit 0 ;;
   ps)
     [ -z "${STUB_PS_DIRS-}" ] || printf '%s\n' "$STUB_PS_DIRS"
     exit "${STUB_PS_RC:-0}" ;;
-  pull) exit "${STUB_PULL_RC:-0}" ;;
-  image)
-    case ${2-} in
-      inspect)
-        fmt='' prev=''
-        for a in "${@:3}"; do
-          [ "$prev" != --format ] || fmt=$a
-          case $a in --format=*) fmt=${a#--format=} ;; esac
-          prev=$a
-        done
-        if [ "$fmt" = '{{.Digest}}' ]; then
-          d=$(printf '%s%s' "${*: -1}" "${STUB_DIGEST_SALT-}" | sha256sum)
-          echo "sha256:${d%% *}"
-          exit 0
-        fi ;;
-    esac ;;
 esac
 if [ "${1-} ${2-}" = "container exists" ]; then
   name=${3-}
@@ -1029,7 +1048,8 @@ STUB
     "$1/uname" "$1/sleep" "$1/date"
 }
 
-# The digest the podman stub reports for reference $1 (STUB_DIGEST_SALT $2)
+# The digest the docker-compose stub reports for reference $1 with the
+# STUB_DIGEST_SALT $2
 stub_digest() {
   local d
   d=$(printf '%s%s' "$1" "${2-}" | sha256sum)

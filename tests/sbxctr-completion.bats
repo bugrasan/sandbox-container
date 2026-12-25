@@ -51,7 +51,7 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff images exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
+  WORD1="init update shadow diff exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
   PM_WORDS="build up ps stop start down proxy-restart broker-restart broker-check test"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts"
@@ -464,7 +464,7 @@ bash_names() {
   check_line "u" update up
   check_line "d" diff doctor down dk docker
   check_line "e" exec
-  check_line "i" images init install
+  check_line "i" init install
   check_line "h" help
   check_line "x"
   check_line "sh" shadow
@@ -580,14 +580,11 @@ bash_names() {
   check_line "update --console plain " --dry-run --help
 }
 
-@test "OUT-04 CO-07 doctor, images lock, and images update offer --console and --help" {
+@test "OUT-04 CO-07 doctor offers --console and --help" {
   gen_completion
   check_line "doctor " --console --help
   check_line "doctor --console " auto tty plain
   check_line "doctor --console auto " --help
-  check_line "images lock " --console --help
-  check_line "images update " --console --help
-  check_line "images lock --console " auto tty plain
 }
 
 @test "OUT-04 CO-07 the pm and config commands offer --console, then auto tty plain" {
@@ -824,21 +821,20 @@ bash_names() {
 
 @test "CO-07 V7-08 help offers group and command topics" {
   gen_completion
-  check_line "help " init update shadow diff images exec completion install \
+  check_line "help " init update shadow diff exec completion install \
     doctor help dk docker config cf pm podman $PM_WORDS
   check_line "help c" completion config cf
   check_line "help config " $CONFIG_WORDS
   check_line "help cf " $CONFIG_WORDS
   check_line "help pm " $PM_WORDS
   check_line "help podman " $PM_WORDS
-  check_line "help images " lock update
   check_line "help init "
   check_line "help shadow "
 }
 
 @test "CO-07 every offered help topic is a valid topic" {
   local w
-  for w in init update shadow diff images exec completion install help dk \
+  for w in init update shadow diff exec completion install help dk \
     docker config cf pm podman $PM_WORDS; do
     run "$SCRIPT" help "$w"
     [ "$status" -eq 0 ] || { echo "help $w: $status: $output" >&2; return 1; }

@@ -2071,7 +2071,6 @@ Sandbox (see 'sbxctr help pm'):
 
 Config (see 'sbxctr help config'):
   config         show, generate, and validate config and policy files
-  images         lock the image digests (see 'sbxctr help images')
 
 Other:
   completion     print or install shell completion for bash or zsh
@@ -2082,39 +2081,11 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), images, pm (alias podman)
+Groups: config (alias cf), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run 'sbxctr help <group>' for the commands of a group.
 EOF
   printf '%s\n' "$output" | assert_file_is "$TMP/want"
-}
-
-@test "V7-05 images group help is verbatim for help images, images, and images -h" {
-  script_as_sbxctr
-  cat >"$TMP/want" <<'EOF'
-Usage: sbxctr images <command> [options]
-
-Lock the published images of this project to their digests.
-The lock is sbx-local/IMAGES.lock; up uses it unless an image variable is set.
-
-Commands:
-  lock      pull the images and write their digests to the lock
-  update    pull the images again and rewrite the lock
-
-Options:
-  -h, --help   show this help
-
-Exit codes: 0 ok, 1 error, 2 usage
-Run 'sbxctr images <command> -h' for the options of one command.
-EOF
-  local f
-  local -a form
-  for f in "help images" images "images -h" "images --help"; do
-    read -ra form <<<"$f"
-    run --separate-stderr "$SBXCTR" "${form[@]}"
-    [ "$status" -eq 0 ] || { echo "$f: $stderr" >&2; return 1; }
-    printf '%s\n' "$output" | assert_file_is "$TMP/want"
-  done
 }
 
 @test "V7-03 pm group help names local builds and the --unsafe option" {
@@ -2153,8 +2124,6 @@ init^init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]^Create a proj
 update^update [--dry-run]^Fetch the base snapshot again and list the shadows that became stale.
 shadow^shadow [--ack] <file>^Copy a base file to sbx-local/ to edit it, or accept a changed base.
 diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base file.
-images lock^images lock^Pull the published images and write their digests to the lock.
-images update^images update^Pull the images again and rewrite the lock.
 config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
 config mounts^config mounts [--update|--force] [--diff]^Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.
 pm build^pm build [--pull]^Build the local images.
@@ -2178,11 +2147,10 @@ EOF
   output_has_line "$(opt_line --unsafe 'start despite failed invariant checks')"
 }
 
-@test "V7-08 help topics add shadow, diff, and images; config policy is gone" {
+@test "V7-08 help topics add shadow and diff; config policy is gone" {
   local t
-  for t in shadow diff images "images lock" "images update"; do
-    # shellcheck disable=SC2086
-    run "$SCRIPT" help $t
+  for t in shadow diff; do
+    run "$SCRIPT" help "$t"
     [ "$status" -eq 0 ] || { echo "$t: $output" >&2; return 1; }
   done
   run --separate-stderr "$SCRIPT" help config policy
@@ -2195,9 +2163,15 @@ EOF
   assert_usage_error "config: unknown command 'policy'" config
 }
 
-@test "V7-01 an unknown images verb is a usage error" {
-  sbx images bogus
-  assert_usage_error "images: unknown command 'bogus'" images
+@test "V7-01 images is an unknown command and an unknown help topic" {
+  local c
+  for c in images "images lock" "images update" "images -h"; do
+    # shellcheck disable=SC2086
+    sbx $c
+    assert_usage_error "unknown command 'images'" "" || return 1
+  done
+  sbx help images
+  assert_usage_error "help: unknown topic 'images'" ""
 }
 
 @test "V7-19 shadow and diff need exactly one operand" {
@@ -2210,20 +2184,11 @@ EOF
   done
 }
 
-@test "V7-19 images lock and images update take no operand" {
-  local c
-  for c in lock update; do
-    sbx images "$c" x
-    assert_usage_error "images $c: unexpected argument 'x'" images || return 1
-  done
-  log_lacks podman
-}
-
-@test "V7-15 completion: word 1 offers shadow, diff, and images" {
+@test "V7-15 completion: word 1 offers shadow and diff, but not images" {
   gen_completion
   local got
   got=$(bash_complete sbxctr '')
-  [[ " $got" == *" shadow "* && " $got" == *" diff "* && " $got" == *" images "* ]] ||
+  [[ " $got" == *" shadow "* && " $got" == *" diff "* && " $got" != *" images "* ]] ||
     { echo "$got" >&2; return 1; }
 }
 
@@ -2238,11 +2203,6 @@ EOF
   make_shadow squid.conf
   gen_completion
   [ "$(bash_complete sbxctr diff '')" = "$(words --help squid.conf)" ]
-}
-
-@test "V7-15 completion: images offers lock, update, and --help" {
-  gen_completion
-  [ "$(bash_complete sbxctr images '')" = "$(words lock update --help)" ]
 }
 
 @test "V7-15 completion: up offers --unsafe; init offers --base-repo and --base-ref" {
