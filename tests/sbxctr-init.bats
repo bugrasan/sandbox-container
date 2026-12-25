@@ -1343,7 +1343,7 @@ STUB
 
 @test "OUT-04 ER-01 an invalid --console value is a usage error and changes nothing" {
   run_here --repo "$REPO" --console fancy
-  assert_usage_error 'init: --console takes auto, tty, or plain' init
+  assert_usage_error "init: --console 'fancy' is invalid" init '' 'use auto, tty, or plain'
   [ -z "$(ls -A "$HERE")" ]
   run_init --name demo --repo "$REPO" --console ''
   [ "$status" -eq 2 ]

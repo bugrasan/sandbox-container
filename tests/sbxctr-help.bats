@@ -911,7 +911,8 @@ EOF
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
-    assert_usage_error "$words: --console takes auto, tty, or plain" "$topic" ||
+    assert_usage_error "$words: --console 'always' is invalid" "$topic" '' \
+      'use auto, tty, or plain' ||
       { echo "$words" >&2; return 1; }
   done
 }

@@ -116,7 +116,7 @@ Next steps:
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
   sbx shadow --console bogus compose.yaml
-  assert_usage_error 'shadow: --console takes auto, tty, or plain' shadow
+  assert_usage_error "shadow: --console 'bogus' is invalid" shadow '' 'use auto, tty, or plain'
   [ ! -e "$LOCAL/compose.yaml" ]
 }
 

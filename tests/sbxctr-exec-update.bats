@@ -122,7 +122,7 @@ no_podman_call() {
 # exec and update tests run without --separate-stderr
 assert_usage_output() {
   local want
-  want=$(printf 'sbxctr.sh: error: %s\nhint: see '"'"'sbxctr.sh help %s'"'"'' "$1" "$2")
+  want="sbxctr.sh: error: $1"$'\n'"hint: ${3:-see 'sbxctr.sh help $2'}"
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
@@ -343,7 +343,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service bogus </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_output "exec: --service must be agent, proxy, or broker, got 'bogus'" exec
+  assert_usage_output "exec: unknown service 'bogus'" exec 'use agent, proxy, or broker'
   no_podman_call
 }
 
@@ -502,7 +502,7 @@ broker Up to date $(image_version broker)" ] || { echo "$output" >&2; return 1; 
 @test "OUT-04 update: an invalid --console is a usage error; an invalid env warns" {
   run "$SCRIPT" update --console maybe
   [ "$status" -eq 2 ]
-  assert_usage_output 'update: --console takes auto, tty, or plain' update
+  assert_usage_output "update: --console 'maybe' is invalid" update 'use auto, tty, or plain'
   export SBXCTR_CONSOLE=maybe
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]

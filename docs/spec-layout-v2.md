@@ -515,6 +515,7 @@ The minimum version of Podman:
 - HN-02 The key `[user] hints` takes `on` (default) or `off`; user file only; env `SBXCTR_HINTS`
   - `off` drops every `hint:` line, on stderr and in tables, except those of the errors before the start (PR-04 to PR-06 of `docs/spec-cli.md`); the other lines and the exit status do not change
   - an invalid value prints `warning: hints '<v>' is invalid; using on` once, with its hint, and counts as `on`
+  - without `HOME` and `XDG_CONFIG_HOME` there is no user file: none is read, and the hint names only `SBXCTR_HINTS`
   - the warnings of a config file are printed after the whole file is read, so its own `hints` key already holds for them
 - HN-03 Message split: an error line says what failed; the next step goes to the hint line
   - an error that names its next step after `;` today (such as `<root>/sbx-base missing; run '<RUN> update --base'`) keeps the failure in the error line (`<root>/sbx-base missing`) and moves the step to the hint (`hint: run '<RUN> update'`)

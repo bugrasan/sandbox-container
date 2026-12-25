@@ -100,7 +100,7 @@ console_mode() {
     CON_W[fd]=$((size < 80 ? 80 : size > 120 ? 120 : size))
   done
   ((bad)) || return 0
-  ! opt_set --console || uerr "--console takes auto, tty, or plain"
+  ! opt_set --console || uerr "--console '${OPTS[--console]}' is invalid" 'use auto, tty, or plain'
   warn "SBXCTR_CONSOLE is '$SBXCTR_CONSOLE'; using auto" \
     'set SBXCTR_CONSOLE to auto, tty, or plain'
 }
@@ -646,22 +646,25 @@ HINTS='' ERR_MSG='' ERR_HINT=''
 # loads the user file). Quietly matters: a warning would ask for its hint,
 # and so call this function again without end. An invalid value warns once
 hints_on() {
-  local v=${SBXCTR_HINTS:-}
-  # without HOME a usage error must still end with its own message
+  local v=${SBXCTR_HINTS:-} f='' fix=SBXCTR_HINTS
+  # without a home folder there is no user file to read or to name
+  [ -z "${XDG_CONFIG_HOME:-${HOME-}}" ] || f=$(user_config_path)
+  # a path with ~ in the file must not end a usage error without HOME
   local HOME=${HOME-}
   local -A ucf=()
   if [ -z "$HINTS" ]; then
     [ -n "$v" ] || v=${CONF[user.hints]:-}
-    if [ -z "$v" ]; then
-      WARN_MODE=quiet parse_config_file "$(user_config_path)" ucf user 2>/dev/null || true
+    if [ -z "$v" ] && [ -n "$f" ]; then
+      WARN_MODE=quiet parse_config_file "$f" ucf user 2>/dev/null || true
       v=${ucf[user.hints]:-}
     fi
     case ${v:-on} in
       on | off) HINTS=${v:-on} ;;
       *) HINTS=on
+        [ -z "$f" ] || fix="hints in [user] of $f, or $fix,"
         # also while other warnings are held, as this one comes first
         WARN_MODE=now check_warn settings "hints '$v' is invalid; using on" \
-          "set hints in [user] of $(user_config_path), or SBXCTR_HINTS, to on or off" ;;
+          "set $fix to on or off" ;;
     esac
   fi
   [ "$HINTS" = on ]
@@ -5843,7 +5846,7 @@ exec_main() {
   parse_opts exec exec "$@"
   ! opt_set --service || svc=${OPTS[--service]}
   [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
-    uerr "--service must be agent, proxy, or broker, got '$svc'"
+    uerr "unknown service '$svc'" 'use agent, proxy, or broker'
   # The broker service is named broker in compose.broker.yaml
   [ "$svc" != broker ] || svc=broker
   load_project_config
@@ -6308,7 +6311,7 @@ completion_main() {
   local shell write=0 force=0
   parse_opts completion completion "$@"
   if ((${#ARGS[@]} > 1)); then uerr "unexpected argument '${ARGS[1]}'"; fi
-  ((${#ARGS[@]})) || uerr "shell required (bash or zsh)"
+  ((${#ARGS[@]})) || uerr 'shell required' 'use bash or zsh'
   shell=${ARGS[0]}
   [[ $shell == bash || $shell == zsh ]] ||
     uerr "unknown shell '$shell'" 'use bash or zsh'

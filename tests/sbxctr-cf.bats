@@ -32,7 +32,7 @@ teardown() {
 # the hint line; $1 is the message, $2 the help topic; needs
 # `run --separate-stderr`
 usage_err_is() {
-  local want="sbxctr.sh: error: $1"$'\n'"hint: see 'sbxctr.sh help${2:+ $2}'"
+  local want="sbxctr.sh: error: $1"$'\n'"hint: ${3:-see 'sbxctr.sh help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -381,7 +381,7 @@ expected_gen() {
   for v in "gen --user" mounts validate; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" config $v --console always
-    usage_err_is "config ${v%% *}: --console takes auto, tty, or plain" config ||
+    usage_err_is "config ${v%% *}: --console 'always' is invalid" config 'use auto, tty, or plain' ||
       { echo "config $v" >&2; return 1; }
   done
   [ ! -e "$USER_CFG" ]

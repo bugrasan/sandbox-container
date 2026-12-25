@@ -2836,6 +2836,15 @@ hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
   [ "$stderr" = "sbxctr.sh: error: shadow: unknown option '--bogus'" ]
 }
 
+@test "HN-02 without HOME and XDG_CONFIG_HOME no user file is read or named" {
+  run --separate-stderr env -u HOME -u XDG_CONFIG_HOME SBXCTR_HINTS=zz "$SCRIPT" bogus
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "sbxctr.sh: warning: hints 'zz' is invalid; using on
+hint: set SBXCTR_HINTS to on or off
+sbxctr.sh: error: unknown command 'bogus'
+hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+}
+
 @test "ER-01 HN-03 the step in a usage error is its only hint" {
   sbx up --max-runtime 0h
   assert_usage_error "up: --max-runtime '0h' is invalid" '' '' \

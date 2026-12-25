@@ -1016,7 +1016,7 @@ $TMP/ibin/sbxctr Linked" ]
 @test "OUT-04 install: an invalid --console is a usage error and installs nothing" {
   plain_version
   run --separate-stderr "$SCRIPT" install --install-dir "$TMP/ibin" --no-completion --console x
-  assert_usage_error 'install: --console takes auto, tty, or plain' install
+  assert_usage_error "install: --console 'x' is invalid" install '' 'use auto, tty, or plain'
   [ ! -e "$TMP/ibin" ]
 }
 

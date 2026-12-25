@@ -255,9 +255,9 @@ bash_names() {
 
 @test "CO-06 no shell word is a usage error" {
   run --separate-stderr "$SCRIPT" completion
-  assert_usage_error "completion: shell required (bash or zsh)" completion
+  assert_usage_error 'completion: shell required' completion '' 'use bash or zsh'
   run --separate-stderr "$SCRIPT" completion --write
-  assert_usage_error "completion: shell required (bash or zsh)" completion
+  assert_usage_error 'completion: shell required' completion '' 'use bash or zsh'
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
@@ -934,7 +934,7 @@ EOF
 
 @test "OUT-04 completion --write: an invalid --console is a usage error and writes nothing" {
   run --separate-stderr "$SCRIPT" completion bash --write --console x
-  assert_usage_error 'completion: --console takes auto, tty, or plain' completion
+  assert_usage_error "completion: --console 'x' is invalid" completion '' 'use auto, tty, or plain'
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
 

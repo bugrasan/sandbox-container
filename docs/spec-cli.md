@@ -615,7 +615,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - CO-04 Existing targets: replaced by CO-11
 - CO-05 `--force` requires `--write`: `completion: --force needs --write`, exit 2
 - CO-06 The shell word is required and exactly one
-  - none: `completion: shell required (bash or zsh)`, exit 2
+  - none: `completion: shell required`, exit 2, with the hint `use bash or zsh`
   - other: `completion: unknown shell '<word>'`, exit 2, with the hint `use bash or zsh`
   - a second operand: `completion: unexpected argument '<word>'`, exit 2
 - CO-07 Completion offers (both shells); the word lists come from one place and tests compare them with the dispatch table
@@ -668,8 +668,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 
 ## EX – `exec`
 
-- EX-01 Syntax: `exec [--service agent|proxy] [--] [<command>...]`
-- EX-02 `--service` takes `agent` (default) or `proxy`; any other value is `exec: --service must be agent or proxy, got '<v>'`, exit 2
+- EX-01 Syntax: `exec [--service agent|proxy|broker] [--] [<command>...]`
+- EX-02 `--service` takes `agent` (default), `proxy`, or `broker`; any other value is `exec: unknown service '<v>'`, exit 2, with the hint `use agent, proxy, or broker`
 - EX-03 Options end at the first operand or at `--`, so `exec ls -l` and `exec -- ls -l` both run `ls -l`; `--service` and `-h` after the command belong to the command
   - the help check of OP-06 looks only at the tokens before the first operand
 - EX-04 The command defaults to `bash`
@@ -1029,7 +1029,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-04 Console form (AD-82): option `--console <form>` and env `SBXCTR_CONSOLE`, with `auto` (default), `tty`, or `plain`
   - `tty` and `plain` are the two forms; `auto` only picks one of them: `tty` when the stream is a terminal and `TERM` is not `dumb`, else `plain`
   - with `auto`, stdout and stderr each pick by their own stream; an explicit form holds for both
-  - the option beats the env; an invalid option value is a usage error, `<cmd>: --console takes auto, tty, or plain`, exit 2; an invalid env value warns `SBXCTR_CONSOLE is '<v>'; using auto` (O60) with the hint `set SBXCTR_CONSOLE to auto, tty, or plain`
+  - the option beats the env; an invalid option value is a usage error, `<cmd>: --console '<v>' is invalid`, exit 2, with the hint `use auto, tty, or plain`; an invalid env value warns `SBXCTR_CONSOLE is '<v>'; using auto` (O60) with the hint `set SBXCTR_CONSOLE to auto, tty, or plain`
   - help lists `--console <form>` with the text `output form: auto, tty, or plain`; completion offers `--console` and, after it, `auto tty plain`
   - every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the env holds for all commands
   - color needs the `tty` form, a terminal, and an unset `NO_COLOR`, on each stream for itself; `NO_COLOR` removes only the color
