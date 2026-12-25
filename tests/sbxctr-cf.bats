@@ -2411,6 +2411,7 @@ wrap_text() {
 @test "OUT-13 the cut hint comes before the error of a command that fails later" {
   long_config_home
   printf '[user]\n' >"$USER_CFG"
+  chmod -R u+w "$BASE"
   rm -rf "$BASE"
   run "$SCRIPT" config validate --console tty
   [ "$status" -eq 1 ]
