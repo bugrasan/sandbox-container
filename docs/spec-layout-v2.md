@@ -44,7 +44,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
   └── sbx-local/
       ├── SHADOWS
-      ├── IMAGES.lock            # optional (IM-*)
+      ├── IMAGES.lock            # image digests (IM-05, UL)
       ├── .ancestor/<f>          # one per shadow
       ├── images/<image>/        # optional custom Dockerfile (BI-*)
       └── <f>                    # shadows and extra files
@@ -282,7 +282,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - IM-04 The image of a service, first match wins (F8, O46, AD-72):
   1. the variable `SBX_<IMAGE>_IMAGE` set in the environment of `sbxctr` (not empty); it ignores `build` and the lock
   2. with `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (BI-02); the lock does not apply
-  3. without `build`: `image`, else the default of IM-02; a matching record of `IMAGES.lock` (IM-05) replaces it with the pinned digest
+  3. without `build`: `image`, else the default of IM-02; a record of `IMAGES.lock` (IM-05) replaces it with the pinned digest by the rules UP-A1 to UP-A4 (UL)
 - IM-05 `IMAGES.lock` format (D25, AD-72):
 
   ```text
@@ -290,14 +290,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   SBX_AGENT_IMAGE	<reference>	<repo>@sha256:<64 hex>
   ```
 
-  - `<reference>` is the image of IM-04 step 3 before the lock (the `image` key or the default of IM-02); a record applies only when it equals the current reference; else `up` warns `IMAGES.lock pins <old reference>, not <reference>` with the hint `run '<RUN> images update'` and uses the unpinned reference
+  - `<reference>` is the image name that was locked (IL-01, IL-02 in UL)
   - only the three image variables; the `socket` image is never locked; a service with `build` is never locked
-  - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up`, `images update`, and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, exit 1 (Copilot finding 4936577823, AD-75)
-- IM-06 `images lock` writes `IMAGES.lock` for every service whose image IM-04 resolves through step 3
-  - the reference is pulled with `podman pull` and resolved with `podman image inspect --format '{{.Digest}}'`; the record is `<VAR>`, the reference, and `<repo>@<digest>`, where `<repo>` is the reference without its tag
-  - `IMAGES.lock` exists: `sbx-local/IMAGES.lock exists`, with the hint `run '<RUN> images update'`, exit 1
-  - prints one line `<PROG>: locked <VAR> <repo>@<short digest>` per record
-- IM-07 `images update` needs `IMAGES.lock` (`sbx-local/IMAGES.lock missing`, hint `run '<RUN> images lock'`, exit 1), resolves as IM-06 with the lock ignored, rewrites the file, and prints `<PROG>: <VAR> <old short> -> <new short>` or `<PROG>: <VAR> unchanged`
+  - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, with the hint `run '<RUN> update --images'`, exit 1 (AD-75)
+- IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
+- IM-07 Removed: `images update` (AD-85)
 - IM-08 `up` exports the variables resolved by IM-04 before any compose command (D25)
 
 ## BI – local builds
@@ -316,10 +313,81 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the file is generated for every command in a temp folder and removed at exit; its content depends only on the config
   - with the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API (verified with docker-compose 5.8.1 and Podman 6.2.1, AD-72)
 - BI-04 `build [--pull]` runs `docker-compose build [--pull]` for the services with a `build` key (T8 folded into T7)
-  - no service with `build`: `build: nothing to build`, with the hint `set build in [agent], [proxy], or [broker] of sbxctr.toml`, exit 2 (DF9)
+  - no service with `build`: the usage error of UP-A5 (UL), exit 2 (DF9)
 - BI-05 `up --build` runs `docker-compose up --build`; without a service with `build` it is the usage error of BI-04, exit 2
 - BI-06 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`
 - BI-07 Removed: the key `images` (AD-72)
+
+## UL – `update` with a question, and the image lock (AD-85)
+
+Rule: `update` changes files, `up` changes containers.
+
+The question of `update`:
+
+- UQ-01 Nothing in the project changes before the answer; `n`, an empty answer, and end of input change nothing and exit 0
+- UQ-02 Without changes there is no question, exit 0
+- UQ-03 With changes, without a terminal on stdin, and without `--yes`: print the report, change nothing, name `--yes` in the hint, exit 1
+- UQ-04 `--base --images` equals neither; `--yes` and `--dry-run` exclude each other (exit 2)
+- UQ-05 The text above the question names the services the next `up` recreates
+  - when the agent image, `compose.yaml`, `compose.podman.yaml`, or `compose.mounts.yaml` changes, it adds: `the agent may be recreated; its files outside the mounts are lost`
+- UQ-06 Warnings about edited, missing, or extra files in `sbx-base/` come before the question
+- UQ-07 The project lock is held until the answer, so `up` and `down` in another terminal fail with the existing lock message
+- UQ-08 A failed image check (registry not reachable, tag not found, login needed) stops before the question, exit 1; the hint names `update --base`, which needs no registry
+- UQ-09 `update --base` that leaves images behind says so and names `update --images`
+- UQ-10 The hidden `--rebuild` keeps its steps after the question; it pulls the locked images
+- UQ-11 An image without a build date shows its short digest instead: `Rebuilt  1.0.2 (89b2146) -> 1.0.2 (4c1d9e0)`
+
+The images that are locked:
+
+- IL-01 Default images: the locked reference is `ghcr.io/bugrasan/sbx-<image>:<version>`, where `<version>` is the first line of `sbx-base/images/<image>/VERSION`
+- IL-02 `image` set in `[agent]`, `[proxy]`, or `[broker]`: that reference is locked, for example `docker.io/library/debian:trixie`; the report shows the digest and, if the image has one, the build date, because the base has no version for it
+- IL-03 Not locked, shown as `Skipped`: a service with `build`, a `localhost/` image, an image from an `SBX_<IMAGE>_IMAGE` variable, and an `image` that already has a digest
+- IL-04 All three images are locked, also the broker while it is off, so turning it on needs no update
+- IL-05 There is no `IMAGES` file in the base: digests and build dates exist only after publishing, and a fixed base would never show a rebuild
+- IL-06 There is no second place for overrides: `SHADOWS` and `IMAGES.lock` are written by `sbxctr` only
+
+The lock file `sbx-local/IMAGES.lock` (IM-05):
+
+- LF-01 A record holds the variable, the reference, and the pinned image, separated by tabs
+- LF-02 The build date is not stored; the report reads it from the registry for the old and the new digest
+- LF-03 It is written to a temp file and renamed; the base is swapped first, then the lock
+
+The lock in `up` and `build`:
+
+- UP-A1 `up` uses the locked digest; Compose downloads it only when it is missing, and recreates a service only when its image or its configuration changed
+- UP-A2 Default image and the lock names another version than the base: warn, and still use the lock; the hint names `update --images`
+- UP-A3 The `image` key changed since the lock: warn and use the new image without a digest
+- UP-A4 No lock: `up` uses the major tag of IM-02, because another image name recreates the agent
+- UP-A5 `up --build` and `build` without a `build` key say that the images are published ones, and the hint names `update`
+
+The lock in `init`, and projects without one:
+
+- IN-A1 `init` writes the lock right after it fetches the base
+- IN-A2 A failed image check is a failed step: error status line, the hint `run '<RUN> update --images'`, and exit 1; the other steps continue
+- IN-A3 `init --here` with an existing `sbx-base/` writes no lock, because containers may exist
+- EP-01 A project without a lock is never locked silently; `update` shows its images as `Not locked` and asks
+- EP-02 The first lock recreates every service, also when the image is the same; the text of UQ-05 then applies to the agent
+
+Digest and date, read without a download:
+
+- RD-01 Digest: `docker-compose config --resolve-image-digests` on a temporary compose file with the references to check
+  - Compose asks the container engine, so it works for the runtimes `podman` and `docker`, with the login of Compose
+  - Podman supports this request from version 6.2.0 ([6.1.0](https://raw.githubusercontent.com/containers/podman/v6.1.0/pkg/api/server/register_distribution.go) does not, [6.2.0](https://raw.githubusercontent.com/containers/podman/v6.2.0/pkg/api/server/register_distribution.go) does)
+- RD-02 Date: `podman manifest inspect <repo>@<digest>`, annotation [`org.opencontainers.image.created`](https://raw.githubusercontent.com/opencontainers/image-spec/main/annotations.md) of the platform entries
+  - it reads the digest of RD-01, not the tag, so both values belong to the same image
+  - only for images that changed
+  - a missing date or a failed read is never an error (UQ-11)
+- RD-03 CI sets this annotation on the platform entries of `sbx-agent`, `sbx-proxy`, and `sbx-broker` (`annotations` of `docker/build-push-action` in `images.yaml`)
+  - images built before this rule have none, and show a digest
+
+The minimum version of Podman:
+
+- PV-01 `doctor` reports a Podman older than 6.2 as `Outdated` with `✘`, exit 1
+- PV-02 `update`, `update --images`, and the lock step of `init` check the version first and name the needed one
+- PV-03 `up`, `update --base`, and all other commands do not check it, so existing setups keep running
+- PV-04 On macOS, the version of the server in the Podman machine counts, not that of the client
+- PV-05 With the runtime `docker`, there is no Podman check
+- PV-06 `README.md` and `INSTRUCTIONS.md` name the minimum; Ubuntu 26.04 ships 5.7.0, so its users need another source, such as Homebrew
 
 ## CM – commands
 
@@ -328,9 +396,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CM-03 New top-level commands and a new group:
   - `shadow [--ack] <f>` (SH-02, SH-03)
   - `diff <f>` (DF-*)
-  - `images lock`, `images update` (IM-06, IM-07); `images` alone prints the group help
 - CM-04 `up` gets `--unsafe` (IV-04)
-- CM-05 `update [--dry-run]` (F2)
+- CM-05 `update [--base] [--images] [--dry-run] [--yes]` (F2); the question and the images are in UL
   - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
     - first it compares the current `sbx-base/` with its `MANIFEST` hashes and prints one warning per edited, missing, or extra file, in name order, and continues:
@@ -371,7 +438,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
     | step 1: `MANIFEST` is not valid | `run '<PROG> update'` |
     | step 2: `.ancestor/<f>` is missing or does not match | `run '<PROG> shadow --ack <f>'` |
     | step 2: a line of `SHADOWS` is not a record | `remove the line, then run '<PROG> config validate' again` (it then says how to record the file, SH-06) |
-    | step 4: a record of `IMAGES.lock` is malformed | `delete the file and run '<PROG> images lock'` |
+    | step 4: a record of `IMAGES.lock` is malformed | `run '<PROG> update --images'` |
     | step 4: `<folder>/Dockerfile` is missing | `add it, or change build in [<section>]` |
     | step 5: a mount source is missing | `create it, or remove the entry` |
     | step 5: a mount source is a symlink | `use the real file or folder` |

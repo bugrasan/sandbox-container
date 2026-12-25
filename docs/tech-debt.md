@@ -46,7 +46,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-05 – `socket` uses an unpinned image tag
 
-- `sbx-base/compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy; `images lock` never locks it
+- `sbx-base/compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy; `IMAGES.lock` never holds it
 - The container runs as root with `CHOWN`, so a changed image runs with those rights
 - Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
@@ -120,10 +120,10 @@ TD-10 is a workaround for an upstream defect and links it.
 - Fix: fail the check when `services.agent.volumes_from` is set, or check the mounts of the named services
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
 
-## TD-14 – `images lock` ignores a literal image in a shadowed `compose.yaml` (F7)
+## TD-14 – `IMAGES.lock` ignores a literal image in a shadowed `compose.yaml` (F7)
 
-- `images lock` resolves each image from the `image` key or the published default, not from the compose files (IM-04, IM-06 in `spec-layout-v2.md`)
-- A shadowed `compose.yaml` that names a literal image in place of `${SBX_<IMAGE>_IMAGE:-...}` is not seen by `images lock`, so the lock pins the default image, not the literal one
+- `init` and `update` take each image from the `image` key or the published default, not from the compose files (IM-04 and IL-01 in `spec-layout-v2.md`)
+- A shadowed `compose.yaml` that names a literal image in place of `${SBX_<IMAGE>_IMAGE:-...}` is not seen by them, so the lock pins the default image, not the literal one
 - Why accepted: the generated override sets the image of each service as the last file of `COMPOSE_FILE` (BI-03), so the `image` key, not a literal in a shadow, is the way to change an image
 - Workaround: set `image` in `[agent]`, `[proxy]`, or `[broker]` instead of a literal in the shadow
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
