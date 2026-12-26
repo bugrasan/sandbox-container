@@ -705,7 +705,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - a path with a control character; the message shows it quoted
   - two paths that are equal or nested: `paths '<a>' and '<b>' overlap` with the hint `name only the outer one`
   - of the agent, without `--force`: `/home`, `/home/vscode`, and `.config`, `.local`, `.local/bin`, and `.cache` in it: `<path> also holds files of the image` with the hint `name a deeper path, or use --force`
-- KP-06 It takes the project lock (CMD-30), so that no `up` or `down` runs during the copy, and then runs the check of CM-11
+- KP-06 It takes the project lock (CMD-33 of `docs/spec-gh-token-broker.md`), so that no `up` or `down` runs during the copy, and then runs the check of CM-11
 - KP-07 A missing container is an error: `container <name>.<service> does not exist` with the hint `run '<RUN> up'; files of a removed container are gone`
 - KP-08 A path that is a mount of the container, lies in one, or contains one is refused, also with `--force`: `<path> overlaps the mounts of <name>.<service>: <mount>, ...` with the hint `files of a mounted host folder are on the host already; name paths outside the mounts`
   - the mounts are the destinations in `.Mounts` of `podman inspect`; a `tmpfs` is not among them
