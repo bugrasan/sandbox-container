@@ -50,6 +50,11 @@ setup() {
 }
 
 teardown() {
+  # the storage that a KP-07 test made for itself
+  if [ -d "$BATS_TEST_TMPDIR/store" ]; then
+    CONTAINERS_STORAGE_CONF=$BATS_TEST_TMPDIR/store/with.conf podman rm -f "$NAME.agent" >/dev/null || true
+    podman unshare rm -rf "$BATS_TEST_TMPDIR/store"
+  fi
   local c
   # one by one: a missing container must not keep the others
   for c in agent proxy broker other; do
@@ -508,6 +513,35 @@ runtime = "docker"/' sbxctr.toml
     "$IMAGE" true >/dev/null
   keep .copilot
   refused "the name '$NAME' is in use by $BATS_TEST_TMPDIR/other"
+}
+
+@test "KP-07 a container that podman lists but cannot inspect is an error" {
+  # The image is in an additional image store that is then gone from the
+  # settings; a storage of its own keeps the storage of the user as it is
+  local s=$BATS_TEST_TMPDIR/store shared driver
+  shared=$(podman info --format '{{.Store.GraphRoot}}')
+  driver=$(podman info --format '{{.Store.GraphDriverName}}')
+  mkdir "$s"
+  printf '[engine]\nstatic_dir = "%s"\ntmp_dir = "%s"\n' "$s/libpod" "$s/tmp" >"$s/engine.conf"
+  cat >"$s/without.conf" <<CONF
+[storage]
+driver = "$driver"
+graphroot = "$s/root"
+runroot = "$s/run"
+[storage.options.overlay]
+skip_mount_home = "true"
+CONF
+  { cat "$s/without.conf"; printf '[storage.options]\nadditionalimagestores = ["%s"]\n' "$shared"; } >"$s/with.conf"
+  export CONTAINERS_CONF_OVERRIDE=$s/engine.conf CONTAINERS_STORAGE_CONF=$s/with.conf
+  [ "$(podman info --format '{{.Store.GraphRoot}}')" = "$s/root" ]
+  podman create --name "$NAME.agent" "$IMAGE" true >/dev/null
+  podman inspect --type container "$NAME.agent" >/dev/null
+  export CONTAINERS_STORAGE_CONF=$s/without.conf
+  [ "$(podman ps -a --format '{{.Names}}')" = "$NAME.agent" ]
+  run ! podman inspect --type container "$NAME.agent"
+  podman container exists "$NAME.agent"
+  keep .copilot
+  refused "cannot read the state of container $NAME.agent"
 }
 
 # --- the folder of the copies (KP-09) ---
