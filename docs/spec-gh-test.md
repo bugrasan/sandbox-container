@@ -202,7 +202,8 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
 - Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
-  - downloads all `gh-test-*` artifacts, each into its own folder named after the slug
+  - downloads all `gh-test-*` artifacts; `gh-test-collect.sh <artifacts dir> <results dir> "<ids>"` moves each into its own folder named after the slug
+    - `actions/download-artifact` extracts a single artifact directly into the target folder, so its slug comes from the `cell` line of its `meta`; a cell that is not part of the run is left out
   - `!cancelled()` instead of `always()`, so a cancelled run never overwrites the newer run's comment and status
   - runs `gh-test-report.sh`, updates the sticky comment (found by the marker among comments of `github-actions[bot]`), sets commit status `success` or `failure` with the run link, and writes the body to the job summary
 - All actions pinned to full commit SHAs with the version in a comment:
