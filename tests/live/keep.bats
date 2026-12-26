@@ -649,6 +649,25 @@ runtime = "docker"/' sbxctr.toml
   refused 'its files in /tmp are gone'
 }
 
+@test "KP-05 KP-13 the home folder rules of the agent do not count for the proxy" {
+  podman run -d --name "$NAME.proxy" --network none "$IMAGE" sleep 600 >/dev/null
+  podman exec "$NAME.proxy" mkdir -p /home/vscode/x
+  keep --service proxy /home
+  kept
+  keep --service proxy /home/vscode/x
+  kept
+  [ "$output" = "/home/vscode/x Copied $CHOME/x" ]
+}
+
+@test "KP-10 /tmp of a stopped agent is copied, as it is not in memory" {
+  start_agent
+  in_agent 'mkdir /tmp/x; echo 1 >/tmp/x/f'
+  stop agent
+  keep /tmp/x
+  kept
+  [ "$(cat "$COPY/tmp/x/f")" = 1 ]
+}
+
 @test "KP-12 the tty form lines up its columns" {
   start_agent
   in_agent 'mkdir -p ~/d ~/a-longer-name'
