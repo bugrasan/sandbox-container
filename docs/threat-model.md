@@ -16,7 +16,7 @@ Components:
 - `socket`: a one-shot helper that sets the owner of the proxy socket volume
 
 Trust boundaries:
-- B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06)
+- B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
 - B2 agent ↔ network: the agent has `network_mode: none` and reaches the proxy only through a Unix socket
 - B3 agent ↔ GitHub credentials: the agent reads a token from the broker socket; the App private key stays in the broker's memory
 - B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, and the base fetch from `base_repo`
@@ -24,7 +24,7 @@ Trust boundaries:
 ## TM-02 – Assets
 
 - host files outside the mounts, and the rights of the host user
-- credentials: the GitHub App private key and SSH keys
+- credentials: the GitHub App private key and SSH keys, and those in the copies in `sbx-keep/`
 - your Git identity on the host (name and email)
 - the network policy: only allowlisted hosts are reachable
 - the sandbox config, because it defines the walls of TM-04
@@ -46,8 +46,10 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | Boundary | Threat (STRIDE) | Response | Rules |
 |---|---|---|---|
 | B1 | Tampering: the agent writes files that define the sandbox | Mitigate: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config are never mounted into the agent; `up` refuses a compose config that mounts them | LY-05, IV-01 |
+| B1 | Tampering: the agent prepares files, names, or symlinks that `keep` copies to the host | Mitigate: only paths you name, into a new folder that is never mounted; `sbxctr` follows no symlink of a copy; the printed steps never copy into an existing entry of `mnt-home/`, where a symlink of the agent could lead `cp` outside the project. Accept: symlinks, setuid files, and size inside a copy, because the agent can create the same in `mnt-workspaces/` | KP-08 to KP-13 |
 | B2 | Information disclosure: the agent sends data to any host | Mitigate: agent `network_mode: none`; Squid allows only the hosts in `squid.conf` | IV-01, `sbx-base/squid.conf` |
 | B3 | Information disclosure, elevation of privilege: the agent gets the App key or a broad token | Mitigate: the key never enters the agent; tokens are short-lived and limited to named repos and permissions | `docs/spec-gh-token-broker.md`, BR-04, BR-05 |
+| B3 | Information disclosure: `keep --service broker` copies a live token to the host | Mitigate: only on your command, with a warning; `sbx-keep/` has mode `0700` | KP-09, KP-12 |
 | B1 | Information disclosure: the agent learns your Git name and email | Mitigate: they are shared only with `[agent] git_author = "host"`, which you choose; the default is `none` | WS-08 |
 | B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config; `sbxctr test` runs `acceptance.sh` with bash on the host, and `docker-compose` reads the compose files on the host, so a tampered base can run code as you | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir the agent can write is refused; invariant checks run before every `up` | SH-01 to SH-07, MF-01, CM-09, SY-02, IV-01 |
 | B4 | Tampering: a tag in the registry moves, so a container starts another image without notice | Mitigate: `IMAGES.lock` pins each published image to a digest, except a service whose `pull_policy` asks for a moving tag (IL-03); `update` reports a new one and asks before it writes it; the registry itself stays trusted (TM-05) | IM-05, CM-05, AD-85 |

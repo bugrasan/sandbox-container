@@ -231,6 +231,16 @@ Statements marked "unverified" or "untested" have not been run.
 - Risk: if an editor replaces `sbx-local/squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
 - Restarting is the supported path: `sbxctr proxy-restart` checks the file, then restarts only the proxy
 
+**Why does `keep` not pause or stop the container?**
+- A pause gives no consistent copy: a program that is in the middle of a write stays there, with half of its data in the file
+- A `keep` that is killed after the pause would leave the container paused
+- A stop deletes the files in a `tmpfs`, such as `/tmp` of `proxy` and `broker`
+- A stop also interrupts a running agent session, so you decide when: `keep` only warns, and `sbxctr stop` before `keep` gives a consistent copy (AD-87)
+
+**Why does `keep` copy to a staging folder first?**
+- `podman cp` that fails leaves a partial copy, so a folder in `sbx-keep/` without `.partial.` in its name is always complete (KP-10, KP-11)
+- `podman cp` can also exit 0 and copy nothing, so `keep` checks that each copy exists (checked with Podman 4.9.3)
+
 ## Podman specifics
 
 **Why does `up` wait for the proxy?**

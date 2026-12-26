@@ -127,7 +127,9 @@ setup_fixture() {
     SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
     STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
     SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC \
-    STUB_PODMAN_CLIENT STUB_PODMAN_SERVER STUB_RESOLVE_ERR STUB_CREATED
+    STUB_PODMAN_CLIENT STUB_PODMAN_SERVER STUB_RESOLVE_ERR STUB_CREATED \
+    STUB_ROOTFS STUB_CTR_RUNNING STUB_CTR_MOUNTS STUB_INSPECT_RC \
+    STUB_CP_FAIL STUB_CP_MODE STUB_CP_EMPTY STUB_CP_LINK
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -654,6 +656,15 @@ assert_tty_columns() {
 #                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> to each
 #                       image (see stub_digest); change STUB_DIGEST_SALT for
 #                       a rebuilt image; $STUB_RESOLVE_ERR is a failure
+#   podman inspect --type, cp, container exists  with STUB_ROOTFS set (keep,
+#                       KP): folder $STUB_ROOTFS/<container> is the file system
+#                       of a container; STUB_CTR_RUNNING (true or false) and
+#                       STUB_CTR_MOUNTS (one path per line) are its state;
+#                       STUB_CP_FAIL=<n> makes the n-th cp fail after its copy,
+#                       STUB_CP_MODE sets the mode of all it copied,
+#                       STUB_CP_EMPTY=1 copies nothing with exit 0, and
+#                       STUB_CP_LINK leaves a symlink to that path; cp is a
+#                       hold point of STUB_HOLD
 # There is no curl stub: version 8 fetches with Git only (SY-03)
 write_stubs() {
   local real_sleep real_date real_compose
@@ -983,6 +994,36 @@ case ${1-} in
     [ -z "${STUB_PS_DIRS-}" ] || printf '%s\n' "$STUB_PS_DIRS"
     exit "${STUB_PS_RC:-0}" ;;
 esac
+if [ -n "${STUB_ROOTFS-}" ]; then
+  case "${1-} ${2-}" in
+    "container exists") [ -d "$STUB_ROOTFS/$3" ]; exit ;;
+    "inspect --type")
+      [ -d "$STUB_ROOTFS/${*: -1}" ] || { echo "Error: no such container ${*: -1}" >&2; exit 125; }
+      [ -z "${STUB_INSPECT_RC-}" ] || exit "$STUB_INSPECT_RC"
+      echo "${STUB_CTR_RUNNING:-false}"
+      [ -z "${STUB_CTR_MOUNTS-}" ] || printf '%s\n' "$STUB_CTR_MOUNTS"
+      exit 0 ;;
+    "cp "*)
+      n=0
+      [ ! -f "$ctr/cp.n" ] || n=$(<"$ctr/cp.n")
+      echo $((n + 1)) >"$ctr/cp.n"
+      [ "${STUB_CP_EMPTY:-0}" != 1 ] || exit 0
+      # podman reads the container path as a glob: it refuses '*', and only a
+      # backslash makes the other special characters literal
+      p=${2#*:}
+      [[ $p != *'*'* ]] || { echo 'Error: could not be found' >&2; exit 125; }
+      p=$(compgen -G "$STUB_ROOTFS/${2%%:*}$p" | head -n 1) || p=''
+      [ -n "$p" ] || { echo 'Error: could not be found' >&2; exit 125; }
+      src=$p
+      if [ -n "${STUB_CP_LINK-}" ]; then ln -s "$STUB_CP_LINK" "$3"; exit 0; fi
+      # like podman, follows a symlink given as the path, and no other one
+      cp -aH -- "$src" "$3" || exit 125
+      [ -z "${STUB_CP_MODE-}" ] || find "$3" -depth -exec chmod "$STUB_CP_MODE" {} +
+      stub_hold cp
+      [ "${STUB_CP_FAIL:-0}" != $((n + 1)) ] || { echo 'Error: copy failed' >&2; exit 125; }
+      exit 0 ;;
+  esac
+fi
 if [ "${1-} ${2-}" = "container exists" ]; then
   name=${3-}
   case "$name" in

@@ -549,7 +549,8 @@ meta_val() {
 
 # e2e_stub <toml> [case arms]: writes a stub $src/sbxctr.sh that logs
 # "<cwd>|<args>" per call to $BATS_TEST_TMPDIR/calls; init creates the
-# project <code-dir>/demo with sbxctr.toml holding <toml>
+# project <code-dir>/demo with sbxctr.toml holding <toml>, and keep makes a
+# copy with the content $STUB_KEPT (default: kept)
 e2e_stub() {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"
@@ -562,6 +563,10 @@ case "\$1 \${2:-}" in
     while [ \$# -gt 0 ]; do [ "\$1" = --code-dir ] && code=\$2; shift; done
     mkdir -p "\$code/demo"
     cp "$BATS_TEST_TMPDIR/toml" "\$code/demo/sbxctr.toml"
+    ;;
+  "keep "*)
+    mkdir -p sbx-keep/agent.1/home/vscode
+    echo "\${STUB_KEPT-kept}" >"sbx-keep/agent.1/home/vscode/\$2"
     ;;
   ${2:-}
 esac
@@ -595,7 +600,9 @@ build = "elsewhere"
   # init may run from any folder; the other steps from the project root
   printf '%s\n' \
     "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-repo $t/src --base-ref $(git -C "$t/src" rev-parse HEAD)" \
-    "$root|pm build" "$root|pm up" "$root|pm test" "$root|pm down" |
+    "$root|pm build" "$root|pm up" "$root|pm test" \
+    "$root|exec sh -c echo kept >/home/vscode/.gh-test-keep" \
+    "$root|keep .gh-test-keep" "$root|pm down" |
     diff -u - <(sed '1s/^[^|]*|/|/' "$t/calls")
   [ ! -e "$root/sandbox" ]
 }
@@ -629,6 +636,26 @@ build = "elsewhere"
   [ "$status" -eq 0 ]
   grep -q '|dk build$' "$BATS_TEST_TMPDIR/calls"
   grep -q '|dk down$' "$BATS_TEST_TMPDIR/calls"
+  # keep is not implemented for docker (KP-03 of docs/spec-cli.md)
+  run grep -c '|keep ' "$BATS_TEST_TMPDIR/calls"
+  [ "$output" = 0 ]
+}
+
+@test "run: KP-09 a keep without the right copy fails the cell, and down runs" {
+  e2e_stub "$TOML_SECTIONS"
+  STUB_KEPT=other run_cell podman 'exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  grep -q '^gh-test: keep made no correct copy' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: KP-09 keep is checked after a failing test, which still fails the cell" {
+  e2e_stub "$TOML_SECTIONS" '"pm test") exit 1 ;;'
+  run_cell podman 'exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  grep -q '|keep .gh-test-keep$' "$BATS_TEST_TMPDIR/calls"
 }
 
 @test "run: a failing up skips test, still runs down, and fails the cell" {
