@@ -358,7 +358,8 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Which tests use real containers?**
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
-- Run it with `bats tests/live`; a missing Podman or image fails the run, and nothing is skipped
+- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing Podman or image fails the run, and nothing is skipped
+- All tests of `keep` are there; one of them needs Podman 6.2, because `podman ps` of 4.9.3 does not know the format `.Label` that `sbxctr` uses
 - `/gh-test podman` runs it on the Podman cells
 - The macOS cell does not run it: GitHub's arm64 macOS runners do not support nested virtualization, which `podman machine` needs ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)); run it on a Mac before a release
 - The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman

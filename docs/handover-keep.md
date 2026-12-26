@@ -184,7 +184,7 @@ Work on one feature branch, and write the tests of each step before its code.
 
 ## 8. Tests
 
-New file `tests/sbxctr-keep.bats`.
+New file `tests/live/keep.bats`: every test runs with a real Podman and real containers, and none with a fake `podman`.
 The `podman` stub in `tests/sbxctr-helpers.bash` needs `cp` and `inspect`; `cp` copies from a fake container folder and can fail after a partial copy.
 Per `CLAUDE.md`, run only the new tests, and the full suite only on request.
 

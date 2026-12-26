@@ -151,7 +151,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
        - `<src>/sbxctr.sh exec sh -c "echo kept >/home/vscode/.gh-test-keep"` creates a file in the agent, and `<src>/sbxctr.sh keep .gh-test-keep` copies it
        - exactly one `sbx-keep/agent.*/home/vscode/.gh-test-keep` must exist and hold `kept`; anything else fails the e2e
-     - the live tests, `bats <src>/tests/live`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
+     - the live tests, `bats --jobs <n> <src>/tests/live`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
