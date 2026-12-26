@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-26-intel, macos-26]
+        runner: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
@@ -19,11 +19,8 @@ jobs:
           persist-credentials: false
       - name: Host
         run: |
-          sw_vers; uname -m; sysctl kern.hv_support hw.ncpu hw.memsize || true
+          brew --version; sw_vers; uname -m; sysctl kern.hv_support hw.ncpu hw.memsize || true
           sysctl machdep.cpu.features 2>/dev/null | grep -o VMX || true
-      - name: Tools
-        run: |
-          brew install bash coreutils findutils gnu-sed gnu-getopt bats-core 2>&1 | tail -3
       - name: Podman
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,8 +45,10 @@ jobs:
           time podman machine start --log-level=info 2>&1 | tail -40
           podman info --format '{{.Host.Arch}} server {{.Version.Version}} rootless {{.Host.Security.Rootless}}'
           time podman run --rm docker.io/library/debian:trixie-slim uname -a
-      - name: Live tests
+      - name: Tools on the image
+        if: always()
         run: |
-          export PATH="$(brew --prefix)/bin:$PATH"
-          bash --version | head -1; echo "TMPDIR=$TMPDIR"
-          time bats --timing tests/live
+          brew list --versions bash coreutils findutils gnu-sed gnu-getopt bats-core parallel || true
+          brew config | grep -i 'macos\|homebrew_version\|cpu' || true
+          for f in bash coreutils findutils gnu-sed gnu-getopt; do brew info --json=v2 "$f" | jq -r '.formulae[]|"\(.name) \(.versions.stable) \(.bottle.stable.files|keys|join(" "))"'; done
+          type -a bash gsed gstat ggetopt gtimeout bats port conda nix 2>/dev/null || true
