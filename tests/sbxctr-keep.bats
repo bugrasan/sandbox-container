@@ -140,18 +140,23 @@ WANT
 }
 
 @test "KP-02 T20 --service proxy uses its own container and folder name" {
+  export STUB_CTR_RUNNING=true
   keep_ok --service proxy /tmp/log
   [[ $COPY == proxy.* ]]
   [ "$(cat "$KEEP/$COPY/tmp/log")" = log ]
-  [ -z "$stderr" ]
+  [ "$(grep -c warning <<<"$stderr")" -eq 1 ]
   output_has_line "/tmp/log Copied sbx-keep/$COPY/tmp/log"
 }
 
 @test "KP-02 KP-12 T20 --service broker uses its own container and always warns" {
   broker_fixture
-  keep_ok --service=broker /tmp/broker
+  STUB_CTR_RUNNING=true keep_ok --service=broker /tmp/broker
   [[ $COPY == broker.* ]]
   [ "$(cat "$KEEP/$COPY/tmp/broker/token")" = token ]
+  warned 'the copy can hold a live GitHub token' 'delete it when you no longer need it'
+  # also without the warning of a running container
+  mkdir -p "$STUB_ROOTFS/demo.broker/opt/x"
+  keep_ok --service broker /opt/x
   warned 'the copy can hold a live GitHub token' 'delete it when you no longer need it'
   [ "$(grep -c warning <<<"$stderr")" -eq 1 ]
 }
@@ -241,7 +246,8 @@ WANT
       'name the full path in the container, for example /tmp/<file>'
   done
   mkdir -p "$STUB_ROOTFS/demo.proxy$HOME/x"
-  keep_ok --service proxy "$HOME/x"
+  # HOME of the tests can lie in /tmp, which needs a running proxy
+  STUB_CTR_RUNNING=true keep_ok --service proxy "$HOME/x"
   output_has_line "$HOME/x Copied sbx-keep/$COPY$HOME/x"
 }
 
@@ -693,7 +699,7 @@ WANT
 @test "KP-13 T23 no next steps outside the agent's home, and none for other services" {
   keep_ok /opt/tool
   lacks_line_re 'Next steps'
-  keep_ok --service proxy /tmp/log
+  STUB_CTR_RUNNING=true keep_ok --service proxy /tmp/log
   lacks_line_re 'Next steps'
   mkdir -p "$STUB_ROOTFS/demo.proxy/home/vscode/x"
   keep_ok --service proxy /home/vscode/x
