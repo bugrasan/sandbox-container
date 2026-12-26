@@ -192,6 +192,21 @@ set_build_keys() {
   rm -f "$tmp"
 }
 
+# Checks keep with real containers (KP-09): a file that exec writes to the
+# agent's home folder must be in the copy; sets e2e_status on failure
+e2e_keep() {
+  local name=.gh-test-keep
+  local -a copies
+  e2e_step "$src/sbxctr.sh" exec sh -c "echo kept >/home/vscode/$name" || return 1
+  e2e_step "$src/sbxctr.sh" keep "$name" || return 1
+  copies=(sbx-keep/agent.*/home/vscode/"$name")
+  if [[ ${#copies[@]} -ne 1 || $(cat "${copies[0]}" 2>/dev/null) != kept ]]; then
+    echo "gh-test: keep made no correct copy of $name in sbx-keep/" >>"$out/e2e.log"
+    e2e_status=fail
+    return 1
+  fi
+}
+
 # Step 2: end-to-end test in a throwaway project whose base snapshot and
 # local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
@@ -239,7 +254,11 @@ run_e2e() {
   if e2e_step "$src/sbxctr.sh" "$group" build &&
     e2e_step "$src/sbxctr.sh" "$group" up; then
     e2e_step "$src/sbxctr.sh" "$group" test || true
+    # exec and keep have no group form, and keep needs podman (KP-03)
+    [[ $group != pm ]] || e2e_keep || true
   fi
+  # Tests with containers of their own (KP); they need podman, not the sandbox
+  [[ $group != pm ]] || e2e_step bats --jobs "$bats_jobs" "$src/tests/live" || true
   # The sandbox is always taken down, whatever the outcome or budget
   timeout -k 10s 120s "$src/sbxctr.sh" "$group" down >>"$out/e2e.log" 2>&1 ||
     true

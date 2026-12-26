@@ -18,6 +18,8 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 - Every warning, and every warning and error line of `config validate`, `doctor`, and other commands, has a `hint:` line directly below it (AD-83)
 - `init` locks the published images to their digests in `sbx-local/IMAGES.lock` (AD-85)
 - `update` also checks the images for new versions and rebuilds, without a download; `--base` and `--images` pick one part, and `--yes` skips the question
+- `keep <path>...` copies files and folders of a container to `sbx-keep/<service>.<time>/`, before `down` or `up` removes them ([issue #65](https://github.com/bugrasan/sandbox-container/issues/65)); it changes no mount and prints the steps to mount a copy (AD-87)
+- `init` lists `sbx-keep` in `.hidden`; add the line by hand in existing projects
 
 ### Changed
 

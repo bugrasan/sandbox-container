@@ -231,6 +231,16 @@ Statements marked "unverified" or "untested" have not been run.
 - Risk: if an editor replaces `sbx-local/squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
 - Restarting is the supported path: `sbxctr proxy-restart` checks the file, then restarts only the proxy
 
+**Why does `keep` not pause or stop the container?**
+- A pause gives no consistent copy: a program that is in the middle of a write stays there, with half of its data in the file
+- A `keep` that is killed after the pause would leave the container paused
+- A stop deletes the files in a `tmpfs`, such as `/tmp` of `proxy` and `broker`
+- A stop also interrupts a running agent session, so you decide when: `keep` only warns, and `sbxctr stop` before `keep` gives a consistent copy (AD-87)
+
+**Why does `keep` copy to a staging folder first?**
+- `podman cp` that fails leaves a partial copy, so a folder in `sbx-keep/` without `.partial.` in its name is always complete (KP-10, KP-11)
+- `podman cp` can also exit 0 and copy nothing, so `keep` checks that each copy exists (checked with Podman 6.2.1 and a symlink to `/proc`)
+
 ## Podman specifics
 
 **Why does `up` wait for the proxy?**
@@ -345,6 +355,22 @@ Statements marked "unverified" or "untested" have not been run.
 - Use a free port, a temporary folder under `$BATS_TEST_TMPDIR`, and no fixed timing between concurrent processes
 - Locally: `TMPDIR=/tmp/bt bats --jobs "$(nproc)" tests`; a short `TMPDIR` keeps socket paths under the length limit
 - A file that cannot run its tests in parallel sets `BATS_NO_PARALLELIZE_WITHIN_FILE=true`
+
+**Which tests use real containers?**
+- `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
+- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `sbxctr.sh`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
+- All tests of `keep` are there
+- `/gh-test podman` runs it on the Podman cells
+- macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
+
+**How do I run the container tests by hand on a Mac?**
+- Only on Apple silicon, with the tools of `INSTRUCTIONS.md` (macOS), `bats-core` from Homebrew, and a running Podman machine
+- In the repository folder: `{ sw_vers; podman version; bats tests/live; } 2>&1 | tee live-macos.log`
+- Report the file `live-macos.log`; it holds the versions and the output of each failed test
+- These tests have not run on a Mac yet, so a failure can also come from the test itself
+
+**What do the other tests check?**
+- The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman
 
 **What do `doctor-before.txt` and `doctor-after.txt` show?**
 - The output of `sbxctr.sh doctor` on the runner before and after the install, in each cell artifact (AD-49)

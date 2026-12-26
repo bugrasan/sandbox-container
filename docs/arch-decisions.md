@@ -1491,3 +1491,27 @@ Alternatives:
 Consequences:
 - Supersedes the `see` line of AD-68 and AD-83
 - Usage errors read the key `hints` from the user file
+
+## AD-87 – `keep` copies to `sbx-keep/` and leaves the mounts alone
+
+Context:
+- Files of a container that no mount covers are lost with `down`, and with an `up` that recreates the container ([issue #65](https://github.com/bugrasan/sandbox-container/issues/65))
+- The issue proposed a copy to `mnt-home/` that also enables the mount line
+- Which files are worth keeping differs per project
+
+Decision (KP of `docs/spec-cli.md`):
+- `keep <path>...` copies to `sbx-keep/<service>.<time>/<path in the container>`; every run writes a new folder, so nothing is replaced and no backup is needed
+- It changes no mount; it prints the steps that mount a copy
+- A mounted path is refused, because its files are not lost with the container
+- A running container is copied with a warning, not stopped or paused
+- `--service` works as in `exec`; `broker` is allowed with a warning, because its `/tmp` holds the token
+
+Alternatives:
+- Copy to `mnt-home/` and enable the mount: needs rules for existing targets, backups, and a rollback of the mounts file
+- Pause the container during the copy: still no clean state for a program that is writing, and a failure could leave it paused
+- Copy the rest when a path contains a mount: the copy would look complete and is not
+
+Consequences:
+- Differs from the text of issue #65
+- Copies stay until you delete them, and can hold credentials
+- `proxy` and `broker` have a read-only file system, so only their `/tmp` holds files worth keeping, and only while they run

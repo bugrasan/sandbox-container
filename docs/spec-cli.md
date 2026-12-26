@@ -685,6 +685,59 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - a container that is not running yields the podman error and its status; the script adds no message
 - EX-09 No config key is read except `[project] name` (EX-05) and `runtime`-independent behavior: `exec` always uses `podman`, whatever the `runtime` key says
 
+## KP – `keep` (AD-87)
+
+`keep` saves files that live only in a container to a new folder of the project.
+
+- KP-01 Syntax: `keep [--service agent|proxy|broker] [--force] [--console <form>] <path>...`
+  - without a path it prints its command help on stdout and exits 0, before any project lookup
+  - it exists at top level only; `pm keep` is unknown
+- KP-02 `--service` follows EX-02, also with its error text; the container is `<name>.<service>`
+  - `broker` with the broker off fails as in `exec`
+- KP-03 With `runtime = "docker"` it ends with the message of `dk` (IM-03); it needs no `docker-compose` and no `sbx-base/`
+- KP-04 Paths of the agent: `~`, `~/<p>`, `<p>`, and `$HOME` or `$HOME/<p>` of the host stand for `/home/vscode` and `/home/vscode/<p>`
+  - order: `/home/vscode` and paths below it stay as they are; then `$HOME` is replaced, only on a component boundary; an empty `HOME` or `/` replaces nothing
+  - any other absolute path is a path in the container
+  - an empty path of the agent stands for its home folder
+  - for `proxy` and `broker` only absolute paths are valid, and `$HOME` is not replaced: `path '<p>' is not absolute` with the hint `name the full path in the container, for example /tmp/<file>`, exit 2
+  - double slashes, `.` components, and trailing slashes are dropped; a `..` component is an error: `path '<p>' contains '..'`, exit 2
+- KP-05 Refused paths, each exit 1:
+  - `/`, `/proc`, `/sys`, `/dev`, and everything below the last three, also with `--force`: `cannot copy <path>` with the hint `name a deeper path, outside /proc, /sys, and /dev`
+  - a path with a control character; the message shows it quoted
+  - a path with `*`: `podman cannot copy a path with '*': <path>` with the hint `name the folder above it`
+  - two paths that are equal or nested: `paths '<a>' and '<b>' overlap` with the hint `name only the outer one`
+  - of the agent, without `--force`: `/home`, `/home/vscode`, and `.config`, `.local`, `.local/bin`, and `.cache` in it: `<path> also holds files of the image` with the hint `name a deeper path, or use --force`
+- KP-06 It takes the project lock (CMD-33 of `docs/spec-gh-token-broker.md`), so that no `up` or `down` runs during the copy, and then runs the check of CM-11
+- KP-07 A missing container is an error: `container <name>.<service> does not exist` with the hint `run '<RUN> up'; files of a removed container are gone`
+- KP-08 A path that is a mount of the container, lies in one, or contains one is refused, also with `--force`: `<path> overlaps the mounts of <name>.<service>: <mount>, ...` with the hint `files of a mounted host folder are on the host already; name paths outside the mounts`
+  - the mounts are the destinations in `.Mounts` of `podman inspect`; a `tmpfs` is not among them
+  - only the path as named counts: a symlink in it that leads into a mount is not noticed, and the copy can then lack files
+- KP-09 The copy goes to `sbx-keep/<service>.<yyyymmdd-hhmmss>/<path in the container>` in the project; all paths of one run share the folder
+  - the time is the local time of the host; when the name exists, `-1`, `-2`, and so on follow it
+  - `keep` never changes an earlier copy, and nothing in `sbxctr` deletes one
+  - `sbx-keep` that is a symlink or no folder is an error with the hint `move it away`; it gets mode `0700` on every run
+- KP-10 The copy uses `podman cp` with an absolute target in the staging folder `sbx-keep/.partial.<random>/`, which is renamed when all copies are complete
+  - a symlink given as the path is followed inside the container; symlinks inside a folder are copied as symlinks
+  - `podman cp` reads the container path as a glob pattern, so `[`, `]`, `?`, and `\` in it are escaped
+  - `/tmp` and paths below it in a stopped `proxy` or `broker` are refused: `<name>.<service> is not running, so its files in /tmp are gone` with the hint `start it, and copy the files while it runs`; `podman cp` would copy the `/tmp` of the image and exit 0
+  - each copy must exist and be a regular file or a folder, not a symlink: `podman cp` can exit 0 without a copy
+  - failure: `cannot copy <path> from <name>.<service>`, exit 1, with the hint `check the path, also the target of a symlink; files in /tmp of a stopped container are gone`
+- KP-11 All or nothing: after a failure, INT, or TERM no staging folder and no lock is left, also with copied folders that you cannot read or write
+  - a cleanup that fails warns with the leftover path and still releases the lock
+  - a leftover `.partial.*` folder, for example after KILL, is removed by the next `keep`, which holds the lock
+- KP-12 Output: one line `<path>  Copied  sbx-keep/<folder>/<path in the container>` per path, in the given order; a path below the agent's home folder is shown relative to it
+  - a running container warns: `<name>.<service> is running; files that changed during the copy can be inconsistent`
+  - its hint for the agent is `for a consistent copy, run '<RUN> stop', then the same command again`; for the others `do not stop the container for a copy of /tmp; stopping deletes its files`
+  - `broker` always warns: `the copy can hold a live GitHub token` with the hint `delete it when you no longer need it`
+- KP-13 Next steps (OUT-06), only for copies below the agent's home folder and not for the paths that need `--force`
+  - per copy: `mkdir -p` of the parent when it is missing, then `cp -a <copy> mnt-home/<p>`
+  - when `mnt-home/<p>` exists, or a folder above it is a symlink, a comment replaces the commands and says to move it away first: a symlink that the agent planted there would lead `cp` to a file outside the project
+  - a name that a mount line cannot hold (`:`, `"`, `\`, or `$`) gets a comment instead
+  - a copy with a comment instead of `cp` still gets its mount line and the commands below; when no name fits a mount line, only the comments appear
+  - for paths with more than one component: `<RUN> shadow compose.mounts.yaml` when `sbx-local/compose.mounts.yaml` is missing, then the exact mount lines as comments, before `config mounts`, which would otherwise add the whole top-level folder
+  - `<RUN> config mounts` when a copy has one component, and `<RUN> up` last
+- KP-14 It never starts, stops, pauses, or recreates a container, and changes neither `mnt-home/` nor the mounts file
+
 ## UP – `update`
 
 - UP-01 Syntax: `update [--dry-run]`; any operand is `update: unexpected argument '<arg>'`, exit 2
@@ -836,7 +889,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 The layout, file formats, and messages of the new behavior are in `docs/spec-layout-v2.md`; this section names the command-line changes.
 
-- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts
+- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts
 - V7-02 Replaces H-12 (short help), verbatim:
 
   ```text
@@ -848,6 +901,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
     diff           3-way diff of a shadow, its ancestor, and the base file
     exec           run a command in a container (default: bash in agent)
+    keep           copy files of a container to a new folder in sbx-keep/
     doctor         check the tools and settings on this host
 
   Sandbox (see 'sbxctr help pm'):
@@ -1021,7 +1075,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
   - color by the rule of OUT-04: `✔` green, `!` yellow, `✘` red, `-` plain
-- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
+- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Copied`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it

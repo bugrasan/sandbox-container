@@ -35,7 +35,7 @@ The folder name does not have to match it, so you can move or rename the folder.
 ```text
 <code dir>/<name>/             # project folder; the folder with sbxctr.toml is the project root
 ├── sbxctr.toml                # root marker and project config (TOML)
-├── .hidden                    # mnt-home, sbx-base, sbx-local
+├── .hidden                    # mnt-home, sbx-base, sbx-keep, sbx-local
 ├── mnt-home/                  # entries mounted at /home/vscode/<target>
 ├── mnt-workspaces/            # mounted read-write at /workspaces
 │   ├── <repo>/                # clone of a repo; [agent] working_dir may point into one of them
@@ -49,6 +49,7 @@ The folder name does not have to match it, so you can move or rename the folder.
 │   ├── compose.mounts.yaml
 │   ├── squid.conf
 │   └── images/<image>/        # build trees of the repo's images/
+├── sbx-keep/                  # copies of keep; created by the first keep
 └── sbx-local/                 # your changes
     ├── SHADOWS                # one record per shadowed base file
     ├── IMAGES.lock            # image digests
@@ -81,7 +82,7 @@ sandbox-container/
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in the effective `compose.mounts.yaml` |
 | effective `squid.conf` (`sbx-local/` or `sbx-base/`) | `/config/squid.conf` in `proxy`, read-only |
 
-The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, and `.hidden` are not mounted into the agent.
+The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, `sbx-keep/`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4); `up` refuses a compose config that mounts `sbx-base/` or `sbx-local/` into the agent.
 With the broker on, the agent also mounts the volume `broker-sock` at `/run/broker`, read-only; it holds only the token socket.
 
@@ -264,6 +265,7 @@ sbxctr exec                    # bash in the agent
 sbxctr exec claude             # an agent session
 sbxctr exec --service proxy    # bash in the proxy
 sbxctr exec --service broker   # a command in the broker ([broker] enabled)
+sbxctr keep .copilot           # copy files of the agent to sbx-keep/
 ```
 
 Shell completion for `sbxctr.sh`, `sbxctr`, and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):

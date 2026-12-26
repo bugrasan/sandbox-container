@@ -1,11 +1,12 @@
 #!/usr/bin/env bats
 # Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
-# gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
+# gh-test-collect.sh, gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
 DEPS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-deps.sh"
 RUN="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-run.sh"
+COLLECT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-collect.sh"
 
 L4="linux-amd64:podman linux-amd64:docker linux-arm64:podman linux-arm64:docker"
 L5="linux-amd64:unit $L4"
@@ -207,6 +208,68 @@ state() {
 }
 
 # --- gh-test-report.sh -----------------------------------------------
+
+# collect <cells>: runs gh-test-collect.sh on $BATS_TEST_TMPDIR/art
+collect() {
+  run bash "$COLLECT" "$BATS_TEST_TMPDIR/art" "$BATS_TEST_TMPDIR/res" "$1"
+}
+
+@test "collect: several artifacts, one folder each, become one folder per slug" {
+  local art=$BATS_TEST_TMPDIR/art res=$BATS_TEST_TMPDIR/res
+  mkdir -p "$art/gh-test-macos" "$art/gh-test-linux-amd64-unit"
+  echo cell=macos >"$art/gh-test-macos/meta"
+  echo cell=linux-amd64:unit >"$art/gh-test-linux-amd64-unit/meta"
+  collect 'linux-amd64:unit macos'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$res/macos/meta")" = cell=macos ]
+  [ "$(cat "$res/linux-amd64-unit/meta")" = cell=linux-amd64:unit ]
+}
+
+@test "collect: a single artifact without a folder of its own gets its slug (BUG-02)" {
+  make_cell macos pass
+  mv "$BATS_TEST_TMPDIR/res/macos" "$BATS_TEST_TMPDIR/art"
+  collect macos
+  [ "$status" -eq 0 ]
+  run_report macos
+  [ "$(state)" = success ]
+  [[ "$output" == *'| macos | pass |'* ]]
+}
+
+@test "collect: a single artifact goes to its own cell when others gave none" {
+  mkdir -p "$BATS_TEST_TMPDIR/art"
+  echo cell=linux-arm64:podman >"$BATS_TEST_TMPDIR/art/meta"
+  collect 'linux-amd64:unit linux-arm64:podman'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$BATS_TEST_TMPDIR/res")" = linux-arm64-podman ]
+}
+
+@test "collect: a single artifact of an unknown cell, or without meta, is left out" {
+  mkdir -p "$BATS_TEST_TMPDIR/art"
+  echo cell=../../x >"$BATS_TEST_TMPDIR/art/meta"
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+  rm "$BATS_TEST_TMPDIR/art/meta"
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+}
+
+@test "collect: a folder inside a single artifact is not another cell" {
+  local art=$BATS_TEST_TMPDIR/art
+  mkdir -p "$art/gh-test-linux-amd64-podman"
+  echo cell=linux-amd64:unit >"$art/meta"
+  echo cell=linux-amd64:podman >"$art/gh-test-linux-amd64-podman/meta"
+  collect 'linux-amd64:unit linux-amd64:podman'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$BATS_TEST_TMPDIR/res")" = linux-amd64-unit ]
+}
+
+@test "collect: no artifact at all gives an empty result folder" {
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+}
 
 @test "report: first line is the marker" {
   make_cell linux-amd64-podman pass
@@ -519,12 +582,12 @@ meta_val() {
   [ ! -e "$BATS_TEST_TMPDIR/out/e2e.log" ]
 }
 
-@test "run: an e2e cell runs no bats and has kind e2e" {
+@test "run: an e2e cell runs only the live tests of bats and has kind e2e" {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"
   printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/sbxctr.sh"
   chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$(meta_val kind)" = e2e ]
   [ "$(meta_val bats)" = skipped ]
   [ "$(meta_val tests)" = 0 ]
@@ -549,7 +612,8 @@ meta_val() {
 
 # e2e_stub <toml> [case arms]: writes a stub $src/sbxctr.sh that logs
 # "<cwd>|<args>" per call to $BATS_TEST_TMPDIR/calls; init creates the
-# project <code-dir>/demo with sbxctr.toml holding <toml>
+# project <code-dir>/demo with sbxctr.toml holding <toml>, and keep makes a
+# copy with the content $STUB_KEPT (default: kept)
 e2e_stub() {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"
@@ -562,6 +626,10 @@ case "\$1 \${2:-}" in
     while [ \$# -gt 0 ]; do [ "\$1" = --code-dir ] && code=\$2; shift; done
     mkdir -p "\$code/demo"
     cp "$BATS_TEST_TMPDIR/toml" "\$code/demo/sbxctr.toml"
+    ;;
+  "keep "*)
+    mkdir -p sbx-keep/agent.1/home/vscode
+    echo "\${STUB_KEPT-kept}" >"sbx-keep/agent.1/home/vscode/\$2"
     ;;
   ${2:-}
 esac
@@ -587,7 +655,7 @@ build = "elsewhere"
 
 @test "run: SY-02 e2e inits with --base-repo <src> at its HEAD and runs from the project root" {
   e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
   [ "$(meta_val e2e)" = pass ]
   [ "$(meta_val status)" = pass ]
@@ -595,14 +663,16 @@ build = "elsewhere"
   # init may run from any folder; the other steps from the project root
   printf '%s\n' \
     "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-repo $t/src --base-ref $(git -C "$t/src" rev-parse HEAD)" \
-    "$root|pm build" "$root|pm up" "$root|pm test" "$root|pm down" |
+    "$root|pm build" "$root|pm up" "$root|pm test" \
+    "$root|exec sh -c echo kept >/home/vscode/.gh-test-keep" \
+    "$root|keep .gh-test-keep" "$root|pm down" |
     diff -u - <(sed '1s/^[^|]*|/|/' "$t/calls")
   [ ! -e "$root/sandbox" ]
 }
 
 @test "run: BI-01 e2e sets build once in [agent] and [proxy] to the fetched build trees" {
   e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -c '^[[:space:]]*build[[:space:]]*=')" -eq 1 ]
@@ -615,7 +685,7 @@ build = "elsewhere"
 
 @test "run: BI-01 e2e adds [agent] and [proxy] with build when they are missing" {
   e2e_stub $'[project]\nfoo = "x"\n'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
@@ -629,11 +699,42 @@ build = "elsewhere"
   [ "$status" -eq 0 ]
   grep -q '|dk build$' "$BATS_TEST_TMPDIR/calls"
   grep -q '|dk down$' "$BATS_TEST_TMPDIR/calls"
+  # keep is not implemented for docker (KP-03 of docs/spec-cli.md)
+  run grep -c '|keep ' "$BATS_TEST_TMPDIR/calls"
+  [ "$output" = 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+}
+
+@test "run: KP-09 a keep without the right copy fails the cell, and down runs" {
+  e2e_stub "$TOML_SECTIONS"
+  STUB_KEPT=other run_cell podman 'exit 0'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  grep -q '^gh-test: keep made no correct copy' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: KP-09 keep is checked after a failing test, which still fails the cell" {
+  e2e_stub "$TOML_SECTIONS" '"pm test") exit 1 ;;'
+  run_cell podman 'exit 0'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  grep -q '|keep .gh-test-keep$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: a podman cell runs the live tests, and a failure fails the cell" {
+  e2e_stub "$TOML_SECTIONS"
+  GH_TEST_BATS_JOBS=3 run_cell podman 'echo "not ok 1 live"; exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 $BATS_TEST_TMPDIR/src/tests/live" ]
+  grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
 }
 
 @test "run: a failing up skips test, still runs down, and fails the cell" {
   e2e_stub "$TOML_SECTIONS" '"pm up") echo boom; exit 1 ;;'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
   [ "$(meta_val status)" = fail ]
@@ -645,7 +746,7 @@ build = "elsewhere"
 @test "run: a not-implemented build is not-implemented, and down runs" {
   e2e_stub "$TOML_SECTIONS" \
     '"pm build") echo "sbxctr: pm build is not implemented"; exit 1 ;;'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   [ "$(meta_val e2e)" = not-implemented ]
   [ "$(meta_val status)" = not-implemented ]
@@ -657,7 +758,7 @@ build = "elsewhere"
   mkdir -p "$src"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$src/sbxctr.sh"
   chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = error ]
   grep -q '^project folder .*/e2e/code/demo missing$' \

@@ -219,6 +219,7 @@ Project:
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
+  keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
 
 Sandbox (see '$PROG help pm'):
@@ -365,6 +366,13 @@ cmd_info() {
       CI_DESC='Run a command in a running container of this project (default: bash).'
       CI_OPTS=('--service <name>|service: agent (default), proxy, or broker'
         '--|end of options; the rest is the command') ;;
+    keep)
+      CI_USAGE='keep [--service agent|proxy|broker] [--force] <path>...'
+      CI_DESC='Copy files and folders of a container to a new folder in sbx-keep/.
+A path is absolute, or relative to the home folder of the agent.
+A copy can hold credentials.'
+      CI_OPTS=('--service <name>|service: agent (default), proxy, or broker'
+        '--force|allow folders that also hold files of the image' "$con") ;;
     completion)
       CI_USAGE='completion bash|zsh [--aliases <list>] [--write [--force]]'
       CI_DESC='Print the shell completion script, or install it with --write.'
@@ -550,7 +558,7 @@ parse_opts() {
   done
   ARGS=("$@")
   case $display in
-    exec | completion | help | shadow | diff) ;;
+    exec | keep | completion | help | shadow | diff) ;;
     *) [ ${#ARGS[@]} -eq 0 ] || uerr "unexpected argument '${ARGS[0]}'" ;;
   esac
   case $display in
@@ -622,7 +630,7 @@ help_main() {
       else
         uerr "unknown topic '$b'"
       fi ;;
-    init | update | shadow | diff | exec | completion | install | doctor | help | dk | docker | \
+    init | update | shadow | diff | exec | keep | completion | install | doctor | help | dk | docker | \
       build | up | ps | stop | start | down | proxy-restart | broker-restart | broker-check | test)
       [ -z "$b" ] || uerr "unknown topic '$b'"
       print_cmd_help "${a/docker/dk}" ;;
@@ -3757,8 +3765,11 @@ release_lock() {
     warn "cannot remove lock $dir" "$(lock_hint "$dir")"
 }
 
-# Removes the compose override (BI-03) and releases the lock, at exit
+# Removes the staging folders of keep (KP-11) and the compose override
+# (BI-03), and releases the lock, at exit; a further signal must not stop it
 on_exit() {
+  trap '' INT TERM
+  keep_clean || true
   remove_override
   release_lock
 }
@@ -5126,7 +5137,7 @@ init_main() {
   fi
   if [ -e "$dir/.hidden" ]; then st_line ok .hidden Exists
   else
-    init_try .hidden init_put "$dir/.hidden" printf 'mnt-home\nsbx-base\nsbx-local\n'
+    init_try .hidden init_put "$dir/.hidden" printf 'mnt-home\nsbx-base\nsbx-keep\nsbx-local\n'
     st_line ok .hidden Created
   fi
   init_clone
@@ -5255,7 +5266,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff exec completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -5302,6 +5313,10 @@ _sbxctr_pick() {
       _sbxctr_K=words
       if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
       _sbxctr_opt --service; _sbxctr_opt --help ;;
+    keep)
+      _sbxctr_K=words
+      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
+      _sbxctr_opt --service; _sbxctr_opt --force; _sbxctr_opt --console; _sbxctr_opt --help ;;
     completion)
       _sbxctr_K=words
       [[ $prev == --aliases ]] && { _sbxctr_K=none; return 0; }
@@ -5374,7 +5389,7 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff exec completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
+        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts' ;;
@@ -5862,6 +5877,276 @@ exec_main() {
   if [ -t 0 ] && [ -t 1 ]; then flags+=(-t); fi
   ((${#ARGS[@]})) || ARGS=(bash)
   exec podman exec "${flags[@]}" "$NAME.$svc" "${ARGS[@]}"
+}
+
+# --- keep (KP, AD-87) ---
+
+readonly AGENT_HOME=/home/vscode
+# The absolute path of sbx-keep/, set while keep holds the lock and may have a
+# staging folder in it, and the absolute container paths to copy
+KEEP_DIR='' KEEP_PATHS=()
+
+# KP-11: removes every staging folder; the lock makes them ours or leftovers.
+# A copied folder can lack the permissions that rm needs. chmod would follow
+# a symlink given to it, so one is only removed. Never fails, only warns
+keep_clean() {
+  local d
+  [ -n "$KEEP_DIR" ] || return 0
+  for d in "$KEEP_DIR"/.partial.*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    [ -L "$d" ] || chmod -R u+rwx -- "$d" 2>/dev/null || true
+    rm -rf -- "$d" 2>/dev/null || true
+    if [ -e "$d" ] || [ -L "$d" ]; then
+      warn "cannot remove $d" 'remove it by hand; the next keep also tries it'
+    fi
+  done
+  return 0
+}
+
+# Drops double slashes, '.' components, and trailing slashes of the absolute
+# path in variable $1
+keep_normalize() {
+  local -n _p=$1
+  _p=$_p/
+  _p=${_p//+(\/)/\/}
+  while [[ $_p == */./* ]]; do _p=${_p//\/.\//\/}; done
+  clean_slashes "$1"
+}
+
+# KP-04, KP-05: adds the container path that $2 stands for in service $1 to
+# KEEP_PATHS; $3 = 1 (--force) allows folders that also hold image files
+keep_path() {
+  local p=$2 home=${HOME-}
+  [[ $p != *[[:cntrl:]]* ]] ||
+    die "path $(printf '%q' "$p") contains a control character" 'rename it in the container'
+  [[ /$p/ != */../* ]] || uerr "path '$p' contains '..'" 'name an absolute path in the container'
+  if [ "$1" != agent ]; then
+    [[ $p == /* ]] || uerr "path '$p' is not absolute" \
+      'name the full path in the container, for example /tmp/<file>'
+    keep_normalize p
+  else
+    if [[ $p == '~' || $p == \~/* ]]; then p=$AGENT_HOME/${p#\~}
+    elif [[ $p != /* ]]; then p=$AGENT_HOME/$p
+    fi
+    keep_normalize p
+    # the shell expands ~ on the host, so $HOME stands for the agent's home
+    [[ $home != /* ]] || keep_normalize home
+    if [[ $home == /?* && $p/ != "$AGENT_HOME"/* && $p/ == "$home"/* ]]; then
+      p=$AGENT_HOME${p#"$home"}
+    fi
+  fi
+  case $p in
+    / | /proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
+      die "cannot copy $p" 'name a deeper path, outside /proc, /sys, and /dev' ;;
+  esac
+  [[ $p != *'*'* ]] || die "podman cannot copy a path with '*': $p" 'name the folder above it'
+  if [ "$1" = agent ] && (($3 == 0)) && keep_image_path "$p"; then
+    die "$p also holds files of the image" 'name a deeper path, or use --force'
+  fi
+  KEEP_PATHS+=("$p")
+}
+
+# KP-05: succeeds if path $1 of the agent also holds files of the image
+keep_image_path() {
+  [[ $1 == /home || $1 == "$AGENT_HOME" || $1 == "$AGENT_HOME"/@(.config|.local|.local/bin|.cache) ]]
+}
+
+# KP-05: dies if two of KEEP_PATHS are equal or nested
+keep_check_unique() {
+  local i j a b
+  for ((i = 0; i < ${#KEEP_PATHS[@]}; i++)); do
+    for ((j = i + 1; j < ${#KEEP_PATHS[@]}; j++)); do
+      a=${KEEP_PATHS[i]} b=${KEEP_PATHS[j]}
+      [[ $a/ != "$b"/* && $b/ != "$a"/* ]] ||
+        die "paths '$a' and '$b' overlap" 'name only the outer one'
+    done
+  done
+}
+
+# KP-07, KP-08: sets KEEP_RUNNING to the state of container $1 (true or
+# false), and dies if it is missing or a mount overlaps one of KEEP_PATHS
+KEEP_RUNNING=''
+keep_check_container() {
+  local out p m hits rc=0
+  local -a info
+  out=$(podman inspect --type container \
+    --format '{{.State.Running}}{{range .Mounts}}{{"\n"}}{{.Destination}}{{end}}' "$1" 2>/dev/null) || {
+    podman container exists "$1" || rc=$?
+    ((rc != 1)) || die "container $1 does not exist" \
+      "run '$RUN up'; files of a removed container are gone"
+    die "cannot read the state of container $1" "check it with 'podman inspect $1'"
+  }
+  mapfile -t info <<<"$out"
+  KEEP_RUNNING=${info[0]}
+  for p in "${KEEP_PATHS[@]}"; do
+    hits=''
+    for m in "${info[@]:1}"; do
+      clean_slashes m
+      [[ $p/ != "$m"/* && $m/ != "$p"/* ]] || hits+=${hits:+, }$m
+    done
+    [ -z "$hits" ] || die "$p overlaps the mounts of $1: $hits" \
+      'files of a mounted host folder are on the host already; name paths outside the mounts'
+  done
+}
+
+# KP-10: /tmp of service $2 (container $1) is a tmpfs, except in the agent. A
+# stop deletes its files, and podman cp then copies the /tmp of the image
+keep_check_tmp() {
+  local p
+  [[ $2 != agent && $KEEP_RUNNING != true ]] || return 0
+  for p in "${KEEP_PATHS[@]}"; do
+    [[ $p/ != /tmp/* ]] || die "$1 is not running, so its files in /tmp are gone" \
+      'start it, and copy the files while it runs'
+  done
+}
+
+# KP-10: podman cp reads the container path as a glob pattern; prints path $1
+# with a backslash before each special character
+keep_escape() {
+  local p=${1//\\/\\\\} c
+  for c in '[' ']' '?'; do p=${p//"$c"/"\\$c"}; done
+  printf '%s\n' "$p"
+}
+
+# KP-09: creates sbx-keep/ or checks it, only for you, and removes leftovers.
+# A symlink there would lead the copies out of the project
+keep_folder() {
+  local dir=$PROJECT_DIR/sbx-keep
+  [ ! -L "$dir" ] || die "$dir is a symlink" 'move it away'
+  [ ! -e "$dir" ] || [ -d "$dir" ] || die "$dir is not a folder" 'move it away'
+  [ -d "$dir" ] || mkdir -m 0700 -- "$dir" ||
+    die "cannot create $dir" "check that you can write to $PROJECT_DIR"
+  chmod 0700 -- "$dir" || die "cannot set the mode of $dir" 'check that it belongs to you'
+  KEEP_DIR=$dir
+  keep_clean
+}
+
+# KP-10: copies KEEP_PATHS of container $1 to a staging folder, then renames
+# it to $2.<time> and sets KEEP_NAME to that name; on_exit cleans up. podman
+# cp can exit 0 without a copy, so each copy is checked
+KEEP_NAME=''
+keep_copy() {
+  local stage p base n=1
+  stage=$(mktemp -d "$KEEP_DIR/.partial.XXXXXX") ||
+    die "cannot create a folder in $KEEP_DIR" 'check the free space and that you can write there'
+  for p in "${KEEP_PATHS[@]}"; do
+    { mkdir -p -- "$stage${p%/*}" && podman cp "$1:$(keep_escape "$p")" "$stage$p" </dev/null &&
+      [ ! -L "$stage$p" ] && { [ -f "$stage$p" ] || [ -d "$stage$p" ]; }; } ||
+      die "cannot copy $p from $1" \
+        'check the path, also the target of a symlink; files in /tmp of a stopped container are gone'
+  done
+  base=$2.$(date +%Y%m%d-%H%M%S)
+  KEEP_NAME=$base
+  while [ -e "$KEEP_DIR/$KEEP_NAME" ] || [ -L "$KEEP_DIR/$KEEP_NAME" ]; do
+    KEEP_NAME=$base-$((n++))
+  done
+  mv -T -- "$stage" "$KEEP_DIR/$KEEP_NAME" ||
+    die "cannot rename $stage" "check that you can write to $KEEP_DIR"
+}
+
+# KP-13: prints what keeps cp from writing mnt-home/$1, if anything: the
+# target exists, or a folder above it is a symlink or no folder. The agent
+# can plant a symlink there, and cp would write through it
+keep_blocker() {
+  local path=mnt-home rest=$1
+  while [ -n "$rest" ]; do
+    if [ -L "$path" ]; then echo "$path is a symlink"; return; fi
+    if [ -e "$path" ] && [ ! -d "$path" ]; then echo "$path is not a folder"; return; fi
+    path+=/${rest%%/*}
+    if [[ $rest == */* ]]; then rest=${rest#*/}; else rest=''; fi
+  done
+  if [ -e "$path" ] || [ -L "$path" ]; then echo "$path exists"; fi
+}
+
+# KP-13, OUT-06: prints the steps that mount the copies below the agent's
+# home; $1 is the folder that the user is in. A name with a character that a
+# mount line cannot hold gets only a comment
+keep_next_steps() {
+  local p rel copy why parent made=$'\n' top=0
+  local -a cmds=() skipped=() lines=()
+  for p in "${KEEP_PATHS[@]}"; do
+    if [[ $p != "$AGENT_HOME"/* ]] || keep_image_path "$p"; then continue; fi
+    rel=${p#"$AGENT_HOME"/} copy=$(sh_word "sbx-keep/$KEEP_NAME$p")
+    if [[ $rel == *[:\"\\$]* ]]; then
+      skipped+=("# $copy: a mount line cannot hold ':', '\"', '\\', or '\$'")
+      continue
+    fi
+    why=$(keep_blocker "$rel")
+    if [ -n "$why" ]; then
+      cmds+=("# $why; move it away first, then copy $copy to mnt-home/$rel")
+    else
+      parent=mnt-home/$rel parent=${parent%/*}
+      if [ ! -d "$parent" ] && [[ $made != *$'\n'"$parent"$'\n'* ]]; then
+        cmds+=("mkdir -p $(sh_word "$parent")")
+        made+=$parent$'\n'
+      fi
+      cmds+=("cp -a $copy $(sh_word "mnt-home/$rel")")
+    fi
+    if [[ $rel == */* ]]; then lines+=("$(mount_line '#   ' "$rel")"); else top=1; fi
+  done
+  ((${#cmds[@]} + ${#skipped[@]})) || return 0
+  printf '\nNext steps:\n'
+  ((!${#skipped[@]})) || printf '  %s\n' "${skipped[@]}"
+  ((${#cmds[@]})) || return 0
+  [ "$1" = "$PROJECT_DIR" ] || echo "  cd $(sh_word "$PROJECT_DIR")"
+  printf '  %s\n' '# to mount the copies, copy them to mnt-home/:' "${cmds[@]}"
+  if ((${#lines[@]})); then
+    [ -e "$MOUNTS_YAML" ] || echo "  $RUN shadow compose.mounts.yaml"
+    printf '  %s\n' "# add these lines to $MOUNTS_YAML:" "${lines[@]}"
+  fi
+  ((!top)) || echo "  $RUN config mounts"
+  echo "  $RUN up"
+}
+
+# KP: copies files of a container to a new folder in sbx-keep/. It never
+# changes a container, mnt-home/, or the mounts file (KP-14)
+keep_main() {
+  local svc=agent force=0 p ctr cwd hint
+  local -a show=()
+  parse_opts keep keep "$@"
+  # KP-01: before any project lookup
+  if ((${#ARGS[@]} == 0)); then print_cmd_help keep; return; fi
+  ! opt_set --service || svc=${OPTS[--service]}
+  [[ $svc == agent || $svc == proxy || $svc == broker ]] ||
+    uerr "unknown service '$svc'" 'use agent, proxy, or broker'
+  ! opt_set --force || force=1
+  for p in "${ARGS[@]}"; do keep_path "$svc" "$p" "$force"; done
+  keep_check_unique
+  cwd=$(pwd -P)
+  project_paths
+  load_config
+  read_runtime
+  [ "$RUNTIME" != docker ] || dk_main
+  [ "$svc" != broker ] || broker_is_on || broker_off
+  project_name
+  ctr=$NAME.$svc
+  # KP-06: no up or down runs during the copy
+  acquire_lock
+  check_container_folder
+  keep_check_container "$ctr"
+  keep_check_tmp "$ctr" "$svc"
+  keep_folder
+  keep_copy "$ctr" "$svc"
+
+  # KP-12: the paths below the agent's home are shown relative to it
+  for p in "${KEEP_PATHS[@]}"; do
+    [ "$svc" != agent ] || p=${p#"$AGENT_HOME"/}
+    show+=("$p")
+  done
+  st_cols "${show[@]}" -- Copied
+  for p in "${!show[@]}"; do
+    st_line ok "${show[p]}" Copied "sbx-keep/$KEEP_NAME${KEEP_PATHS[p]}"
+  done
+  st_end
+  if [ "$KEEP_RUNNING" = true ]; then
+    # stopping deletes the tmpfs /tmp, the only writable folder of the others
+    hint='do not stop the container for a copy of /tmp; stopping deletes its files'
+    [ "$svc" != agent ] || hint="for a consistent copy, run '$RUN stop', then the same command again"
+    warn "$ctr is running; files that changed during the copy can be inconsistent" "$hint"
+  fi
+  [ "$svc" != broker ] || warn 'the copy can hold a live GitHub token' \
+    'delete it when you no longer need it'
+  [ "$svc" != agent ] || keep_next_steps "$cwd"
 }
 
 # CM-05: before pm down of update --rebuild, sbx-base/ or a build folder below
@@ -6378,6 +6663,7 @@ main() {
     build | up | ps | stop | start | down | proxy-restart | broker-restart | broker-check | test) run_runtime "$group" "$@" ;;
     install) install_main "$@" ;;
     exec) exec_main "$@" ;;
+    keep) keep_main "$@" ;;
     update) update_main "$@" ;;
     shadow) shadow_main "$@" ;;
     diff) diff_main "$@" ;;
