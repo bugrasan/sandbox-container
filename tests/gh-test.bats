@@ -1,11 +1,12 @@
 #!/usr/bin/env bats
 # Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
-# gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
+# gh-test-collect.sh, gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
 DEPS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-deps.sh"
 RUN="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-run.sh"
+COLLECT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-collect.sh"
 
 L4="linux-amd64:podman linux-amd64:docker linux-arm64:podman linux-arm64:docker"
 L5="linux-amd64:unit $L4"
@@ -207,6 +208,68 @@ state() {
 }
 
 # --- gh-test-report.sh -----------------------------------------------
+
+# collect <cells>: runs gh-test-collect.sh on $BATS_TEST_TMPDIR/art
+collect() {
+  run bash "$COLLECT" "$BATS_TEST_TMPDIR/art" "$BATS_TEST_TMPDIR/res" "$1"
+}
+
+@test "collect: several artifacts, one folder each, become one folder per slug" {
+  local art=$BATS_TEST_TMPDIR/art res=$BATS_TEST_TMPDIR/res
+  mkdir -p "$art/gh-test-macos" "$art/gh-test-linux-amd64-unit"
+  echo cell=macos >"$art/gh-test-macos/meta"
+  echo cell=linux-amd64:unit >"$art/gh-test-linux-amd64-unit/meta"
+  collect 'linux-amd64:unit macos'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$res/macos/meta")" = cell=macos ]
+  [ "$(cat "$res/linux-amd64-unit/meta")" = cell=linux-amd64:unit ]
+}
+
+@test "collect: a single artifact without a folder of its own gets its slug (BUG-02)" {
+  make_cell macos pass
+  mv "$BATS_TEST_TMPDIR/res/macos" "$BATS_TEST_TMPDIR/art"
+  collect macos
+  [ "$status" -eq 0 ]
+  run_report macos
+  [ "$(state)" = success ]
+  [[ "$output" == *'| macos | pass |'* ]]
+}
+
+@test "collect: a single artifact goes to its own cell when others gave none" {
+  mkdir -p "$BATS_TEST_TMPDIR/art"
+  echo cell=linux-arm64:podman >"$BATS_TEST_TMPDIR/art/meta"
+  collect 'linux-amd64:unit linux-arm64:podman'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$BATS_TEST_TMPDIR/res")" = linux-arm64-podman ]
+}
+
+@test "collect: a single artifact of an unknown cell, or without meta, is left out" {
+  mkdir -p "$BATS_TEST_TMPDIR/art"
+  echo cell=../../x >"$BATS_TEST_TMPDIR/art/meta"
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+  rm "$BATS_TEST_TMPDIR/art/meta"
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+}
+
+@test "collect: a folder inside a single artifact is not another cell" {
+  local art=$BATS_TEST_TMPDIR/art
+  mkdir -p "$art/gh-test-linux-amd64-podman"
+  echo cell=linux-amd64:unit >"$art/meta"
+  echo cell=linux-amd64:podman >"$art/gh-test-linux-amd64-podman/meta"
+  collect 'linux-amd64:unit linux-amd64:podman'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$BATS_TEST_TMPDIR/res")" = linux-amd64-unit ]
+}
+
+@test "collect: no artifact at all gives an empty result folder" {
+  collect macos
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
+}
 
 @test "report: first line is the marker" {
   make_cell linux-amd64-podman pass

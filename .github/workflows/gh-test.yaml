@@ -267,12 +267,7 @@ jobs:
 
       - name: Build the report
         run: |
-          # One folder per slug: strip the artifact prefix
-          mkdir -p results
-          for d in artifacts/gh-test-*; do
-            [[ -d $d ]] || continue
-            mv "$d" "results/${d#artifacts/gh-test-}"
-          done
+          .github/scripts/gh-test-collect.sh artifacts results "$CELLS"
           .github/scripts/gh-test-report.sh --results results \
             --cells "$CELLS" --pr "$PR" --sha "$SHA" --trigger "$TRIGGER" \
             --run-url "$RUN_URL" --state "$RUNNER_TEMP/state" \
