@@ -1728,7 +1728,9 @@ swap: no swap
 
 ### macOS (Podman machine)
 
-All macOS behavior is untested.
+Only Apple silicon (arm64) is supported.
+No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot run a Podman machine (`docs/spec-gh-test.md`, G9).
+
 - Needs bash 4.3 or later; the macOS default `/bin/bash` is older, so install bash with Homebrew; the script stops with a hint otherwise
 - The script prepends the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`) to `PATH` when they exist, because it uses `realpath -m`, `readlink -f`, and `find -printf`
 - Install the GNU tools and `age` with Homebrew: `brew install bash coreutils findutils gnu-sed age`

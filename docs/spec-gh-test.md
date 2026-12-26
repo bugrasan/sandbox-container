@@ -219,3 +219,20 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - macOS support in `sbxctr.sh`, and the `dk` implementation
 - an automatic "low impact" verdict
 - fork PRs
+
+## G9 – macOS: exempt tests
+
+Only macOS on Apple silicon (arm64) is supported; Intel Macs are neither supported nor tested.
+
+These tests need containers, so they are exempt on the `macos` cell:
+
+| exempt on `macos` | what stays unverified on macOS |
+|---|---|
+| `tests/live` | `keep` with real containers |
+| the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
+
+- Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
+- Evidence: on 2026-12-26, `podman machine start` with Podman 6.2.1 on `macos-26` ended with `krunkit exited unexpectedly with exit code 1`
+- An exempt test does not count as passed: no result of the `macos` cell says anything about containers on a Mac
+- The exemption ends when a runner with virtualization exists, for example a self-hosted Mac on Apple silicon
+- Until then, run them by hand on a Mac (TD-09 in `docs/tech-debt.md`)
