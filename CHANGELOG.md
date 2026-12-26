@@ -27,6 +27,7 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 - Error lines are red on a terminal, and usage errors end with a `hint:` line, which `hints = "off"` drops (AD-86)
 - Errors that had their step in the error text now have it in the hint; the errors about an old Bash, a missing `getopt`, and a sourced script have a hint too
 - On a terminal, output is at most as wide as the terminal, between 80 and 120 columns ([issue #23](https://github.com/bugrasan/sandbox-container/issues/23)): table cells that do not fit are cut and marked with `...`, a path at its start, and messages wrap; `--console plain` and output into a pipe or a file have no limit
+- `ps` shows a narrower table: without the columns COMMAND and CREATED, and with at most 42 characters of the image, so a locked image shows a short digest
 - `hints = "off"` also drops the fix texts of `config validate` and `doctor`, which are hint lines now
 - Unknown sections of a config file are one warning with their line numbers, and so are unknown keys
 - Generated config files write a key as `#key = "..."` and an explanation as `# text`, so the two are easy to tell apart (AD-84)

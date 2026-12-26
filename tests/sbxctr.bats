@@ -89,7 +89,7 @@ teardown() {
     cd "$d"
     run "$SCRIPT" pm ps
     [ "$status" -eq 0 ] || { echo "$d: $output" >&2; return 1; }
-    [ "$(compose_args)" = "ps -a" ]
+    [ "$(compose_args)" = "$PS_ARGS" ]
     [ "$(compose_var SBXI_NAME)" = demo ]
     [[ "$(compose_var COMPOSE_FILE)" == "$BASE/compose.yaml:"* ]]
   done
@@ -257,7 +257,7 @@ installed_copy() {
     run --separate-stderr "$INSTALLED" pm ps
     [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
     [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
-    [ "$(compose_args)" = "ps -a" ]
+    [ "$(compose_args)" = "$PS_ARGS" ]
   done
 }
 
@@ -286,7 +286,7 @@ installed_copy() {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   [[ "$output" == *"$CONF:2: unknown key"*bogus* ]]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
   output_has_error_start "$CONF:2: unknown key"
@@ -326,10 +326,10 @@ installed_copy() {
 
 # --- pm: compose call and exports ---
 
-@test "pm: ps runs docker-compose ps -a without -f options" {
+@test "pm: ps runs docker-compose ps -a with its table format, without -f options" {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
 }
 
 @test "pm: down and up run the matching compose commands" {
@@ -361,7 +361,7 @@ installed_copy() {
   export COMPOSE_PROJECT_NAME=other
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   [ "$(compose_var COMPOSE_PROJECT_NAME)" = "" ]
 }
 
@@ -527,7 +527,7 @@ EOF
 @test "alias: podman, docker, and config work like pm, dk, and cf" {
   run "$SCRIPT" podman ps
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   run "$SCRIPT" docker ps
   [ "$status" -eq 1 ]
   [[ "$output" == *"not implemented yet"* ]]
@@ -662,7 +662,7 @@ EOF
 @test "runtime: top-level commands forward to pm by default" {
   run "$SCRIPT" ps
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   run "$SCRIPT" up
   [ "$status" -eq 0 ]
   [ "$(compose_args)" = "up -d" ]
@@ -699,7 +699,7 @@ EOF
   [[ "$output" == *"not implemented yet"* ]]
   SBXCTR_RUNTIME=podman run "$SCRIPT" ps
   [ "$status" -eq 0 ]
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   SBXCTR_RUNTIME= run "$SCRIPT" ps
   [ "$status" -eq 1 ]
 }
@@ -730,7 +730,7 @@ runtime_is_docker() {
 # Asserts that top-level commands use podman (pm ps succeeds)
 runtime_is_podman() {
   run "$SCRIPT" ps
-  [ "$status" -eq 0 ] && [ "$(compose_args)" = "ps -a" ] ||
+  [ "$status" -eq 0 ] && [ "$(compose_args)" = "$PS_ARGS" ] ||
     { echo "not podman: $status $output" >&2; return 1; }
 }
 
