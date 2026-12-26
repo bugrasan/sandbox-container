@@ -1079,10 +1079,10 @@ compose_var() {
   compose_call | sed -n "s/.* $1=\([^ ]*\).*/\1/p"
 }
 
-# Arguments of docker-compose for ps: a table without the columns COMMAND and
-# CREATED, and with a short image, so that it fits into 120 columns
+# Arguments of docker-compose for ps: a table without the column COMMAND and
+# with a short image, so that it usually fits into 120 columns
 # shellcheck disable=SC2034 # used by the test files
-PS_ARGS='ps -a --format table {{.Name}}\t{{printf "%.42s" .Image}}\t{{.Service}}\t{{.Status}}\t{{.Ports}}'
+PS_ARGS='ps -a --format table {{.Name}}\t{{printf "%.36s" (join (split .Image "sha256:") "")}}\t{{.Service}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}'
 
 # Compose arguments of the last call, e.g. "up -d"
 compose_args() {

@@ -802,7 +802,7 @@ It writes nothing.
 | `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
 | `sbxctr pm up --unsafe` | Start despite failed invariant checks (see "Invariant checks") |
 | `sbxctr pm up --max-runtime=<duration> --revoke-grace=<seconds>` | With the broker on, set the broker run time or the revoke grace for this run only (section 12); both options are optional |
-| `sbxctr pm ps` | List all services; `socket` exits with code 0; IMAGE shows at most 42 characters, `podman ps -a` shows all |
+| `sbxctr pm ps` | List all services; `socket` exits with code 0; IMAGE shows at most 36 characters, `podman ps -a` shows all |
 | `sbxctr pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
 | `sbxctr pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
 | `sbxctr pm down` | Stop and remove everything, including the socket volume (`down -v`) |

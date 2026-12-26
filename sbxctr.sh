@@ -4242,9 +4242,9 @@ pm_exec() {
       set_relative_worktrees
       set_git_identity ;;
     # a locked image shows its whole digest, so the default table is too wide;
-    # 42 characters keep the image names and 7 of the digest
+    # without "sha256:", 36 characters keep our image names and 7 of the digest
     ps) docker-compose ps -a --format \
-      'table {{.Name}}\t{{printf "%.42s" .Image}}\t{{.Service}}\t{{.Status}}\t{{.Ports}}' ;;
+      'table {{.Name}}\t{{printf "%.36s" (join (split .Image "sha256:") "")}}\t{{.Service}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}' ;;
     stop) docker-compose stop ;;
     start)
       if [ "$BROKER" = on ]; then
