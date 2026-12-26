@@ -678,7 +678,7 @@ Next steps:
   lacks_line_re '^sbxctr\.sh: error:' "$stderr"
   lacks_line_re '^error: ' "$stderr"
   [ ! -e "$PROJ/mnt-workspaces/nope" ]
-  [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
+  [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-keep\nsbx-local' ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
   [ -f "$PROJ/sbx-local/SHADOWS" ]
   output_has_line "Next steps:"
@@ -1171,7 +1171,7 @@ active_once() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -d "$HERE/mnt-home" ]
   [ -d "$HERE/mnt-workspaces/worktrees" ]
-  [ "$(cat "$HERE/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
+  [ "$(cat "$HERE/.hidden")" = $'mnt-home\nsbx-base\nsbx-keep\nsbx-local' ]
   [ -f "$HERE/sbxctr.toml" ]
   [ ! -e "$HERE/sbxctr.conf" ]
   [ ! -e "$HERE/.sbxctr" ]

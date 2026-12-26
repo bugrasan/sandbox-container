@@ -1,6 +1,6 @@
 # Handover – `sbxctr keep`
 
-Purpose: plan the command `sbxctr keep` of [issue #65](https://github.com/bugrasan/sandbox-container/issues/65), so that a fresh session can implement it.
+Purpose: the plan of the command `sbxctr keep` of [issue #65](https://github.com/bugrasan/sandbox-container/issues/65); it is implemented.
 The rules are the section KP of `docs/spec-cli.md`; where this plan and KP differ, KP holds.
 The decisions in section 2 are settled.
 They differ from the issue text: `keep` copies files to `sbx-keep/` and changes neither `mnt-home/` nor the mounts.

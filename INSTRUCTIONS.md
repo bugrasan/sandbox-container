@@ -194,7 +194,7 @@ For a key, the first value that is set wins:
 ### Output
 
 Commands that change or check files print one status line per object on stdout, when its step ends, in the form of Docker Compose.
-These commands are `init`, `update`, `shadow`, `config mounts`, `config gen`, `config validate`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
+These commands are `init`, `update`, `shadow`, `keep`, `config mounts`, `config gen`, `config validate`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
@@ -330,7 +330,7 @@ From a repo URL or path, `init` derives two names:
 Without `--here`, `init` stops when the project folder exists: `<dir> exists`.
 Otherwise it works in this order:
 1. `mnt-home/` for the home mount sources (section 5), `mnt-workspaces/worktrees/` for Git worktrees, and `sbx-local/` with an empty `SHADOWS` file (section 4)
-2. `.hidden` with the lines `mnt-home`, `sbx-base`, and `sbx-local`
+2. `.hidden` with the lines `mnt-home`, `sbx-base`, `sbx-keep`, and `sbx-local`
 3. `mnt-workspaces/<repo>/`: the clone of `--repo`
 4. `sbxctr.toml`, the project root marker and project config, with `[project] name`.
    After a successful clone, or when the repo folder exists already, it also sets `[agent] working_dir` to `/workspaces/<repo>`.
@@ -687,7 +687,7 @@ A backup that `--force` writes is named `<file>.bak-<UTC time>`, for example `sb
 ## 5. Home mounts
 
 Files and folders in `<project folder>/mnt-home/` survive container rebuilds, for example agent sessions and caches.
-Other files in `~/` of the container survive `stop` and `start`, but not `down`.
+Other files in `~/` of the container survive `stop` and `start`, but not `down`; `keep` saves a copy of them (see "Keep files of a container").
 `mnt-home/` starts empty; create or copy each entry you need, for example `mnt-home/.claude/` and `mnt-home/.claude.json`.
 Only entries listed in the effective `compose.mounts.yaml` are mounted.
 `sbx-base/compose.mounts.yaml` lists common entries as comments; `config mounts` shadows it to `sbx-local/compose.mounts.yaml` and enables the lines whose source exists.
@@ -744,6 +744,50 @@ Rules for entry lines:
 Warnings:
 - Mounting `.local` or `.config` hides the files of the image in that folder, for example herdr and `hc` in `~/.local/bin` and `~/.config/herdr/config.toml` (see `.devcontainer/base/devcontainer.json` in `bugrasan/devcontainer-base-ai`); mount a deeper path instead
 - Entries may hold credentials or tokens; protecting them is your responsibility
+
+### Keep files of a container (`keep`)
+
+Files that no mount covers are lost with `down`, and with an `up` that recreates the container.
+`keep` copies such files and folders to a new folder in `sbx-keep/` of the project, under their path in the container:
+
+```bash
+sbxctr keep ~/.copilot .config/foo       # the agent's /home/vscode/.copilot and /home/vscode/.config/foo
+sbxctr keep /opt/tool                    # an absolute path in the agent
+sbxctr keep --service proxy /tmp/log     # a file of the proxy
+```
+
+The copy of the first path is `sbx-keep/agent.<yyyymmdd-hhmmss>/home/vscode/.copilot`; all paths of one run share the folder.
+
+- `~/<p>` and `<p>` mean `/home/vscode/<p>` in the agent, never a file on the host or in the current folder; `proxy` and `broker` take only absolute paths
+- `--service` works as in `exec` (section 8)
+- `--force` is needed for `~`, `.config`, `.local`, `.local/bin`, and `.cache`, because they also hold files of the image; better name a deeper path
+- A path that is mounted, lies in a mount, or contains one is refused, also with `--force`: the files of a mounted host folder are on the host already
+- A symlink that you name is copied as the content of its target; symlinks inside a folder stay symlinks
+- When one copy fails, the command keeps none of them
+- It never stops, starts, or changes a container, `mnt-home/`, or the mounts file, and it needs Podman
+
+For a consistent copy, stop the containers first; `keep` works with a stopped container and only warns about a running one:
+
+```bash
+sbxctr stop
+sbxctr keep ~/.copilot
+sbxctr start
+```
+
+Do not stop the containers for a file in `/tmp` of `proxy` or `broker`: stopping deletes it.
+
+To mount a copy, follow the next steps that `keep` prints for paths in the agent's home folder:
+1. Copy it from `sbx-keep/` to the same path in `mnt-home/`.
+   When something exists there, or a folder above it is a symlink, `keep` prints a comment instead of the `cp` command: move that away first, because `cp` could write through a symlink that the agent planted.
+2. For a path with more than one component, such as `.config/foo` or `.local/share/foo`, add the printed line to `sbx-local/compose.mounts.yaml` by hand.
+   Do this before you run `config mounts`, which would add all of `.local` and hide files of the image, and which adds no line for `.config/foo`.
+3. For a top-level entry, such as `.copilot`, run `sbxctr config mounts`.
+4. Run `sbxctr up`; it recreates the agent with the new mounts.
+
+The prepared line for `.config/gh` in `compose.mounts.yaml` ends in `:ro`, so the agent cannot change that folder; the line that `keep` prints has no `:ro`.
+
+A copy can hold credentials, for example the login of an agent, and a copy of the broker's `/tmp` can hold a live GitHub token.
+`sbx-keep/` has mode `0700` and is never mounted; `sbxctr` never deletes a copy, so delete the ones you no longer need.
 
 ## 6. Check the configuration (`config validate`, `config show`)
 
@@ -999,7 +1043,7 @@ Each group has a long and a short name; both run the same code:
 | `config` | `cf` | Show, write, and check the config files; manage mounts |
 
 The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` also work without a group.
-`init`, `update`, `shadow`, `diff`, `exec`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 12).
+`init`, `update`, `shadow`, `diff`, `exec`, `keep`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 12).
 `sbxctr up` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, `sbxctr.toml`, `config.toml`; default `podman`).
 Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `runtime is '<value>'; use podman or docker`.
 No `pm` command has the name of a group, so a name never means two things.
@@ -1219,7 +1263,7 @@ Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
+| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options, including `--base-repo` and `--base-ref`; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
 | `update` | `--base`, `--images`, `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
 | `shadow` | `--ack`, `--help`, then the base file names of the project |
@@ -1231,6 +1275,7 @@ Completed words:
 | `start`, `broker-restart`, `pm start`, `pm broker-restart` | `--max-runtime`, `--revoke-grace`, `--help` |
 | `broker-check`, `pm broker-check` | `--help` |
 | `exec` | `--service` with the values `agent`, `proxy`, and `broker` |
+| `keep` | `--service` with the values `agent`, `proxy`, and `broker`; `--force` and `--console`; no paths |
 | `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
@@ -1722,11 +1767,12 @@ Details are in `docs/spec-gh-test.md`.
 
 ## Backup
 
-Your data lives in four places of the project folder:
+Your data lives in five places of the project folder:
 - `sbxctr.toml`: the project settings
 - `sbx-local/`: your shadows, their ancestors, `SHADOWS`, `IMAGES.lock`, and custom Dockerfiles
 - `mnt-home/`: the home mount sources, which may hold credentials
 - `mnt-workspaces/`: your repos and worktrees
+- `sbx-keep/`: the copies of `keep`, which may hold credentials; it exists only after the first `keep`
 
 `sbx-base/` needs no backup: `sbxctr update` fetches it again, and `MANIFEST` records its source and commit.
 `sbxctr` never deletes these folders; `pm down` removes only containers, the network, and the volume.

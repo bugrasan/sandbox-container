@@ -55,6 +55,7 @@ Project:
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
+  keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
 
 Sandbox (see '$p help pm'):
@@ -304,7 +305,7 @@ assert_getopt_failure() {
 
 @test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update shadow diff exec doctor completion install config cf pm podman dk docker \
+  for w in help init update shadow diff exec keep doctor completion install config cf pm podman dk docker \
     build up ps stop start down proxy-restart broker-restart broker-check test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
@@ -344,7 +345,7 @@ hint: see 'sbxctr.sh help config'" ]
   run --separate-stderr "$SCRIPT" config show --bogus
   assert_usage_error "config show: unknown option '--bogus'" config
   local c
-  for c in init update exec completion install; do
+  for c in init update exec keep completion install; do
     run --separate-stderr "$SCRIPT" "$c" --bogus
     assert_usage_error "$c: unknown option '--bogus'" "$c" ||
       { echo "command: $c" >&2; return 1; }
@@ -499,7 +500,7 @@ plain_installed() {
   export SBXCTR_RUNTIME=lxc SBXCTR_CODE_DIR=/nonexistent/x
   local before args
   before=$(tree_sum "$TMP")
-  for args in "init -h" "init --here -h" "update -h" "exec -h" "completion bash -h" \
+  for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
     "config validate -h" "config mounts -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
     "dk -h" "docker -h" "shadow -h" "diff -h"; do
@@ -883,7 +884,7 @@ EOF
 @test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow "config mounts" "config gen" "config validate" \
+  for words in init update shadow keep "config mounts" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
     broker-restart broker-check "pm test" "pm up"; do
@@ -904,7 +905,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow "config mounts" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update shadow keep "config mounts" "config validate" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart broker-restart broker-check test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
     "pm broker-restart" "pm broker-check" "pm test"; do
@@ -1036,9 +1037,9 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
 all_help_calls() {
   local c
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
-    'help init' 'help update' 'help exec' 'help doctor' 'help completion' 'help install' \
+    'help init' 'help update' 'help exec' 'help keep' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
-    'init -h' 'update -h' 'exec -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
+    'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
     'help shadow' 'help diff' 'shadow -h' 'diff -h'
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"

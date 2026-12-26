@@ -698,10 +698,11 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - KP-04 Paths of the agent: `~`, `~/<p>`, `<p>`, and `$HOME` or `$HOME/<p>` of the host stand for `/home/vscode` and `/home/vscode/<p>`
   - order: `/home/vscode` and paths below it stay as they are; then `$HOME` is replaced, only on a component boundary; an empty `HOME` or `/` replaces nothing
   - any other absolute path is a path in the container
+  - an empty path of the agent stands for its home folder
   - for `proxy` and `broker` only absolute paths are valid, and `$HOME` is not replaced: `path '<p>' is not absolute` with the hint `name the full path in the container, for example /tmp/<file>`, exit 2
   - double slashes, `.` components, and trailing slashes are dropped; a `..` component is an error: `path '<p>' contains '..'`, exit 2
 - KP-05 Refused paths, each exit 1:
-  - `/`, `/proc`, `/sys`, `/dev`, and everything below the last three, also with `--force`: `cannot copy <path>`
+  - `/`, `/proc`, `/sys`, `/dev`, and everything below the last three, also with `--force`: `cannot copy <path>` with the hint `name a deeper path, outside /proc, /sys, and /dev`
   - a path with a control character; the message shows it quoted
   - two paths that are equal or nested: `paths '<a>' and '<b>' overlap` with the hint `name only the outer one`
   - of the agent, without `--force`: `/home`, `/home/vscode`, and `.config`, `.local`, `.local/bin`, and `.cache` in it: `<path> also holds files of the image` with the hint `name a deeper path, or use --force`
@@ -729,6 +730,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - per copy: `mkdir -p` of the parent when it is missing, then `cp -a <copy> mnt-home/<p>`
   - when `mnt-home/<p>` exists, or a folder above it is a symlink, a comment replaces the commands and says to move it away first: a symlink that the agent planted there would lead `cp` to a file outside the project
   - a name that a mount line cannot hold (`:`, `"`, `\`, or `$`) gets a comment instead
+  - a copy with a comment instead of `cp` still gets its mount line and the commands below; when no name fits a mount line, only the comments appear
   - for paths with more than one component: `<RUN> shadow compose.mounts.yaml` when `sbx-local/compose.mounts.yaml` is missing, then the exact mount lines as comments, before `config mounts`, which would otherwise add the whole top-level folder
   - `<RUN> config mounts` when a copy has one component, and `<RUN> up` last
 - KP-14 It never starts, stops, pauses, or recreates a container, and changes neither `mnt-home/` nor the mounts file
@@ -883,7 +885,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
 
 The layout, file formats, and messages of the new behavior are in `docs/spec-layout-v2.md`; this section names the command-line changes.
 
-- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts
+- V7-01 Replaces TL-01 (list of first words): `help`, `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts
 - V7-02 Replaces H-12 (short help), verbatim:
 
   ```text
@@ -895,6 +897,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
     shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
     diff           3-way diff of a shadow, its ancestor, and the base file
     exec           run a command in a container (default: bash in agent)
+    keep           copy files of a container to a new folder in sbx-keep/
     doctor         check the tools and settings on this host
 
   Sandbox (see 'sbxctr help pm'):

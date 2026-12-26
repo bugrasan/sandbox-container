@@ -31,7 +31,7 @@ assert_layout() {
   local d=$1
   [ "$(entries "$d")" = ".hidden mnt-home mnt-workspaces sbx-base sbx-local sbxctr.toml " ] ||
     { echo "entries: $(entries "$d")" >&2; return 1; }
-  [ "$(cat "$d/.hidden")" = $'mnt-home\nsbx-base\nsbx-local' ]
+  [ "$(cat "$d/.hidden")" = $'mnt-home\nsbx-base\nsbx-keep\nsbx-local' ]
   [ -d "$d/mnt-home" ]
   [ -d "$d/mnt-workspaces/worktrees" ]
   [ -z "${2-}" ] || [ -d "$d/mnt-workspaces/$2/.git" ]
@@ -2061,6 +2061,7 @@ Project:
   shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
   diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
+  keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
 
 Sandbox (see 'sbxctr help pm'):
