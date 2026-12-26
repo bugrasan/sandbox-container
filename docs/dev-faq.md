@@ -239,7 +239,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why does `keep` copy to a staging folder first?**
 - `podman cp` that fails leaves a partial copy, so a folder in `sbx-keep/` without `.partial.` in its name is always complete (KP-10, KP-11)
-- `podman cp` can also exit 0 and copy nothing, so `keep` checks that each copy exists (checked with Podman 4.9.3)
+- `podman cp` can also exit 0 and copy nothing, so `keep` checks that each copy exists (checked with Podman 6.2.1 and a symlink to `/proc`)
 
 ## Podman specifics
 
@@ -358,10 +358,13 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Which tests use real containers?**
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
-- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing Podman or image fails the run, and nothing is skipped
-- All tests of `keep` are there; one of them needs Podman 6.2, because `podman ps` of 4.9.3 does not know the format `.Label` that `sbxctr` uses
+- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `sbxctr.sh`) or a missing image fails the run, and nothing is skipped
+- All tests of `keep` are there
 - `/gh-test podman` runs it on the Podman cells
-- The macOS cell does not run it: GitHub's arm64 macOS runners do not support nested virtualization, which `podman machine` needs ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)); run it on a Mac before a release
+- The macOS cell of `gh-test` cannot run it, because no GitHub-hosted Mac can run Podman 6.2 with containers:
+  - arm64: nested virtualization is not supported ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)); a trial on `macos-26` with Podman 6.2.1 ended with `krunkit exited unexpectedly with exit code 1` at `podman machine start`
+  - Intel: Homebrew has Podman 6 for macOS on arm64 only ([formula](https://formulae.brew.sh/api/formula/podman.json))
+  - It needs a self-hosted arm64 Mac as a runner, or a run by hand on a Mac
 - The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman
 
 **What do `doctor-before.txt` and `doctor-after.txt` show?**

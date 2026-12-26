@@ -14,7 +14,14 @@ setup_file() {
   export IMAGE=${KEEP_IMAGE:-docker.io/library/debian:trixie-slim}
   # root could read and remove every file, so the tests of modes would not test
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
-  podman info >/dev/null
+  # an unsupported Podman proves nothing; the minimum comes from sbxctr.sh
+  local min have
+  min=$(sed -n 's/^readonly PODMAN_MIN=//p' "$SBXCTR")
+  have=$(podman info --format '{{.Version.Version}}')
+  if [ -z "$min" ] || [ "$(printf '%s\n' "$min" "$have" | sort -V | head -n 1)" != "$min" ]; then
+    echo "Podman '$have' is not supported; the live tests need '$min' or later" >&2
+    return 1
+  fi
   podman image exists "$IMAGE" || podman pull -q "$IMAGE"
   # A project as init makes it from this checkout. init also locks the images
   # of the sandbox, which the tests do not use, so only that part may fail
@@ -25,6 +32,9 @@ setup_file() {
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
   [ -f sbx-base/MANIFEST ]
 }
+
+# sbx-base/ is read-only, which would keep bats from removing it
+teardown_file() { chmod -R u+rwx "$BATS_FILE_TMPDIR" || true; }
 
 # One project per test; the tests start the containers that they need
 setup() {
