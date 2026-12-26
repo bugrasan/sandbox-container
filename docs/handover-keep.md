@@ -86,7 +86,7 @@ Next steps:
 
 ### Engine
 
-Tested with Podman 4.9.3 on Linux; the project requires 6.2, so L1 repeats the tests there.
+`tests/live/keep.bats` and a check by hand (F19) confirm these with rootless Podman 6.2.1 on Linux, except for a paused container (F7), setuid (F10), and writing through a symlink at the target (F9), which are not tested with 6.2.
 
 - F7 `podman cp` works with a running, a stopped, and a paused container
 - F8 A failed copy leaves a partial target and exits with 125, so the copy needs a staging folder
@@ -184,7 +184,7 @@ Work on one feature branch, and write the tests of each step before its code.
 
 ## 8. Tests
 
-New file `tests/sbxctr-keep.bats`.
+New file `tests/live/keep.bats`: every test runs with a real Podman and real containers, and none with a fake `podman`.
 The `podman` stub in `tests/sbxctr-helpers.bash` needs `cp` and `inspect`; `cp` copies from a fake container folder and can fail after a partial copy.
 Per `CLAUDE.md`, run only the new tests, and the full suite only on request.
 

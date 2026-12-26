@@ -724,10 +724,10 @@ build = "elsewhere"
 
 @test "run: a podman cell runs the live tests, and a failure fails the cell" {
   e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'echo "not ok 1 live"; exit 1'
+  GH_TEST_BATS_JOBS=3 run_cell podman 'echo "not ok 1 live"; exit 1'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
-  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "$BATS_TEST_TMPDIR/src/tests/live" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 $BATS_TEST_TMPDIR/src/tests/live" ]
   grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
   grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
 }

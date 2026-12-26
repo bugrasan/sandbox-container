@@ -12,3 +12,10 @@
 ## Testing
 - Run only the tests newly created for the requested code changes.
 - Run the full test suite only when the user explicitly requests it.
+
+## macOS
+- Supported: macOS on Apple silicon (arm64) only
+- Never add, run, or propose a test, a trial, or a CI job for macOS on Intel
+- GitHub's macOS runners cannot run containers, so tests that need them are exempt there (`docs/spec-gh-test.md`, G9)
+- Exempt is its own result: it counts neither as passed nor as failed
+- Keep the exempt tests up to date with each change, and able to run on macOS: the user runs them by hand on a Mac and reports the results for fixing

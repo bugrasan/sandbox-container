@@ -151,7 +151,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
        - `<src>/sbxctr.sh exec sh -c "echo kept >/home/vscode/.gh-test-keep"` creates a file in the agent, and `<src>/sbxctr.sh keep .gh-test-keep` copies it
        - exactly one `sbx-keep/agent.*/home/vscode/.gh-test-keep` must exist and hold `kept`; anything else fails the e2e
-     - the live tests, `bats <src>/tests/live`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
+     - the live tests, `bats --jobs <n> <src>/tests/live`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
@@ -219,3 +219,23 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - macOS support in `sbxctr.sh`, and the `dk` implementation
 - an automatic "low impact" verdict
 - fork PRs
+
+## G9 – macOS: exempt tests
+
+Only macOS on Apple silicon (arm64) is supported; Intel Macs are neither supported nor tested.
+
+These tests need containers, so they are exempt on the `macos` cell:
+
+| exempt on `macos` | what stays unverified on macOS |
+|---|---|
+| `tests/live` | `keep` with real containers |
+| the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
+
+- Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
+- Evidence: on 2026-12-26, `podman machine start` with Podman 6.2.1 on `macos-26` ended with `krunkit exited unexpectedly with exit code 1`
+- Exempt is its own result: it counts neither as passed nor as failed, so no result of the `macos` cell says anything about containers on a Mac
+- The exemption ends when a runner with virtualization exists, for example a self-hosted Mac on Apple silicon
+- Until then, a user runs them by hand on a Mac (`docs/dev-faq.md`) and reports the results; each change keeps these tests up to date and able to run on macOS
+
+One test of `tests/live` is exempt on every Mac, also by hand, and shows as skipped there:
+- "KP-07 a container that podman lists but cannot inspect is an error": it needs a container storage of its own, but on macOS the storage is inside the Podman machine
