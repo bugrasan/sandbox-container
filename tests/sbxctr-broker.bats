@@ -552,7 +552,7 @@ hint: set [broker] enabled = "on" in sbxctr.toml or config.toml' ] || { echo "$o
   run "$SCRIPT" pm down
   [ "$(compose_args)" = "down -v" ]
   run "$SCRIPT" pm ps
-  [ "$(compose_args)" = "ps -a" ]
+  [ "$(compose_args)" = "$PS_ARGS" ]
   : >"$STUB_LOG"
   run "$SCRIPT" pm build
   [ "$status" -eq 0 ]

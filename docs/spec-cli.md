@@ -848,6 +848,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - an alias dropped from the list keeps its old link
   - a plain file `<dir>/sbxctr` from an older install counts as existing (IM-09) and is replaced by the symlink only with `--force`
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
+- IM-16 `ps` runs `docker-compose ps -a --format <table>` with the columns NAME, IMAGE (without `sha256:`, at most 36 characters, so a digest is short), SERVICE, CREATED, STATUS, and PORTS, in every console form; the output of Compose passes through unchanged (OUT-09)
 - IM-14 `down --now` (`pm down`, `pm podman down`, `down`, and the aliases of the group)
   - syntax: `pm down [--now]`; `--now` is a flag without a value; `down` without it runs exactly `docker-compose down -v`, with no `--timeout`; `stop` is unchanged
   - with `--now` the command runs `docker-compose down -v --timeout <n>`, where `<n>` is the setting `down_now_timeout` (default `3`)
