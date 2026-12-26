@@ -255,6 +255,16 @@ collect() {
   [ -z "$(ls "$BATS_TEST_TMPDIR/res")" ]
 }
 
+@test "collect: a folder inside a single artifact is not another cell" {
+  local art=$BATS_TEST_TMPDIR/art
+  mkdir -p "$art/gh-test-linux-amd64-podman"
+  echo cell=linux-amd64:unit >"$art/meta"
+  echo cell=linux-amd64:podman >"$art/gh-test-linux-amd64-podman/meta"
+  collect 'linux-amd64:unit linux-amd64:podman'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$BATS_TEST_TMPDIR/res")" = linux-amd64-unit ]
+}
+
 @test "collect: no artifact at all gives an empty result folder" {
   collect macos
   [ "$status" -eq 0 ]

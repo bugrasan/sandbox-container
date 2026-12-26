@@ -11,20 +11,21 @@ artifacts=$1 results=$2
 read -r -a ids <<<"$3"
 
 mkdir -p "$results"
-found=false
-for d in "$artifacts"/gh-test-*; do
-  [[ -d $d ]] || continue
-  found=true
-  mv "$d" "$results/${d#"$artifacts"/gh-test-}"
-done
 
 # actions/download-artifact extracts a single artifact without a folder of its
-# own; its meta names the cell, which must be one of this run (untrusted text)
-if ! $found && [[ -f $artifacts/meta ]]; then
+# own; its meta names the cell, which must be one of this run (untrusted text).
+# This comes first: a folder inside that artifact is never another cell
+if [[ -f $artifacts/meta ]]; then
   for id in "${ids[@]}"; do
     if grep -qxF -- "cell=$id" "$artifacts/meta"; then
       mv "$artifacts" "$results/${id//:/-}"
       break
     fi
   done
+  exit 0
 fi
+
+for d in "$artifacts"/gh-test-*; do
+  [[ -d $d ]] || continue
+  mv "$d" "$results/${d#"$artifacts"/gh-test-}"
+done
