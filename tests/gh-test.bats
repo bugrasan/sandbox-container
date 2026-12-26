@@ -582,12 +582,12 @@ meta_val() {
   [ ! -e "$BATS_TEST_TMPDIR/out/e2e.log" ]
 }
 
-@test "run: an e2e cell runs no bats and has kind e2e" {
+@test "run: an e2e cell runs only the live tests of bats and has kind e2e" {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"
   printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/sbxctr.sh"
   chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$(meta_val kind)" = e2e ]
   [ "$(meta_val bats)" = skipped ]
   [ "$(meta_val tests)" = 0 ]
@@ -655,7 +655,7 @@ build = "elsewhere"
 
 @test "run: SY-02 e2e inits with --base-repo <src> at its HEAD and runs from the project root" {
   e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
   [ "$(meta_val e2e)" = pass ]
   [ "$(meta_val status)" = pass ]
@@ -672,7 +672,7 @@ build = "elsewhere"
 
 @test "run: BI-01 e2e sets build once in [agent] and [proxy] to the fetched build trees" {
   e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -c '^[[:space:]]*build[[:space:]]*=')" -eq 1 ]
@@ -685,7 +685,7 @@ build = "elsewhere"
 
 @test "run: BI-01 e2e adds [agent] and [proxy] with build when they are missing" {
   e2e_stub $'[project]\nfoo = "x"\n'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
@@ -702,11 +702,12 @@ build = "elsewhere"
   # keep is not implemented for docker (KP-03 of docs/spec-cli.md)
   run grep -c '|keep ' "$BATS_TEST_TMPDIR/calls"
   [ "$output" = 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
 }
 
 @test "run: KP-09 a keep without the right copy fails the cell, and down runs" {
   e2e_stub "$TOML_SECTIONS"
-  STUB_KEPT=other run_cell podman 'exit 1'
+  STUB_KEPT=other run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
   grep -q '^gh-test: keep made no correct copy' "$BATS_TEST_TMPDIR/out/e2e.log"
@@ -715,15 +716,25 @@ build = "elsewhere"
 
 @test "run: KP-09 keep is checked after a failing test, which still fails the cell" {
   e2e_stub "$TOML_SECTIONS" '"pm test") exit 1 ;;'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
   grep -q '|keep .gh-test-keep$' "$BATS_TEST_TMPDIR/calls"
 }
 
+@test "run: a podman cell runs the live tests, and a failure fails the cell" {
+  e2e_stub "$TOML_SECTIONS"
+  run_cell podman 'echo "not ok 1 live"; exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "$BATS_TEST_TMPDIR/src/tests/live" ]
+  grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
 @test "run: a failing up skips test, still runs down, and fails the cell" {
   e2e_stub "$TOML_SECTIONS" '"pm up") echo boom; exit 1 ;;'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
   [ "$(meta_val status)" = fail ]
@@ -735,7 +746,7 @@ build = "elsewhere"
 @test "run: a not-implemented build is not-implemented, and down runs" {
   e2e_stub "$TOML_SECTIONS" \
     '"pm build") echo "sbxctr: pm build is not implemented"; exit 1 ;;'
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 0 ]
   [ "$(meta_val e2e)" = not-implemented ]
   [ "$(meta_val status)" = not-implemented ]
@@ -747,7 +758,7 @@ build = "elsewhere"
   mkdir -p "$src"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$src/sbxctr.sh"
   chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 1'
+  run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = error ]
   grep -q '^project folder .*/e2e/code/demo missing$' \

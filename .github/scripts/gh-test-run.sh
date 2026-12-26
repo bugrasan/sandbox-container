@@ -257,6 +257,8 @@ run_e2e() {
     # exec and keep have no group form, and keep needs podman (KP-03)
     [[ $group != pm ]] || e2e_keep || true
   fi
+  # Tests with containers of their own (KP); they need podman, not the sandbox
+  [[ $group != pm ]] || e2e_step bats "$src/tests/live" || true
   # The sandbox is always taken down, whatever the outcome or budget
   timeout -k 10s 120s "$src/sbxctr.sh" "$group" down >>"$out/e2e.log" 2>&1 ||
     true
