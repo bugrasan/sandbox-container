@@ -356,6 +356,13 @@ Statements marked "unverified" or "untested" have not been run.
 - Locally: `TMPDIR=/tmp/bt bats --jobs "$(nproc)" tests`; a short `TMPDIR` keeps socket paths under the length limit
 - A file that cannot run its tests in parallel sets `BATS_NO_PARALLELIZE_WITHIN_FILE=true`
 
+**Which tests use real containers?**
+- `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
+- Run it with `bats tests/live`; a missing Podman or image fails the run, and nothing is skipped
+- `/gh-test podman` runs it on the Podman cells
+- The macOS cell does not run it: GitHub's arm64 macOS runners do not support nested virtualization, which `podman machine` needs ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)); run it on a Mac before a release
+- The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman
+
 **What do `doctor-before.txt` and `doctor-after.txt` show?**
 - The output of `sbxctr.sh doctor` on the runner before and after the install, in each cell artifact (AD-49)
 - They never fail the cell; compare them when the install breaks

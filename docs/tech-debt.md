@@ -83,8 +83,9 @@ TD-10 is a workaround for an upstream defect and links it.
 
 - The macOS path (Bash 4.3 check, Homebrew GNU tools on `PATH`, Podman machine socket lookup, `doctor`) was written from documentation only
 - The tests stub `uname`, `brew`, and `podman`; no macOS host and no Podman machine ran the script
+- `tests/live` covers `keep` with real containers on Linux; it has not run on a Mac, and GitHub's arm64 macOS runners cannot run it (`docs/dev-faq.md`)
 - Bind mounts rely on the machine's default share of `$HOME` ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html)); mounts outside `$HOME` are untested
-- Fix: run `pm up` and the acceptance tests AT-B01 to AT-B07 on a Mac (FUT-07)
+- Fix: run `pm up` and the acceptance tests AT-B01 to AT-B07 and `bats tests/live` on a Mac (FUT-07)
 - Decision: [AD-37](arch-decisions.md#ad-37--macos-runs-through-homebrew-gnu-tools-and-a-podman-machine)
 
 ## TD-10 – Linux test runners replace uutils with GNU coreutils
