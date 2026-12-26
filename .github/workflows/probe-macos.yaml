@@ -1,0 +1,55 @@
+# Temporary: can a GitHub macOS runner run a Podman machine? Removed before the merge
+name: probe-macos
+on:
+  push:
+    branches: [claude/gh-test-macos-podman]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-26-intel, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Host
+        run: |
+          sw_vers; uname -m; sysctl kern.hv_support hw.ncpu hw.memsize || true
+          sysctl machdep.cpu.features 2>/dev/null | grep -o VMX || true
+      - name: Tools
+        run: |
+          brew install bash coreutils findutils gnu-sed gnu-getopt bats-core 2>&1 | tail -3
+      - name: Podman
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $(uname -m) == arm64 ]]; then
+            brew install podman 2>&1 | tail -3
+          else
+            # Podman 6 has no Intel build: take the newest release with one
+            for tag in $(gh release list -R containers/podman --exclude-pre-releases -L 60 --json tagName --jq '.[].tagName'); do
+              a=$(gh release view "$tag" -R containers/podman --json assets --jq '.assets[].name' | grep -E 'installer-macos-(amd64|universal)\.pkg$' | head -n 1) || a=
+              [[ -z $a ]] || break
+            done
+            echo "release $tag asset $a"
+            gh release download "$tag" -R containers/podman -p "$a" -D "$RUNNER_TEMP"
+            sudo installer -pkg "$RUNNER_TEMP/$a" -target /
+            echo /opt/podman/bin >>"$GITHUB_PATH"
+          fi
+      - name: Machine
+        run: |
+          podman --version
+          time podman machine init --cpus 3 --memory 4096 --disk-size 30
+          time podman machine start --log-level=info 2>&1 | tail -40
+          podman info --format '{{.Host.Arch}} server {{.Version.Version}} rootless {{.Host.Security.Rootless}}'
+          time podman run --rm docker.io/library/debian:trixie-slim uname -a
+      - name: Live tests
+        run: |
+          export PATH="$(brew --prefix)/bin:$PATH"
+          bash --version | head -1; echo "TMPDIR=$TMPDIR"
+          time bats --timing tests/live
