@@ -2,7 +2,7 @@
 
 Purpose: plan the command `sbxctr keep` of [issue #65](https://github.com/bugrasan/sandbox-container/issues/65), so that a fresh session can implement it.
 Nothing is implemented yet.
-The decisions in section 2 are settled, except those marked "default", which nobody has confirmed yet.
+The decisions in section 2 are settled.
 They differ from the issue text: `keep` copies files to `sbx-keep/` and changes neither `mnt-home/` nor the mounts.
 
 Basis: `sbxctr.sh` at commit `bc8f729`; the line numbers refer to it.
@@ -52,7 +52,7 @@ Next steps:
 - D9 The command exists at top level only, like `exec`
 - D10 `keep` only copies; it prints the steps to mount a copy and does not run them
 - D11 Folder: `sbx-keep/<service>.<yyyymmdd-hhmmss>/<path in the container>`; all paths of one run share it
-  - Default: the time is the local time of the host, and a second run in the same second gets the suffix `-1`
+  - The time is the local time of the host, and a second run in the same second gets the suffix `-1`
 - D12 Absolute paths work in every container; `/`, `/proc`, `/sys`, `/dev`, and everything below the last three are refused, also with `--force`
   - `~/<p>` and `<p>` work only for the agent
 - D13 Option `--service agent|proxy|broker` as in `exec`; the default is `agent`
@@ -60,7 +60,7 @@ Next steps:
 - D14 A path that is mounted, lies in a mount, or contains one is refused, also with `--force`
   - So `keep --force ~` fails as soon as the project mounts any home folder; the error lists the mounts
 - D15 A path that is a symlink is accepted: the copy holds the content of its target, under the name of the symlink
-- D16 Default: copies stay until you delete them; `sbxctr` never deletes one
+- D16 Copies stay until you delete them; `sbxctr` never deletes one
 
 ## 3. Findings
 
