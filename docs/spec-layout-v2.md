@@ -23,12 +23,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 ## LY – layout
 
-- LY-01 The project root holds `sbxctr.toml`, `.hidden`, and four folders:
+- LY-01 The project root holds `sbxctr.toml`, `.hidden`, and four folders; `keep` adds a fifth, `sbx-keep/`:
 
   ```text
   <root>/
   ├── sbxctr.toml
-  ├── .hidden                    # mnt-home, sbx-base, sbx-local
+  ├── .hidden                    # mnt-home, sbx-base, sbx-keep, sbx-local
   ├── mnt-home/                  # entries → /home/vscode/<target>
   ├── mnt-workspaces/            # → /workspaces (one bind mount, read-write)
   │   ├── <repo>/                # [agent] working_dir may point into one of them
@@ -42,6 +42,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   │   ├── compose.mounts.yaml
   │   ├── squid.conf
   │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
+  ├── sbx-keep/                  # copies of keep (KP), mode 0700; never mounted
+  │   └── <service>.<yyyymmdd-hhmmss>/
   └── sbx-local/
       ├── SHADOWS
       ├── IMAGES.lock            # image digests (IM-05, UL)
@@ -57,7 +59,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts the resolved `squid.conf` read-only
 - LY-06 Write protection: after a fetch, every file in `sbx-base/` has mode `0444` and the folder `0555`
   - `update` gives the folder `u+w` back only to remove it (SY-06)
-- LY-07 `.hidden` lists `mnt-home`, `sbx-base`, and `sbx-local`, one per line
+- LY-07 `.hidden` lists `mnt-home`, `sbx-base`, `sbx-keep`, and `sbx-local`, one per line
 
 ## RS – resolution of base files (D9)
 
