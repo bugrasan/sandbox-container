@@ -516,6 +516,7 @@ runtime = "docker"/' sbxctr.toml
 }
 
 @test "KP-07 a container that podman lists but cannot inspect is an error" {
+  [ "$(uname)" != Darwin ] || skip 'exempt on macOS: the storage is inside the Podman machine'
   # The image is in an additional image store that is then gone from the
   # settings; a storage of its own keeps the storage of the user as it is
   local s=$BATS_TEST_TMPDIR/store shared driver

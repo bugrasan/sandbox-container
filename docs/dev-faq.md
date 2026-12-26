@@ -358,10 +358,18 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Which tests use real containers?**
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
-- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `sbxctr.sh`) or a missing image fails the run, and nothing is skipped
+- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `sbxctr.sh`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
+
+**How do I run the container tests by hand on a Mac?**
+- Only on Apple silicon, with the tools of `INSTRUCTIONS.md` (macOS), `bats-core` from Homebrew, and a running Podman machine
+- In the repository folder: `{ sw_vers; podman version; bats tests/live; } 2>&1 | tee live-macos.log`
+- Report the file `live-macos.log`; it holds the versions and the output of each failed test
+- These tests have not run on a Mac yet, so a failure can also come from the test itself
+
+**What do the other tests check?**
 - The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman
 
 **What do `doctor-before.txt` and `doctor-after.txt` show?**

@@ -233,6 +233,9 @@ These tests need containers, so they are exempt on the `macos` cell:
 
 - Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
 - Evidence: on 2026-12-26, `podman machine start` with Podman 6.2.1 on `macos-26` ended with `krunkit exited unexpectedly with exit code 1`
-- An exempt test does not count as passed: no result of the `macos` cell says anything about containers on a Mac
+- Exempt is its own result: it counts neither as passed nor as failed, so no result of the `macos` cell says anything about containers on a Mac
 - The exemption ends when a runner with virtualization exists, for example a self-hosted Mac on Apple silicon
-- Until then, run them by hand on a Mac (TD-09 in `docs/tech-debt.md`)
+- Until then, a user runs them by hand on a Mac (`docs/dev-faq.md`) and reports the results; each change keeps these tests up to date and able to run on macOS
+
+One test of `tests/live` is exempt on every Mac, also by hand, and shows as skipped there:
+- "KP-07 a container that podman lists but cannot inspect is an error": it needs a container storage of its own, but on macOS the storage is inside the Podman machine
