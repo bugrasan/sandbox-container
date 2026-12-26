@@ -1008,7 +1008,13 @@ if [ -n "${STUB_ROOTFS-}" ]; then
       [ ! -f "$ctr/cp.n" ] || n=$(<"$ctr/cp.n")
       echo $((n + 1)) >"$ctr/cp.n"
       [ "${STUB_CP_EMPTY:-0}" != 1 ] || exit 0
-      src=$STUB_ROOTFS/${2%%:*}${2#*:}
+      # podman reads the container path as a glob: it refuses '*', and only a
+      # backslash makes the other special characters literal
+      p=${2#*:}
+      [[ $p != *'*'* ]] || { echo 'Error: could not be found' >&2; exit 125; }
+      p=$(compgen -G "$STUB_ROOTFS/${2%%:*}$p" | head -n 1) || p=''
+      [ -n "$p" ] || { echo 'Error: could not be found' >&2; exit 125; }
+      src=$p
       if [ -n "${STUB_CP_LINK-}" ]; then ln -s "$STUB_CP_LINK" "$3"; exit 0; fi
       # like podman, follows a symlink given as the path, and no other one
       cp -aH -- "$src" "$3" || exit 125

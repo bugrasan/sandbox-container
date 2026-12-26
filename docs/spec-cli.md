@@ -704,6 +704,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - KP-05 Refused paths, each exit 1:
   - `/`, `/proc`, `/sys`, `/dev`, and everything below the last three, also with `--force`: `cannot copy <path>` with the hint `name a deeper path, outside /proc, /sys, and /dev`
   - a path with a control character; the message shows it quoted
+  - a path with `*`: `podman cannot copy a path with '*': <path>` with the hint `name the folder above it`
   - two paths that are equal or nested: `paths '<a>' and '<b>' overlap` with the hint `name only the outer one`
   - of the agent, without `--force`: `/home`, `/home/vscode`, and `.config`, `.local`, `.local/bin`, and `.cache` in it: `<path> also holds files of the image` with the hint `name a deeper path, or use --force`
 - KP-06 It takes the project lock (CMD-33 of `docs/spec-gh-token-broker.md`), so that no `up` or `down` runs during the copy, and then runs the check of CM-11
@@ -717,6 +718,8 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - `sbx-keep` that is a symlink or no folder is an error with the hint `move it away`; it gets mode `0700` on every run
 - KP-10 The copy uses `podman cp` with an absolute target in the staging folder `sbx-keep/.partial.<random>/`, which is renamed when all copies are complete
   - a symlink given as the path is followed inside the container; symlinks inside a folder are copied as symlinks
+  - `podman cp` reads the container path as a glob pattern, so `[`, `]`, `?`, and `\` in it are escaped
+  - `/tmp` and paths below it in a stopped `proxy` or `broker` are refused: `<name>.<service> is not running, so its files in /tmp are gone` with the hint `start it, and copy the files while it runs`; `podman cp` would copy the `/tmp` of the image and exit 0
   - each copy must exist and be a regular file or a folder, not a symlink: `podman cp` can exit 0 without a copy
   - failure: `cannot copy <path> from <name>.<service>`, exit 1, with the hint `check the path, also the target of a symlink; files in /tmp of a stopped container are gone`
 - KP-11 All or nothing: after a failure, INT, or TERM no staging folder and no lock is left, also with copied folders that you cannot read or write

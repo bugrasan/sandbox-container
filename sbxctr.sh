@@ -5936,6 +5936,7 @@ keep_path() {
     / | /proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
       die "cannot copy $p" 'name a deeper path, outside /proc, /sys, and /dev' ;;
   esac
+  [[ $p != *'*'* ]] || die "podman cannot copy a path with '*': $p" 'name the folder above it'
   if [ "$1" = agent ] && (($3 == 0)) && keep_image_path "$p"; then
     die "$p also holds files of the image" 'name a deeper path, or use --force'
   fi
@@ -5985,6 +5986,25 @@ keep_check_container() {
   done
 }
 
+# KP-10: /tmp of service $2 (container $1) is a tmpfs, except in the agent. A
+# stop deletes its files, and podman cp then copies the /tmp of the image
+keep_check_tmp() {
+  local p
+  [[ $2 != agent && $KEEP_RUNNING != true ]] || return 0
+  for p in "${KEEP_PATHS[@]}"; do
+    [[ $p/ != /tmp/* ]] || die "$1 is not running, so its files in /tmp are gone" \
+      'start it, and copy the files while it runs'
+  done
+}
+
+# KP-10: podman cp reads the container path as a glob pattern; prints path $1
+# with a backslash before each special character
+keep_escape() {
+  local p=${1//\\/\\\\} c
+  for c in '[' ']' '?'; do p=${p//"$c"/"\\$c"}; done
+  printf '%s\n' "$p"
+}
+
 # KP-09: creates sbx-keep/ or checks it, only for you, and removes leftovers.
 # A symlink there would lead the copies out of the project
 keep_folder() {
@@ -6007,7 +6027,7 @@ keep_copy() {
   stage=$(mktemp -d "$KEEP_DIR/.partial.XXXXXX") ||
     die "cannot create a folder in $KEEP_DIR" 'check the free space and that you can write there'
   for p in "${KEEP_PATHS[@]}"; do
-    { mkdir -p -- "$stage${p%/*}" && podman cp "$1:$p" "$stage$p" </dev/null &&
+    { mkdir -p -- "$stage${p%/*}" && podman cp "$1:$(keep_escape "$p")" "$stage$p" </dev/null &&
       [ ! -L "$stage$p" ] && { [ -f "$stage$p" ] || [ -d "$stage$p" ]; }; } ||
       die "cannot copy $p from $1" \
         'check the path, also the target of a symlink; files in /tmp of a stopped container are gone'
@@ -6101,6 +6121,7 @@ keep_main() {
   acquire_lock
   check_container_folder
   keep_check_container "$ctr"
+  keep_check_tmp "$ctr" "$svc"
   keep_folder
   keep_copy "$ctr" "$svc"
 

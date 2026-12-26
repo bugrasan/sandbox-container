@@ -489,6 +489,41 @@ CASES
 
 CP_HINT='check the path, also the target of a symlink; files in /tmp of a stopped container are gone'
 
+@test "KP-10 names with glob characters are copied, and only the named one" {
+  local n
+  for n in '[id]' i 'q?z' qaz 'b\s' 'sp [1]'; do
+    mkdir -p "$AHOME/$n"
+    echo "$n" >"$AHOME/$n/f"
+  done
+  keep_ok '[id]' 'q?z' 'b\s' 'sp [1]'
+  for n in '[id]' 'q?z' 'b\s' 'sp [1]'; do
+    [ "$(cat "$KEEP/$COPY/home/vscode/$n/f")" = "$n" ]
+  done
+  [ ! -e "$KEEP/$COPY/home/vscode/i" ]
+  [ ! -e "$KEEP/$COPY/home/vscode/qaz" ]
+}
+
+@test "KP-05 a path with '*' is refused, as podman cannot copy it" {
+  sbx keep 'a*b'
+  assert_error_hint "podman cannot copy a path with '*': /home/vscode/a*b" 'name the folder above it'
+  nothing_left
+}
+
+@test "KP-10 /tmp of a stopped proxy or broker is refused, as its files are gone" {
+  broker_fixture
+  local s
+  for s in proxy broker; do
+    mkdir -p "$STUB_ROOTFS/demo.$s/tmp/x"
+    STUB_CTR_RUNNING=false sbx keep --service "$s" /tmp
+    assert_error_hint "demo.$s is not running, so its files in /tmp are gone" 'start it, and copy the files while it runs'
+    STUB_CTR_RUNNING=false sbx keep --service "$s" /tmp/x
+    assert_error_hint "demo.$s is not running, so its files in /tmp are gone" 'start it, and copy the files while it runs'
+    nothing_left
+  done
+  mkdir -p "$STUB_ROOTFS/demo.agent/tmp/x"
+  keep_ok /tmp/x
+}
+
 @test "KP-10 E10 T21 a copy that is missing, a symlink, or no file or folder is an error" {
   STUB_CP_EMPTY=1 sbx keep .copilot
   assert_error_hint 'cannot copy /home/vscode/.copilot from demo.agent' "$CP_HINT"
