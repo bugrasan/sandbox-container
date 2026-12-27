@@ -1,0 +1,36 @@
+name: proto-kata
+
+# Temporary: runs prototypes/ (SPEC.md) with runc and Kata; GitHub's Linux
+# x64 runners have KVM. Delete it together with prototypes/.
+on:
+  push:
+    branches: [claude/vibrant-rubin-cn01fp]
+    paths: [prototypes/**, .github/workflows/proto-kata.yaml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proto-kata
+  cancel-in-progress: true
+
+jobs:
+  proto:
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [go, rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      KATA_VERSION: 4.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Kata
+        run: prototypes/ci/install-kata.sh
+      - name: Build
+        run: prototypes/ci/build.sh ${{ matrix.lang }}
+      - name: Run
+        run: prototypes/ci/run.sh

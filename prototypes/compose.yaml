@@ -1,0 +1,35 @@
+# Same socket design as sbx-base/compose.yaml, cut down for the prototypes
+name: sbxproto-compose
+services:
+  socket:
+    image: ghcr.io/bugrasan/sbx-proxy:1
+    user: "0"
+    network_mode: none
+    volumes: ["egress:/run/egress"]
+    command: ["chown", "13:13", "/run/egress"]
+  proxy:
+    image: ghcr.io/bugrasan/sbx-proxy:1
+    runtime: ${SBXPROTO_RUNTIME:-runc}
+    user: "13:13"
+    cap_drop: [ALL]
+    volumes: ["egress:/run/egress"]
+    command: ["socat", "UNIX-LISTEN:/run/egress/http.sock,fork,mode=666,unlink-early", "SYSTEM:echo proxy-ok"]
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/egress/http.sock"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      socket: {condition: service_completed_successfully}
+  agent:
+    image: ghcr.io/bugrasan/sbx-proxy:1
+    runtime: ${SBXPROTO_RUNTIME:-runc}
+    user: "1000:1000"
+    cap_drop: [ALL]
+    network_mode: none
+    volumes: ["egress:/run/egress:ro"]
+    command: ["sleep", "infinity"]
+    depends_on:
+      proxy: {condition: service_healthy}
+volumes:
+  egress: {}
