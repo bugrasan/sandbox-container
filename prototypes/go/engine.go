@@ -8,16 +8,19 @@ import (
 	"io"
 	"time"
 
+	"github.com/docker/cli/cli/command"
+	"github.com/docker/cli/cli/config"
+	"github.com/docker/cli/cli/flags"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 )
 
-type engine struct{ *client.Client }
+type engine struct{ client.APIClient }
 
-// newEngine reads the DOCKER_* variables; the client negotiates the API
-// version on the first request.
+// newEngine uses the lookup of the Docker CLI, which follows DOCKER_HOST and
+// Docker contexts; the client negotiates the API version on the first request.
 func newEngine() (engine, error) {
-	c, err := client.New(client.FromEnv)
+	c, err := command.NewAPIClientFromFlags(flags.NewClientOptions(), config.LoadDefaultConfigFile(io.Discard))
 	return engine{c}, err
 }
 
@@ -156,11 +159,12 @@ func (e engine) find(ctx context.Context, project string) (objects, error) {
 	return found, nil
 }
 
-// removeAll removes all objects of a project and returns how many are left.
+// removeAll removes all objects of a project and returns how many are left,
+// or -1 when it cannot tell.
 func (e engine) removeAll(ctx context.Context, project string) (int, error) {
 	found, err := e.find(ctx, project)
 	if err != nil {
-		return 0, err
+		return -1, err
 	}
 	var errs []error
 	note := func(kind, id string, err error) {
@@ -181,7 +185,10 @@ func (e engine) removeAll(ctx context.Context, project string) (int, error) {
 		note("volume", id, err)
 	}
 	left, err := e.find(ctx, project)
-	return left.count(), errors.Join(append(errs, err)...)
+	if err != nil {
+		return -1, errors.Join(append(errs, err)...)
+	}
+	return left.count(), errors.Join(errs...)
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

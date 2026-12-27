@@ -113,7 +113,9 @@ func squidConfig(transport string) string {
 	if transport == "net" {
 		listen = "0.0.0.0"
 	}
+	// max_filedescriptors: squid allocates tables for the whole ulimit
 	return fmt.Sprintf(`http_port %s:3128
+max_filedescriptors 1024
 acl allowed dstdomain -n allowed.test
 acl https port 443
 http_access allow CONNECT allowed https

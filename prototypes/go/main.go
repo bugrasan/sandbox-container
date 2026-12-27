@@ -67,6 +67,9 @@ func run() (int, error) {
 		return e.interactive(ctx, o.object(".agent"), o.args)
 	case "down":
 		left, err := e.removeAll(ctx, o.name)
+		if left < 0 {
+			return 1, err // unknown, so print no count
+		}
 		fmt.Printf(`{"step":"down","ms":%d,"left":%d}`+"\n", ms(), left)
 		if err == nil && left > 0 {
 			err = errors.New("down " + o.name + ": objects are left")

@@ -28,8 +28,12 @@ func (e engine) up(ctx context.Context, o options) (err error) {
 	if err != nil {
 		return fmt.Errorf("work directory: %w", err)
 	}
+	newDir := false
 	defer func() {
 		if err != nil {
+			if newDir {
+				os.Remove(workDir) // only when empty
+			}
 			// ctx may be cancelled already, for example by Ctrl-C.
 			_, cleanErr := e.removeAll(context.WithoutCancel(ctx), o.name)
 			err = errors.Join(err, cleanErr)
@@ -42,7 +46,9 @@ func (e engine) up(ctx context.Context, o options) (err error) {
 	if err := e.createShared(ctx, o); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	mkErr := os.Mkdir(workDir, 0o755)
+	newDir = mkErr == nil
+	if err := mkErr; err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("create work directory: %w", err)
 	}
 	if err := os.Chown(workDir, 1000, 1000); err != nil {

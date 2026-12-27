@@ -6,6 +6,7 @@ ls -l /dev/kvm
 sudo modprobe vhost_vsock
 url=https://github.com/kata-containers/kata-containers/releases/download
 curl -fsSL "$url/$KATA_VERSION/kata-static-$KATA_VERSION-amd64.tar.zst" -o /tmp/kata.tar.zst
+echo "$KATA_SHA256  /tmp/kata.tar.zst" | sha256sum -c
 sudo tar --zstd -xf /tmp/kata.tar.zst -C /
 find /opt/kata -name 'containerd-shim-kata*' -o -name 'kata-runtime' -o -name 'configuration*.toml' | sort
 shim=$(find /opt/kata -name containerd-shim-kata-v2 | sort | head -1)

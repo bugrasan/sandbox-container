@@ -21,10 +21,14 @@ jobs:
       matrix:
         lang: [go, rust]
         part: [socket, net, times, compose]
+        include:
+          # Independent of the language, so it runs once
+          - {lang: go, part: squid-limit}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       KATA_VERSION: 4.5.0
+      KATA_SHA256: 959bbddf993cfb1d6ea2be6f1247f580d0ce6a27e6e1f63a9622b0cb751e10ad
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

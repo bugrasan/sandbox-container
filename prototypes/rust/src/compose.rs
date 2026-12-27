@@ -9,11 +9,21 @@ use crate::spec::Runtime;
 use crate::{At, Res};
 
 /// Runs `docker compose` and returns its stdout; stderr goes to the user.
-fn compose(file: &Path, runtime: Option<Runtime>, args: &[&str]) -> Res<String> {
+fn compose(
+    file: &Path,
+    name: Option<&str>,
+    runtime: Option<Runtime>,
+    args: &[&str],
+) -> Res<String> {
     let object = file.display().to_string();
     let step = format!("compose {}", args[0]);
     let mut command = Command::new("docker");
-    command.args(["compose", "--file"]).arg(file).args(args);
+    command.args(["compose", "--file"]).arg(file);
+    // Without a name, Compose takes the one in the file
+    if let Some(name) = name {
+        command.args(["--project-name", name]);
+    }
+    command.args(args);
     if let Some(runtime) = runtime {
         command.env("SBXPROTO_RUNTIME", runtime.as_str());
     }
@@ -27,19 +37,20 @@ fn compose(file: &Path, runtime: Option<Runtime>, args: &[&str]) -> Res<String> 
     String::from_utf8(output.stdout).at(&step, &object)
 }
 
-pub fn up(file: &Path, runtime: Option<Runtime>) -> Res<Map<String, Value>> {
-    compose(file, runtime, &["up", "--detach", "--wait"])?;
-    services(file)
+pub fn up(file: &Path, name: Option<&str>, runtime: Option<Runtime>) -> Res<Map<String, Value>> {
+    let args = ["up", "--detach", "--wait", "--wait-timeout", "90"];
+    compose(file, name, runtime, &args)?;
+    services(file, name)
 }
 
-pub fn down(file: &Path) -> Res<Map<String, Value>> {
-    compose(file, None, &["down", "--volumes"])?;
-    services(file)
+pub fn down(file: &Path, name: Option<&str>) -> Res<Map<String, Value>> {
+    compose(file, name, None, &["down", "--volumes"])?;
+    services(file, name)
 }
 
-fn services(file: &Path) -> Res<Map<String, Value>> {
-    let config = compose(file, None, &["config", "--format", "json"])?;
-    let ps = compose(file, None, &["ps", "--all", "--format", "json"])?;
+fn services(file: &Path, name: Option<&str>) -> Res<Map<String, Value>> {
+    let config = compose(file, name, None, &["config", "--format", "json"])?;
+    let ps = compose(file, name, None, &["ps", "--all", "--format", "json"])?;
     states(&config, &ps).at("read services of", &file.display().to_string())
 }
 

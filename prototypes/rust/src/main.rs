@@ -51,9 +51,9 @@ enum Command {
 #[command(name = "sbxproto")]
 struct Cli {
     command: Command,
-    /// Project name, prefix of all object names
-    #[arg(long, default_value = "sbxproto")]
-    name: String,
+    /// Project name, prefix of all object names [default: sbxproto]
+    #[arg(long)]
+    name: Option<String>,
     /// Docker runtime of proxy and agent [default: runc]
     #[arg(long)]
     runtime: Option<Runtime>,
@@ -75,11 +75,15 @@ struct Cli {
 }
 
 impl Cli {
+    fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or("sbxproto")
+    }
+
     /// Rules between flags that clap does not know.
     fn validate(&self) -> Res<()> {
         let compose = matches!(self.command, Command::ComposeUp | Command::ComposeDown);
-        if !spec::valid_name(&self.name) {
-            return Err(format!("flags --name: invalid name '{}'", self.name));
+        if !spec::valid_name(self.name()) {
+            return Err(format!("flags --name: invalid name '{}'", self.name()));
         }
         if compose != self.file.is_some() {
             return Err("flags --file: needed for compose-*, and only there".into());
@@ -94,12 +98,12 @@ impl Cli {
         let runtime = self.runtime.unwrap_or(Runtime::Runc);
         let cwd = std::env::current_dir().at("read", "current directory")?;
         Ok(Plan {
-            name: self.name.clone(),
+            name: self.name().into(),
             runtime,
             proxy_runtime: self.proxy_runtime.unwrap_or(runtime),
             transport: self.transport,
             image: self.image.clone(),
-            work_dir: cwd.join(format!("work-{}", self.name)),
+            work_dir: cwd.join(format!("work-{}", self.name())),
         })
     }
 }
@@ -109,7 +113,7 @@ async fn run(cli: Cli) -> Res<i32> {
     let start = Instant::now();
     match (cli.command, &cli.file) {
         (Command::ComposeUp, Some(file)) => {
-            let services = compose::up(file, cli.runtime)?;
+            let services = compose::up(file, cli.name.as_deref(), cli.runtime)?;
             let ms = start.elapsed().as_millis() as u64;
             println!(
                 "{}",
@@ -118,7 +122,7 @@ async fn run(cli: Cli) -> Res<i32> {
             return Ok(0);
         }
         (Command::ComposeDown, Some(file)) => {
-            let services = compose::down(file)?;
+            let services = compose::down(file, cli.name.as_deref())?;
             let ms = start.elapsed().as_millis() as u64;
             println!(
                 "{}",
@@ -137,16 +141,16 @@ async fn run(cli: Cli) -> Res<i32> {
             println!("{}", json!({"step": "up", "ms": ms}));
         }
         Command::Down => {
-            let (left, errors) = engine::down(&docker, &cli.name).await?;
+            let (left, errors) = engine::down(&docker, cli.name()).await?;
             let ms = start.elapsed().as_millis() as u64;
             println!("{}", json!({"step": "down", "ms": ms, "left": left}));
             if left > 0 {
                 return Err(errors.join("\n"));
             }
         }
-        Command::Check => return check::run(&docker, &cli.name).await,
+        Command::Check => return check::run(&docker, cli.name()).await,
         Command::Exec => {
-            return exec::interactive(&docker, &spec::agent(&cli.name), &cli.args).await;
+            return exec::interactive(&docker, &spec::agent(cli.name()), &cli.args).await;
         }
         Command::ComposeUp | Command::ComposeDown => unreachable!("handled above"),
     }

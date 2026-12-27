@@ -43,7 +43,11 @@ pub async fn up(docker: &Docker, plan: &Plan) -> Res<()> {
         result => result.at("create", &work_dir).map(|()| true)?,
     };
     let result = match chown(&plan.work_dir, Some(1000), Some(1000)) {
-        Ok(()) => create(docker, plan).await,
+        // A signal ends create() as an error, so the cleanup below still runs
+        Ok(()) => tokio::select! {
+            result = create(docker, plan) => result,
+            signal = interrupted() => signal,
+        },
         error => error.at("chown", &work_dir),
     };
     let Err(mut error) = result else {
@@ -58,6 +62,17 @@ pub async fn up(docker: &Docker, plan: &Plan) -> Res<()> {
         Err(e) => error += &format!("\ncleanup: {e}"),
     }
     Err(error)
+}
+
+/// Ends with an error on SIGINT or SIGTERM.
+async fn interrupted() -> Res<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).at("listen for", "SIGTERM")?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+    Err("up: interrupted".into())
 }
 
 async fn create(docker: &Docker, plan: &Plan) -> Res<()> {
