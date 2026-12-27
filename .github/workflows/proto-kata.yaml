@@ -20,8 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         lang: [go, rust]
+        part: [socket, net, times, compose]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       KATA_VERSION: 4.5.0
     steps:
@@ -33,4 +34,4 @@ jobs:
       - name: Build
         run: prototypes/ci/build.sh ${{ matrix.lang }}
       - name: Run
-        run: prototypes/ci/run.sh
+        run: prototypes/ci/run.sh ${{ matrix.part }}

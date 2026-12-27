@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every scenario and report all results; a scenario that fails does not
+# run.sh <socket|net|times|compose>: run one part of the scenarios and report all results; a scenario that fails does not
 # stop the others, because a failure is a finding here
 set -uo pipefail
 kata=io.containerd.kata.v2
@@ -15,26 +15,34 @@ scenario() { # <title> <up flags...>
   echo "::endgroup::"
 }
 
-scenario "runc, socket" --transport socket
-scenario "runc, net" --transport net
-scenario "kata, socket" --runtime $kata --transport socket
-scenario "kata agent, runc proxy, socket" --runtime $kata --proxy-runtime runc --transport socket
-scenario "kata, net" --runtime $kata --transport net
-scenario "kata agent, runc proxy, net" --runtime $kata --proxy-runtime runc --transport net
-
-echo "## start times, 3 more runs each"
-for i in 1 2 3; do
-  for rt in runc $kata; do
-    echo "$rt run $i"; p up --name t --runtime $rt --transport net; p down --name t
-  done
-done
-
-echo "## compose"
-f=$GITHUB_WORKSPACE/prototypes/compose.yaml
-for rt in runc $kata; do
-  echo "compose $rt"
-  sudo SBXPROTO_RUNTIME=$rt timeout 240 /tmp/sbxproto compose-up --file "$f"
-  sudo docker inspect -f '{{.Name}} {{.HostConfig.Runtime}} {{.State.Status}}' $(sudo docker ps -aq)
-  sudo SBXPROTO_RUNTIME=$rt timeout 120 /tmp/sbxproto compose-down --file "$f"
-done
+case $1 in
+  socket)
+    scenario "runc, socket" --transport socket
+    scenario "kata, socket" --runtime $kata --transport socket
+    scenario "kata agent, runc proxy, socket" --runtime $kata --proxy-runtime runc --transport socket
+    ;;
+  net)
+    scenario "runc, net" --transport net
+    scenario "kata, net" --runtime $kata --transport net
+    scenario "kata agent, runc proxy, net" --runtime $kata --proxy-runtime runc --transport net
+    ;;
+  times)
+    for i in 1 2 3 4 5; do
+      for rt in runc $kata; do
+        echo "$rt run $i"
+        p up --name t --runtime $rt --transport net
+        p down --name t
+      done
+    done
+    ;;
+  compose)
+    f=$GITHUB_WORKSPACE/prototypes/compose.yaml
+    for rt in runc $kata; do
+      echo "compose $rt"
+      sudo SBXPROTO_RUNTIME=$rt timeout 240 /tmp/sbxproto compose-up --file "$f"
+      sudo docker ps -aq | xargs -r sudo docker inspect -f '{{.Name}} {{.HostConfig.Runtime}} {{.State.Status}}'
+      sudo SBXPROTO_RUNTIME=$rt timeout 120 /tmp/sbxproto compose-down --file "$f"
+    done
+    ;;
+esac
 echo "## leftovers"; sudo docker ps -aq; sudo docker volume ls -q

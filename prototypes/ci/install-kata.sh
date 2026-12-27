@@ -7,9 +7,10 @@ sudo modprobe vhost_vsock
 url=https://github.com/kata-containers/kata-containers/releases/download
 curl -fsSL "$url/$KATA_VERSION/kata-static-$KATA_VERSION-amd64.tar.zst" -o /tmp/kata.tar.zst
 sudo tar --zstd -xf /tmp/kata.tar.zst -C /
-sudo ln -sf /opt/kata/bin/containerd-shim-kata-v2 /usr/local/bin/
-sudo ln -sf /opt/kata/bin/containerd-shim-kata-v2 /usr/bin/
-/opt/kata/bin/kata-runtime --version
+find /opt/kata -name 'containerd-shim-kata*' -o -name 'kata-runtime' -o -name 'configuration*.toml' | sort
+shim=$(find /opt/kata -name containerd-shim-kata-v2 | sort | head -1)
+sudo ln -sf "$shim" /usr/bin/containerd-shim-kata-v2
+"$shim" --version
 docker version --format 'docker {{.Server.Version}}'
 sudo docker pull -q ghcr.io/bugrasan/sbx-proxy:1
 echo "host kernel:  $(uname -r)"
