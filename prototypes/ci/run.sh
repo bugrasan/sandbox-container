@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# run.sh <socket|net|times|compose>: run one part of the scenarios and report all results; a scenario that fails does not
+# run.sh <socket|net|times|compose>: run one part of the scenarios and report
+# all results; a scenario that fails does not
 # stop the others, because a failure is a finding here
 set -uo pipefail
 kata=io.containerd.kata.v2
