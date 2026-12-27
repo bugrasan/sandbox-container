@@ -56,6 +56,9 @@ pub async fn up(docker: &Docker, plan: &Plan) -> Res<()> {
     if new_dir {
         let _ = fs::remove_dir(&plan.work_dir);
     }
+    // A dropped request can still finish in the engine, so look twice
+    let _ = down(docker, &plan.name).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     match down(docker, &plan.name).await {
         Ok((0, _)) => {}
         Ok((_, errors)) => error += &format!("\ncleanup: {}", errors.join("\n")),

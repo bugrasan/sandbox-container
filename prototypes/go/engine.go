@@ -13,6 +13,7 @@ import (
 	"github.com/docker/cli/cli/flags"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
+	"github.com/spf13/pflag"
 )
 
 type engine struct{ client.APIClient }
@@ -20,8 +21,21 @@ type engine struct{ client.APIClient }
 // newEngine uses the lookup of the Docker CLI, which follows DOCKER_HOST and
 // Docker contexts; the client negotiates the API version on the first request.
 func newEngine() (engine, error) {
-	c, err := command.NewAPIClientFromFlags(flags.NewClientOptions(), config.LoadDefaultConfigFile(io.Discard))
+	file, err := config.Load("")
+	if err != nil {
+		// Without the file, a wrong engine could be used silently
+		return engine{}, err
+	}
+	c, err := command.NewAPIClientFromFlags(dockerOptions(), file)
 	return engine{c}, err
+}
+
+// dockerOptions reads DOCKER_TLS_VERIFY and DOCKER_CERT_PATH as docker does.
+func dockerOptions() *flags.ClientOptions {
+	o, set := flags.NewClientOptions(), pflag.NewFlagSet("docker", pflag.ContinueOnError)
+	o.InstallFlags(set)
+	o.SetDefaultOptions(set)
+	return o
 }
 
 type execResult struct {

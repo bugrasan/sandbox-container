@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/docker/cli/cli/command"
-	"github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/docker/compose/v5/pkg/compose"
 )
@@ -25,7 +24,7 @@ func composeRun(ctx context.Context, o options) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create docker cli: %w", err)
 	}
-	if err := cli.Initialize(flags.NewClientOptions()); err != nil {
+	if err := cli.Initialize(dockerOptions()); err != nil {
 		return nil, fmt.Errorf("initialize docker cli: %w", err)
 	}
 	defer cli.Client().Close()
