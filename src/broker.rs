@@ -298,7 +298,8 @@ impl App {
                 "install it to decrypt the GitHub App key".into(),
             ));
         }
-        if let Some(i) = &s.identity
+        // a FIFO would block here
+        if let Some(i) = s.identity.as_ref().filter(|i| readable(i))
             && sys::read(i).is_ok_and(|t| t.contains("AGE-PLUGIN-YUBIKEY"))
             && !sys::has("age-plugin-yubikey")
         {
