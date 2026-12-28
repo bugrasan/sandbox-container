@@ -6,8 +6,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -159,24 +159,34 @@ pub fn local_stamp() -> String {
 
 // --- signals ---
 
-static SIGNAL: LazyLock<Arc<AtomicUsize>> = LazyLock::new(Default::default);
+/// The signals that the cleanup outlives, each with whether it arrived. INT is
+/// first: of two that arrive together, it decides, as in a shell
+static SIGNALS: LazyLock<[(i32, Arc<AtomicBool>); 2]> = LazyLock::new(|| {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    [SIGINT, SIGTERM].map(|sig| (sig, Arc::default()))
+});
+
+/// The first signal; later ones do not change the exit status
+static FIRST_SIGNAL: OnceLock<i32> = OnceLock::new();
 
 /// From here on, INT and TERM do not kill the process: every wait of this
 /// module returns the error of `interrupted`, so that the cleanup runs
 pub fn catch_signals() {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    for sig in [SIGINT, SIGTERM] {
+    for (sig, arrived) in SIGNALS.iter() {
         // a failed registration leaves the default action: the signal kills
-        let _ = signal_hook::flag::register_usize(sig, SIGNAL.clone(), sig as usize);
+        let _ = signal_hook::flag::register(*sig, arrived.clone());
     }
 }
 
 /// Fails with exit status 130 or 143 after INT or TERM
 pub fn interrupted() -> Result<()> {
-    match SIGNAL.load(Ordering::SeqCst) {
-        0 => Ok(()),
-        sig => Err(Error::Exit(128 + sig as i32)),
-    }
+    let sig = FIRST_SIGNAL.get().copied().or_else(|| {
+        let (sig, _) = SIGNALS
+            .iter()
+            .find(|(_, arrived)| arrived.load(Ordering::SeqCst))?;
+        Some(*FIRST_SIGNAL.get_or_init(|| *sig))
+    });
+    sig.map_or(Ok(()), |sig| Err(Error::Exit(128 + sig)))
 }
 
 // --- processes ---
