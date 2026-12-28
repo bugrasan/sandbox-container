@@ -596,6 +596,20 @@ meta_val() {
   grep -q '^+ .*sbxctr.sh init ' "$BATS_TEST_TMPDIR/out/e2e.log"
 }
 
+@test "run: with a Cargo.toml an e2e cell runs the built binary, and a missing one is an error" {
+  local src=$BATS_TEST_TMPDIR/src
+  mkdir -p "$src/target/release"
+  : >"$src/Cargo.toml"
+  run_cell podman 'exit 0'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = error ]
+  grep -q "^no program $src/target/release/sbxctr; its build failed$" "$BATS_TEST_TMPDIR/out/e2e.log"
+  printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/target/release/sbxctr"
+  chmod +x "$src/target/release/sbxctr"
+  run_cell podman 'exit 0'
+  grep -q '^+ .*/target/release/sbxctr init ' "$BATS_TEST_TMPDIR/out/e2e.log"
+}
+
 @test "run: budgets per kind and runtime" {
   local f=$BATS_TEST_TMPDIR/budget
   # print the budget instead of running; the case sits before any step

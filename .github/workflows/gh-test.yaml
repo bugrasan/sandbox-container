@@ -212,10 +212,25 @@ jobs:
           RUNTIME: ${{ matrix.runtime }}
         run: ci/.github/scripts/gh-test-install.sh "$RUNTIME"
 
+      - name: Build sbxctr
+        continue-on-error: true
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          cd src
+          # A PR from before the Rust port has only sbxctr.sh
+          [[ -f Cargo.toml ]] || exit 0
+          cargo build --release --locked
+          if [[ $RUNTIME == none ]]; then
+            cargo build --profile bats --features test-hooks --locked
+          fi
+
       - name: Doctor after install
         continue-on-error: true
         run: |
-          src/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-after.txt" 2>&1
+          sbxctr=src/target/release/sbxctr
+          [[ -x $sbxctr ]] || sbxctr=src/sbxctr.sh
+          "$sbxctr" doctor >"$RUNNER_TEMP/gh-test-out/doctor-after.txt" 2>&1
 
       - name: Run tests
         env:

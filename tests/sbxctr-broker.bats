@@ -1746,12 +1746,16 @@ assert_active_lock_kept() {
   assert_error_hint "recovery claim $STALE_LOCK.recover is abandoned" \
     'if no lifecycle command runs, remove it by hand and run the command again'
   rmdir "$STALE_LOCK.recover"
-  # a read-only folder keeps the PID file, so the stale lock cannot be removed
+  # a read-only folder keeps the PID file, so the stale lock cannot be removed;
+  # the stub silences the rm of the Bash script
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/stubs/rm"
+  chmod +x "$TMP/stubs/rm"
   chmod 0500 "$STALE_LOCK"
   [ ! -w "$STALE_LOCK" ] || skip "root can write every folder"
   sbx pm up
   chmod 0700 "$STALE_LOCK"
   assert_error_hint "cannot remove the stale lock $STALE_LOCK" "$step"
+  command -p rm "$TMP/stubs/rm"
   echo x >"$STALE_LOCK/pid"
   sbx pm up
   assert_error_hint "cannot tell whether the owner of lock $STALE_LOCK (PID 'x') still runs" "$step"

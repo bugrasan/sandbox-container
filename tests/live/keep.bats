@@ -10,13 +10,16 @@ bats_require_minimum_version 1.5.0
 setup_file() {
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC
-  export SBXCTR=$SRC/sbxctr.sh
+  # SBXCTR_BIN as sbxctr.sh, the name in the messages
+  export SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr.sh
+  mkdir "$BATS_FILE_TMPDIR/bin"
+  cp "${SBXCTR_BIN:-$SRC/target/bats/sbxctr}" "$SBXCTR"
   export IMAGE=${KEEP_IMAGE:-docker.io/library/debian:trixie-slim}
   # root could read and remove every file, so the tests of modes would not test
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
-  # an unsupported Podman proves nothing; the minimum comes from sbxctr.sh
+  # an unsupported Podman proves nothing; the minimum comes from the source
   local min have
-  min=$(sed -n 's/^readonly PODMAN_MIN=//p' "$SBXCTR")
+  min=$(sed -n 's/^pub const PODMAN_MIN: &str = "\(.*\)";$/\1/p' "$SRC/src/images.rs")
   have=$(podman info --format '{{.Version.Version}}')
   if [ -z "$min" ] || [ "$(printf '%s\n' "$min" "$have" | sort -V | head -n 1)" != "$min" ]; then
     echo "Podman '$have' is not supported; the live tests need '$min' or later" >&2

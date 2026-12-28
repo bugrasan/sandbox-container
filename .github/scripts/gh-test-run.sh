@@ -21,6 +21,13 @@ install_failed=${GH_TEST_INSTALL_FAILED:-false}
 if [[ $runtime == none ]]; then kind=unit; else kind=e2e; fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+# The program that the workflow built from the PR head (G7); a PR from before the
+# Rust port has only the Bash script
+if [[ -f $src/Cargo.toml ]]; then
+  sbxctr=$src/target/release/sbxctr
+else
+  sbxctr=$src/sbxctr.sh
+fi
 
 bats_status=error
 e2e_status=skipped
@@ -197,8 +204,8 @@ set_build_keys() {
 e2e_keep() {
   local name=.gh-test-keep
   local -a copies
-  e2e_step "$src/sbxctr.sh" exec sh -c "echo kept >/home/vscode/$name" || return 1
-  e2e_step "$src/sbxctr.sh" keep "$name" || return 1
+  e2e_step "$sbxctr" exec sh -c "echo kept >/home/vscode/$name" || return 1
+  e2e_step "$sbxctr" keep "$name" || return 1
   copies=(sbx-keep/agent.*/home/vscode/"$name")
   if [[ ${#copies[@]} -ne 1 || $(cat "${copies[0]}" 2>/dev/null) != kept ]]; then
     echo "gh-test: keep made no correct copy of $name in sbx-keep/" >>"$out/e2e.log"
@@ -225,6 +232,10 @@ run_e2e() {
   repo=$e2e/repo
   root=$e2e/code/demo
   e2e_status=error
+  if [[ ! -x $sbxctr ]]; then
+    echo "no program $sbxctr; its build failed" >>"$out/e2e.log"
+    return 0
+  fi
   {
     rm -rf "$e2e"
     mkdir -p "$repo"
@@ -233,13 +244,13 @@ run_e2e() {
       commit -q --allow-empty -m "init"
   } >>"$out/e2e.log" 2>&1 || return 0
   # SY-02: the checkout is a local base_repo; the fetch reads its commits
-  e2e_step "$src/sbxctr.sh" init --name demo --repo "$repo" \
+  e2e_step "$sbxctr" init --name demo --repo "$repo" \
     --code-dir "$e2e/code" --base-repo "$src" \
     --base-ref "$(git -C "$src" rev-parse HEAD)" || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }
-  # The project holds no sbxctr.sh: the PR copy runs from the project root
+  # The project holds no sbxctr: the one of the PR runs from the project root
   if ! cd "$root"; then
     echo "project folder $root missing" >>"$out/e2e.log"
     return 0
@@ -251,16 +262,17 @@ run_e2e() {
     return 0
   fi
   e2e_status=pass
-  if e2e_step "$src/sbxctr.sh" "$group" build &&
-    e2e_step "$src/sbxctr.sh" "$group" up; then
-    e2e_step "$src/sbxctr.sh" "$group" test || true
+  if e2e_step "$sbxctr" "$group" build &&
+    e2e_step "$sbxctr" "$group" up; then
+    e2e_step "$sbxctr" "$group" test || true
     # exec and keep have no group form, and keep needs podman (KP-03)
     [[ $group != pm ]] || e2e_keep || true
   fi
   # Tests with containers of their own (KP); they need podman, not the sandbox
-  [[ $group != pm ]] || e2e_step bats --jobs "$bats_jobs" "$src/tests/live" || true
+  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$sbxctr" \
+    bats --jobs "$bats_jobs" "$src/tests/live" || true
   # The sandbox is always taken down, whatever the outcome or budget
-  timeout -k 10s 120s "$src/sbxctr.sh" "$group" down >>"$out/e2e.log" 2>&1 ||
+  timeout -k 10s 120s "$sbxctr" "$group" down >>"$out/e2e.log" 2>&1 ||
     true
   cd "$src"
 }
