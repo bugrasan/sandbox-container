@@ -121,7 +121,7 @@ pub fn now() -> i64 {
     if cfg!(feature = "test-hooks") {
         return date(&["+%s"]).parse().unwrap_or_default();
     }
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 /// Sleeps `secs` seconds; a signal ends it
@@ -145,7 +145,7 @@ pub fn utc_stamp() -> String {
     if cfg!(feature = "test-hooks") {
         return date(&["-u", &format!("+{form}")]);
     }
-    chrono::Utc::now().format(form).to_string()
+    jiff::Timestamp::now().strftime(form).to_string()
 }
 
 /// The local time of a folder of keep, such as 20260101-000000
@@ -154,7 +154,7 @@ pub fn local_stamp() -> String {
     if cfg!(feature = "test-hooks") {
         return date(&[&format!("+{form}")]);
     }
-    chrono::Local::now().format(form).to_string()
+    jiff::ZonedDateTime::now().strftime(form).to_string()
 }
 
 // --- signals ---
@@ -331,6 +331,14 @@ pub fn stdin_is_tty() -> bool {
 }
 
 // --- paths ---
+
+/// A builder of temp folders that only the user can enter, as mktemp -d makes
+pub fn temp_dir(prefix: &str) -> tempfile::Builder<'_, 'static> {
+    let mut b = tempfile::Builder::new();
+    b.prefix(prefix)
+        .permissions(fs::Permissions::from_mode(0o700));
+    b
+}
 
 pub fn is_file(p: impl AsRef<Path>) -> bool {
     p.as_ref().is_file()
@@ -623,6 +631,12 @@ mod tests {
         assert!(within("/a", "/a"));
         assert!(!within("/ab", "/a"));
         assert_eq!(normalize("/a/./b/../c"), "/a/c");
+    }
+
+    #[test]
+    fn only_the_user_enters_a_temp_folder() {
+        let d = temp_dir("sbxctr.").tempdir().unwrap();
+        assert_eq!(fs::metadata(d.path()).unwrap().mode() & 0o777, 0o700);
     }
 
     #[test]

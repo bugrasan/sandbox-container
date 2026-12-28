@@ -217,7 +217,7 @@ impl App {
             Value::from(Map::from_iter([("services".into(), services.into())]))
         );
         let tmp = std::env::temp_dir().to_string_lossy().into_owned();
-        let failed = match tempfile::Builder::new().prefix("sbxctr.").tempdir() {
+        let failed = match sys::temp_dir("sbxctr.").tempdir() {
             Err(_) => (
                 "cannot create a temp folder for the compose override".to_string(),
                 format!("check that you can write to {tmp}"),

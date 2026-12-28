@@ -568,7 +568,7 @@ impl App {
             .map(|(n, r)| (n.to_string(), json!({"image": escape(r)})))
             .collect();
         let text = json!({"name": "sbxctr", "services": services}).to_string();
-        let dir = tempfile::Builder::new().prefix("sbxctr.").tempdir();
+        let dir = sys::temp_dir("sbxctr.").tempdir();
         let file = dir.and_then(|d| {
             let f = d.path().join("compose.yaml");
             std::fs::write(&f, text)?;

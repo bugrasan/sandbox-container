@@ -323,8 +323,7 @@ struct TempFolder(PathBuf);
 
 impl TempFolder {
     fn new(root: &str, prefix: &str) -> Result<Self> {
-        tempfile::Builder::new()
-            .prefix(prefix)
+        sys::temp_dir(prefix)
             .tempdir_in(root)
             .map(|d| TempFolder(d.keep()))
             .map_err(|_| fail(format!("cannot create a temp folder in {root}")))

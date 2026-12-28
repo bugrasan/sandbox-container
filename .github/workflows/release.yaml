@@ -1,7 +1,8 @@
 name: release
 
-# Publishes the release of a tag v<n> with the asset sbxctr.sh (RL-01 to
-# RL-03 of docs/spec-layout-v2.md); projects fetch the base from Git (SY-03)
+# Publishes the release of a tag v<n> with one static binary per target and
+# their checksums (RL-01 and RL-03 of docs/spec-layout-v2.md); projects fetch
+# the base from Git (SY-03)
 on:
   push:
     tags: ["v*"]
@@ -9,7 +10,62 @@ on:
 permissions: {}
 
 jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-26.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag
+        run: |
+          # AD-62: a release tag is v<n>
+          if [[ ! $TAG =~ ^v[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' does not match ^v[0-9]+\$"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          mkdir dist
+          cp "target/$TARGET/release/sbxctr" "dist/sbxctr-$TARGET"
+
+      - name: Check the version of the binary
+        run: |
+          # 9.0.0 in Cargo.toml is version 9; a tagged build such as 9-dev fails
+          version=$("dist/sbxctr-$TARGET" --version)
+          if [[ $version != "sbxctr-$TARGET version ${TAG#v}" ]]; then
+            echo "::error::tag '$TAG' is not v + the version in Cargo.toml ('$version')"
+            exit 1
+          fi
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbxctr-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
   release:
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -17,28 +73,18 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - name: Check out the tag
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-
-      - name: Check the tag against the VERSION of sbxctr.sh
-        run: |
-          # AD-62: a release tag is v<n> and equals the script VERSION
-          if [[ ! $TAG =~ ^v[0-9]+$ ]]; then
-            echo "::error::tag '$TAG' does not match ^v[0-9]+\$"
-            exit 1
-          fi
-          version=$(sed -n 's/^readonly VERSION=\([^[:space:]]*\)$/\1/p' \
-            sbxctr.sh | head -n 1)
-          if [[ $TAG != "v$version" ]]; then
-            echo "::error::tag '$TAG' is not v + VERSION of sbxctr.sh ('$version')"
-            exit 1
-          fi
+          pattern: sbxctr-*
+          path: dist
+          merge-multiple: true
 
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$TAG" --verify-tag --generate-notes sbxctr.sh
+          cd dist
+          sha256sum sbxctr-* >SHA256SUMS
+          gh release create "$TAG" --verify-tag --generate-notes sbxctr-* SHA256SUMS
