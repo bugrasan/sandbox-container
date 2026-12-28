@@ -10,7 +10,7 @@ use crate::cli::{BrokerRun, RunCmd};
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Mode};
 use crate::mounts::Mounts;
-use crate::sys::{self, re};
+use crate::sys::{self, re, sh_word};
 
 /// The settings and the environment of a Compose run
 #[derive(Default)]
@@ -401,7 +401,10 @@ impl App {
             } else {
                 self.ui.warn(
                     format!("could not set worktree.useRelativePaths in mnt-workspaces/{r}; worktrees will not resolve in the container"),
-                    format!("run 'git -C {}/{r} config worktree.useRelativePaths true'", self.ws_dir()),
+                    format!(
+                        "run 'git -C {} config worktree.useRelativePaths true'",
+                        sh_word(&format!("{}/{r}", self.ws_dir()))
+                    ),
                 );
             }
         }

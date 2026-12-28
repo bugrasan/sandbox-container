@@ -432,12 +432,14 @@ pub fn normalize(p: &str) -> String {
 
 /// The path without symlinks, `.`, and `..`; its last parts may be missing
 pub fn real(p: &str) -> String {
-    real_limited(p, 40)
+    let p = real_limited(&Path::new(&cwd()).join(p), 40);
+    p.to_string_lossy().into_owned()
 }
 
-fn real_limited(p: &str, links: u32) -> String {
+/// Keeps the bytes of link targets, so that no link leads elsewhere than for the
+/// kernel
+fn real_limited(full: &Path, links: u32) -> PathBuf {
     let mut out = PathBuf::from("/");
-    let full = Path::new(&cwd()).join(p);
     let mut parts = full.components();
     while let Some(c) = parts.next() {
         match c {
@@ -449,7 +451,7 @@ fn real_limited(p: &str, links: u32) -> String {
                 match fs::read_link(&next) {
                     Ok(target) if links > 0 => {
                         let rest = out.join(target).join(parts.as_path());
-                        return real_limited(&rest.to_string_lossy(), links - 1);
+                        return real_limited(&rest, links - 1);
                     }
                     _ => out = next,
                 }
@@ -457,7 +459,7 @@ fn real_limited(p: &str, links: u32) -> String {
             _ => {}
         }
     }
-    out.to_string_lossy().into_owned()
+    out
 }
 
 /// True when path `p` is folder `dir` or below it, by their text

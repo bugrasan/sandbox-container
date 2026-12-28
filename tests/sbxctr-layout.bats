@@ -1703,6 +1703,20 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
     "run 'git -C $WS/demo config worktree.useRelativePaths true'"
 }
 
+@test "WS-04 the agent can name a repo, so the hint to paste quotes the name" {
+  ! is_script || skip "only the binary: the Bash script prints the name as it is"
+  git_at_least 2.48 || skip "needs a host Git 2.48 or later"
+  make_workspace_repo "$WS/x;id" https://example.com/x.git t t@t
+  git -C "$WS/x;id" config --unset worktree.useRelativePaths
+  mkdir -p "$TMP/wrap"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"config worktree.useRelativePaths true") exit 1 ;; esac\nexec %q "$@"\n' \
+    "$TMP/stubs/docker-compose" >"$TMP/wrap/docker-compose"
+  chmod +x "$TMP/wrap/docker-compose"
+  PATH=$TMP/wrap:$PATH sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"run 'git -C $WS/x\\;id config worktree.useRelativePaths true'"* ]] || { echo "$stderr" >&2; return 1; }
+}
+
 @test "WS-04 config validate warns when useRelativePaths is not true" {
   git -C "$WS/demo" config worktree.useRelativePaths false
   sbx config validate
