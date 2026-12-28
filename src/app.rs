@@ -385,7 +385,7 @@ impl App {
             .stdin(Stdio::null());
         let o = sys::capture(cmd)?;
         if !o.err.is_empty() {
-            eprint!("{}", o.err);
+            crate::ui::err(&o.err);
         }
         if o.code != 0 {
             return Err(fail(format!(

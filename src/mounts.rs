@@ -6,7 +6,7 @@ use regex::Captures;
 
 use crate::app::App;
 use crate::cli::MountsArgs;
-use crate::error::{Error, Result, fail_hint};
+use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::sys::{self, re, within};
 use crate::ui::Message;
 
@@ -290,6 +290,14 @@ impl App {
                 );
                 return false;
             }
+            // the mark that sys::names leaves for other bytes
+            if n.contains(char::REPLACEMENT_CHARACTER) {
+                self.ui.warn(
+                    format!("skipping mnt-home/{n}: the name is not valid UTF-8"),
+                    "rename it to mount it",
+                );
+                return false;
+            }
             if sys::is_link(format!("{dir}/{n}")) {
                 self.ui.warn(
                     format!("skipping mnt-home/{n}: symlink"),
@@ -306,7 +314,8 @@ impl App {
     /// The text of `file` with the entries of mnt-home/; `update` disables
     /// entries whose source is gone
     fn merge_mounts(&mut self, file: &str, update: bool) -> Result<String> {
-        let text = sys::read(file)?;
+        // the text is written back, so no byte of it may change (AD-92)
+        let text = std::fs::read_to_string(file).or_fail(format!("cannot read {file}"))?;
         let dir = self.mounts_dir();
         let mut m = Merge {
             app: self,
@@ -323,7 +332,7 @@ impl App {
                 .and_then(|c| Some((c[1].to_string(), entry(&format!("{}{}", &c[1], &c[2]))?)));
             if let Some(e) = entry(&line) {
                 let ind = line[..line.len() - line.trim_start().len()].to_string();
-                if update && !sys::exists(format!("{dir}/{}", e.source)) {
+                if update && !sys::resolves(format!("{dir}/{}", e.source)) {
                     line = format!("{ind}# {}", line.trim_start());
                     m.app.ui.ok(&e.source, "Disabled", "");
                     m.commented.insert(e.source, at);
@@ -423,7 +432,7 @@ impl App {
             return Ok(());
         }
         if a.force {
-            if sys::exists(MOUNTS_YAML) {
+            if sys::resolves(MOUNTS_YAML) {
                 self.backup(MOUNTS_YAML)?;
             }
             // SH-07, AD-75: the file is made from the current base file, so its
@@ -472,7 +481,7 @@ impl Merge<'_> {
         }
         let mut found = false;
         for (src, at) in &subs {
-            if sys::exists(format!("{dir}/{src}")) {
+            if sys::resolves(format!("{dir}/{src}")) {
                 self.enable(*at, src);
                 found = true;
             }

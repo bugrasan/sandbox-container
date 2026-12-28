@@ -269,7 +269,7 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
   On a broker wait timeout stop the broker and die with `see 'podman logs <name>.broker'`; on proxy timeout fail without starting the agent and point to `podman logs <name>.proxy`.
   On key-load failure stop the broker and die with `key load failed; the agent was not started`.
   Check `serving` before starting the agent rather than relying only on compose health gating.
-  On INT or TERM during the key load, stop the broker so it does not remain waiting without a key
+  On INT, TERM, or HUP during the key load, stop the broker so it does not remain waiting without a key; a second Ctrl-C does not reach that stop
 - **CMD-33** `pm_exec` acquires one project lock at dispatch for `up`, `start`, `broker-restart`, `stop`, and `down`, regardless of the broker setting; internal key-load, polling, and recreate helpers never acquire it.
   The lock is the `mkdir` directory `<root>/sbx-local/.lifecycle.lock`, with its owner PID in `pid`.
   A competing command fails with a clear message; a missing PID, an indeterminate liveness check, or an abandoned recovery claim encountered during recovery fails closed with a manual-cleanup hint.
@@ -278,7 +278,7 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
   If another process interferes, do not recursively delete either directory; retry acquisition or fail closed.
   A normal acquisition may create an absent lock while the sibling claim exists; the claim serializes recovery, not normal acquisition.
   Release only the owner's lock.
-  The EXIT trap releases the lock on normal exit, `die`, INT, and TERM, and the key-load signal trap chains with it.
+  The lock is released on normal exit, on an error, and on INT, TERM, and HUP (exit status 130, 143, and 129), also during the key load.
   Do not use `flock`, which is not available by default on macOS
 - **CMD-34** Add `broker-check` at top level and under `pm`, with `cmd_info`, git-style help, short help under Sandbox, and bash and zsh completion like `broker-restart`.
   It needs the broker on and gives a hint like CMD-12 when off; it loads broker settings without key preflight.

@@ -10,7 +10,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 The program is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
 
-Changes for version 9: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-91 in `docs/arch-decisions.md`.
+Changes for version 9: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-92 in `docs/arch-decisions.md`.
 
 ### Added
 
@@ -25,6 +25,7 @@ Changes for version 9: a static binary instead of a Bash script, one option for 
 
 - `sbxctr` is a Rust binary with the same commands, files, and exit codes (AD-88); a release carries `sbxctr-<target>` for Linux on x86-64 and arm64 and for macOS on Apple silicon, with `SHA256SUMS`, instead of `sbxctr.sh` (AD-91)
   - To update, download the binary for your platform and run `./sbxctr install --force`; it replaces `~/.local/bin/sbxctr.sh`, so links, aliases, and completion stay
+- An argument that is not valid UTF-8 is a usage error, except in the command words of `exec`, and `config mounts` refuses such a mounts file (AD-92)
 - `doctor` lists `bash` as optional: only the command `test` needs it, version 4 or later
 - The GitHub App key goes from `age` to the broker through a pipe, without a temporary folder (AD-89)
 - `update` shows all changes and asks before it applies them; without a terminal it needs `--yes`, else it changes nothing and exits 1 (AD-85)

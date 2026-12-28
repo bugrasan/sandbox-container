@@ -1449,10 +1449,10 @@ pid_gone() {
   [ "$(log_count "$REST_UP")" -eq 0 ]
 }
 
-@test "interrupt: INT or TERM outside the key load releases the lock" {
+@test "interrupt: INT, TERM, or HUP outside the key load releases the lock" {
   broker_fixture
   local sig lock
-  for sig in INT TERM; do
+  for sig in INT TERM HUP; do
     start_held up pm up
     lock=$(held_lock_dir)
     signal_held "$sig"
@@ -1460,6 +1460,18 @@ pid_gone() {
     [ "$HELD_STATUS" -ne 0 ]
     [ ! -e "$lock" ] || { echo "$sig: lock left: $lock" >&2; return 1; }
   done
+}
+
+@test "interrupt: a HUP that the caller ignores, as with nohup, does not end the command" {
+  [ -r /proc/self/status ] || skip "only Linux tells the binary that a signal is ignored (TD-25)"
+  broker_fixture
+  trap '' HUP
+  start_held up pm up
+  trap - HUP
+  kill -HUP "$HELD_PID"
+  release_held
+  wait_held
+  [ "$HELD_STATUS" -eq 0 ] || { echo "status $HELD_STATUS: $(cat "$HELD_OUT")" >&2; return 1; }
 }
 
 # --- project lock (CMD-33) ---

@@ -68,6 +68,7 @@ Version `9` is a Rust binary (AD-88): "the script" means the program, and rules 
   - empty items are ignored, so `--aliases=` is an empty list and `--aliases=sc,` is the list `sc`
   - an item listed twice is `<cmd>: <opt> lists '<item>' twice`, exit 2
   - the option itself is not repeatable (OP-08): `--aliases a --aliases b` is `<cmd>: --aliases given twice`
+- OP-13 An argument that is not valid UTF-8 is a usage error `<cmd>: argument '<arg>' is not valid UTF-8`, exit 2; the command words of `exec` are passed on as they are (AD-92)
   - the matching config key holds the same comma-separated string (spec-toml-config S3); for the key, the item rules of the option (IM-06) turn into warnings
 
 ## ER – messages and exit codes

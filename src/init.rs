@@ -115,7 +115,7 @@ impl Plan {
             return Ok(());
         }
         let hint = if sys::is_dir(format!("{d}/mnt-workspaces"))
-            && !sys::exists(format!("{d}/sbxctr.toml"))
+            && !sys::resolves(format!("{d}/sbxctr.toml"))
         {
             format!(
                 "to continue, run 'cd {}' and '{} init --here' with your other options",
@@ -363,7 +363,7 @@ impl App {
     /// (OUT-03). A wrong setup is a failed step as well (IN-A2): the hint names its
     /// fix, if any, and the command to repeat. A lock that exists stays
     fn init_lock(&mut self, p: &mut Plan) -> Result<()> {
-        if sys::exists(format!("{}/{LOCK_FILE}", p.dir)) {
+        if sys::resolves(format!("{}/{LOCK_FILE}", p.dir)) {
             self.ui.ok(LOCK_FILE, "Exists", "");
             return Ok(());
         }

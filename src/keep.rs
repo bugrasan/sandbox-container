@@ -1,6 +1,7 @@
 //! keep: copies files of a container to a new folder in sbx-keep/ (KP, AD-87),
 //! and exec
 
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
@@ -195,7 +196,7 @@ fn copy(dir: &str, ctr: &str, service: &str, paths: &[String]) -> Result<String>
 }
 
 impl App {
-    pub fn exec(&mut self, a: &ExecArgs) -> Result<()> {
+    pub fn exec(&mut self, a: &ExecArgs, words: &[OsString]) -> Result<()> {
         let service = service(&a.service)?;
         self.load_project_config()?;
         if service == "broker" {
@@ -212,10 +213,10 @@ impl App {
             c.arg("-t");
         }
         c.arg(format!("{}.{service}", self.name));
-        if a.args.is_empty() {
+        if words.is_empty() {
             c.arg("bash");
         }
-        let e = c.args(&a.args).exec();
+        let e = c.args(words).exec();
         Err(fail(format!(
             "cannot run podman: {}",
             crate::error::reason(&e)

@@ -1584,3 +1584,18 @@ Consequences:
 - The Linux binaries are static, so they run on every distribution
 - The macOS binary is not notarized; Gatekeeper is expected to block it after a browser download, but not after `curl` (untested)
 - `install` still writes `sbxctr.sh` and the link `sbxctr`, so an update replaces the old script
+
+## AD-92 – text that is not valid UTF-8 is refused, not changed
+
+Context:
+- The script passed the bytes of arguments, file names, and the mounts file on as they were
+- The binary works with text in UTF-8, and a silent replacement of other bytes would name another file
+
+Decision:
+- The command words of `exec` are passed on byte by byte
+- Any other argument that is not valid UTF-8 is a usage error (OP-13)
+- `config mounts` refuses a mounts file that is not valid UTF-8, because it writes the text back, and skips such a name in `mnt-home/` with a warning
+
+Consequences:
+- `keep` cannot copy a file by a name that is not valid UTF-8; copy its folder instead
+- Files that are only read, such as `config.toml`, may hold other bytes in comments

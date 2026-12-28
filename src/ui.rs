@@ -104,8 +104,13 @@ pub fn outln(s: &str) {
     out(&format!("{s}\n"));
 }
 
+/// Prints to stderr; a closed terminal does not stop the cleanup of a command
+pub fn err(s: &str) {
+    let _ = std::io::stderr().write_all(s.as_bytes());
+}
+
 pub fn errln(s: &str) {
-    let _ = writeln!(std::io::stderr(), "{s}");
+    err(&format!("{s}\n"));
 }
 
 /// OUT-14: the first line of `text` wrapped at blanks to `width` columns; new
@@ -727,7 +732,7 @@ impl Ui {
 
     /// Asks a question on stderr and reads the answer
     pub fn ask(&mut self, question: &str) -> Result<String, Error> {
-        eprint!("{question}");
+        err(question);
         sys::read_line()
     }
 }

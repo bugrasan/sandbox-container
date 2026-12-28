@@ -161,24 +161,37 @@ pub fn local_stamp() -> String {
 
 /// The signals that the cleanup outlives, each with whether it arrived. INT is
 /// first: of two that arrive together, it decides, as in a shell
-static SIGNALS: LazyLock<[(i32, Arc<AtomicBool>); 2]> = LazyLock::new(|| {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    [SIGINT, SIGTERM].map(|sig| (sig, Arc::default()))
+static SIGNALS: LazyLock<[(i32, Arc<AtomicBool>); 3]> = LazyLock::new(|| {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    [SIGINT, SIGTERM, SIGHUP].map(|sig| (sig, Arc::default()))
 });
 
 /// The first signal; later ones do not change the exit status
 static FIRST_SIGNAL: OnceLock<i32> = OnceLock::new();
 
-/// From here on, INT and TERM do not kill the process: every wait of this
-/// module returns the error of `interrupted`, so that the cleanup runs
+/// Whether the caller ignores signal `sig`, as nohup does. Only Linux tells it
+/// without unsafe code (TD-25)
+fn is_ignored(sig: i32) -> bool {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            let mask = s.lines().find_map(|l| l.strip_prefix("SigIgn:"))?;
+            u64::from_str_radix(mask.trim(), 16).ok()
+        })
+        .is_some_and(|mask| mask >> (sig - 1) & 1 == 1)
+}
+
+/// From here on, INT, TERM, and HUP (a closed terminal) do not kill the process:
+/// every wait of this module returns the error of `interrupted`, so that the
+/// cleanup runs. As in a shell, a signal that is ignored at the start stays so
 pub fn catch_signals() {
-    for (sig, arrived) in SIGNALS.iter() {
+    for (sig, arrived) in SIGNALS.iter().filter(|(sig, _)| !is_ignored(*sig)) {
         // a failed registration leaves the default action: the signal kills
         let _ = signal_hook::flag::register(*sig, arrived.clone());
     }
 }
 
-/// Fails with exit status 130 or 143 after INT or TERM
+/// Fails with exit status 130, 143, or 129 after INT, TERM, or HUP
 pub fn interrupted() -> Result<()> {
     let sig = FIRST_SIGNAL.get().copied().or_else(|| {
         let (sig, _) = SIGNALS
@@ -220,7 +233,7 @@ pub fn run(mut cmd: Command) -> Result<i32> {
         Ok(s) => code(s),
         Err(e) => {
             let (code, text) = not_started(&cmd, &e);
-            eprintln!("{text}");
+            crate::ui::errln(&text);
             code
         }
     };
@@ -355,6 +368,11 @@ pub fn is_link(p: impl AsRef<Path>) -> bool {
 /// True for anything at the path, also a broken symlink
 pub fn exists(p: impl AsRef<Path>) -> bool {
     fs::symlink_metadata(p).is_ok()
+}
+
+/// True when the path leads to something; false for a broken symlink
+pub fn resolves(p: impl AsRef<Path>) -> bool {
+    p.as_ref().exists()
 }
 
 pub fn is_readable(p: impl AsRef<Path>) -> bool {

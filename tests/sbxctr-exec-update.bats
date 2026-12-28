@@ -187,6 +187,26 @@ hint: to keep the containers, run '\''sbxctr.sh update'\'' without --rebuild'
   assert_podman_call 'podman|exec|-i|proj.agent|sh|-c|echo a b'
 }
 
+@test "EX-07 exec passes words that are not valid UTF-8 unchanged" {
+  make_project "$TMP/p/_proj"
+  cd "$TMP/p/_proj"
+  run "$SCRIPT" exec --service proxy -- rm -- $'caf\xe9' x </dev/null
+  [ "$status" -eq 0 ]
+  LC_ALL=C grep -aqxF $'podman|exec|-i|proj.proxy|rm|--|caf\xe9|x' "$STUB_LOG"
+}
+
+@test "OP-13 an argument that is not valid UTF-8 is a usage error outside the words of exec" {
+  ! is_script || skip "only the binary: Bash passes the bytes on"
+  make_project "$TMP/p/_proj"
+  cd "$TMP/p/_proj"
+  run --separate-stderr "$SCRIPT" keep $'caf\xe9'
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"is not valid UTF-8"* ]]
+  run --separate-stderr "$SCRIPT" exec --service $'\xe9' ls
+  [ "$status" -eq 2 ]
+  [ ! -s "$STUB_LOG" ]
+}
+
 @test "EX-03 OP-05 -- ends the options" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"

@@ -1867,6 +1867,33 @@ update_fixture() {
   } | assert_file_is "$MOUNTS_FILE"
 }
 
+@test "CF-70 mounts --update: a dangling symlink counts as a gone source" {
+  shadow_mounts
+  mkdir -p "$DEMO/mnt-home/.config" "$DEMO/mnt-home/.claude"
+  ln -s "$TMP/gone" "$DEMO/mnt-home/.config/gh"
+  {
+    printf 'services:\n  agent:\n    volumes:\n'
+    entry .claude
+    commented_entry .config/gh
+  } >"$MOUNTS_FILE"
+  cp "$MOUNTS_FILE" "$TMP/want.yaml"
+  run "$SCRIPT" config mounts --update
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"skipping .config"* ]]
+  cmp "$TMP/want.yaml" "$MOUNTS_FILE"
+}
+
+@test "CF-70 mounts --update: a file that is not valid UTF-8 stays as it is" {
+  ! is_script || skip "only the binary: Bash passes the bytes on"
+  shadow_mounts
+  printf '# caf\xe9\nservices:\n  agent:\n    volumes: []\n' >"$MOUNTS_FILE"
+  cp "$MOUNTS_FILE" "$TMP/want.yaml"
+  run --separate-stderr "$SCRIPT" config mounts --update
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"cannot read sbx-local/compose.mounts.yaml"*"UTF-8"* ]] || { echo "$stderr" >&2; return 1; }
+  cmp "$TMP/want.yaml" "$MOUNTS_FILE"
+}
+
 @test "CF-70 mounts --update: re-enables a disabled entry when its source is back" {
   update_fixture
   run "$SCRIPT" config mounts --update

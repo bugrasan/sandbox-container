@@ -1,7 +1,7 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr`, the agent image, and the test workflow.
-TD-01 to TD-09 and TD-11 to TD-24 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-25 are not workarounds for upstream defects, so no upstream issue exists.
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
 TD-22 lists edge cases that the review of AD-78 to AD-81 found and the maintainer accepted.
@@ -227,3 +227,11 @@ These cases are judged too rare for more code:
 - A new option that misses one of them is not completed or not listed; the bats suite checks the help and the completion against fixed texts, not against the parser
 - Why accepted: the texts of the help and the candidates are part of the specification, and the generators of `clap` do not make them
 - Decision: [AD-90](arch-decisions.md#ad-90--completion-stays-a-hand-written-script)
+
+## TD-25 – on macOS, `nohup` does not keep `sbxctr` running
+
+- `sbxctr` ends with its cleanup on INT, TERM, and HUP; a signal that the caller ignores must stay ignored, as in a shell
+- Linux names the ignored signals in `/proc/self/status`; on macOS only `sigaction` tells them, which needs `unsafe` code
+- Impact: on macOS, a command started with `nohup` ends when the terminal closes, with its cleanup and exit status 129
+- Workaround: run it in `tmux` or `screen`
+- Fix: a crate with a safe call that reads the action of a signal
