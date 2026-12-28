@@ -1,6 +1,7 @@
 //! The token broker: its settings (CFG-10, CFG-11, CFG-21), its state and
 //! waits (CMD-31, CMD-32), and the transfer of the key (KEY-03)
 
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -518,9 +519,12 @@ impl App {
             let (left, failed) = transfer.poll();
             if let Err(e) = sys::interrupted() {
                 transfer.terminate();
-                // the broker stops before the grace period of the processes
+                // the broker stops before the grace period of the processes; in a
+                // process group of its own, a second Ctrl-C does not reach it
                 let mut stop = self.compose(["stop", "broker"]);
-                stop.stdout(Stdio::null());
+                stop.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .process_group(0);
                 if !stop.status().is_ok_and(|s| s.success()) {
                     self.ui.warn(
                         "cannot stop the broker; it may still wait for a key",

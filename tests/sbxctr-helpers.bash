@@ -649,7 +649,9 @@ assert_tty_columns() {
 # for a healthy proxy like compose does, and the key-load call writes its PID
 # to $STUB_LOG.ctr/load.pid; STUB_IGNORE_TERM=1 makes age and the key-load
 # call ignore TERM; STUB_STOP_PROBE_AGE=1 logs whether age still ran at `stop`;
-# STUB_STOP_RC makes a stop of the broker fail with that code
+# STUB_STOP_RC makes a stop of the broker fail with that code;
+# STUB_STOP_INT_GROUP=1 sends INT to the process group of the caller at `stop`,
+# like a second Ctrl-C, and logs that the stop goes on
 #
 # Layout v2 additions:
 #   docker-compose config  runs the real docker-compose with the same
@@ -888,6 +890,11 @@ case $sub in
     fi
     if [ "${STUB_STOP_PROBE_AGE:-0}" = 1 ] && read -r _ apid <"${STUB_LOG%/*}/held" 2>/dev/null; then
       if kill -0 "$apid" 2>/dev/null; then echo "stop: age running" >>"$STUB_LOG"; else echo "stop: age gone" >>"$STUB_LOG"; fi
+    fi
+    if [ "${STUB_STOP_INT_GROUP:-0}" = 1 ]; then
+      kill -INT -- "-$PPID"
+      command -p sleep 0.3
+      echo "stop: not interrupted" >>"$STUB_LOG"
     fi
     stub_hold stop
     if broker_targeted; then ctr_set none; fi

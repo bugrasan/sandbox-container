@@ -1358,6 +1358,18 @@ pid_gone() {
   kill "$bystander"
 }
 
+@test "interrupt: a second Ctrl-C does not end the stop of the broker" {
+  ! is_script || skip "only the binary: the Bash script stops the broker in its own process group"
+  broker_fixture
+  export STUB_STOP_INT_GROUP=1
+  start_held age pm up
+  signal_held INT
+  wait_held
+  [ "$HELD_STATUS" -eq 130 ] || { echo "status $HELD_STATUS: $(cat "$HELD_OUT")" >&2; return 1; }
+  [ "$(log_count '^stop: not interrupted$')" -eq 1 ] || { echo "the stop was interrupted" >&2; return 1; }
+  [[ $(cat "$HELD_OUT") != *"cannot stop the broker"* ]]
+}
+
 @test "interrupt: a failing broker stop is reported with the recovery hint and the exit code stays" {
   broker_fixture
   export STUB_STOP_RC=1
