@@ -250,10 +250,14 @@ pub fn must(cmd: Command) -> Result<()> {
     }
 }
 
-/// Runs a command and captures stdout and stderr; stdin is as set in `cmd`
+/// Runs a command and captures stdout and stderr; it gets no input
 pub fn capture(mut cmd: Command) -> Result<Output> {
     let _ = io::stdout().flush();
-    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
     let res = match child.and_then(Child::wait_with_output) {
         Ok(o) => Output {
             code: code(o.status),
@@ -282,7 +286,7 @@ pub fn has(name: &str) -> bool {
 /// (shellcheck prints it on line 2); empty when there is none
 pub fn tool_version(name: &str) -> String {
     let mut cmd = Command::new(name);
-    cmd.arg("--version").stdin(Stdio::null());
+    cmd.arg("--version");
     let out = capture(cmd).map(|o| o.out).unwrap_or_default();
     out.lines()
         .take(3)
@@ -370,9 +374,25 @@ pub fn exists(p: impl AsRef<Path>) -> bool {
     fs::symlink_metadata(p).is_ok()
 }
 
+/// `base`, or with -1, -2, and so on behind it when that exists
+pub fn free_path(base: String) -> String {
+    let mut path = base.clone();
+    let mut n = 1;
+    while exists(&path) {
+        path = format!("{base}-{n}");
+        n += 1;
+    }
+    path
+}
+
 /// True when the path leads to something; false for a broken symlink
 pub fn resolves(p: impl AsRef<Path>) -> bool {
     p.as_ref().exists()
+}
+
+/// True when one of the paths is inside the other, or both are the same
+pub fn overlaps(a: &str, b: &str) -> bool {
+    within(a, b) || within(b, a)
 }
 
 pub fn is_readable(p: impl AsRef<Path>) -> bool {
@@ -599,7 +619,7 @@ pub fn files_below(dir: &str) -> Vec<String> {
 
 /// Gives the owner `bits` on `dir` and everything below it; never follows a
 /// symlink, and ignores errors, as a removal follows
-pub fn add_mode(dir: &Path, bits: u32) {
+fn add_mode(dir: &Path, bits: u32) {
     let Ok(m) = fs::symlink_metadata(dir) else {
         return;
     };
@@ -614,10 +634,31 @@ pub fn add_mode(dir: &Path, bits: u32) {
     }
 }
 
-/// Removes the read-only folder `dir`
-pub fn remove_tree(dir: &Path) {
-    add_mode(dir, 0o200);
-    let _ = fs::remove_dir_all(dir);
+/// Removes `p`, which can be a folder without the permissions that a removal
+/// needs, a file, or a symlink; ignores errors
+pub fn remove_tree(p: impl AsRef<Path>) {
+    let p = p.as_ref();
+    if p.is_dir() && !p.is_symlink() {
+        add_mode(p, 0o700);
+        let _ = fs::remove_dir_all(p);
+    } else {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// The version of a tool in a message
+pub fn known(v: &str) -> &str {
+    if v.is_empty() {
+        "of unknown version"
+    } else {
+        v
+    }
+}
+
+/// The hint for a missing or outdated tool `what` (a name, or a name and
+/// version); it names no command, as the package managers differ
+pub fn install_fix(what: &str) -> String {
+    format!("install {what} with the package manager of your system")
 }
 
 #[cfg(test)]

@@ -3,7 +3,6 @@
 //! deleted recursively
 
 use std::fs;
-use std::path::Path;
 
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
@@ -135,7 +134,7 @@ impl Lock {
             return true;
         }
         let _ = fs::remove_file(format!("{}/pid", self.dir));
-        fs::remove_dir(&self.dir).is_ok() || !Path::new(&self.dir).exists()
+        fs::remove_dir(&self.dir).is_ok() || !sys::resolves(&self.dir)
     }
 }
 
@@ -170,6 +169,6 @@ mod tests {
         fs::write(format!("{}/pid", lock.dir), "99999999\n").unwrap();
         let lock = Lock::acquire(local).unwrap();
         assert!(lock.remove());
-        assert!(!Path::new(&lock.dir).exists());
+        assert!(!sys::resolves(&lock.dir));
     }
 }

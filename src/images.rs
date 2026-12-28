@@ -2,14 +2,14 @@
 //! sbx-local/IMAGES.lock with its check (IL, RD, LF of docs/spec-layout-v2.md)
 
 use std::collections::{BTreeMap, HashMap};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde::Deserialize;
 use serde_json::{Map, json};
 
 use crate::app::{App, default_image, prog};
-use crate::compose::escape;
-use crate::error::{Result, fail_hint, usage_hint};
+use crate::compose::{escape, run_config};
+use crate::error::{IoContext, Result, fail_hint, usage_hint};
 use crate::sys::{self, re, real, within};
 use crate::ui::Message;
 
@@ -93,11 +93,14 @@ impl ImageLock {
         l
     }
 
-    pub fn read() -> Result<Self> {
-        if !sys::is_file(LOCK_FILE) {
+    /// The lock of the project in folder `root`
+    pub fn read(root: &str) -> Result<Self> {
+        let file = format!("{root}/{LOCK_FILE}");
+        if !sys::is_file(&file) {
             return Ok(Self::default());
         }
-        Ok(Self::parse(&sys::read(LOCK_FILE)?))
+        let text = std::fs::read(file).or_fail(format!("cannot read {LOCK_FILE}"))?;
+        Ok(Self::parse(&String::from_utf8_lossy(&text)))
     }
 }
 
@@ -227,9 +230,7 @@ impl App {
 
     /// IM-03, IM-04: finds the image of every service
     pub fn resolve_images(&mut self, mode: Mode) -> Result<()> {
-        let keys = mode != Mode::Lax;
-        let on = self.broker_set_on();
-        let lock = ImageLock::read()?;
+        let lock = ImageLock::read(&self.root)?;
         if mode == Mode::Check {
             for n in &lock.bad {
                 let hint = format!("run '{} update --images'", prog());
@@ -240,21 +241,30 @@ impl App {
         self.ui.warn_hold();
         let mut images = Vec::new();
         for name in SERVICES {
-            images.push(self.resolve_image(name, mode, keys, on, &lock)?);
+            images.push(self.resolve_image(name, mode, &lock)?);
         }
         self.ui.warn_flush();
         self.rt.images = images;
         Ok(())
     }
 
-    fn resolve_image(
-        &mut self,
-        name: &'static str,
-        mode: Mode,
-        keys: bool,
-        on: bool,
-        lock: &ImageLock,
-    ) -> Result<Image> {
+    /// IL-04: whether a service has a container: the broker is locked also while it
+    /// is off, but not running
+    pub fn image_runs(&self, name: &str) -> bool {
+        name != "broker" || self.broker_set_on()
+    }
+
+    /// The images of this run, that of the broker only with it on
+    pub fn active_images(&self) -> impl Iterator<Item = &Image> {
+        let on = self.rt.broker;
+        self.rt
+            .images
+            .iter()
+            .filter(move |i| i.name != "broker" || on)
+    }
+
+    fn resolve_image(&mut self, name: &'static str, mode: Mode, lock: &ImageLock) -> Result<Image> {
+        let keys = mode != Mode::Lax;
         let mut pull = self.setting(name, "pull_policy");
         if !valid_policy(&pull) {
             if keys {
@@ -296,7 +306,7 @@ impl App {
         }
         // step 2: a build; the Dockerfile of the broker counts only with it on
         if let Some(b) = build {
-            let mut strict = keys && (name != "broker" || on);
+            let mut strict = keys && self.image_runs(name);
             // CM-05: before the fetch of update --rebuild, the new base may add a
             // Dockerfile in sbx-base/ or a folder below it, which is checked later
             if mode == Mode::Prefetch
@@ -316,7 +326,7 @@ impl App {
         let Some((locked, pin)) = lock.records.get(&var) else {
             return Ok(i);
         };
-        let warns = mode == Mode::Check && (on || name != "broker");
+        let warns = mode == Mode::Check && self.image_runs(name);
         let fix = format!("run '{} update --images'", prog());
         let mut problem = None;
         if moving_policy(&i.pull) {
@@ -357,10 +367,8 @@ impl App {
     /// the usage error of build (DF9)
     pub fn build_services(&mut self) -> Result<Vec<&'static str>> {
         let v: Vec<_> = self
-            .rt
-            .images
-            .iter()
-            .filter(|i| i.step == Step::Build && (i.name != "broker" || self.rt.broker))
+            .active_images()
+            .filter(|i| i.step == Step::Build)
             .map(|i| i.name)
             .collect();
         if v.is_empty() {
@@ -444,17 +452,6 @@ pub struct ImageCheck {
 }
 
 #[derive(Deserialize)]
-struct Resolved {
-    services: HashMap<String, ResolvedImage>,
-}
-
-#[derive(Deserialize)]
-struct ResolvedImage {
-    #[serde(default)]
-    image: String,
-}
-
-#[derive(Deserialize)]
 struct Index {
     #[serde(default)]
     manifests: Vec<IndexEntry>,
@@ -490,7 +487,7 @@ fn index_date(text: &str) -> Option<String> {
 /// error
 fn image_date(pin: &str) -> Result<String> {
     let mut cmd = Command::new("podman");
-    cmd.args(["manifest", "inspect", pin]).stdin(Stdio::null());
+    cmd.args(["manifest", "inspect", pin]);
     let o = sys::capture(cmd)?;
     Ok(if o.code == 0 {
         index_date(&o.out).unwrap_or_default()
@@ -503,8 +500,7 @@ fn image_date(pin: &str) -> Result<String> {
 /// machine and answers the registry requests, else that of the client
 pub fn podman_version() -> Result<String> {
     let mut cmd = Command::new("podman");
-    cmd.args(["version", "--format", "{{.Server.Version}}"])
-        .stdin(Stdio::null());
+    cmd.args(["version", "--format", "{{.Server.Version}}"]);
     let o = sys::capture(cmd)?;
     let v = sys::first_match(re!(r"[0-9]+(\.[0-9]+)+"), &o.out).filter(|_| o.code == 0);
     Ok(v.unwrap_or_else(|| sys::tool_version("podman")))
@@ -543,12 +539,8 @@ impl App {
         }
         let v = podman_version()?;
         if !sys::version_ge(&v, PODMAN_MIN) {
-            let v = if v.is_empty() {
-                "of unknown version"
-            } else {
-                &v
-            };
-            let fix = crate::doctor::install_fix(&format!("podman {PODMAN_MIN} or later"));
+            let v = sys::known(&v);
+            let fix = sys::install_fix(&format!("podman {PODMAN_MIN} or later"));
             return Err(fail_hint(
                 format!("podman {v} cannot look up image digests; {PODMAN_MIN} or later is needed"),
                 format!("{fix}{alt}"),
@@ -582,28 +574,16 @@ impl App {
             )));
         };
         let mut cmd = self.compose(["config", "--resolve-image-digests", "--format", "json"]);
-        cmd.env("COMPOSE_FILE", file);
-        let o = sys::capture(cmd)?;
-        if o.code != 0 {
-            let last = o
-                .err
-                .trim_end_matches('\n')
-                .rsplit('\n')
-                .next()
-                .unwrap_or_default();
-            let last = if last.is_empty() {
-                "docker-compose config failed"
-            } else {
-                last
-            };
-            return Ok(Err(last.into()));
-        }
-        let found = serde_json::from_str::<Resolved>(&o.out)
-            .map(|r| r.services)
-            .unwrap_or_default();
+        cmd.env("COMPOSE_FILE", file).current_dir(&self.root);
+        let found = match run_config(cmd)? {
+            Ok(c) => c.services,
+            Err(e) if e.is_empty() => return Ok(Err("docker-compose config failed".into())),
+            Err(e) => return Ok(Err(e)),
+        };
         let mut pins = HashMap::new();
         for (name, reference) in refs {
-            let image = found.get(*name).map_or("", |i| &i.image);
+            let image = found.get(*name).and_then(|s| s.image.as_deref());
+            let image = image.unwrap_or_default();
             let Some(digest) = sys::first_match(re!("@sha256:[0-9a-f]{64}$"), image) else {
                 return Ok(Err(format!(
                     "docker-compose returned no digest for {reference}"
@@ -620,8 +600,7 @@ impl App {
     /// result; a wrong setup is an error
     pub fn check_images(&mut self, base: &str, alt: &str) -> Result<ImageCheck> {
         // the check repairs a malformed lock, so a bad record is no error here
-        let lock = ImageLock::read()?;
-        let err = |(msg, hint): Message| fail_hint(msg, hint);
+        let lock = ImageLock::read(&self.root)?;
         let mut images = Vec::new();
         for name in SERVICES {
             let mut c = Checked {
@@ -636,10 +615,10 @@ impl App {
             if c.why.is_empty() {
                 c.reference = match self.get(name, "image") {
                     Some(v) if v.contains(char::is_whitespace) => {
-                        return Err(err(bad_image_key(name, &v)));
+                        return Err(bad_image_key(name, &v).into());
                     }
                     Some(v) => v,
-                    None => self.default_reference(name, base).map_err(err)?,
+                    None => self.default_reference(name, base)?,
                 };
             }
             images.push(c);
@@ -680,21 +659,42 @@ impl App {
                 None => State::Unlocked,
                 Some((r, _)) if *r != c.reference => State::Outdated,
                 Some((_, p)) if digest(p) != digest(pin) => State::Rebuilt,
-                Some(_) => {
-                    c.state = State::UpToDate;
-                    continue;
-                }
+                Some(_) => State::UpToDate,
             };
-            c.new_date = image_date(pin)?;
-            if let Some((_, p)) = old {
-                c.old_date = image_date(p)?;
-            }
         }
         Ok(check)
     }
 }
 
 impl ImageCheck {
+    /// The build dates of the changed images, which only a report shows; each is a
+    /// request to the registry, so all run at once
+    pub fn load_dates(&mut self) -> Result<()> {
+        let lock = &self.lock;
+        std::thread::scope(|s| {
+            let changed = self
+                .images
+                .iter_mut()
+                .filter(|c| matches!(c.state, State::Unlocked | State::Rebuilt | State::Outdated));
+            let lookups: Vec<_> = changed
+                .map(|c| {
+                    let old = lock.records.get(&image_var(c.name)).map(|(_, p)| p);
+                    let new = c.pin.clone();
+                    let new = s.spawn(move || image_date(&new));
+                    let old = old.map(|p| s.spawn(move || image_date(p)));
+                    (c, new, old)
+                })
+                .collect();
+            for (c, new, old) in lookups {
+                c.new_date = new.join().expect("no panic")?;
+                if let Some(old) = old {
+                    c.old_date = old.join().expect("no panic")?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The record that stays although its image is skipped: a variable of the
     /// environment holds for one command only (IL-03)
     pub fn kept(&self, name: &str) -> Option<&(String, String)> {
@@ -705,7 +705,7 @@ impl ImageCheck {
     /// LF-01, LF-03: writes IMAGES.lock by a rename, so that no other command
     /// reads half a file. Any other skipped image gets no record. `done` is what
     /// the command has already done, for the error
-    pub fn write_lock(&self, done: &str) -> Result<()> {
+    pub fn write_lock(&self, root: &str, done: &str) -> Result<()> {
         let mut text = String::from("# sbxctr image lock\n");
         for c in &self.images {
             let var = image_var(c.name);
@@ -715,7 +715,7 @@ impl ImageCheck {
                 text += &format!("{var}\t{r}\t{p}\n");
             }
         }
-        sys::write_atomic(LOCK_FILE, &text).map_err(|_| {
+        sys::write_atomic(&format!("{root}/{LOCK_FILE}"), &text).map_err(|_| {
             let mut fix = "check that you can write to sbx-local/".to_string();
             let mut msg = format!("cannot write {LOCK_FILE}");
             if !done.is_empty() {
@@ -733,11 +733,12 @@ pub fn check_command(app: &mut App, args: &[String]) -> Result<()> {
     app.load_config()?;
     app.load_context()?;
     let base = args.first().cloned().unwrap_or(app.base_dir());
-    let check = app.check_images(&base, "")?;
+    let mut check = app.check_images(&base, "")?;
     if let Some(e) = &check.error {
         crate::ui::outln(&format!("failed: {e}"));
         return Err(crate::error::Error::Exit(3));
     }
+    check.load_dates()?;
     for c in &check.images {
         let fields = [
             c.name,
@@ -755,7 +756,7 @@ pub fn check_command(app: &mut App, args: &[String]) -> Result<()> {
             if a.contains("LOCK_BAD") {
                 crate::ui::outln(&format!("bad: {}", check.lock.bad.len()));
             }
-            check.write_lock("")
+            check.write_lock(&app.root, "")
         }
         None => Ok(()),
     }

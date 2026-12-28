@@ -6,8 +6,8 @@ use regex::Captures;
 
 use crate::app::App;
 use crate::cli::MountsArgs;
-use crate::error::{Error, IoContext, Result, fail_hint};
-use crate::sys::{self, re, within};
+use crate::error::{IoContext, Result, fail_hint};
+use crate::sys::{self, overlaps, re, within};
 use crate::ui::Message;
 
 /// The local mounts file that config mounts writes
@@ -66,7 +66,7 @@ pub fn mount_line(indent: &str, path: &str) -> String {
 }
 
 impl Mounts {
-    fn parse(text: &str) -> Self {
+    pub fn parse(text: &str) -> Self {
         let mut m = Mounts::default();
         for (i, line) in text.lines().enumerate() {
             if let Some(e) = entry(line) {
@@ -164,7 +164,7 @@ fn unique(out: &mut Vec<Message>, kind: &str, paths: &[&str]) {
         for b in &paths[i + 1..] {
             let msg = if a == b {
                 format!("duplicate {kind} '{a}'")
-            } else if within(a, b) || within(b, a) {
+            } else if overlaps(a, b) {
                 format!("nested {kind}s '{a}' and '{b}'")
             } else {
                 continue;
@@ -183,13 +183,10 @@ struct Merge<'a> {
 }
 
 impl App {
-    /// Reads the effective mounts file `file`; with `quiet` without warnings
-    /// about lines that are not checked, which Compose still applies
-    pub fn read_mounts(&mut self, file: &str, quiet: bool) -> Result<Mounts> {
+    /// Reads the effective mounts file `file` and warns about lines that are not
+    /// checked, which Compose still applies
+    fn read_mounts(&mut self, file: &str) -> Result<Mounts> {
         let m = Mounts::parse(&sys::read(file)?);
-        if quiet {
-            return Ok(m);
-        }
         self.ui.warn_hold();
         for (n, line) in &m.unchecked {
             let place = format!("{file}:{n}");
@@ -209,36 +206,16 @@ impl App {
         Ok(m)
     }
 
-    /// Prints problems as errors and fails if there is one
-    pub fn report_problems(&mut self, problems: &[Message]) -> Result<()> {
-        if problems.is_empty() {
-            return Ok(());
-        }
-        self.ui.end_before_error();
-        self.ui.errors(problems);
-        Err(Error::Exit(1))
-    }
-
     /// Step 5 of CM-09: the effective mounts file and mnt-home/; returns the
     /// number of entries
     pub fn check_mounts(&mut self) -> Result<usize> {
         let Some(file) = self.find_effective(MOUNTS_NAME) else {
-            let hint = self.update_base();
-            self.ui.problem(
-                format!("{MOUNTS_NAME} missing in sbx-base/ and sbx-local/"),
-                hint,
-            )?;
+            let (msg, hint) = self.missing_file(MOUNTS_NAME);
+            self.ui.problem(msg, hint)?;
             return Ok(0);
         };
-        let m = self.read_mounts(&file, false)?;
-        let problems = m.problems(&self.mounts_dir());
-        if self.ui.report {
-            for (msg, hint) in problems {
-                self.ui.problem(msg, hint)?;
-            }
-        } else {
-            self.report_problems(&problems)?;
-        }
+        let m = self.read_mounts(&file)?;
+        self.ui.problems(&m.problems(&self.mounts_dir()))?;
         self.warn_broker_mounts(&m);
         Ok(m.len())
     }
@@ -368,7 +345,7 @@ impl App {
         let mut anchor = anchor.unwrap_or(volumes);
 
         for name in m.app.mount_candidates() {
-            if covered.iter().any(|c| within(&name, c) || within(c, &name)) {
+            if covered.iter().any(|c| overlaps(&name, c)) {
                 continue;
             }
             if let Some(at) = m.commented.get(&name).copied() {
@@ -440,9 +417,8 @@ impl App {
             self.set_ancestor(&manifest, &mut shadows, f)?;
         }
         sys::write(MOUNTS_YAML, &text)?;
-        let m = self.read_mounts(MOUNTS_YAML, false)?;
-        let problems = m.problems(&self.mounts_dir());
-        self.report_problems(&problems)?;
+        let m = self.read_mounts(MOUNTS_YAML)?;
+        self.ui.problems(&m.problems(&self.mounts_dir()))?;
         self.ui.ok(f, "Written", &format!("{} mounts", m.len()));
         self.ui.end();
         Ok(())

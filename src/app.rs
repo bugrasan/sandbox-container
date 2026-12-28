@@ -1,9 +1,9 @@
 //! The state of a command: the settings, the project, and its paths
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
 
-use crate::config::{self, KEYS, Scope, Unreadable, Values, find_key};
+use crate::config::{self, Scope, Unreadable, Values, find_key};
 use crate::error::{Result, fail, fail_hint};
 use crate::lock::Lock;
 use crate::pm::Runtime;
@@ -76,7 +76,7 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         App {
-            ui: Ui::new(prog().to_string()),
+            ui: Ui::new(),
             user: None,
             project: None,
             root: String::new(),
@@ -154,12 +154,15 @@ impl App {
     /// The value of a key that is set, in the order of S13.4: env, project
     /// file, user file; empty counts as unset
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
+        self.find(section, key).map(|(v, _)| v)
+    }
+
+    /// The value of a key that is set, with its source
+    fn find(&self, section: &str, key: &str) -> Option<(String, &'static str)> {
         let id = format!("{section}.{key}");
-        let of = |v: &Option<Values>| v.as_ref()?.get(&id).filter(|v| !v.is_empty()).cloned();
-        find_key(section, key)
-            .env_value()
-            .or_else(|| of(&self.project))
-            .or_else(|| of(&self.user))
+        let env = find_key(section, key).env_value().map(|v| (v, "env"));
+        env.or_else(|| Some((file_value(&self.project, &id)?, "project")))
+            .or_else(|| Some((file_value(&self.user, &id)?, "user")))
     }
 
     /// The value of a key, else its default
@@ -179,21 +182,7 @@ impl App {
 
     /// The source of the value of a key: env, project, user, or default
     pub fn origin(&self, section: &str, key: &str) -> &'static str {
-        let id = format!("{section}.{key}");
-        let has = |v: &Option<Values>| {
-            v.as_ref()
-                .and_then(|v| v.get(&id))
-                .is_some_and(|v| !v.is_empty())
-        };
-        if find_key(section, key).env_value().is_some() {
-            "env"
-        } else if has(&self.project) {
-            "project"
-        } else if has(&self.user) {
-            "user"
-        } else {
-            "default"
-        }
+        self.find(section, key).map_or("default", |(_, from)| from)
     }
 
     /// Whether the broker key says on, without a check of other values
@@ -290,9 +279,7 @@ impl App {
     }
 
     pub fn project_name(&mut self) -> Result<()> {
-        self.name = self
-            .read_name()
-            .map_err(|(msg, hint)| fail_hint(msg, hint))?;
+        self.name = self.read_name()?;
         Ok(())
     }
 
@@ -354,13 +341,18 @@ impl App {
             .find(|p| sys::is_file(format!("{}/{p}", self.root)))
     }
 
+    /// The problem of a base file that `find_effective` does not find
+    pub fn missing_file(&self, name: &str) -> Message {
+        (
+            format!("{name} missing in sbx-base/ and sbx-local/"),
+            self.update_base(),
+        )
+    }
+
     pub fn resolve(&self, name: &str) -> Result<String> {
-        self.find_effective(name).ok_or_else(|| {
-            fail_hint(
-                format!("{name} missing in sbx-base/ and sbx-local/"),
-                self.update_base(),
-            )
-        })
+        Ok(self
+            .find_effective(name)
+            .ok_or_else(|| self.missing_file(name))?)
     }
 
     /// CM-11: a copied project folder has the same project name, so its commands
@@ -381,8 +373,7 @@ impl App {
             .args([
                 "--format",
                 "{{.Label \"com.docker.compose.project.working_dir\"}}",
-            ])
-            .stdin(Stdio::null());
+            ]);
         let o = sys::capture(cmd)?;
         if !o.err.is_empty() {
             crate::ui::err(&o.err);
@@ -407,12 +398,14 @@ impl App {
     }
 }
 
+/// The value of key `id` in a config file; empty counts as unset
+pub fn file_value(v: &Option<Values>, id: &str) -> Option<String> {
+    v.as_ref()?.get(id).filter(|v| !v.is_empty()).cloned()
+}
+
 /// The default image reference of service `section`
 pub fn default_image(section: &str) -> String {
-    KEYS.iter()
-        .find(|k| k.name == "image" && k.section == section)
-        .map(|k| k.default_text())
-        .unwrap_or_default()
+    find_key(section, "image").default_text()
 }
 
 #[cfg(test)]

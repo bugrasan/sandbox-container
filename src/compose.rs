@@ -2,7 +2,8 @@
 //! the checks of its merged config (IV of docs/spec-layout-v2.md)
 
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -10,24 +11,24 @@ use serde_json::{Map, Value, json};
 use crate::app::{App, prog};
 use crate::broker;
 use crate::config;
-use crate::error::{Error, Result, fail, fail_hint};
+use crate::error::{Result, fail, fail_hint};
 use crate::images::{Mode, Step};
-use crate::sys::{self, env, re, real, within};
+use crate::sys::{self, env, overlaps, re, real};
 use crate::ui::Message;
 
 const INVARIANT_FIX: &str = "fix the compose files in sbx-local/";
 
 /// The part of the merged config that sbxctr reads
 #[derive(Deserialize)]
-struct Config {
+pub struct Config {
     #[serde(default)]
-    services: HashMap<String, Service>,
+    pub services: HashMap<String, Service>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct Service {
-    image: Option<String>,
+pub struct Service {
+    pub image: Option<String>,
     network_mode: Option<String>,
     cap_drop: Option<Vec<String>>,
     cap_add: Option<Vec<String>>,
@@ -48,10 +49,14 @@ pub fn machine_socket() -> Result<String> {
     if !sys::has("podman") {
         return Err(fail("podman not found"));
     }
+    // the lookup of the containers and Compose both need it
+    static SOCKET: OnceLock<String> = OnceLock::new();
+    if let Some(s) = SOCKET.get() {
+        return Ok(s.clone());
+    }
     let inspect = |form: &str| -> Result<String> {
         let mut cmd = Command::new("podman");
-        cmd.args(["machine", "inspect", "--format", form])
-            .stdin(Stdio::null());
+        cmd.args(["machine", "inspect", "--format", form]);
         let o = sys::capture(cmd)?;
         Ok(if o.code == 0 {
             o.out.trim().to_string()
@@ -67,11 +72,11 @@ pub fn machine_socket() -> Result<String> {
             "run 'podman machine start'",
         ));
     }
-    Ok(format!("unix://{sock}"))
+    Ok(SOCKET.get_or_init(|| format!("unix://{sock}")).clone())
 }
 
 /// The files of COMPOSE_FILE in the order of RS-04
-fn file_names(broker: bool) -> Vec<&'static str> {
+pub fn file_names(broker: bool) -> Vec<&'static str> {
     let mut v = vec!["compose.yaml", "compose.podman.yaml"];
     if broker {
         v.push("compose.broker.yaml");
@@ -85,13 +90,24 @@ pub fn escape(s: &str) -> String {
     s.replace('$', "$$")
 }
 
+/// The last line that Compose wrote
+fn last_line(err: &str) -> &str {
+    let end = err.trim_end_matches('\n');
+    end.rsplit('\n').next().unwrap_or_default()
+}
+
+/// Runs a docker-compose config that prints JSON; its error is the last line of
+/// Compose
+pub fn run_config(cmd: Command) -> Result<Result<Config, String>> {
+    let o = sys::capture(cmd)?;
+    if o.code != 0 {
+        return Ok(Err(last_line(&o.err).into()));
+    }
+    Ok(serde_json::from_str(&o.out).map_err(|e| format!("unexpected output: {e}")))
+}
+
 /// The last line that Compose wrote, behind the text of the error (IV-05)
-fn config_error(err: &str) -> Message {
-    let last = err
-        .trim_end_matches('\n')
-        .rsplit('\n')
-        .next()
-        .unwrap_or_default();
+fn config_error(last: String) -> Message {
     let sep = if last.is_empty() { "" } else { ": " };
     (
         format!("docker-compose config failed{sep}{last}"),
@@ -125,10 +141,13 @@ impl App {
     }
 
     /// The first file that `compose_env` needs and cannot resolve (RS-03)
-    pub fn missing_compose_file(&self) -> Option<&'static str> {
+    pub fn missing_compose_file(&self) -> Option<Message> {
         let mut names = file_names(self.rt.broker);
         names.push("squid.conf");
-        names.into_iter().find(|f| self.find_effective(f).is_none())
+        let missing = names
+            .into_iter()
+            .find(|f| self.find_effective(f).is_none())?;
+        Some(self.missing_file(missing))
     }
 
     /// Sets what the compose files interpolate without an engine: the names, the
@@ -190,10 +209,7 @@ impl App {
     /// running broker can be stopped: they warn and run without the override
     pub fn write_override(&mut self) -> Result<Option<String>> {
         let mut services = Map::new();
-        for i in &self.rt.images {
-            if i.name == "broker" && !self.rt.broker {
-                continue;
-            }
+        for i in self.active_images() {
             let mut s = json!({"image": escape(&i.image), "pull_policy": escape(&i.pull)});
             if i.step == Step::Build {
                 s["build"] =
@@ -239,7 +255,7 @@ impl App {
             }
         };
         if !self.rt.lax {
-            return Err(fail_hint(failed.0, failed.1));
+            return Err(failed.into());
         }
         self.ui.warn(
             format!("{}; running without the image override", failed.0),
@@ -255,19 +271,12 @@ impl App {
         if placeholders {
             cmd.envs(broker::Settings::default().env());
         }
-        let o = sys::capture(cmd)?;
-        if o.code != 0 {
-            return Ok(Err(config_error(&o.err)));
-        }
-        Ok(serde_json::from_str(&o.out)
-            .map_err(|e| config_error(&format!("unexpected output: {e}"))))
+        Ok(run_config(cmd)?.map_err(config_error))
     }
 
     /// The image reference of a service in the merged config
     pub fn compose_image(&self, service: &str) -> Result<String> {
-        let mut c = self
-            .config(false)?
-            .map_err(|(msg, hint)| fail_hint(msg, hint))?;
+        let mut c = self.config(false)??;
         Ok(c.services
             .remove(service)
             .and_then(|s| s.image)
@@ -306,9 +315,7 @@ impl App {
 
     /// IV-03, IV-04: up refuses on a failed invariant, or warns with --unsafe
     pub fn up_invariants(&mut self, allow: bool) -> Result<()> {
-        let texts = self
-            .check_invariants(false)?
-            .map_err(|(msg, hint)| fail_hint(msg, hint))?;
+        let texts = self.check_invariants(false)??;
         if texts.is_empty() {
             return Ok(());
         }
@@ -334,9 +341,7 @@ impl App {
         }
         // the hint never names --unsafe, which only the help does
         problems.push(("refusing to start".into(), INVARIANT_FIX.into()));
-        self.ui.end_before_error();
-        self.ui.errors(&problems);
-        Err(Error::Exit(1))
+        self.ui.problems(&problems)
     }
 }
 
@@ -377,7 +382,7 @@ fn broken_invariants(agent: &Service, protected: &[String]) -> Vec<String> {
     {
         let r = real(src);
         // a source inside a protected path, or one that contains it (.., /)
-        if protected.iter().any(|p| within(&r, p) || within(p, &r)) {
+        if protected.iter().any(|p| overlaps(&r, p)) {
             out.push(format!(
                 "agent mounts {src}, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
             ));
@@ -456,7 +461,13 @@ mod tests {
 
     #[test]
     fn the_config_error_shows_the_last_line() {
-        assert_eq!(config_error("a\nb\n").0, "docker-compose config failed: b");
-        assert_eq!(config_error("").0, "docker-compose config failed");
+        assert_eq!(
+            config_error(last_line("a\nb\n").into()).0,
+            "docker-compose config failed: b"
+        );
+        assert_eq!(
+            config_error(last_line("").into()).0,
+            "docker-compose config failed"
+        );
     }
 }

@@ -24,11 +24,8 @@ struct Report {
     edited: Vec<String>,
     /// Changed base files with "added", "removed", or nothing, in name order
     changed: Vec<(String, &'static str)>,
-    stale: Vec<String>,
     /// The services that the next up recreates
     recreate: Vec<&'static str>,
-    /// The installed base is that of the fetch, file by file
-    same: bool,
     new_base: bool,
     new_lock: bool,
 }
@@ -39,9 +36,6 @@ impl Report {
     fn compare(&mut self, new: &Manifest) {
         let none = Manifest::default();
         let old = self.old.as_ref().unwrap_or(&none);
-        // MANIFEST records the source and the ref too, so a new base_ref with the
-        // same commit is a change
-        self.same = old == new;
         let mut changed = Vec::new();
         for (f, hash) in &new.files {
             match old.files.get(f) {
@@ -70,7 +64,7 @@ impl App {
         // a build folder below sbx-base/ is checked after the fetch, if there is one
         self.resolve_images(if base { Mode::Prefetch } else { Mode::Build })?;
         // IM-05: a malformed lock stops pm up, unless this run repairs it
-        if !images && let Some(n) = ImageLock::read()?.bad.first() {
+        if !images && let Some(n) = ImageLock::read(&self.root)?.bad.first() {
             return Err(fail_hint(
                 format!("{}:{n}: malformed record", crate::images::LOCK_FILE),
                 format!("run '{} update --images'", prog()),
@@ -81,9 +75,7 @@ impl App {
         // the squid.conf listener of the broker depends on the new base, so only
         // the host part of the preflight
         let broker = self.rt.broker.then_some(Preflight::Host);
-        if !self.check_settings(true, broker, &BrokerRun::default())? {
-            return Err(Error::Exit(1));
-        }
+        self.check_settings(true, broker, &BrokerRun::default())?;
         // BI-03: pm up needs a temp folder for the override, while pm down runs
         // without it; write it once, strict
         self.write_override()?;
@@ -99,7 +91,7 @@ impl App {
         for name in SERVICES {
             // the caller's variable ignores build, and the Dockerfile of the broker
             // counts only with it on
-            if env(&image_var(name)).is_some() || name == "broker" && !self.broker_set_on() {
+            if env(&image_var(name)).is_some() || !self.image_runs(name) {
                 continue;
             }
             let Some(b) = self.get(name, "build") else {
@@ -111,8 +103,7 @@ impl App {
                 continue;
             }
             if !sys::is_file(format!("{new}{}/Dockerfile", &abs[base.len()..])) {
-                let (msg, hint) = dockerfile_missing(b, name);
-                return Err(fail_hint(msg, hint));
+                return Err(dockerfile_missing(b, name).into());
             }
         }
         Ok(())
@@ -179,7 +170,9 @@ impl App {
                 self.ui
                     .line(Kind::Warn, object, word, &format!("-> {v}"), "");
             }
-            Some(old) if !r.same => {
+            // MANIFEST records the source and the ref too, so a new base_ref with the
+            // same commit is a change
+            Some(old) if old != new => {
                 let text = match old.version == *v {
                     true => format!("{v} with another commit, base_repo, or base_ref"),
                     false => format!("{} -> {v}", old.version),
@@ -200,7 +193,7 @@ impl App {
     /// UQ-09: a line per default image that has no lock, or whose lock has another
     /// version than the fetched base; update --base leaves it so
     fn report_behind(&mut self, new: &str) -> Result<()> {
-        let lock = ImageLock::read()?;
+        let lock = ImageLock::read(&self.root)?;
         for name in SERVICES {
             if self.get(name, "image").is_some() || self.unlocked_reason(name).is_some() {
                 continue;
@@ -253,12 +246,6 @@ impl App {
         }
     }
 
-    /// IL-04: whether a service has a container: the broker is locked also while it
-    /// is off, but not running
-    fn image_runs(&self, name: &str) -> bool {
-        name != "broker" || self.broker_set_on()
-    }
-
     /// UQ-08: checks the images against base folder `folder` and prints a line per
     /// image; a failed lookup ends the update before any change
     fn report_images(&mut self, r: &mut Report, folder: &str, base: bool) -> Result<ImageCheck> {
@@ -283,13 +270,14 @@ impl App {
                 ),
             )
         };
-        let check = self.check_images(folder, &alt)?;
+        let mut check = self.check_images(folder, &alt)?;
         if let Some(e) = &check.error {
             return Err(fail_hint(
                 format!("cannot check the images: {e}; nothing was changed"),
                 fix,
             ));
         }
+        check.load_dates()?;
         for c in &check.images {
             let old = check.lock.records.get(&image_var(c.name));
             if c.state == State::Skipped {
@@ -371,7 +359,7 @@ impl App {
                 r.recreate.join(", ")
             ));
         }
-        let compose = ["compose.yaml", "compose.podman.yaml", "compose.mounts.yaml"];
+        let compose = crate::compose::file_names(false);
         let agent = r.recreate.contains(&"agent")
             || r.changed
                 .iter()
@@ -431,7 +419,7 @@ impl App {
             done = "sbx-base/ is updated";
         }
         if let Some(c) = images.filter(|_| r.new_lock) {
-            c.write_lock(done)?;
+            c.write_lock(&self.root, done)?;
             self.ui.ok("IMAGES.lock", "Written", "");
         }
         Ok(())
@@ -457,10 +445,7 @@ impl App {
         self.rt.broker = self.broker_is_on()?;
         self.resolve_images(Mode::Build)?;
         let (mut pull, mut build) = (vec!["socket"], Vec::new());
-        for i in &self.rt.images {
-            if i.name == "broker" && !self.rt.broker {
-                continue;
-            }
+        for i in self.active_images() {
             match i.step {
                 Step::Build => build.push(i.name),
                 // a localhost/ image the caller set exists only here
@@ -531,15 +516,14 @@ impl App {
             r.compare(&s.manifest);
             new = Some(s);
         }
-        let folder = new
-            .as_ref()
-            .map_or(self.base_dir(), |s| s.dir.to_string_lossy().into_owned());
+        let folder = new.as_ref().map_or(self.base_dir(), Snapshot::dir);
+        let mut stale = Vec::new();
         if base || rebuild {
-            r.stale = self.stale_shadows(&self.read_shadows()?, &folder)?;
+            stale = self.stale_shadows(&self.read_shadows()?, &folder)?;
         }
         // ST-02: pm up would refuse the stale shadows after pm down has removed the
         // containers, so this updates without a rebuild
-        let refused = rebuild && !r.stale.is_empty() && mode == "refuse";
+        let refused = rebuild && !stale.is_empty() && mode == "refuse";
         rebuild &= !refused;
         if let Some(s) = &new {
             if rebuild {
@@ -547,7 +531,7 @@ impl App {
             }
             self.report_base(&mut r, &s.manifest);
         }
-        for n in &r.stale {
+        for n in &stale {
             self.stale_line(n);
         }
         let mut check = None;
@@ -583,12 +567,9 @@ impl App {
             if rebuild {
                 self.rebuild_warning();
             }
-            if !a.yes {
-                // UQ-01: also an empty answer and the end of input change nothing
-                let answer = self.ui.ask("Apply? [y/N] ")?.to_lowercase();
-                if answer != "y" && answer != "yes" {
-                    return Ok(());
-                }
+            // UQ-01: also an empty answer and the end of input change nothing
+            if !a.yes && !self.ui.confirm("Apply? [y/N] ")? {
+                return Ok(());
             }
         } else if rebuild {
             self.rebuild_warning();
@@ -649,14 +630,13 @@ mod tests {
             ..Report::default()
         };
         r.compare(&old);
-        assert!(r.same && r.changed.is_empty());
+        assert!(r.changed.is_empty());
         r.compare(&manifest(&[
             ("a", "1"),
             ("b", "2"),
             ("d", "1"),
             ("images/x/VERSION", "2"),
         ]));
-        assert!(!r.same);
         let list: Vec<_> = r
             .changed
             .iter()

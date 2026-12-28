@@ -176,8 +176,7 @@ impl App {
         let local = format!("{}/{name}", self.local_dir());
         if sys::exists(&local) {
             if !s.has(name) {
-                let (msg, hint) = self.untracked_problem(name);
-                return Err(fail_hint(msg, hint));
+                return Err(self.untracked_problem(name).into());
             }
             return Err(fail_hint(
                 format!("sbx-local/{name} exists"),

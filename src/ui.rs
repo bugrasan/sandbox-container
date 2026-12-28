@@ -3,6 +3,7 @@
 
 use std::io::{IsTerminal, Write};
 
+use crate::app::prog;
 use crate::config;
 use crate::error::{Error, usage_hint};
 use crate::sys::{self, env, re};
@@ -49,7 +50,6 @@ enum Held {
 pub type Message = (String, String);
 
 pub struct Ui {
-    pub prog: String,
     /// Words and topic of a usage error
     pub cmd_name: String,
     pub see: String,
@@ -173,9 +173,8 @@ fn indent_rest(s: &str, n: usize) -> String {
 }
 
 impl Ui {
-    pub fn new(prog: String) -> Self {
+    pub fn new() -> Self {
         Ui {
-            prog,
             cmd_name: String::new(),
             see: String::new(),
             console: None,
@@ -375,7 +374,7 @@ impl Ui {
         } else {
             format!(" {}", self.see)
         };
-        let run = &self.prog;
+        let run = prog();
         format!(
             "run '{run} config validate' to check the project, or '{run} help{topic}' for the command"
         )
@@ -396,7 +395,7 @@ impl Ui {
                 self.print_hint(last);
             }
             last = hint;
-            self.put_err(sgr, &format!("{}: {kind}: {msg}", self.prog));
+            self.put_err(sgr, &format!("{}: {kind}: {msg}", prog()));
         }
         self.print_hint(last);
     }
@@ -435,7 +434,7 @@ impl Ui {
                 let topic = if self.see.is_empty() { "" } else { " " };
                 let hint = hint
                     .clone()
-                    .unwrap_or_else(|| format!("see '{} help{topic}{}'", self.prog, self.see));
+                    .unwrap_or_else(|| format!("see '{} help{topic}{}'", prog(), self.see));
                 let cmd = match self.cmd_name.as_str() {
                     "" => String::new(),
                     c => format!("{c}: "),
@@ -730,6 +729,27 @@ impl Ui {
         outln(&format!("{label:<w$}{value}{mark}"));
     }
 
+    /// Reports problems: as status lines in a report, else as errors that end the
+    /// command
+    pub fn problems(&mut self, problems: &[Message]) -> Result<(), Error> {
+        if self.report {
+            for (msg, hint) in problems {
+                self.problem(msg, hint)?;
+            }
+        } else if !problems.is_empty() {
+            self.end_before_error();
+            self.errors(problems);
+            return Err(Error::Exit(1));
+        }
+        Ok(())
+    }
+
+    /// Asks a yes or no question; any other answer than y or yes is no
+    pub fn confirm(&mut self, question: &str) -> Result<bool, Error> {
+        let answer = self.ask(question)?.to_lowercase();
+        Ok(answer == "y" || answer == "yes")
+    }
+
     /// Asks a question on stderr and reads the answer
     pub fn ask(&mut self, question: &str) -> Result<String, Error> {
         err(question);
@@ -791,7 +811,7 @@ mod tests {
 
     #[test]
     fn cells_are_cut_by_kind() {
-        let mut ui = Ui::new("sbxctr".into());
+        let mut ui = Ui::new();
         ui.tty = Some([true, true]);
         assert_eq!(ui.cell("/a/long/path", 8), ".../path".to_string());
         assert_eq!(ui.cell("some long text", 8), "some ...");

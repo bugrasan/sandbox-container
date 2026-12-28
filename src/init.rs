@@ -372,21 +372,17 @@ impl App {
             "Checking",
             "the registry for the images of sbx-base/",
         );
-        let here = sys::cwd();
-        self.root = p.dir.clone();
-        let done = std::env::set_current_dir(&p.dir)
-            .map_err(|_| fail(format!("cannot open {}", p.dir)))
-            .and_then(|()| self.check_images(&self.base_dir(), ""))
+        let done = self
+            .check_images(&self.base_dir(), "")
             .and_then(|c| match &c.error {
                 Some(e) => Err(fail(e.clone())),
-                None => c.write_lock(""),
+                None => c.write_lock(&self.root, ""),
             });
-        let _ = std::env::set_current_dir(&here);
         match done {
             Ok(()) => self.ui.ok(LOCK_FILE, "Created", ""),
             Err(Error::Fail { msg, hint, .. }) => {
                 let mut fix = format!("run '{} update --images'", prog());
-                if here != p.dir {
+                if sys::cwd() != p.dir {
                     fix += &format!(" in {}", p.dir);
                 }
                 if let Some(h) = hint {
@@ -495,11 +491,8 @@ impl App {
                 "install Git 2.48 or later on the host",
             );
         }
-        if a.interactive {
-            let answer = self.ui.ask("Proceed? [y/N] ")?.to_lowercase();
-            if answer != "y" && answer != "yes" {
-                return Err(fail("aborted"));
-            }
+        if a.interactive && !self.ui.confirm("Proceed? [y/N] ")? {
+            return Err(fail("aborted"));
         }
 
         // steps 1 and 2 of V7-14: one status line per item
@@ -518,7 +511,7 @@ impl App {
             (".hidden", "mnt-home\nsbx-base\nsbx-keep\nsbx-local\n"),
         ] {
             let path = format!("{dir}/{item}");
-            if std::path::Path::new(&path).exists() {
+            if sys::resolves(&path) {
                 self.ui.ok(item, "Exists", "");
             } else {
                 self.init_item(&p, item, || {

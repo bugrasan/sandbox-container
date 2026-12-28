@@ -220,16 +220,19 @@ jobs:
           cd src
           # A PR from before the Rust port has only sbxctr.sh
           [[ -f Cargo.toml ]] || exit 0
-          cargo build --release --locked
+          # The cells without a runtime only run bats
           if [[ $RUNTIME == none ]]; then
             cargo build --profile bats --features test-hooks --locked
+          else
+            cargo build --release --locked
           fi
 
       - name: Doctor after install
         continue-on-error: true
         run: |
-          sbxctr=src/target/release/sbxctr
-          [[ -x $sbxctr ]] || sbxctr=src/sbxctr.sh
+          for sbxctr in src/target/{release,bats}/sbxctr src/sbxctr.sh; do
+            [[ ! -x $sbxctr ]] || break
+          done
           "$sbxctr" doctor >"$RUNNER_TEMP/gh-test-out/doctor-after.txt" 2>&1
 
       - name: Run tests

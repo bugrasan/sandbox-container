@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use crate::app::{App, prog};
 use crate::config::DEFAULT_BASE_REPO;
 use crate::error::{Error, IoContext, Result, fail, fail_hint};
-use crate::sys::{self, re, real, within};
+use crate::sys::{self, overlaps, re, real};
 use crate::ui::Message;
 
 /// Names that are never base files and never shadows (LY-04)
@@ -222,7 +222,7 @@ pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
     ];
     repo_git_dirs(url)
         .iter()
-        .any(|d| mounts.iter().any(|m| within(d, m) || within(m, d)))
+        .any(|d| mounts.iter().any(|m| overlaps(d, m)))
         .then(|| {
             (
                 format!("base_repo {url} is writable by the agent"),
@@ -231,19 +231,15 @@ pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
         })
 }
 
-fn err(m: Message) -> Error {
-    fail_hint(m.0, m.1)
-}
-
 /// Checks base_repo and base_ref for project `root`
 pub fn check_source(root: &str, repo: &str, reference: &str) -> Result<Source> {
     let problem = repo_problem(repo, "base_repo").or_else(|| ref_problem(reference, "base_ref"));
     if let Some(p) = problem {
-        return Err(err(p));
+        return Err(p.into());
     }
     let url = base_url(repo);
     match writable_problem(&url, root) {
-        Some(p) => Err(err(p)),
+        Some(p) => Err(p.into()),
         None => Ok(Source {
             url,
             reference: reference.into(),
@@ -254,7 +250,7 @@ pub fn check_source(root: &str, repo: &str, reference: &str) -> Result<Source> {
 impl App {
     /// The MANIFEST of sbx-base/ (CM-02, MF-02)
     pub fn manifest(&self) -> Result<Manifest> {
-        self.read_manifest().map_err(err)
+        Ok(self.read_manifest()?)
     }
 
     pub fn read_manifest(&self) -> Result<Manifest, Message> {
@@ -311,11 +307,9 @@ impl App {
 
 /// A fetched snapshot in a temp folder of the project, removed when dropped
 pub struct Snapshot {
-    /// The new files, until `install` moves them
-    pub dir: PathBuf,
     pub manifest: Manifest,
-    _work: TempFolder,
-    _new: TempFolder,
+    /// The new files, until `install` moves them
+    files: TempFolder,
 }
 
 /// A temp folder that may hold read-only folders, which TempDir cannot remove
@@ -332,9 +326,7 @@ impl TempFolder {
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
-        if self.0.exists() {
-            sys::remove_tree(&self.0);
-        }
+        sys::remove_tree(&self.0);
     }
 }
 
@@ -582,10 +574,8 @@ pub fn fetch(root: &str, src: &Source) -> Result<Snapshot> {
         .map_err(|_| fail("cannot write the new MANIFEST"))?;
     lock_modes(&new.0).or_fail("cannot set the modes of the new snapshot")?;
     Ok(Snapshot {
-        dir: new.0.clone(),
         manifest,
-        _work: work,
-        _new: new,
+        files: new,
     })
 }
 
@@ -603,6 +593,11 @@ fn lock_modes(dir: &Path) -> std::io::Result<()> {
 }
 
 impl Snapshot {
+    /// The folder of the new files
+    pub fn dir(&self) -> String {
+        self.files.0.to_string_lossy().into_owned()
+    }
+
     /// Replaces sbx-base/ by two renames in the root, then removes the old
     /// snapshot (SY-06)
     pub fn install(self, root: &str) -> Result<Manifest> {
@@ -612,17 +607,16 @@ impl Snapshot {
         if had {
             fs::rename(&base, &old).map_err(|_| fail(format!("cannot move {base} away")))?;
         }
-        if fs::rename(&self.dir, &base).is_err() {
+        if fs::rename(&self.files.0, &base).is_err() {
             if had {
                 let _ = fs::rename(&old, &base);
             }
             return Err(fail(format!("cannot move the new snapshot to {base}")));
         }
         if had {
-            sys::remove_tree(Path::new(&old));
-            let _ = fs::remove_file(&old);
+            sys::remove_tree(&old);
         }
-        Ok(self.manifest.clone())
+        Ok(self.manifest)
     }
 }
 

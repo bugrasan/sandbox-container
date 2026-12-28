@@ -58,7 +58,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
         Cmd::Keep(a) => app.keep(a),
         Cmd::Completion(a) => app.completion(a),
         Cmd::Install(a) => app.install(a),
-        Cmd::Help(a) => cli::help(&app.ui, &a.args),
+        Cmd::Help(a) => cli::help(&a.args),
         Cmd::Doctor(_) => app.doctor(),
         Cmd::Dk { .. } => app.docker(),
         Cmd::Config { cmd } => match cmd {

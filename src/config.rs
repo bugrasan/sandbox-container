@@ -350,7 +350,7 @@ impl Key {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
             "name" | "gh_apps_token_repos" => None,
-            "image" => Some(format!("SBX_{sec}_IMAGE")),
+            "image" => Some(crate::images::image_var(self.section)),
             "build" | "pull_policy" | "enabled" | "working_dir" => {
                 Some(format!("SBXCTR_{sec}_{name}"))
             }

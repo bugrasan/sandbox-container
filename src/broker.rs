@@ -13,7 +13,7 @@ use crate::cli::BrokerRun;
 use crate::config::user_config_path;
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::sys::{self, re};
-use crate::ui::{Kind, Message, outln};
+use crate::ui::{Message, outln};
 
 /// The broker values that compose.broker.yaml interpolates, and those of the key
 /// load. The default holds placeholders for commands that start no broker, so
@@ -137,8 +137,8 @@ impl App {
     }
 
     /// The one check of the settings, used by up, start, broker-restart,
-    /// broker-check, and config validate. Reports every problem and returns
-    /// whether there was none; an invalid value is replaced by its default
+    /// broker-check, and config validate. Reports every problem; validate goes on
+    /// then, with an invalid value replaced by its default, and gets false
     pub fn check_settings(
         &mut self,
         proxy: bool,
@@ -157,14 +157,7 @@ impl App {
                 self.broker_preflight(preflight, &mut problems)?;
             }
         }
-        if self.ui.report {
-            for (msg, hint) in &problems {
-                self.ui.line(Kind::Err, "settings", "Error", msg, hint);
-            }
-        } else if !problems.is_empty() {
-            self.ui.end_before_error();
-            self.ui.errors(&problems);
-        }
+        self.ui.problems(&problems)?;
         Ok(problems.is_empty())
     }
 
@@ -252,12 +245,8 @@ impl App {
     fn broker_preflight(&self, preflight: Preflight, problems: &mut Vec<Message>) -> Result<()> {
         let s = &self.rt.settings;
         if preflight == Preflight::Full {
-            let update = self.update_base();
             match self.find_effective("squid.conf") {
-                None => {
-                    let msg = "squid.conf missing in sbx-base/ and sbx-local/";
-                    problems.push((msg.into(), update));
-                }
+                None => problems.push(self.missing_file("squid.conf")),
                 Some(f) => {
                     let text = sys::read(&format!("{}/{f}", self.root))?;
                     let hint = match f.starts_with("sbx-local/") {
@@ -265,7 +254,7 @@ impl App {
                             "add the listener of the base file; see '{} diff squid.conf'",
                             prog()
                         ),
-                        false => update,
+                        false => self.update_base(),
                     };
                     if !text
                         .lines()
@@ -417,9 +406,7 @@ impl App {
     /// times
     fn broker_state(&self) -> Result<State> {
         for i in 1..=3 {
-            let mut probe = self.compose(["exec", "-T", "broker", "sh", "-c", PROBE]);
-            probe.stdin(Stdio::null());
-            let o = sys::capture(probe)?;
+            let o = sys::capture(self.compose(["exec", "-T", "broker", "sh", "-c", PROBE]))?;
             if o.code == 0 {
                 return State::read(&o.out).map_err(|w| {
                     fail_hint(
@@ -429,7 +416,7 @@ impl App {
                 });
             }
             // an empty answer means no running container; a failing ps is an error
-            if self.container_id("broker")?.is_some_and(|id| id.is_empty()) {
+            if self.is_running("broker")? == Some(false) {
                 return Ok(State::None);
             }
             if i < 3 {
@@ -445,13 +432,10 @@ impl App {
         ))
     }
 
-    /// The ID of the running container of a service, empty without one; none when
-    /// Compose fails
-    pub fn container_id(&self, service: &str) -> Result<Option<String>> {
-        let mut ps = self.compose(["ps", "-q", service]);
-        ps.stdin(Stdio::null());
-        let o = sys::capture(ps)?;
-        Ok((o.code == 0).then(|| o.out.trim().to_string()))
+    /// Whether a service has a running container; none when Compose fails
+    fn is_running(&self, service: &str) -> Result<Option<bool>> {
+        let o = sys::capture(self.compose(["ps", "-q", service]))?;
+        Ok((o.code == 0).then(|| !o.out.trim().is_empty()))
     }
 
     fn not_running(&self) -> Error {
@@ -621,7 +605,7 @@ impl App {
         let mut s = self.broker_state()?;
         match s {
             State::None => {
-                if run.max_runtime.is_some() || run.revoke_grace.is_some() {
+                if run.is_given() {
                     sys::must(self.compose([
                         "up",
                         "-d",
@@ -656,7 +640,7 @@ impl App {
     pub fn broker_check(&self) -> Result<()> {
         let s = self.broker_state()?;
         outln(&format!("broker: {}", s.text()));
-        if self.container_id("agent")?.is_none_or(|id| id.is_empty()) {
+        if self.is_running("agent")? != Some(true) {
             outln("agent not running");
             return Err(Error::Exit(1));
         }

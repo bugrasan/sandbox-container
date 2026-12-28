@@ -9,6 +9,7 @@ use crate::broker::{self, Preflight, in_range};
 use crate::cli::{BrokerRun, RunCmd};
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Mode};
+use crate::mounts::Mounts;
 use crate::sys::{self, re};
 
 /// The settings and the environment of a Compose run
@@ -18,9 +19,8 @@ pub struct Runtime {
     /// stop, down, and ps must work with a broken setup: they ignore working_dir
     /// (WS-02) and run without an override that cannot be written (BI-03)
     pub lax: bool,
-    /// [agent] working_dir and its host folder below the root; empty when unset
+    /// [agent] working_dir; empty when unset
     pub working_dir: String,
-    pub work_rel: String,
     pub images: Vec<Image>,
     /// What Compose and the acceptance tests get besides the caller's environment
     pub env: BTreeMap<String, String>,
@@ -110,11 +110,7 @@ impl App {
             _ => self.broker_is_on()?,
         };
         let none = BrokerRun::default();
-        let run = match cmd {
-            RunCmd::Up(a) => &a.run,
-            RunCmd::Start(a) | RunCmd::BrokerRestart(a) => &a.run,
-            _ => &none,
-        };
+        let run = cmd.broker_run().unwrap_or(&none);
         if !self.rt.broker {
             if matches!(cmd, RunCmd::BrokerRestart(_) | RunCmd::BrokerCheck(_)) {
                 return Err(broker_off());
@@ -226,11 +222,7 @@ impl App {
             // the placeholders of Settings::default
             _ => return Ok(()),
         };
-        if self.check_settings(proxy, broker, run)? {
-            Ok(())
-        } else {
-            Err(Error::Exit(1))
-        }
+        self.check_settings(proxy, broker, run).map(|_| ())
     }
 
     // --- the proxy ---
@@ -242,8 +234,7 @@ impl App {
         let deadline = sys::now() + limit as i64;
         loop {
             let mut c = Command::new("podman");
-            c.args(["healthcheck", "run", &format!("{}.proxy", self.name)])
-                .stdin(Stdio::null());
+            c.args(["healthcheck", "run", &format!("{}.proxy", self.name)]);
             if sys::capture(c)?.code == 0 {
                 return Ok(());
             }
@@ -299,7 +290,7 @@ impl App {
     /// CM-07: runs the effective acceptance.sh (RS-02) with bash
     fn run_acceptance(&mut self) -> Result<()> {
         let mounts = self.resolve("compose.mounts.yaml")?;
-        let mounts = self.read_mounts(&mounts, true)?;
+        let mounts = Mounts::parse(&sys::read(&mounts)?);
         let targets: String = mounts
             .targets()
             .map(|t| format!("/home/vscode/{t}\n"))
@@ -331,7 +322,7 @@ impl App {
             }
             let quiet = |args: &[&str]| {
                 let mut c = Command::new("podman");
-                c.args(args).arg(&old).stdin(Stdio::null());
+                c.args(args).arg(&old);
                 sys::capture(c)
             };
             quiet(if service == "token-broker" {
@@ -355,9 +346,7 @@ impl App {
     // --- the agent after up ---
 
     fn check_agent_git(&mut self) -> Result<()> {
-        let mut c = self.compose(["exec", "-T", "agent", "git", "--version"]);
-        c.stdin(Stdio::null());
-        let o = sys::capture(c)?;
+        let o = sys::capture(self.compose(["exec", "-T", "agent", "git", "--version"]))?;
         match sys::first_match(re!(r"[0-9]+\.[0-9]+"), &o.out).filter(|_| o.code == 0) {
             None => self.ui.warn(
                 "could not check Git in the agent",
@@ -392,11 +381,7 @@ impl App {
         }
         let v = sys::tool_version("git");
         if !sys::version_ge(&v, "2.48") {
-            let v = if v.is_empty() {
-                "of unknown version"
-            } else {
-                &v
-            };
+            let v = sys::known(&v);
             self.ui.warn(
                 format!("host git {v} is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container"),
                 "install Git 2.48 or later on the host",
@@ -481,6 +466,6 @@ pub fn broker_off() -> Error {
 /// Whether Podman has the container; false without Podman
 fn container_exists(name: &str) -> Result<bool> {
     let mut c = Command::new("podman");
-    c.args(["container", "exists", name]).stdin(Stdio::null());
+    c.args(["container", "exists", name]);
     Ok(sys::has("podman") && sys::capture(c)?.code == 0)
 }

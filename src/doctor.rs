@@ -1,26 +1,12 @@
 //! doctor: checks the tools and settings of this host; starts nothing (CMD-10)
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::app::{App, Report};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
-use crate::sys::{self, env, version_ge};
+use crate::sys::{self, env, install_fix, known, version_ge};
 use crate::ui::{Kind, outln};
-
-/// The hint for a missing or outdated tool `what` (a name, or a name and
-/// version); it names no command, as the package managers differ
-pub fn install_fix(what: &str) -> String {
-    format!("install {what} with the package manager of your system")
-}
-
-fn known(v: &str) -> &str {
-    if v.is_empty() {
-        "of unknown version"
-    } else {
-        v
-    }
-}
 
 impl App {
     fn check_failed(&mut self, object: &str, word: &str, details: &str, hint: &str) {
@@ -67,13 +53,7 @@ impl App {
             self.skipped(name);
             return Ok(());
         }
-        let v = if name == "podman" {
-            podman_version()?
-        } else {
-            sys::tool_version(name)
-        };
-        self.ui.ok(name, "OK", known(&v));
-        Ok(())
+        self.check_tool(name, None)
     }
 
     /// CM-10: git must exist; older than 2.48 only warns, since only relative
@@ -125,8 +105,7 @@ impl App {
     /// tools of Homebrew count (MAC-02). Untested on macOS (MAC-06)
     fn check_gnu_find(&mut self) -> Result<()> {
         let mut c = Command::new("find");
-        c.args(["/", "-maxdepth", "0", "-printf", ""])
-            .stdin(Stdio::null());
+        c.args(["/", "-maxdepth", "0", "-printf", ""]);
         if let Some(path) = sys::gnu_path() {
             c.env("PATH", path);
         }
@@ -153,7 +132,7 @@ impl App {
             return Ok(());
         }
         let mut c = Command::new("timeout");
-        c.arg("--version").stdin(Stdio::null());
+        c.arg("--version");
         let o = sys::capture(c)?.out;
         let v = o.lines().next().unwrap_or_default();
         if v.starts_with("timeout (GNU coreutils) 9") {
@@ -190,8 +169,7 @@ impl App {
             return Ok(());
         }
         let mut c = Command::new("podman");
-        c.args(["machine", "inspect", "--format", "{{.State}}"])
-            .stdin(Stdio::null());
+        c.args(["machine", "inspect", "--format", "{{.State}}"]);
         if sys::has("podman") && sys::capture(c)?.out.trim() == "running" {
             self.ui.ok("podman machine", "OK", "running");
         } else {
@@ -266,7 +244,7 @@ impl App {
 fn swap_info() -> Result<String> {
     if sys::is_mac() {
         let mut c = Command::new("sysctl");
-        c.args(["-n", "vm.swapusage"]).stdin(Stdio::null());
+        c.args(["-n", "vm.swapusage"]);
         let o = sys::capture(c)?;
         return Ok(match o.code {
             0 if o.out.contains("(encrypted)") => "encrypted",

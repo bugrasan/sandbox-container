@@ -1,13 +1,15 @@
 //! The command line (docs/spec-cli.md): clap defines and parses it; this
 //! module keeps the help layout and the error texts of the spec
 
+use clap::builder::NonEmptyStringValueParser;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
 
+use crate::app::prog;
 use crate::config;
-use crate::error::{Error, Result, usage, usage_hint};
+use crate::error::{Result, usage, usage_hint};
 use crate::sys::{VERSION, re};
-use crate::ui::{Ui, out};
+use crate::ui::{Ui, out, outln};
 
 #[derive(Parser)]
 #[command(
@@ -231,6 +233,7 @@ pub struct InitArgs {
         long,
         value_name = "path",
         help = "folder that holds projects; excludes --dir",
+        value_parser = NonEmptyStringValueParser::new(),
         allow_hyphen_values = true
     )]
     pub code_dir: Option<String>,
@@ -329,6 +332,7 @@ pub struct InstallArgs {
         long,
         value_name = "dir",
         help = "target folder (default: install_dir key)",
+        value_parser = NonEmptyStringValueParser::new(),
         allow_hyphen_values = true
     )]
     pub install_dir: Option<String>,
@@ -418,6 +422,17 @@ pub struct BrokerRun {
     pub revoke_grace: Option<String>,
 }
 
+impl RunCmd {
+    /// The options of the broker, for the commands that have them
+    pub fn broker_run(&self) -> Option<&BrokerRun> {
+        match self {
+            RunCmd::Up(a) => Some(&a.run),
+            RunCmd::Start(a) | RunCmd::BrokerRestart(a) => Some(&a.run),
+            _ => None,
+        }
+    }
+}
+
 impl BrokerRun {
     pub fn is_given(&self) -> bool {
         self.max_runtime.is_some() || self.revoke_grace.is_some()
@@ -499,7 +514,7 @@ fn exclusive(display: &str) -> &'static [(&'static str, &'static str)] {
 /// Sets the words of usage errors and the console form in `ui`
 pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
     let Some(first) = argv.first() else {
-        short_help(ui);
+        short_help();
         return Ok(None);
     };
     if ["-h", "--help", "-v", "--version"].contains(&first.as_str()) {
@@ -507,8 +522,8 @@ pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
             return Err(usage(format!("unexpected argument '{extra}'")));
         }
         match first.contains('h') {
-            true => short_help(ui),
-            false => out(&format!("{} version {}\n", ui.prog, *VERSION)),
+            true => short_help(),
+            false => outln(&crate::show::version_line()),
         }
         return Ok(None);
     }
@@ -531,13 +546,13 @@ pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
             return Err(usage(format!("unknown command '{first}'")));
         }
         match rest.first().map(String::as_str) {
-            None | Some("-h" | "--help") => group_help(ui, &display),
+            None | Some("-h" | "--help") => group_help(&display),
             Some(w) => return Err(usage(format!("unknown command '{w}'"))),
         }
         return Ok(None);
     }
     if wants_help(leaf, rest) {
-        command_help(ui, &display, leaf);
+        command_help(&display, leaf);
         return Ok(None);
     }
 
@@ -551,18 +566,6 @@ pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
     while let Some((_, m)) = given.subcommand() {
         given = m;
     }
-    let text = |id: &str| given.try_get_one::<String>(id).ok().flatten().cloned();
-    if text("install_dir")
-        .or(text("code_dir"))
-        .is_some_and(|v| v.is_empty())
-    {
-        let name = if display == "init" {
-            "--code-dir"
-        } else {
-            "--install-dir"
-        };
-        return Err(usage(format!("{name} needs a value")));
-    }
     if let Some(extra) = given
         .try_get_many::<String>("extra")
         .ok()
@@ -572,15 +575,17 @@ pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
         return Err(usage(format!("unexpected argument '{extra}'")));
     }
     if let Cmd::Run(run) | Cmd::Pm { cmd: run } = &cmd
-        && let RunCmd::Up(UpArgs { run, .. })
-        | RunCmd::Start(StartArgs { run, .. })
-        | RunCmd::BrokerRestart(StartArgs { run, .. }) = run
+        && let Some(run) = run.broker_run()
     {
         run.check()?;
     }
     // OUT-04: an invalid --console is a usage error before any change; help
     // never needs the form, and completion takes the option only with --write
-    ui.console = text("console");
+    ui.console = given
+        .try_get_one::<String>("console")
+        .ok()
+        .flatten()
+        .cloned();
     if !["help", "completion", "dk"].contains(&display.as_str()) {
         ui.console_mode()?;
     }
@@ -674,27 +679,27 @@ fn error_text(e: &clap::Error, args: &[String]) -> String {
 
 // --- help ---
 
-fn short_help(ui: &Ui) {
-    out(&include_str!("help/short.txt").replace("{prog}", &ui.prog));
+fn short_help() {
+    out(&include_str!("help/short.txt").replace("{prog}", prog()));
 }
 
-fn group_help(ui: &Ui, group: &str) {
+fn group_help(group: &str) {
     let text = match group {
         "pm" => include_str!("help/pm.txt"),
         _ => include_str!("help/config.txt"),
     };
     out(&text
-        .replace("{prog}", &ui.prog)
+        .replace("{prog}", prog())
         .replace("{user_config}", &config::user_config_path()));
 }
 
 /// The help of one command from its clap definition; clap's own help has other
 /// columns
-fn command_help(ui: &Ui, display: &str, cmd: &Command) {
+fn command_help(display: &str, cmd: &Command) {
     let usage = cmd.clone().render_usage().to_string();
     let usage = format!(
         "{} {display} {}",
-        ui.prog,
+        prog(),
         usage.trim_start_matches("Usage:").trim()
     );
     let about = cmd.get_about().map(|a| a.to_string()).unwrap_or_default();
@@ -723,38 +728,30 @@ fn command_help(ui: &Ui, display: &str, cmd: &Command) {
     out(&text);
 }
 
-/// Prints the help of command `words`, such as keep
-pub fn print_command_help(ui: &Ui, words: &[&str]) {
+/// Prints the help of command `name`
+pub fn print_command_help(name: &str) {
     let root = Cli::command();
-    let mut cmd = &root;
-    for w in words {
-        cmd = cmd.find_subcommand(w).expect("known command");
-    }
-    let display = words.join(" ");
-    command_help(ui, &display, cmd);
+    command_help(name, root.find_subcommand(name).expect("known command"));
 }
 
 /// The command help [<group> | <command>]
-pub fn help(ui: &Ui, args: &[String]) -> Result<()> {
+pub fn help(args: &[String]) -> Result<()> {
     if let Some(extra) = args.get(2) {
         return Err(usage(format!("unexpected argument '{extra}'")));
     }
     let Some(topic) = args.first() else {
-        short_help(ui);
+        short_help();
         return Ok(());
     };
     let root = Cli::command();
-    let unknown = |t: &str| Error::Usage {
-        msg: format!("unknown topic '{t}'"),
-        hint: None,
-    };
+    let unknown = |t: &str| usage(format!("unknown topic '{t}'"));
     let cmd = root.find_subcommand(topic).ok_or_else(|| unknown(topic))?;
     match args.get(1).filter(|a| !a.is_empty()) {
-        None if cmd.has_subcommands() => group_help(ui, cmd.get_name()),
-        None => command_help(ui, cmd.get_name(), cmd),
+        None if cmd.has_subcommands() => group_help(cmd.get_name()),
+        None => command_help(cmd.get_name(), cmd),
         Some(verb) => {
             let sub = cmd.find_subcommand(verb).ok_or_else(|| unknown(verb))?;
-            command_help(ui, &format!("{} {verb}", cmd.get_name()), sub);
+            command_help(&format!("{} {verb}", cmd.get_name()), sub);
         }
     }
     Ok(())
@@ -766,7 +763,7 @@ mod tests {
 
     fn error(line: &str) -> String {
         let argv: Vec<String> = line.split(' ').map(String::from).collect();
-        let mut ui = Ui::new("sbxctr".into());
+        let mut ui = Ui::new();
         match parse(&mut ui, &argv) {
             Err(e) => format!("{}: {e}", ui.cmd_name),
             Ok(_) => "ok".into(),
@@ -813,7 +810,7 @@ mod tests {
         let argv: Vec<String> = ["exec", "--service", "proxy", "ls", "-x", "--", "--help"]
             .map(String::from)
             .to_vec();
-        let mut ui = Ui::new("sbxctr".into());
+        let mut ui = Ui::new();
         let Ok(Some(Cmd::Exec(a))) = parse(&mut ui, &argv) else {
             panic!("no exec")
         };

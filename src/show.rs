@@ -2,7 +2,7 @@
 
 use similar::TextDiff;
 
-use crate::app::{App, Report, prog, suggest_name};
+use crate::app::{App, Report, file_value, prog, suggest_name};
 use crate::cli::{GenArgs, ScopeArgs};
 use crate::config::{self, KEYS, Scope, Values};
 use crate::error::{IoContext, Result, fail_hint, usage};
@@ -36,13 +36,7 @@ impl App {
 
     /// Copies `file` to <file>.bak-<time>, with a number when that exists
     pub fn backup(&mut self, file: &str) -> Result<()> {
-        let base = format!("{file}.bak-{}", sys::utc_stamp());
-        let mut bak = base.clone();
-        let mut n = 1;
-        while sys::exists(&bak) {
-            bak = format!("{base}-{n}");
-            n += 1;
-        }
+        let bak = sys::free_path(format!("{file}.bak-{}", sys::utc_stamp()));
         std::fs::copy(file, &bak).or_fail(format!("cannot write {bak}"))?;
         self.ui.ok(&bak, "Saved", &format!("backup of {file}"));
         Ok(())
@@ -143,11 +137,10 @@ impl App {
         for k in KEYS {
             let id = format!("{}.{}", k.section, k.name);
             let origin = self.origin(k.section, k.name);
-            let of = |v: &Option<Values>| v.as_ref()?.get(&id).filter(|v| !v.is_empty()).cloned();
             let (value, origin) = if a.user {
-                (of(&self.user), "user")
+                (file_value(&self.user, &id), "user")
             } else if a.project {
-                (of(&self.project), "project")
+                (file_value(&self.project, &id), "project")
             } else {
                 (Some(self.setting(k.section, k.name)), origin)
             };
@@ -253,7 +246,7 @@ impl App {
                     "use --force to replace it (a backup is kept)",
                 ));
             }
-            if std::path::Path::new(&target).exists() {
+            if sys::resolves(&target) {
                 self.backup(&target)?;
             } else {
                 std::fs::remove_file(&target).or_fail(format!("cannot remove {target}"))?;

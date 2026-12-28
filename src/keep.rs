@@ -5,15 +5,15 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
 use crate::error::{Result, fail, fail_hint, usage_hint};
+use crate::images::SERVICES;
 use crate::mounts::{MOUNTS_YAML, mount_line};
 use crate::pm::broker_off;
-use crate::sys::{self, re, sh_word, within};
+use crate::sys::{self, normalize, overlaps, re, sh_word, within};
 use crate::ui::out;
 
 const AGENT_HOME: &str = "/home/vscode";
@@ -22,19 +22,13 @@ const STAGE: &str = ".partial.";
 /// The service of --service
 fn service(given: &Option<String>) -> Result<&str> {
     let s = given.as_deref().unwrap_or("agent");
-    if !["agent", "proxy", "broker"].contains(&s) {
+    if !SERVICES.contains(&s) {
         return Err(usage_hint(
             format!("unknown service '{s}'"),
             "use agent, proxy, or broker",
         ));
     }
     Ok(s)
-}
-
-/// Drops double slashes, '.' components, and slashes at the end
-fn clean(p: &str) -> String {
-    let parts: Vec<&str> = p.split('/').filter(|c| !["", "."].contains(c)).collect();
-    format!("/{}", parts.join("/"))
 }
 
 /// KP-05: true if a path of the agent also holds files of the image
@@ -62,9 +56,9 @@ fn container_path(service: &str, arg: &str, force: bool) -> Result<String> {
                 "name the full path in the container, for example /tmp/<file>",
             ));
         }
-        p = clean(arg);
+        p = normalize(arg);
     } else {
-        p = clean(&match arg.strip_prefix('~') {
+        p = normalize(&match arg.strip_prefix('~') {
             Some(r) if r.is_empty() || r.starts_with('/') => format!("{AGENT_HOME}{r}"),
             _ if arg.starts_with('/') => arg.to_string(),
             _ => format!("{AGENT_HOME}/{arg}"),
@@ -72,7 +66,7 @@ fn container_path(service: &str, arg: &str, force: bool) -> Result<String> {
         // the shell expands ~ on the host, so $HOME stands for the agent's home
         let home = sys::home();
         let home = if home.starts_with('/') {
-            clean(&home)
+            normalize(&home)
         } else {
             "/".into()
         };
@@ -98,7 +92,7 @@ fn container_path(service: &str, arg: &str, force: bool) -> Result<String> {
 /// KP-05: no two paths are equal or nested
 fn check_unique(paths: &[String]) -> Result<()> {
     for (i, a) in paths.iter().enumerate() {
-        if let Some(b) = paths[i + 1..].iter().find(|b| within(a, b) || within(b, a)) {
+        if let Some(b) = paths[i + 1..].iter().find(|b| overlaps(a, b)) {
             return Err(fail_hint(
                 format!("paths '{a}' and '{b}' overlap"),
                 "name only the outer one",
@@ -137,12 +131,7 @@ fn remove_stages(dir: &str) -> Vec<String> {
     let mut left = Vec::new();
     for n in sys::names(dir).into_iter().filter(|n| n.starts_with(STAGE)) {
         let p = format!("{dir}/{n}");
-        if sys::is_link(&p) || sys::is_file(&p) {
-            let _ = fs::remove_file(&p);
-        } else {
-            sys::add_mode(Path::new(&p), 0o700);
-            let _ = fs::remove_dir_all(&p);
-        }
+        sys::remove_tree(&p);
         if sys::exists(&p) {
             left.push(p);
         }
@@ -154,13 +143,10 @@ fn remove_stages(dir: &str) -> Vec<String> {
 /// renames it to <service>.<time> and returns that name. podman cp can exit 0
 /// without a copy, so each copy is checked
 fn copy(dir: &str, ctr: &str, service: &str, paths: &[String]) -> Result<String> {
-    let stage = tempfile::Builder::new()
-        .prefix(STAGE)
-        .tempdir_in(dir)
-        .map_err(|_| {
-            let hint = "check the free space and that you can write there";
-            fail_hint(format!("cannot create a folder in {dir}"), hint)
-        })?;
+    let stage = sys::temp_dir(STAGE).tempdir_in(dir).map_err(|_| {
+        let hint = "check the free space and that you can write there";
+        fail_hint(format!("cannot create a folder in {dir}"), hint)
+    })?;
     let stage = stage.keep().to_string_lossy().into_owned();
     for p in paths {
         let target = format!("{stage}{p}");
@@ -179,20 +165,14 @@ fn copy(dir: &str, ctr: &str, service: &str, paths: &[String]) -> Result<String>
             ));
         }
     }
-    let base = format!("{service}.{}", sys::local_stamp());
-    let mut name = base.clone();
-    let mut n = 1;
-    while sys::exists(format!("{dir}/{name}")) {
-        name = format!("{base}-{n}");
-        n += 1;
-    }
-    fs::rename(&stage, format!("{dir}/{name}")).map_err(|_| {
+    let new = sys::free_path(format!("{dir}/{service}.{}", sys::local_stamp()));
+    fs::rename(&stage, &new).map_err(|_| {
         fail_hint(
             format!("cannot rename {stage}"),
             format!("check that you can write to {dir}"),
         )
     })?;
-    Ok(name)
+    Ok(sys::basename(&new).into())
 }
 
 impl App {
@@ -228,7 +208,7 @@ impl App {
     fn keep_running(&self, ctr: &str, paths: &[String]) -> Result<bool> {
         let podman = |args: &[&str]| {
             let mut c = Command::new("podman");
-            c.args(args).arg(ctr).stdin(Stdio::null());
+            c.args(args).arg(ctr);
             sys::capture(c)
         };
         let form = r#"{{.State.Running}}{{range .Mounts}}{{"\n"}}{{.Destination}}{{end}}"#;
@@ -254,7 +234,7 @@ impl App {
         for p in paths {
             let hits: Vec<&str> = mounts
                 .iter()
-                .filter(|m| within(p, m) || within(m, p))
+                .filter(|m| overlaps(p, m))
                 .map(String::as_str)
                 .collect();
             if !hits.is_empty() {
@@ -348,7 +328,7 @@ impl App {
             steps.push("# to mount the copies, copy them to mnt-home/:".into());
             steps.append(&mut cmds);
             if !lines.is_empty() {
-                if !Path::new(MOUNTS_YAML).exists() {
+                if !sys::resolves(MOUNTS_YAML) {
                     steps.push(format!("{run} shadow compose.mounts.yaml"));
                 }
                 steps.push(format!("# add these lines to {MOUNTS_YAML}:"));
@@ -366,7 +346,7 @@ impl App {
     pub fn keep(&mut self, a: &KeepArgs) -> Result<()> {
         // KP-01: before any project lookup
         if a.args.is_empty() {
-            print_command_help(&self.ui, &["keep"]);
+            print_command_help("keep");
             return Ok(());
         }
         let service = service(&a.service)?;

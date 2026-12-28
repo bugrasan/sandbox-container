@@ -1,6 +1,6 @@
 //! The checks that up and config validate share (CM-09), and config validate
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::app::{App, Report, prog};
 use crate::base::{Manifest, base_url, ref_problem, repo_problem, writable_problem};
@@ -28,37 +28,32 @@ pub fn edited_fix(f: &str) -> String {
 }
 
 impl App {
-    /// WS-02: reads [agent] working_dir and its host folder below the root; false
-    /// when it is invalid
+    /// WS-02: reads [agent] working_dir; false when it is invalid
     pub fn check_working_dir(&mut self) -> Result<bool> {
         let dir = self.setting("agent", "working_dir");
-        self.rt.work_rel.clear();
-        if !dir.is_empty() {
-            if !re!("^/workspaces(/[^/]+)+$").is_match(&dir)
-                || dir.split('/').any(|c| c == "." || c == "..")
-            {
-                self.ui.problem(
-                    format!("[agent] working_dir '{dir}' is invalid"),
-                    "use /workspaces/<repo>[/<path>]",
-                )?;
-                self.rt.working_dir = dir;
-                return Ok(false);
-            }
-            self.rt.work_rel = dir.replacen("/workspaces/", "mnt-workspaces/", 1);
+        let ok = dir.is_empty()
+            || re!("^/workspaces(/[^/]+)+$").is_match(&dir)
+                && !dir.split('/').any(|c| c == "." || c == "..");
+        if !ok {
+            self.ui.problem(
+                format!("[agent] working_dir '{dir}' is invalid"),
+                "use /workspaces/<repo>[/<path>]",
+            )?;
         }
         self.rt.working_dir = dir;
-        Ok(true)
+        Ok(ok)
     }
 
     /// WS-02: up, start, and validate need the host folder of a set working_dir
     pub fn check_working_dir_host(&mut self) -> Result<()> {
-        let rel = &self.rt.work_rel;
-        if rel.is_empty() || sys::is_dir(format!("{}/{rel}", self.root)) {
+        let Some(rel) = self.rt.working_dir.strip_prefix("/workspaces/") else {
+            return Ok(());
+        };
+        if sys::is_dir(format!("{}/{rel}", self.ws_dir())) {
             return Ok(());
         }
-        let msg = format!("{rel} missing");
         self.ui.problem(
-            msg,
+            format!("mnt-workspaces/{rel} missing"),
             "clone the repo there, or set [agent] working_dir in sbxctr.toml",
         )
     }
@@ -205,7 +200,7 @@ impl App {
                 )
             })
             .collect();
-        self.report_problems(&problems)
+        self.ui.problems(&problems)
     }
 
     /// WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
@@ -218,12 +213,11 @@ impl App {
         let ws = self.ws_dir();
         for n in sys::names(&ws).into_iter().filter(|n| n != "worktrees") {
             let d = format!("{ws}/{n}");
-            if !sys::is_dir(&d) || !std::path::Path::new(&format!("{d}/.git")).exists() {
+            if !sys::is_dir(&d) || !sys::resolves(format!("{d}/.git")) {
                 continue;
             }
             let mut c = Command::new("git");
-            c.args(["-C", &d, "config", "--bool", "worktree.useRelativePaths"])
-                .stdin(Stdio::null());
+            c.args(["-C", &d, "config", "--bool", "worktree.useRelativePaths"]);
             if sys::capture(c)?.out.trim_end() != "true" {
                 out.push(n);
             }
@@ -242,8 +236,7 @@ impl App {
         for k in ["name", "email"] {
             let (value, text, fix) = if mode == "host" {
                 let mut c = Command::new("git");
-                c.args(["config", "--global", &format!("user.{k}")])
-                    .stdin(Stdio::null());
+                c.args(["config", "--global", &format!("user.{k}")]);
                 (
                     sys::capture(c)?.out.trim_end_matches('\n').to_string(),
                     format!(
@@ -274,14 +267,11 @@ impl App {
     fn check_start_config(&mut self) -> Result<()> {
         let on = self.broker_is_on();
         if let Err((msg, hint)) = &on {
-            self.ui.line(Kind::Err, "settings", "Error", msg, hint);
-            self.ui.failed = true;
+            self.ui.problem(msg, hint)?;
         }
         let on = on.unwrap_or(false);
         let ok = self.check_settings(true, on.then_some(Preflight::Full), &BrokerRun::default())?;
-        if !ok {
-            self.ui.failed = true;
-        } else if on {
+        if ok && on {
             self.ui.ok("broker settings", "OK", "");
         }
         Ok(())
@@ -368,17 +358,14 @@ impl App {
         if !sys::has("docker-compose") {
             return self.ui.problem("docker-compose not found", self.tool_fix());
         }
-        if let Some(f) = self.missing_compose_file() {
-            let msg = format!("{f} missing in sbx-base/ and sbx-local/");
-            return self.ui.problem(msg, self.update_base());
+        if let Some((msg, hint)) = self.missing_compose_file() {
+            return self.ui.problem(msg, hint);
         }
         self.compose_env()?;
         match self.check_invariants(true)? {
             Err((msg, hint)) => self.ui.problem(msg, hint)?,
             Ok(broken) => {
-                for (msg, hint) in Self::invariant_problems(broken) {
-                    self.ui.problem(msg, hint)?;
-                }
+                self.ui.problems(&Self::invariant_problems(broken))?;
                 // WS-08: warns about missing values of host and app, unless the
                 // user's own Git config is mounted
                 let mode = self.setting("agent", "git_author");
