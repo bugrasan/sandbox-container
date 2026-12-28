@@ -28,7 +28,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The installed copy `<dir>/sbxctr.sh` is a copy, not a link; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
 - To update it, download the release asset of your platform and run `./sbxctr install --force`
 - A `MANIFEST` of a newer format stops it with `... install a newer sbxctr.sh` (AD-55)
-- Nested projects: the nearest `sbxctr.toml` above the current folder wins
+- Nested projects: the nearest `sbxctr.toml` above the current folder wins; one in `mnt-workspaces/` or `mnt-home/` of another project is refused, because the agent can write there (AD-93)
 
 **What does `sbxctr.toml` in the project folder hold?**
 - It is the root marker and the project config file; `init` and `config gen --project` write it from one template

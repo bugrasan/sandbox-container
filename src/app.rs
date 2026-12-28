@@ -7,7 +7,7 @@ use crate::config::{self, Scope, Unreadable, Values, find_key};
 use crate::error::{Result, fail, fail_hint};
 use crate::lock::Lock;
 use crate::pm::Runtime;
-use crate::sys::{self, re};
+use crate::sys::{self, re, within};
 use crate::ui::{Kind, Message, Ui};
 
 static PROG: OnceLock<String> = OnceLock::new();
@@ -47,6 +47,34 @@ pub fn suggest_name(from: &str) -> String {
         .take(31)
         .collect();
     n.strip_suffix('-').map(str::to_string).unwrap_or(n)
+}
+
+/// The first folder at or above `dir` that holds a file sbxctr.toml
+fn nearest_project(dir: &str) -> Option<String> {
+    std::path::Path::new(dir)
+        .ancestors()
+        .find(|d| d.join("sbxctr.toml").is_file())
+        .map(|d| d.to_string_lossy().into_owned())
+}
+
+/// AD-93: the project above folder `dir` that mounts it into its agent, with the
+/// name of the mounted folder
+fn agent_folder(dir: &str) -> Option<(String, &'static str)> {
+    let mut above = sys::parent(dir);
+    while let Some(outer) = nearest_project(&above) {
+        let mounts = ["mnt-workspaces", "mnt-home"];
+        if let Some(m) = mounts
+            .into_iter()
+            .find(|m| within(dir, &format!("{outer}/{m}")))
+        {
+            return Some((outer, m));
+        }
+        if outer == "/" {
+            break;
+        }
+        above = sys::parent(&outer);
+    }
+    None
 }
 
 /// How the problems of a config file are reported
@@ -213,22 +241,32 @@ impl App {
     }
 
     /// Sets the project folder: the first one at or above the current folder
-    /// that holds a file sbxctr.toml
+    /// that holds a file sbxctr.toml. AD-93: one that the agent of another project
+    /// can write counts as none
     pub fn find_root_quiet(&mut self) -> bool {
-        let here = sys::cwd();
-        let found = std::path::Path::new(&here)
-            .ancestors()
-            .find(|d| d.join("sbxctr.toml").is_file())
-            .map(|d| d.to_string_lossy().into_owned());
-        if let Some(d) = &found {
-            self.root = d.clone();
+        match nearest_project(&sys::cwd()) {
+            Some(d) if agent_folder(&d).is_none() => {
+                self.root = d;
+                true
+            }
+            _ => false,
         }
-        found.is_some()
     }
 
     pub fn find_root(&mut self) -> Result<()> {
         if self.find_root_quiet() {
             return Ok(());
+        }
+        if let Some(d) = nearest_project(&sys::cwd())
+            && let Some((outer, mount)) = agent_folder(&d)
+        {
+            return Err(fail_hint(
+                format!("{d}/sbxctr.toml is refused: the agent of {outer} can write in {mount}/"),
+                format!(
+                    "run '{}' in {outer}, or move this project out of it",
+                    prog()
+                ),
+            ));
         }
         Err(fail_hint(
             format!(

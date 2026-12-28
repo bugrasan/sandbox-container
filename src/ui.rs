@@ -89,6 +89,13 @@ pub struct Ui {
     hint: String,
 }
 
+/// Text without control characters, except those of its layout: the agent names
+/// files and repos, and a terminal would act on their escape sequences
+fn printable(s: &str) -> String {
+    let bad = |c: char| c.is_control() && c != '\n' && c != '\t';
+    s.replace(bad, "?")
+}
+
 fn len(s: &str) -> usize {
     s.chars().count()
 }
@@ -290,9 +297,10 @@ impl Ui {
 
     /// OUT-14: a message on stderr, wrapped in the tty form
     fn put_err(&mut self, sgr: &str, msg: &str) {
+        let msg = printable(msg);
         let s = match self.is_tty(ERR) {
-            true => wrap(msg, self.width[ERR], 2, false),
-            false => msg.to_string(),
+            true => wrap(&msg, self.width[ERR], 2, false),
+            false => msg,
         };
         self.put(ERR, sgr, &s);
     }
@@ -610,10 +618,10 @@ impl Ui {
         }
         let l = Line {
             kind,
-            obj: format!("{}{obj}", self.dry),
+            obj: printable(&format!("{}{obj}", self.dry)).replace('\n', "?"),
             word: word.into(),
-            details: details.into(),
-            hint: hint.into(),
+            details: printable(details),
+            hint: printable(hint),
         };
         if self.hold && self.tty() {
             self.held.push(Held::Line(l));
@@ -680,9 +688,9 @@ impl Ui {
         self.print_line_hint();
         let l = Line {
             kind: Kind::Work,
-            obj: format!("{}{obj}", self.dry),
+            obj: printable(&format!("{}{obj}", self.dry)).replace('\n', "?"),
             word: word.into(),
-            details: details.into(),
+            details: printable(details),
             hint: String::new(),
         };
         if !self.tty() {
@@ -807,6 +815,12 @@ mod tests {
             wrap("short\n  as is, however long", 6, 0, false),
             "short\n  as is, however long"
         );
+    }
+
+    #[test]
+    fn names_cannot_control_the_terminal() {
+        assert_eq!(printable("a\x1b]0;x\x07b\u{9b}2J\r"), "a?]0;x?b?2J?");
+        assert_eq!(printable("one\n\ttwo é"), "one\n\ttwo é");
     }
 
     #[test]

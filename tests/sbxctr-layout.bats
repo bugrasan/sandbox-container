@@ -1717,6 +1717,16 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   [[ $stderr == *"run 'git -C $WS/x\\;id config worktree.useRelativePaths true'"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
+@test "WS-04 the name of a repo cannot send escape sequences to the terminal" {
+  ! is_script || skip "only the binary: the Bash script prints the name as it is"
+  local name=$'x\e]0;t\a'
+  make_workspace_repo "$WS/$name" https://example.com/x.git t t@t
+  git -C "$WS/$name" config --unset worktree.useRelativePaths
+  sbx config validate
+  [[ $output == *'mnt-workspaces/x?]0;t?/ '* ]] || { printf '%q\n' "$output" >&2; return 1; }
+  [[ $output$stderr != *$'\e'* ]]
+}
+
 @test "WS-04 config validate warns when useRelativePaths is not true" {
   git -C "$WS/demo" config worktree.useRelativePaths false
   sbx config validate

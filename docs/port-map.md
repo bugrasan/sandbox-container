@@ -82,7 +82,7 @@ Delete this file together with `sbxctr.sh`.
 | `project_paths` | 1097 | project | `app::base_dir`, `local_dir`, `mounts_dir`, `ws_dir` |
 | `load_context` | 1109 | project | `app::load_context` |
 | `check_container_folder` | 1121 | project | `app::check_container_folder` |
-| `sha256_of` | 1145 | host | sha2, `sys::sha`256 |
+| `sha256_of` | 1145 | host | sha2, `sys::sha256` |
 | `plain_name` | 1152 | base files | `base::plain_name` |
 | `image_path` | 1159 | base files | `base::image_path` |
 | `read_manifest` | 1174 | base files | `base::parse` |
@@ -135,7 +135,7 @@ Delete this file together with `sbxctr.sh`.
 | `check_source` | 1852 | base files | `mounts::source_problem` |
 | `check_unique` | 1869 | base files | `mounts::unique` |
 | `validate_entries` | 1886 | base files | `mounts::problems` |
-| `report_problems` | 1905 | base files | `mounts::report_problems` |
+| `report_problems` | 1905 | base files | `ui::problems` |
 | `check_mounts_file` | 1913 | base files | `mounts::check_mounts` |
 | `mount_line` | 1919 | base files | `mounts::mount_line` |
 | `backup_file` | 1925 | commands | `show::backup` |
@@ -326,7 +326,7 @@ Delete this file together with `sbxctr.sh`.
 | `plan_completion` | 5513 | commands | `install::completion_targets` |
 | `run_plan` | 5532 | commands | `install::run_plan` |
 | `doctor_check` | 5586 | commands | `doctor::check_failed` |
-| `install_fix` | 5593 | commands | `doctor::install_fix` |
+| `install_fix` | 5593 | commands | `sys::install_fix` |
 | `version_ge` | 5596 | host | `sys::version_ge` |
 | `tool_version` | 5610 | host | `sys::tool_version` |
 | `doctor_git` | 5622 | commands | `doctor::check_git` |
@@ -361,7 +361,7 @@ Delete this file together with `sbxctr.sh`.
 | `update_report_base` | 6303 | commands | `update::report_base` |
 | `update_report_behind` | 6332 | commands | `update::report_behind` |
 | `image_label` | 6356 | commands | `update::image_label` |
-| `image_runs` | 6368 | commands | `update::image_runs` |
+| `image_runs` | 6368 | commands | `images::image_runs` |
 | `update_report_images` | 6373 | commands | `update::report_images` |
 | `update_agent_tag` | 6425 | commands | `update::agent_tag_changes` |
 | `update_effect` | 6441 | commands | `update::report_effect` |

@@ -1,7 +1,7 @@
 # Tech debt – agent sandbox
 
 These entries are known design limits of `sbxctr`, the agent image, and the test workflow.
-TD-01 to TD-09 and TD-11 to TD-26 are not workarounds for upstream defects, so no upstream issue exists.
+TD-01 to TD-09 and TD-11 to TD-25 are not workarounds for upstream defects, so no upstream issue exists.
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
 TD-22 lists edge cases that the review of AD-78 to AD-81 found and the maintainer accepted.
@@ -235,12 +235,3 @@ These cases are judged too rare for more code:
 - Impact: on macOS, a command started with `nohup` ends when the terminal closes, with its cleanup and exit status 129
 - Workaround: run it in `tmux` or `screen`
 - Fix: a crate with a safe call that reads the action of a signal
-
-## TD-26 – a project that the agent plants in `mnt-workspaces/`
-
-- The nearest `sbxctr.toml` above the current folder wins, so `sbxctr` that you run inside `mnt-workspaces/<repo>/` uses a project that the agent wrote there
-- Its `compose.yaml` and `acceptance.sh` then run on the host as you; the invariants of IV-01 check only the service `agent`
-- Not new: `sbxctr.sh` finds the project in the same way
-- Rating: SSVC (CISA table) none, no, total, low gives track; CVSS `CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N` gives 7.2
-- Workaround: run `sbxctr` from the project folder, never from inside `mnt-workspaces/` or `mnt-home/`
-- Fix: refuse a project that lies in `mnt-workspaces/` or `mnt-home/` of another project

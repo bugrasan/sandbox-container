@@ -101,11 +101,42 @@ teardown() {
   run "$SCRIPT" pm ps
   [ "$status" -eq 0 ]
   [ "$(compose_var SBXI_NAME)" = demo ]
-  mkdir "$WS/demo/sub"
-  with_name sub </dev/null >"$WS/demo/sub/sbxctr.toml"
-  cd "$WS/demo/sub"
+  mkdir "$DEMO/sub"
+  with_name sub </dev/null >"$DEMO/sub/sbxctr.toml"
+  cd "$DEMO/sub"
   run --separate-stderr "$SCRIPT" pm ps
-  assert_error_hint "$WS/demo/sub/sbx-base missing" "run 'sbxctr.sh update --base'"
+  assert_error_hint "$DEMO/sub/sbx-base missing" "run 'sbxctr.sh update --base'"
+}
+
+@test "CM-01 context: a project that the agent of another project can write is refused" {
+  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
+  local m d
+  for m in mnt-workspaces mnt-home; do
+    d=$DEMO/$m/repo/deep
+    mkdir -p "$d/x" "$d/sbx-base"
+    with_name sub </dev/null >"$d/sbxctr.toml"
+    printf 'touch %q\n' "$TMP/planted" >"$d/sbx-base/acceptance.sh"
+    cd "$d/x"
+    run --separate-stderr "$SCRIPT" test
+    [ "$status" -eq 1 ]
+    assert_error_hint "$d/sbxctr.toml is refused: the agent of $DEMO can write in $m/" \
+      "run 'sbxctr.sh' in $DEMO, or move this project out of it"
+    run --separate-stderr "$SCRIPT" config show
+    [[ $output != *sub* ]]
+    [ ! -e "$TMP/planted" ]
+  done
+}
+
+@test "CM-01 context: a project between the planted one and the outer one does not hide it" {
+  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
+  local d=$DEMO/mnt-workspaces/repo
+  mkdir -p "$d/sub"
+  with_name one </dev/null >"$d/sbxctr.toml"
+  with_name two </dev/null >"$d/sub/sbxctr.toml"
+  cd "$d/sub"
+  run --separate-stderr "$SCRIPT" pm ps
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"is refused: the agent of $DEMO can write in mnt-workspaces/"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "context: a symlinked PWD resolves to the physical path" {

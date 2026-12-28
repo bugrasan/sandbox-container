@@ -13,7 +13,7 @@ use crate::cli::BrokerRun;
 use crate::config::user_config_path;
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::sys::{self, re};
-use crate::ui::{Message, outln};
+use crate::ui::{Message, err, outln};
 
 /// The broker values that compose.broker.yaml interpolates, and those of the key
 /// load. The default holds placeholders for commands that start no broker, so
@@ -504,12 +504,18 @@ impl App {
             if let Err(e) = sys::interrupted() {
                 transfer.terminate();
                 // the broker stops before the grace period of the processes; in a
-                // process group of its own, a second Ctrl-C does not reach it
+                // process group of its own, a second Ctrl-C does not reach it. The
+                // terminal could stop a program of another group that writes to it
                 let mut stop = self.compose(["stop", "broker"]);
                 stop.stdin(Stdio::null())
                     .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
                     .process_group(0);
-                if !stop.status().is_ok_and(|s| s.success()) {
+                let done = stop.spawn().and_then(|c| c.wait_with_output());
+                if let Ok(o) = &done {
+                    err(&String::from_utf8_lossy(&o.stderr));
+                }
+                if !done.is_ok_and(|o| o.status.success()) {
                     self.ui.warn(
                         "cannot stop the broker; it may still wait for a key",
                         format!("{}, then run '{} stop'", self.broker_logs(), prog()),

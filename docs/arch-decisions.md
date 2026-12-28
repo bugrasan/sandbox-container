@@ -1599,3 +1599,18 @@ Decision:
 Consequences:
 - `keep` cannot copy a file by a name that is not valid UTF-8; copy its folder instead
 - Files that are only read, such as `config.toml`, may hold other bytes in comments
+
+## AD-93 – a project in the mounted folders of another project is refused
+
+Context:
+- The nearest `sbxctr.toml` above the current folder wins, and the agent can write one into `mnt-workspaces/`
+- `sbxctr` run there used the compose files and the `acceptance.sh` of the agent on the host
+
+Decision:
+- A project in `mnt-workspaces/` or `mnt-home/` of a project above it is refused (CM-01); its files are not read
+- Commands that need no project, such as `config show`, run as outside a project
+- There is no option to allow it: move such a project out, or work on it inside the container
+
+Consequences:
+- `sbxctr` run anywhere else in `mnt-workspaces/` still finds the outer project
+- A `mnt-workspaces/` that is a symlink to another place is not covered: such a setup is built by hand (TM-05)

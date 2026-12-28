@@ -396,6 +396,7 @@ The minimum version of Podman:
 ## CM – commands
 
 - CM-01 Every project command finds `<root>` by walking up (unchanged) and runs from `<root>`; the project holds no `sbxctr.sh` copy, so the project-copy version warning is gone
+  - a project in `mnt-workspaces/` or `mnt-home/` of a project above it is refused, because an agent can write it (AD-93): `<root>/sbxctr.toml is refused: the agent of <outer> can write in <folder>/`, exit 1
 - CM-02 `load_context` needs `sbx-base/` with `MANIFEST`: else `<root>/sbx-base missing; run '<RUN> update --base'` or `<root>/sbx-base/MANIFEST missing; run '<RUN> update --base'`, exit 1
 - CM-03 New top-level commands and a new group:
   - `shadow [--ack] <f>` (SH-02, SH-03)
