@@ -1,0 +1,630 @@
+//! The host: processes, signals, clock, paths, and files
+
+use std::fs;
+use std::io::{self, IsTerminal, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use regex::Regex;
+use sha2::{Digest, Sha256};
+
+use crate::error::{Error, IoContext, Result};
+
+/// A regex that is compiled once
+macro_rules! re {
+    ($re:expr) => {{
+        static RE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($re).expect("valid regex"));
+        &*RE
+    }};
+}
+pub(crate) use re;
+
+// --- facts of the build and the host ---
+
+fn built_version() -> String {
+    let pre = env!("CARGO_PKG_VERSION_PRE");
+    let dash = if pre.is_empty() { "" } else { "-" };
+    format!("{}{dash}{pre}", env!("CARGO_PKG_VERSION_MAJOR"))
+}
+
+/// The version: a number for a release, else a tagged build such as 9-dev
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
+    if cfg!(feature = "test-hooks")
+        && let Some(v) = env("SBXCTR_TEST_VERSION")
+    {
+        return v;
+    }
+    built_version()
+});
+
+/// The number of a release version; none for a tagged build
+pub fn release_number() -> Option<u64> {
+    VERSION.parse().ok()
+}
+
+static OS: LazyLock<String> = LazyLock::new(|| {
+    if cfg!(feature = "test-hooks") {
+        return capture(Command::new("uname"))
+            .map(|o| o.out.trim().to_string())
+            .unwrap_or_default();
+    }
+    match std::env::consts::OS {
+        "macos" => "Darwin",
+        "linux" => "Linux",
+        _ => "unknown",
+    }
+    .to_string()
+});
+
+pub fn is_linux() -> bool {
+    *OS == "Linux"
+}
+
+pub fn is_mac() -> bool {
+    *OS == "Darwin"
+}
+
+/// The value of environment variable `name`; an empty one counts as unset
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+pub fn home() -> String {
+    env("HOME").unwrap_or_default()
+}
+
+/// MAC-02: PATH with the Homebrew GNU tools first, which acceptance.sh of the
+/// base needs on macOS; none on Linux. Untested on macOS (MAC-06)
+pub fn gnu_path() -> Option<String> {
+    if !is_mac() {
+        return None;
+    }
+    let mut cmd = Command::new("brew");
+    cmd.arg("--prefix");
+    let prefix = capture(cmd)
+        .ok()
+        .filter(|o| o.code == 0)
+        .map(|o| o.out.trim().to_string());
+    let prefixes = match prefix {
+        Some(p) if !p.is_empty() => vec![p],
+        _ => vec!["/opt/homebrew".into(), "/usr/local".into()],
+    };
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    for p in prefixes {
+        for tool in ["coreutils", "findutils", "gnu-sed"] {
+            let dir = format!("{p}/opt/{tool}/libexec/gnubin");
+            if is_dir(&dir) {
+                path = format!("{dir}:{path}");
+            }
+        }
+    }
+    Some(path)
+}
+
+// --- clock (the bats suite stubs sleep and date with a fake clock) ---
+
+fn date(args: &[&str]) -> String {
+    let mut cmd = Command::new("date");
+    cmd.args(args);
+    capture(cmd)
+        .map(|o| o.out.trim().to_string())
+        .unwrap_or_default()
+}
+
+pub fn now() -> i64 {
+    if cfg!(feature = "test-hooks") {
+        return date(&["+%s"]).parse().unwrap_or_default();
+    }
+    chrono::Utc::now().timestamp()
+}
+
+/// Sleeps `secs` seconds; a signal ends it
+pub fn sleep(secs: u64) -> Result<()> {
+    if cfg!(feature = "test-hooks") {
+        let mut cmd = Command::new("sleep");
+        cmd.arg(secs.to_string());
+        run(cmd)?;
+        return Ok(());
+    }
+    for _ in 0..secs * 20 {
+        std::thread::sleep(Duration::from_millis(50));
+        interrupted()?;
+    }
+    Ok(())
+}
+
+/// The UTC time of a backup name, such as 20260101T000000Z
+pub fn utc_stamp() -> String {
+    let form = "%Y%m%dT%H%M%SZ";
+    if cfg!(feature = "test-hooks") {
+        return date(&["-u", &format!("+{form}")]);
+    }
+    chrono::Utc::now().format(form).to_string()
+}
+
+/// The local time of a folder of keep, such as 20260101-000000
+pub fn local_stamp() -> String {
+    let form = "%Y%m%d-%H%M%S";
+    if cfg!(feature = "test-hooks") {
+        return date(&[&format!("+{form}")]);
+    }
+    chrono::Local::now().format(form).to_string()
+}
+
+// --- signals ---
+
+static SIGNAL: LazyLock<Arc<AtomicUsize>> = LazyLock::new(Default::default);
+
+/// From here on, INT and TERM do not kill the process: every wait of this
+/// module returns the error of `interrupted`, so that the cleanup runs
+pub fn catch_signals() {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    for sig in [SIGINT, SIGTERM] {
+        // a failed registration leaves the default action: the signal kills
+        let _ = signal_hook::flag::register_usize(sig, SIGNAL.clone(), sig as usize);
+    }
+}
+
+/// Fails with exit status 130 or 143 after INT or TERM
+pub fn interrupted() -> Result<()> {
+    match SIGNAL.load(Ordering::SeqCst) {
+        0 => Ok(()),
+        sig => Err(Error::Exit(128 + sig as i32)),
+    }
+}
+
+// --- processes ---
+
+pub struct Output {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+}
+
+/// The exit status as a shell reports it
+fn code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+fn not_started(cmd: &Command, e: &io::Error) -> (i32, String) {
+    let name = cmd.get_program().to_string_lossy();
+    if e.kind() == io::ErrorKind::NotFound {
+        (127, format!("{name}: command not found"))
+    } else {
+        (126, format!("{name}: {}", crate::error::reason(e)))
+    }
+}
+
+/// Runs a command with its output on the terminal and returns its exit status
+pub fn run(mut cmd: Command) -> Result<i32> {
+    let _ = io::stdout().flush();
+    let code = match cmd.status() {
+        Ok(s) => code(s),
+        Err(e) => {
+            let (code, text) = not_started(&cmd, &e);
+            eprintln!("{text}");
+            code
+        }
+    };
+    // as a shell does, the signal counts once the command has ended
+    interrupted()?;
+    Ok(code)
+}
+
+/// Runs a command; a failure ends this one with the same exit status
+pub fn must(cmd: Command) -> Result<()> {
+    match run(cmd)? {
+        0 => Ok(()),
+        code => Err(Error::Exit(code)),
+    }
+}
+
+/// Runs a command and captures stdout and stderr; stdin is as set in `cmd`
+pub fn capture(mut cmd: Command) -> Result<Output> {
+    let _ = io::stdout().flush();
+    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let res = match child.and_then(Child::wait_with_output) {
+        Ok(o) => Output {
+            code: code(o.status),
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        },
+        Err(e) => {
+            let (code, err) = not_started(&cmd, &e);
+            Output {
+                code,
+                out: String::new(),
+                err,
+            }
+        }
+    };
+    interrupted()?;
+    Ok(res)
+}
+
+/// Succeeds when command `name` is on PATH
+pub fn has(name: &str) -> bool {
+    which::which(name).is_ok()
+}
+
+/// The first version number in the first 3 lines of `<name> --version`
+/// (shellcheck prints it on line 2); empty when there is none
+pub fn tool_version(name: &str) -> String {
+    let mut cmd = Command::new(name);
+    cmd.arg("--version").stdin(Stdio::null());
+    let out = capture(cmd).map(|o| o.out).unwrap_or_default();
+    out.lines()
+        .take(3)
+        .find_map(|l| first_match(re!(r"[0-9]+(\.[0-9]+)*"), l))
+        .unwrap_or_default()
+}
+
+pub fn first_match(re: &Regex, s: &str) -> Option<String> {
+    re.find(s).map(|m| m.as_str().to_string())
+}
+
+/// True when version `a` is `b` or later, compared number by number
+pub fn version_ge(a: &str, b: &str) -> bool {
+    let nums = |s: &str| {
+        s.split('.')
+            .map(|n| n.parse().unwrap_or(0))
+            .collect::<Vec<u64>>()
+    };
+    let (mut a, mut b) = (nums(a), nums(b));
+    let n = a.len().max(b.len());
+    a.resize(n, 0);
+    b.resize(n, 0);
+    a >= b
+}
+
+// --- input ---
+
+/// Reads one line of stdin without its newline, byte by byte, so nothing is
+/// taken from a later reader; a signal ends the wait
+pub fn read_line() -> Result<String> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let stdin = rustix::stdio::stdin();
+    let mut line = Vec::new();
+    loop {
+        let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+        let tick = Timespec {
+            tv_sec: 0,
+            tv_nsec: 100_000_000,
+        };
+        let ready = poll(&mut fds, Some(&tick));
+        interrupted()?;
+        if matches!(ready, Ok(0) | Err(rustix::io::Errno::INTR)) {
+            continue;
+        }
+        let mut byte = [0u8];
+        match rustix::io::read(stdin, &mut byte) {
+            Ok(1) if byte[0] != b'\n' => line.push(byte[0]),
+            Err(rustix::io::Errno::INTR) => {}
+            _ => break,
+        }
+    }
+    Ok(String::from_utf8_lossy(&line)
+        .trim_matches([' ', '\t'])
+        .to_string())
+}
+
+pub fn stdin_is_tty() -> bool {
+    io::stdin().is_terminal()
+}
+
+// --- paths ---
+
+pub fn is_file(p: impl AsRef<Path>) -> bool {
+    p.as_ref().is_file()
+}
+
+pub fn is_dir(p: impl AsRef<Path>) -> bool {
+    p.as_ref().is_dir()
+}
+
+pub fn is_link(p: impl AsRef<Path>) -> bool {
+    p.as_ref().is_symlink()
+}
+
+/// True for anything at the path, also a broken symlink
+pub fn exists(p: impl AsRef<Path>) -> bool {
+    fs::symlink_metadata(p).is_ok()
+}
+
+pub fn is_readable(p: impl AsRef<Path>) -> bool {
+    fs::File::open(p).is_ok()
+}
+
+/// True when both paths are the same folder or file
+pub fn same_file(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// The current folder without symlinks
+pub fn cwd() -> String {
+    let d = std::env::current_dir()
+        .and_then(fs::canonicalize)
+        .unwrap_or_default();
+    d.to_string_lossy().into_owned()
+}
+
+/// Makes `p` absolute and drops `.`, `..`, and double slashes, by its text only
+pub fn normalize(p: &str) -> String {
+    let mut out = PathBuf::from("/");
+    for c in Path::new(&cwd()).join(p).components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(n) => out.push(n),
+            _ => {}
+        }
+    }
+    out.to_string_lossy().into_owned()
+}
+
+/// The path without symlinks, `.`, and `..`; its last parts may be missing
+pub fn real(p: &str) -> String {
+    real_limited(p, 40)
+}
+
+fn real_limited(p: &str, links: u32) -> String {
+    let mut out = PathBuf::from("/");
+    let full = Path::new(&cwd()).join(p);
+    let mut parts = full.components();
+    while let Some(c) = parts.next() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(n) => {
+                let next = out.join(n);
+                match fs::read_link(&next) {
+                    Ok(target) if links > 0 => {
+                        let rest = out.join(target).join(parts.as_path());
+                        return real_limited(&rest.to_string_lossy(), links - 1);
+                    }
+                    _ => out = next,
+                }
+            }
+            _ => {}
+        }
+    }
+    out.to_string_lossy().into_owned()
+}
+
+/// True when path `p` is folder `dir` or below it, by their text
+pub fn within(p: &str, dir: &str) -> bool {
+    Path::new(p).starts_with(dir)
+}
+
+/// PA-01: one slash for several, and none at the end (/ stays /); only the
+/// text changes, so symlinks and .. stay
+pub fn clean_slashes(p: &str) -> String {
+    let s = re!("/+").replace_all(p, "/").into_owned();
+    if s == "/" {
+        s
+    } else {
+        s.strip_suffix('/').map(str::to_string).unwrap_or(s)
+    }
+}
+
+/// A leading ~ as $HOME
+pub fn expand_home(p: &str) -> String {
+    match p.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", home()),
+        _ => p.to_string(),
+    }
+}
+
+pub fn parent(p: &str) -> String {
+    Path::new(p)
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn basename(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or_default()
+}
+
+/// Prints `s` as one shell word, as Bash's printf %q does, so that a printed
+/// command can be pasted (AD-70)
+pub fn sh_word(s: &str) -> String {
+    if s.is_empty() {
+        return "''".into();
+    }
+    if s.chars().any(char::is_control) {
+        return ansi_c(s);
+    }
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        let special = " !\"$&'()*,;<>?[\\]^`{|}".contains(c) || (i == 0 && "~#".contains(c));
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The $'...' form of `s`
+fn ansi_c(s: &str) -> String {
+    let mut out = String::from("$'");
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\x1b' => out.push_str("\\E"),
+            '\'' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out + "'"
+}
+
+/// Text in quotes for a message, as Bash's ${name@Q} does
+pub fn quoted(s: &str) -> String {
+    if s.chars().any(char::is_control) {
+        ansi_c(s)
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+// --- files ---
+
+/// The lowercase hex SHA-256 of file `p`
+pub fn sha256(p: &str) -> Result<String> {
+    let mut f = fs::File::open(p).or_fail(format!("cannot hash {p}"))?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = io::Read::read(&mut f, &mut buf).or_fail(format!("cannot hash {p}"))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn read(p: &str) -> Result<String> {
+    let bytes = fs::read(p).or_fail(format!("cannot read {p}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn write(p: &str, text: &str) -> Result<()> {
+    fs::write(p, text).or_fail(format!("cannot write {p}"))
+}
+
+/// Writes a file by a rename, so that no other command reads half of it
+pub fn write_atomic(p: &str, text: &str) -> io::Result<()> {
+    let tmp = format!("{p}.new");
+    fs::write(&tmp, text)
+        .and_then(|()| fs::rename(&tmp, p))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+}
+
+pub fn mkdir(p: &str) -> Result<()> {
+    fs::create_dir_all(p).or_fail(format!("cannot create {p}"))
+}
+
+pub fn chmod(p: impl AsRef<Path>, mode: u32) -> io::Result<()> {
+    fs::set_permissions(p, fs::Permissions::from_mode(mode))
+}
+
+/// The names in folder `dir`, sorted by their bytes; none for a missing folder
+pub fn names(dir: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut v: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The regular files below folder `dir`, relative to it, sorted; no symlinks
+pub fn files_below(dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut todo = vec![String::new()];
+    while let Some(rel) = todo.pop() {
+        for n in names(&format!("{dir}/{rel}")) {
+            let p = format!("{rel}{n}");
+            match fs::symlink_metadata(format!("{dir}/{p}")) {
+                Ok(m) if m.is_dir() => todo.push(format!("{p}/")),
+                Ok(m) if m.is_file() => out.push(p),
+                _ => {}
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Gives the owner `bits` on `dir` and everything below it; never follows a
+/// symlink, and ignores errors, as a removal follows
+pub fn add_mode(dir: &Path, bits: u32) {
+    let Ok(m) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if m.is_symlink() {
+        return;
+    }
+    let _ = chmod(dir, m.permissions().mode() & 0o7777 | bits);
+    if m.is_dir() {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            add_mode(&e.path(), bits);
+        }
+    }
+}
+
+/// Removes the read-only folder `dir`
+pub fn remove_tree(dir: &Path) {
+    add_mode(dir, 0o200);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_number_by_number() {
+        assert!(version_ge("2.48", "2.48"));
+        assert!(version_ge("2.100.1", "2.48"));
+        assert!(!version_ge("2.47.3", "2.48"));
+        assert!(!version_ge("", "6.2"));
+    }
+
+    #[test]
+    fn shell_words_can_be_pasted() {
+        assert_eq!(sh_word("/a/b-c"), "/a/b-c");
+        assert_eq!(sh_word("/My App"), "/My\\ App");
+        assert_eq!(sh_word("~x"), "\\~x");
+        assert_eq!(sh_word("a\nb"), "$'a\\nb'");
+        assert_eq!(sh_word(""), "''");
+    }
+
+    #[test]
+    fn slashes_and_folders() {
+        assert_eq!(clean_slashes("//a///b/"), "/a/b");
+        assert_eq!(clean_slashes("/"), "/");
+        assert!(within("/a/b", "/a"));
+        assert!(within("/a", "/a"));
+        assert!(!within("/ab", "/a"));
+        assert_eq!(normalize("/a/./b/../c"), "/a/c");
+    }
+
+    #[test]
+    fn real_follows_links_and_keeps_missing_parts() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        let root = root.to_str().unwrap();
+        fs::create_dir(format!("{root}/x")).unwrap();
+        std::os::unix::fs::symlink("x", format!("{root}/l")).unwrap();
+        assert_eq!(
+            real(&format!("{root}/l/no/../yes")),
+            format!("{root}/x/yes")
+        );
+    }
+}

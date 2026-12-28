@@ -252,7 +252,7 @@ installed_copy() {
   installed_copy
   local v
   for v in 5 9 8-my_tag; do
-    sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$INSTALLED"
+    set_version "$v" "$INSTALLED"
     cd "$DEMO/mnt-home"
     run --separate-stderr "$INSTALLED" pm ps
     [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
@@ -737,12 +737,12 @@ runtime_is_podman() {
 # Pins the copy to a plain version, so the tests do not depend on the
 # repository version
 plain_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SCRIPT"
+  set_version 5
 }
 
 # Makes the script a tagged build, whatever the repository version is
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' "$SCRIPT"
+  set_version 8-my_tag
 }
 
 @test "S13.1 config: every section header is accepted without a warning" {
@@ -968,7 +968,7 @@ tag_version() {
   run "$SCRIPT" install --force
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  grep -qx 'readonly VERSION=9-dev' "$HOME/.local/bin/sbxctr.sh"
+  [ "$("$HOME/.local/bin/sbxctr.sh" --version)" = 'sbxctr.sh version 9-dev' ]
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {

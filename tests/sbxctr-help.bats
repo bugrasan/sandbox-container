@@ -151,6 +151,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-03 PR-04 a missing getopt (status 127) fails with the install hint" {
+  script_only 'getopt'
   hide_command getopt
   run --separate-stderr "$SCRIPT" -h
   assert_getopt_failure sbxctr.sh
@@ -159,6 +160,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-03 PR-04 a getopt whose -T exits 0 (BSD) or anything but 4 fails" {
+  script_only 'getopt'
   local rc
   for rc in 0 1 2 3 5; do
     fake_getopt "$rc"
@@ -168,6 +170,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-03 the check runs before any argument is read, also before -h and -v" {
+  script_only 'getopt'
   fake_getopt 0
   local args
   for args in "" -h --help -v --version help bogus "pm up --bogus" "init --here"; do
@@ -179,6 +182,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-03 the script runs 'getopt -T' first and passes on exit status 4" {
+  script_only 'getopt'
   printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
     "$(command -v getopt)" >"$TMP/stubs/getopt"
   chmod +x "$TMP/stubs/getopt"
@@ -188,6 +192,7 @@ assert_getopt_failure() {
 }
 
 @test "OP-01 every command calls getopt with the name '<PROG> <command>'" {
+  script_only 'getopt'
   printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
     "$(command -v getopt)" >"$TMP/stubs/getopt"
   chmod +x "$TMP/stubs/getopt"
@@ -205,6 +210,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-05 the sourcing hint names completion bash (and the first line names the file)" {
+  script_only 'sourcing'
   run --separate-stderr bash --norc --noprofile -c 'source "$1"' _ "$SCRIPT"
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"run this file as a command with bash; do not source it"* ]]
@@ -213,6 +219,7 @@ assert_getopt_failure() {
 }
 
 @test "PR-04 PR-05 HN-02 the errors before the start have no color and ignore hints" {
+  script_only 'getopt'
   command -v script >/dev/null || skip "script not installed"
   unset NO_COLOR
   export SBXCTR_HINTS=off
@@ -401,7 +408,7 @@ hint: see 'sbxctr.sh help config'" ]
 # Pins the copy installed as sbxctr to a plain version, so the tests do not
 # depend on the repository version
 plain_installed() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  set_version 5 "$INSTALLED"
 }
 
 @test "OP-02 -x, clustered shorts, and -v after a command are unknown options" {
@@ -452,7 +459,7 @@ plain_installed() {
 }
 
 @test "OP-05 options and operands may mix; operands are counted after parsing" {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  set_version 5 "$INSTALLED"
   run "$INSTALLED" completion --write bash
   [ "$status" -eq 0 ]
   [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
@@ -463,7 +470,7 @@ plain_installed() {
 }
 
 @test "OP-05 POSIXLY_CORRECT and GETOPT_COMPATIBLE do not change option parsing" {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$INSTALLED"
+  set_version 5 "$INSTALLED"
   POSIXLY_CORRECT=1 run "$INSTALLED" completion bash --write --force
   [ "$status" -eq 0 ]
   GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write

@@ -1,0 +1,31 @@
+Usage: {prog} config <command> [options]        alias: cf
+
+Manage the TOML config files and the local files of the project.
+
+Files:
+  user     {user_config}
+  project  <project>/sbxctr.toml (also marks the project root)
+
+Precedence: option > env SBXCTR_<KEY> > project file > user file > default
+
+Commands:
+  show      show effective values and where each one comes from
+  path      print the config file paths
+  gen       write a commented config template
+  keys      list every key with sections, default, and explanation
+  validate  check the config, base, shadows, mounts, and broker settings
+  mounts    generate or merge sbx-local/compose.mounts.yaml
+
+Options:
+  --user       use the user file (show, path, gen, validate)
+  --project    use the project file (show, path, gen, validate)
+  --dry-run    gen: print the template to stdout; write nothing
+  --diff       gen, mounts: print a diff; write nothing
+  --force      gen, mounts: overwrite; keep a backup
+  --update     mounts: merge new mount folders into the file (default)
+  -h, --help   show this help
+
+Read commands (show, path, validate) default to both scopes.
+The write command gen needs --user or --project.
+Exit codes: 0 ok, 1 error, 2 usage
+Run '{prog} config <command> -h' for the options of one command.

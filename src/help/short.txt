@@ -1,0 +1,40 @@
+Usage: {prog} <command> [options]
+
+Project:
+  init           create a project folder (--here: use the current folder)
+  update         update the base snapshot and the image lock, after a question
+  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
+  diff           3-way diff of a shadow, its ancestor, and the base file
+  exec           run a command in a container (default: bash in agent)
+  keep           copy files of a container to a new folder in sbx-keep/
+  doctor         check the tools and settings on this host
+
+Sandbox (see '{prog} help pm'):
+  pm             sandbox commands with podman (alias podman)
+  dk             sandbox commands with docker (alias docker; not implemented)
+  build          build the local images
+  up             start the sandbox (--build: build first)
+  ps             list the containers
+  stop           stop the containers
+  start          start stopped containers
+  down           remove the containers and their volumes
+  proxy-restart  check squid.conf and restart the proxy
+  broker-restart restart the GitHub token broker (needs [broker] enabled)
+  broker-check   check the broker and gh in the agent (needs [broker] enabled)
+  test           run the acceptance tests
+
+Config (see '{prog} help config'):
+  config         show, generate, and validate config and policy files
+
+Other:
+  completion     print or install shell completion for bash or zsh
+  install        install sbxctr.sh, the sbxctr link, aliases, and completion
+  help           show this text, or help for a group or command
+
+Options:
+  -h, --help     show this help
+  -v, --version  show the version
+
+Groups: config (alias cf), pm (alias podman)
+Exit codes: 0 ok, 1 error, 2 usage
+Run '{prog} help <group>' for the commands of a group.

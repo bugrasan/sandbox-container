@@ -971,6 +971,7 @@ rebuild_no_change() {
 }
 
 @test "CM-05 BI-03 --rebuild without jq fails before pm down" {
+  script_only 'jq'
   release_v9_squid
   hide_command jq
   run --separate-stderr "$SCRIPT" update --rebuild --yes

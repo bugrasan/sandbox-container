@@ -2157,6 +2157,7 @@ stub_failing_diff() {
 }
 
 @test "CF-09 the color filter does not hide a diff status above 1" {
+  script_only 'diff'
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
   update_fixture
@@ -2437,6 +2438,7 @@ wrap_text() {
 }
 
 @test "OUT-14 wrapping: quoted text is never broken, apostrophes and unclosed quotes are plain" {
+  script_only 'sourcing (unit test of wrap in src/ui.rs)'
   [ "$(wrap_text "run 'one two three' now" 12 2)" = $'run\n  \'one two three\'\n  now' ]
   [ "$(wrap_text "use it ('one two three'), then go" 12 2)" = $'use it\n  (\'one two three\'),\n  then go' ]
   [ "$(wrap_text "the agent's old file isn't here" 12 2)" = $'the agent\'s\n  old file\n  isn\'t here' ]

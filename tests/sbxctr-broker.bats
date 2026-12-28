@@ -1399,6 +1399,7 @@ pid_gone() {
 }
 
 @test "interrupt: a failed cleanup of the key transfer folder is reported and the broker still stops" {
+  script_only 'its key transfer folder; the binary uses a pipe'
   broker_fixture
   local real_rm
   real_rm=$(command -v rm)
@@ -1419,6 +1420,7 @@ pid_gone() {
 }
 
 @test "S1 key load: a failed cleanup of the key transfer folder fails the command and stops the broker" {
+  script_only 'its key transfer folder; the binary uses a pipe'
   broker_fixture
   local real_rm
   real_rm=$(command -v rm)
@@ -1744,12 +1746,12 @@ assert_active_lock_kept() {
   assert_error_hint "recovery claim $STALE_LOCK.recover is abandoned" \
     'if no lifecycle command runs, remove it by hand and run the command again'
   rmdir "$STALE_LOCK.recover"
-  # rm keeps the PID file, so the stale lock cannot be removed
-  printf '#!/bin/sh\nexit 1\n' >"$TMP/stubs/rm"
-  chmod +x "$TMP/stubs/rm"
+  # a read-only folder keeps the PID file, so the stale lock cannot be removed
+  chmod 0500 "$STALE_LOCK"
+  [ ! -w "$STALE_LOCK" ] || skip "root can write every folder"
   sbx pm up
+  chmod 0700 "$STALE_LOCK"
   assert_error_hint "cannot remove the stale lock $STALE_LOCK" "$step"
-  command -p rm "$TMP/stubs/rm"
   echo x >"$STALE_LOCK/pid"
   sbx pm up
   assert_error_hint "cannot tell whether the owner of lock $STALE_LOCK (PID 'x') still runs" "$step"
@@ -2187,6 +2189,7 @@ hint: set [broker] enabled = "on" in sbxctr.toml or config.toml' ] || { echo "$o
 # --- macOS (MAC-01 to MAC-04) ---
 
 @test "mac: bash older than 4.3 exits 2 with a Homebrew hint (MAC-01)" {
+  script_only 'its Bash version'
   sed 's/^readonly BASH_MIN=4.3$/readonly BASH_MIN=99.0/' "$SCRIPT" >"$TMP/old.sh"
   chmod +x "$TMP/old.sh"
   run --separate-stderr "$TMP/old.sh" -v
@@ -2203,7 +2206,14 @@ hint: install a newer bash; on macOS: brew install bash" ] || { echo "$stderr" >
   printf '#!/usr/bin/env bash\necho "brew $*" >>"$STUB_LOG"\necho %q\n' "$p" >"$TMP/stubs/brew"
   chmod +x "$TMP/stubs/brew"
   export STUB_UNAME=Darwin
-  run "$SCRIPT" pm ps
+  if is_script; then
+    run "$SCRIPT" pm ps
+  else
+    # the binary needs the GNU tools only for the acceptance tests
+    make_shadow acceptance.sh
+    printf 'echo "$PATH" >"$STUB_LOG.path"\n' >"$LOCAL/acceptance.sh"
+    run "$SCRIPT" pm test
+  fi
   [ "$status" -eq 0 ]
   grep -Fxq 'brew --prefix' "$STUB_LOG"
   local path
@@ -2246,6 +2256,7 @@ hint: install a newer bash; on macOS: brew install bash" ] || { echo "$stderr" >
 }
 
 @test "mac: the script uses no GNU sed command T (MAC-04)" {
+  script_only 'its text'
   run ! grep -q ';T;' "$SCRIPT"
 }
 

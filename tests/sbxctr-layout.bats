@@ -924,7 +924,7 @@ hint: install a newer sbxctr" ] ||
 @test "MF-06 BUG-18 a tagged build of sbxctr compares no version in up and config validate" {
   local v
   for v in 9-my_tag 8-rc1; do
-    sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$v/" "$SCRIPT"
+    set_version "$v"
     rewrite_manifest v6 "$DEFAULT_SOURCE"
     sbx up
     [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
@@ -2020,6 +2020,7 @@ STUB
 }
 
 @test "CM-10 doctor requires sha256sum and jq" {
+  script_only 'jq and sha256sum'
   stub_tool git 'git version 2.53.0'
   local t
   for t in sha256sum jq; do
@@ -2030,6 +2031,7 @@ STUB
 }
 
 @test "CM-10 OUT-10 doctor lists sha256sum and jq as OK" {
+  script_only 'jq and sha256sum'
   stub_tool git 'git version 2.53.0'
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
@@ -2637,6 +2639,7 @@ EOF3
 )
 
 @test "HN-01 OUT-08 static: every warning and every ! or ✘ line passes a hint" {
+  script_only 'its text'
   # joins continued lines, then looks at the words of each call; the failed
   # steps of init print their hint themselves, on stderr
   local calls bad

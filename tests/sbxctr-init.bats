@@ -1309,6 +1309,7 @@ Next steps:
 }
 
 @test "V7-14 OUT-03 tty: stderr output of a good fetch never lands in the working line" {
+  script_only 'mktemp'
   # mktemp of the fetch's work folder writes a line to stderr, inside the fetch
   cat >"$TMP/stubs/mktemp" <<'STUB'
 #!/usr/bin/env bash

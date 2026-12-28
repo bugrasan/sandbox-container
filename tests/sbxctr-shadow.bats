@@ -757,7 +757,7 @@ readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT 
 
 @test "CM-09 O99 config validate without docker-compose or jq names the fix" {
   local path=$PATH t
-  for t in docker-compose jq; do
+  for t in docker-compose $(! is_script || echo jq); do
     PATH=$path
     hide_command "$t"
     sbx config validate

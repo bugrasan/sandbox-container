@@ -145,6 +145,7 @@ ran_without_override() {
 }
 
 @test "BI-03 without jq, stop, down, and ps warn and run without the override" {
+  script_only 'jq'
   local c
   hide_command jq
   for c in stop down ps; do
@@ -173,6 +174,8 @@ ran_without_override() {
     [[ $stderr == *"cannot create a temp folder for the compose override"* ]] ||
       { echo "$c: $stderr" >&2; return 1; }
   done
+  # only the Bash script needs jq
+  is_script || return 0
   hide_command jq
   for c in up start; do
     sbx "$c"
@@ -607,11 +610,16 @@ ran_without_override() {
 
 # --- the lock file and the check against the registry ---
 
-# Runs the functions of the script, without its commands: check_images for
-# base folder $1 (default sbx-base/), then the shell code $2, if any. Prints
+# Runs only the check of the images for base folder $1 (default sbx-base/),
+# then writes the lock with $2 = write_lock: a hidden command of the binary for
+# these tests, and the functions of the Bash script. Prints
 # a line "<image>|<state>|<reference>|<pin>|<why>|<old date>|<new date>" per
 # image, or "failed: <error>" with exit 3 when check_images returns 1
 check() {
+  if ! is_script; then
+    run --separate-stderr "$SCRIPT" __check-images "$@"
+    return
+  fi
   mkdir -p "$TMP/fn"
   {
     sed '/^main "\$@"$/,$d' "$SCRIPT"

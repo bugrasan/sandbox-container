@@ -47,7 +47,7 @@ setup() {
   setup_fixture
   # Pins the copy to a plain version, so the tests do not depend on the
   # repository version
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=5/' "$SCRIPT"
+  set_version 5
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
@@ -154,7 +154,7 @@ completion_help() {
 # Makes the script a tagged build, which install and completion --write refuse
 # without --force
 tag_version() {
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' "$SCRIPT"
+  set_version 8-my_tag
 }
 
 # Prints the bash completion folder of the fixture (XDG_DATA_HOME set)
@@ -1527,6 +1527,7 @@ $dir/sbx Linked" ]
 # --- sourcing guard (PR-01, PR-05) ---
 
 @test "PR-05 sourcing in bash prints the eval hint and returns 2" {
+  script_only 'sourcing'
   run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
@@ -1536,6 +1537,7 @@ $dir/sbx Linked" ]
 }
 
 @test "PR-05 a refused source prints two lines and leaves nothing in the shell" {
+  script_only 'sourcing'
   local sh list
   for sh in bash zsh; do
     case $sh in
@@ -1554,6 +1556,7 @@ hint: load $sh completion with: eval \"\$(sbxctr completion $sh)\"" ] ||
 }
 
 @test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
+  script_only 'sourcing'
   run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
   [ "$status" -eq 0 ]
   output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"

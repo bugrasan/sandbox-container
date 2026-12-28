@@ -5,6 +5,16 @@
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
 RUN_HINT=sbxctr.sh
+# The program under test: the Rust binary built for these tests, or another
+# one, such as SBXCTR_BIN=$PWD/sbxctr.sh for the Bash script it was ported from
+SBXCTR_BIN=${SBXCTR_BIN:-$BATS_TEST_DIRNAME/../target/bats/sbxctr}
+
+# Succeeds when the program under test is the Bash script
+is_script() { [ "$(head -c 2 "$SBXCTR_BIN")" = '#!' ]; }
+
+# Skips a test of something that only the Bash script has, such as getopt
+script_only() { is_script || skip "only the Bash script: $1"; }
+
 # The hint about a folder at the path of a file to install (IM-09, CO-11)
 FOLDER_FIX='remove or rename the folder, then run the command again'
 
@@ -15,6 +25,10 @@ FOLDER_FIX='remove or rename the folder, then run the command again'
 # (for init --repo), and stubs/ (see write_stubs)
 fixture_template() {
   local tpl=$BATS_FILE_TMPDIR/fixture wip=$BATS_FILE_TMPDIR/fixture.wip
+  [ -x "$SBXCTR_BIN" ] || {
+    echo "no $SBXCTR_BIN; run: cargo build --profile bats --features test-hooks" >&2
+    return 1
+  }
   mkdir -p "$wip/stubs" "$wip/repos"
   write_stubs "$wip/stubs"
   # HOME and XDG_CONFIG_HOME hide the user's git config, as in the tests
@@ -30,7 +44,7 @@ fixture_template() {
 build_template() {
   local wip=$1 tpl=$2 sha p demo
   local -a who=(-c user.name=t -c user.email=t@t)
-  rsync -a --exclude=/.git "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
+  rsync -a --exclude=/.git --exclude=/target "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
   git init -q -b main "$wip/checkout"
   git -C "$wip/checkout" add -A
   GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' \
@@ -78,7 +92,7 @@ make_workspace_repo() {
 
 # Copies the template project to $TMP/_demo (LY-01) and starts the test
 # there, with the stubs first on PATH and HOME and XDG_* in the test's temp
-# dir; exports SCRIPT (a copy of sbxctr.sh in $TMP/bin), DEMO, BASE
+# dir; exports SCRIPT (SBXCTR_BIN as sbxctr.sh in $TMP/bin), DEMO, BASE
 # (sbx-base), LOCAL (sbx-local), WS (mnt-workspaces), and SBXCTR_BASE_REPO
 # (the template's base.git; private_base_repo makes a writable copy)
 setup_fixture() {
@@ -133,11 +147,11 @@ setup_fixture() {
   BASE_REPO=$FIXTURE/base.git
   export SBXCTR_BASE_REPO=$BASE_REPO
   mkdir -p "$TMP/bin"
-  cp "$FIXTURE/checkout/sbxctr.sh" "$TMP/bin/sbxctr.sh"
+  cp "$SBXCTR_BIN" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh
-  # The base snapshot of the fixture is release v8, so the script is too: the
+  # The base snapshot of the fixture is release v8, so the program is too: the
   # tests do not depend on the repository version, which can be a dev build
-  sed -i 's/^readonly VERSION=.*$/readonly VERSION=8/' "$SCRIPT"
+  set_version 8
   DEMO=$TMP/_demo
   BASE=$DEMO/sbx-base
   LOCAL=$DEMO/sbx-local
@@ -363,11 +377,20 @@ fake_sha() {
   echo "${s%% *}"
 }
 
-# Gives $SCRIPT the version of the repository script back, which setup pins
+# Gives the program version $1; $2 is its file when it is not $SCRIPT. The
+# binary for these tests reads the version from the environment (feature
+# test-hooks); the Bash script holds it
+set_version() {
+  export SBXCTR_TEST_VERSION=$1
+  ! is_script || sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$1/" "${2:-$SCRIPT}"
+}
+
+# Gives $SCRIPT the version of the repository back, which setup pins
 repo_version() {
-  local line
-  line=$(grep -m1 '^readonly VERSION=' "$BATS_TEST_DIRNAME/../sbxctr.sh")
-  sed -i "s/^readonly VERSION=.*\$/$line/" "$SCRIPT"
+  if is_script; then
+    set_version "$(sed -n 's/^readonly VERSION=//p' "$SBXCTR_BIN")"
+  fi
+  unset SBXCTR_TEST_VERSION
 }
 
 # --- running the script ---

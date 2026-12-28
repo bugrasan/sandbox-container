@@ -59,7 +59,7 @@ dm_entry() {
   [[ "${lines[0]}" == *"version 8"* ]]
   # OUT-10 CM-10: <tool> OK <version>
   local l
-  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'jq OK 1\.7\.1' 'age OK 1\.2\.1' \
+  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'age OK 1\.2\.1' \
     'podman OK 6\.2\.1' 'docker-compose OK 2\.40\.0'; do
     grep -Eq "^$l( |\$)" <<<"$output" || { echo "no line $l: $output" >&2; return 1; }
   done
@@ -78,7 +78,7 @@ dm_entry() {
 
 @test "doctor: a missing required tool fails with exit 1" {
   local t
-  for t in podman docker-compose jq sha256sum age git; do
+  for t in podman docker-compose age git $(! is_script || echo jq sha256sum); do
     stub_tool "$t" "$t 1.0"
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
@@ -228,10 +228,16 @@ dm_entry() {
   local prefix=$TMP/brewprefix
   mkdir -p "$prefix/opt/coreutils/libexec/gnubin"
   printf '#!/usr/bin/env bash\necho "brew $*" >>"$STUB_LOG"\necho %q\n' "$prefix" >"$TMP/stubs/brew"
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$prefix/opt/coreutils/libexec/gnubin/realpath"
-  chmod +x "$TMP/stubs/brew" "$prefix/opt/coreutils/libexec/gnubin/realpath"
+  local t want=0
+  for t in realpath find; do
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$prefix/opt/coreutils/libexec/gnubin/$t"
+    chmod +x "$prefix/opt/coreutils/libexec/gnubin/$t"
+  done
+  chmod +x "$TMP/stubs/brew"
   run "$SCRIPT" doctor
-  [ "$status" -eq 1 ]
+  # only the command test needs them; the Bash script itself does as well
+  ! is_script || want=1
+  [ "$status" -eq "$want" ]
   grep -Eq '^.*GNU.* (Missing|Error)( |$)|^[^ ].* (Missing|Error) .*GNU' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Fxq 'brew --prefix' "$STUB_LOG"
 }
@@ -275,7 +281,7 @@ dm_entry() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   t=$(tty_lines)
-  grep -Eq '^ ✔ jq +OK +1\.7\.1( |$)' <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq '^ ✔ age +OK +1\.2\.1( |$)' <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ! git +Outdated +2\.47\.3( |$)' <<<"$t"
   grep -Eq '^ - bats +Skipped +optional, not found$' <<<"$t"
   assert_tty_columns
@@ -283,15 +289,15 @@ dm_entry() {
 }
 
 @test "OUT-08 doctor: a missing required tool is an error line with the error glyph and exit 1" {
-  (hide_command jq; run --separate-stderr "$SCRIPT" doctor --console tty
+  (hide_command age; run --separate-stderr "$SCRIPT" doctor --console tty
     echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out"; printf '%s\n' "$stderr" >"$TMP/err")
   [ "$(cat "$TMP/rc")" -eq 1 ]
-  grep -Eq '^ ✘ jq +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
+  grep -Eq '^ ✘ age +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
   # OUT-08: the hint starts in the details column, on stdout
   ! grep -q '^hint: ' "$TMP/err"
   local row hint
-  row=$(grep -A1 '^ ✘ jq ' "$TMP/out") hint=${row#*$'\n'}
-  [ "${hint##* hint: }" = 'install jq with the package manager of your system' ]
+  row=$(grep -A1 '^ ✘ age ' "$TMP/out") hint=${row#*$'\n'}
+  [ "${hint##* hint: }" = 'install age with the package manager of your system' ]
   # a line with details, such as bash OK 5.2, shows the column
   row=$(grep '^ ✔ bash ' "$TMP/out") row=${row%%[0-9]*}
   hint=${hint%%hint:*}
@@ -314,7 +320,7 @@ dm_entry() {
 @test "OUT-04 doctor takes --console; an invalid value is a usage error" {
   run --separate-stderr "$SCRIPT" doctor --console plain
   [ "$status" -eq 0 ]
-  grep -Eq '^jq OK 1\.7\.1( |$)' <<<"$output"
+  grep -Eq '^age OK 1\.2\.1( |$)' <<<"$output"
   run --separate-stderr "$SCRIPT" doctor --console loud
   assert_usage_error "doctor: --console 'loud' is invalid" doctor '' 'use auto, tty, or plain'
 }
@@ -323,7 +329,7 @@ dm_entry() {
   export SBXCTR_CONSOLE=tty
   run --separate-stderr "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  grep -Eq '^ ✔ jq +OK +1\.7\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ age +OK +1\.2\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 # --- swap info (CMD-11) ---
