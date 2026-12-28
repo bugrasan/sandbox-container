@@ -110,10 +110,10 @@ Linux docker cells:
 macOS (`none`):
 - `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core parallel docker-compose age socat jq openssl@3 python3`, then the brew column of the dependency manifest
 - the install puts the Homebrew `bin` folder, the `gnu-getopt` and `openssl@3` `bin` folders, and the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, `$(brew --prefix openssl@3)/bin`, `$(brew --prefix gnu-getopt)/bin`, Homebrew `bin`, system folders
-- `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` on `PATH`, ahead of the Homebrew `bin`, so `getopt -T` exits 4 as `sbxctr.sh` requires (`docs/spec-cli.md`, PR-03)
+- `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` on `PATH`, ahead of the Homebrew `bin`, so `getopt -T` exits 4 as `sbxctr.sh`, the reference, requires (`docs/spec-cli.md`, PR-03)
 - `openssl@3` is keg-only: the install also puts `$(brew --prefix openssl@3)/bin` on `PATH`, ahead of the Homebrew `bin`, so `openssl` is version 3 even when Homebrew links another version
 - `python3` is the Homebrew alias of the current `python@3.x`
-- the reason: the macOS prerequisite of `sbxctr.sh` is Homebrew bash plus the GNU tools and util-linux `getopt`, and `sbxctr.sh` expects all required tools on `PATH`
+- the reason: the tests, and `sbxctr.sh` as their reference, need Homebrew bash, the GNU tools, and util-linux `getopt` on `PATH`
 - the install fails with a clear message when a `gnubin` folder, the `getopt` binary, or the `openssl@3` binary is missing
 - the versions file records the Homebrew bash version and the first line of `sed --version`, `find --version`, and `realpath --version` (for example `sed: GNU sed 4.9`), and the output of `getopt --version`
 
@@ -145,13 +145,14 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - `<n>` is `GH_TEST_BATS_JOBS`, else the CPU count (`nproc`, else `getconf _NPROCESSORS_ONLN`), else 1
   2. e2e, only on e2e cells (runtime `podman` or `docker`), with group `pm` for podman and `dk` for docker:
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
-     - `<src>/sbxctr.sh init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-repo "$src" --base-ref "$(git -C "$src" rev-parse HEAD)"`: the PR checkout is a local `base_repo`, so the base snapshot and its `images/` come from the PR head commit (`docs/spec-layout-v2.md`, SY-02, SY-03)
+     - `<sbxctr>` is `<src>/target/release/sbxctr`, which the workflow built (G7), or `<src>/sbxctr.sh` when the PR has no `Cargo.toml`; a missing program is an e2e `error`
+     - `<sbxctr> init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-repo "$src" --base-ref "$(git -C "$src" rev-parse HEAD)"`: the PR checkout is a local `base_repo`, so the base snapshot and its `images/` come from the PR head commit (`docs/spec-layout-v2.md`, SY-02, SY-03)
      - set `build = "sbx-base/images/agent"` under `[agent]` and `build = "sbx-base/images/proxy"` under `[proxy]` in `$RUNNER_TEMP/e2e/code/demo/sbxctr.toml` (an active `build` line of those sections is replaced; a missing section is appended), so `build` and `up` use the images built from the fetched snapshot (BI-01)
-     - in the project root `$RUNNER_TEMP/e2e/code/demo` (the project holds no `sbxctr.sh` and no `sandbox/` folder): `<src>/sbxctr.sh <group> build`, `up`, `test`, the `keep` check, the live tests, then always `down`
+     - in the project root `$RUNNER_TEMP/e2e/code/demo` (the project holds no `sbxctr` and no `sandbox/` folder): `<sbxctr> <group> build`, `up`, `test`, the `keep` check, the live tests, then always `down`
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
-       - `<src>/sbxctr.sh exec sh -c "echo kept >/home/vscode/.gh-test-keep"` creates a file in the agent, and `<src>/sbxctr.sh keep .gh-test-keep` copies it
+       - `<sbxctr> exec sh -c "echo kept >/home/vscode/.gh-test-keep"` creates a file in the agent, and `<sbxctr> keep .gh-test-keep` copies it
        - exactly one `sbx-keep/agent.*/home/vscode/.gh-test-keep` must exist and hold `kept`; anything else fails the e2e
-     - the live tests, `bats --jobs <n> <src>/tests/live`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
+     - the live tests, `bats --jobs <n> <src>/tests/live` with `SBXCTR_BIN=<sbxctr>`, run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
@@ -199,7 +200,8 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - checks out the default branch into `ci` for the scripts
   - runs `ci/sbxctr.sh doctor` (the default-branch copy) into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49); no PR code runs before the install step, which holds the token
   - runs `ci/.github/scripts/gh-test-install.sh <runtime>` with `GH_TEST_DEPS_FILE=src/tests/deps.tsv` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
-  - runs `src/sbxctr.sh doctor` (the PR copy) into `doctor-after.txt` (`continue-on-error`)
+  - builds the PR head with `cargo` (`continue-on-error`): the release build, and on unit cells also the build of the bats suite; the runner images bring `rustup`, which installs the toolchain of `rust-toolchain.toml`; a PR without `Cargo.toml` skips this
+  - runs `doctor` of that build into `doctor-after.txt` (`continue-on-error`)
   - runs `ci/.github/scripts/gh-test-run.sh`
   - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
 - Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
@@ -216,7 +218,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 
 ## G8 – out of scope
 
-- macOS support in `sbxctr.sh`, and the `dk` implementation
+- the `dk` implementation
 - an automatic "low impact" verdict
 - fork PRs
 

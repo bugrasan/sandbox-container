@@ -9,7 +9,7 @@ There is no single industry standard for threat models; the cheat sheet says so 
 ## TM-01 – System (what are we working on)
 
 Components:
-- the host: you, `sbxctr.sh`, Podman or Docker, and the project folder (`docs/spec-layout-v2.md`, LY)
+- the host: you, the `sbxctr` binary and the programs it runs (`git`, `docker-compose`, `age`), Podman or Docker, and the project folder (`docs/spec-layout-v2.md`, LY)
 - `agent`: the container the AI agent works in
 - `proxy`: Squid with an allowlist, the only way out to the network
 - `broker`: mints short-lived GitHub App tokens, when `[broker] enabled = "on"` (`docs/spec-gh-token-broker.md`)
@@ -18,7 +18,7 @@ Components:
 Trust boundaries:
 - B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
 - B2 agent ↔ network: the agent has `network_mode: none` and reaches the proxy only through a Unix socket
-- B3 agent ↔ GitHub credentials: the agent reads a token from the broker socket; the App private key stays in the broker's memory
+- B3 agent ↔ GitHub credentials: the agent reads a token from the broker socket; the App private key stays in the broker's memory; on the host it goes from `age` to `docker-compose exec` through a pipe, never through a file or `sbxctr` itself (AD-89)
 - B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, and the base fetch from `base_repo`
 
 ## TM-02 – Assets
@@ -37,7 +37,7 @@ It can:
 - read and write everything below its mounts, including the Git data of the repos in `mnt-workspaces/`
 - run any code in the container as its user
 - send requests through the proxy, and read a token from the broker when the broker is on
-- wait until you run `sbxctr.sh` later, for example `update`, `build`, or `up`
+- wait until you run `sbxctr` later, for example `update`, `build`, or `up`
 
 ## TM-04 – Threats and responses (what can go wrong, and what we do about it)
 
@@ -53,6 +53,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B1 | Information disclosure: the agent learns your Git name and email | Mitigate: they are shared only with `[agent] git_author = "host"`, which you choose; the default is `none` | WS-08 |
 | B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config; `sbxctr test` runs `acceptance.sh` with bash on the host, and `docker-compose` reads the compose files on the host, so a tampered base can run code as you | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir the agent can write is refused; invariant checks run before every `up` | SH-01 to SH-07, MF-01, CM-09, SY-02, IV-01 |
 | B4 | Tampering: a tag in the registry moves, so a container starts another image without notice | Mitigate: `IMAGES.lock` pins each published image to a digest, except a service whose `pull_policy` asks for a moving tag (IL-03); `update` reports a new one and asks before it writes it; the registry itself stays trusted (TM-05) | IM-05, CM-05, AD-85 |
+| B4 | Tampering: names, paths, and TOML values that the agent wrote become part of a command on the host | Mitigate: `sbxctr` runs every program with an argument list, never through a shell, and puts `--` or a fixed prefix before names (AD-88); `unsafe` Rust is forbidden | AD-88 |
 | All | Elevation of privilege: Linux capabilities in the agent | Mitigate: `cap_drop: ALL`, an empty `cap_add`, and `no-new-privileges` | IV-01, `sbx-base/compose.yaml` |
 | All | Denial of service inside the container (CPU, disk, a fetch that fails) | Accept | – |
 
@@ -62,6 +63,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 - setups you build by hand on the host, for example symlinks inside a `.git` folder, `git-new-workdir` copies, or compose shadows that add mounts or volumes
 - `up --unsafe`, which you choose knowingly (IV-04)
 - the sources you choose: `base_repo` and `base_ref`, GHCR, and the base images
+- the build of `sbxctr`: the crates in `Cargo.lock`, the Rust toolchain, and the GitHub release; `Cargo.lock` pins each crate by hash, `cargo deny` reports known advisories, and `SHA256SUMS` finds a broken download, not a forged release
 - code that you push, merge, or publish after your own review
 - side channels between containers on the same host
 

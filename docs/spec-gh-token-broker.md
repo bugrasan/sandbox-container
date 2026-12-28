@@ -193,7 +193,7 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
   - missing: `[broker] gh_apps_token_repos is not set` with the hint `list the repos the token may use, for example gh_apps_token_repos = "repo1,repo2" under [broker] in sbxctr.toml`; every command that checks the broker settings stops with exit 1, and `config validate` reports it as an error line
   - in the user file it warns and is skipped, like every project-only key (S13.2 of `docs/spec-toml-config.md`)
   - it has no environment variable (RV-12): an exported one would give the token of every project the same repos
-- **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object with `jq -nc`; any error dies before compose runs
+- **CFG-11** Permissions: comma-separated `name:level`; name `^[a-z_]+$`, level `read`, `write`, or `admin`; no duplicates; converted to a JSON object; any error dies before compose runs
 - **CFG-12** Moved to WS-08 of `docs/spec-layout-v2.md`: the Git identity of the agent does not depend on the broker
 - **CFG-20** With the broker on, `export_compose_env` exports `SBXI_BROKER`, `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, and `SBXI_BROKER_REVOKE_GRACE` (internal compose variables, spec-toml-config S7), and adds `sbx-base/compose.broker.yaml` to `COMPOSE_FILE` (BR-60)
 - **CFG-21** Checks of CFG-10, CFG-11, CFG-22, CFG-23, PRX-07, the key file, `age` on `PATH`, and `age-plugin-yubikey` on `PATH` when the identity file mentions `AGE-PLUGIN-YUBIKEY`, run before any compose command of `up`, `start`, and `broker-restart`; `broker-check` loads broker settings without the key preflight
@@ -223,13 +223,13 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
 - **CMD-07** `pm up` and `pm start` decide whether to load a key from the state table in CMD-31, not from whether the container is running
 - **CMD-08** `pm stop` and `pm down` also stop (`stop`) or remove (`down`) an existing `broker` container after `[broker] enabled` was switched off, so the broker never outlives its setting; with no broker container, they behave as in version 5
 - **CMD-10** New top-level `doctor` (no project needed): one line per check, `ok` or `failed`, with the version found and the floor; green and red only on a terminal without `NO_COLOR`; exit 1 if a required check fails; never starts a service or machine
-  - required: `bash` 4.3 or later (the bash running the script), `podman`, `docker-compose`, `git` 2.48 or later, `jq`, `age`
+  - required: `podman`, `docker-compose`, `git`, `age`
   - required on Linux: `systemctl` present, `XDG_RUNTIME_DIR` set
-  - required on macOS: Homebrew GNU tools on `PATH` (MAC-02), and a running Podman machine (`podman machine inspect --format '{{.State}}'` prints `running`)
-  - optional: `age-plugin-yubikey`, `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it, TD-10)
+  - required on macOS: a running Podman machine (`podman machine inspect --format '{{.State}}'` prints `running`)
+  - optional: `age-plugin-yubikey`, `bash` 4 or later (for the command `test`), on macOS the GNU `find` (MAC-02), `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it, TD-10)
   - info only: swap encryption (CMD-11)
   - versions: the first of the first 3 output lines of `--version` (`shellcheck` prints it on line 2)
-  - floors: only Git 2.48 (relative worktrees) and bash 4.3 (namerefs) are verified needs; other tools show their version with no floor
+  - floors: only Git 2.48 (relative worktrees, a warning) and Podman 6.2 are verified needs; other tools show their version with no floor
 - **CMD-11** Swap info, never fails:
   - Linux: read `/proc/swaps`; no entries: `no swap`; `/dev/zram*`: `zram (in memory)`; `/dev/dm-*` or `/dev/mapper/*`: `encrypted` if `/sys/block/<dm>/dm/uuid` starts with `CRYPT-`, else `encryption unknown` (LVM on LUKS has an `LVM-` uuid); files and other devices: `encryption unknown`
   - macOS: `sysctl -n vm.swapusage` contains `(encrypted)`: `encrypted`, else `not encrypted`
@@ -295,10 +295,10 @@ Each key except `gh_apps_token_repos` (CFG-10) also has the environment name `SB
 
 ## 10. macOS (Podman machine)
 
-- **MAC-01** The script needs bash 4.3 or later; at start, if `BASH_VERSINFO` is older, exit 2 with a hint to install bash with Homebrew
-- **MAC-02** On Darwin, prepend the Homebrew GNU folders to `PATH` when they exist: `<prefix>/opt/coreutils/libexec/gnubin`, `<prefix>/opt/findutils/libexec/gnubin`, `<prefix>/opt/gnu-sed/libexec/gnubin`; `<prefix>` is `brew --prefix` when `brew` exists, else `/opt/homebrew`, then `/usr/local`; the script uses `realpath -m`, `readlink -f`, and `find -printf`
+- **MAC-01** (Bash script only) The script needs bash 4.3 or later; at start, if `BASH_VERSINFO` is older, exit 2 with a hint to install bash with Homebrew
+- **MAC-02** On Darwin, prepend the Homebrew GNU folders to `PATH` for `acceptance.sh` of the command `test`, when they exist (the Bash script: for every command): `<prefix>/opt/coreutils/libexec/gnubin`, `<prefix>/opt/findutils/libexec/gnubin`, `<prefix>/opt/gnu-sed/libexec/gnubin`; `<prefix>` is `brew --prefix` when `brew` exists, else `/opt/homebrew`, then `/usr/local`
 - **MAC-03** `export_compose_env`: on Linux unchanged (`XDG_RUNTIME_DIR`, `systemctl --user start podman.socket`, `$XDG_RUNTIME_DIR/podman/podman.sock`); on Darwin: `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'`, die with `podman machine is not running; run: podman machine start` if the state is not `running` or the path is empty
-- **MAC-04** `script_version` drops the GNU-only sed command `T`: `sed -n '/^readonly VERSION=[0-9][0-9]*\(-[a-z0-9][a-z0-9]*\)\{0,1\}$/{s/^readonly VERSION=//p;q;}'`; it matches `<n>` and `<n>-<tag>`
+- **MAC-04** (Bash script only) `script_version` drops the GNU-only sed command `T`: `sed -n '/^readonly VERSION=[0-9][0-9]*\(-[a-z0-9][a-z0-9]*\)\{0,1\}$/{s/^readonly VERSION=//p;q;}'`; it matches `<n>` and `<n>-<tag>`
 - **MAC-05** Bind mounts work only for folders shared into the machine; the default share is `$HOME`, so `~/code` works (Podman documents `$HOME:$HOME` as the default)
 - **MAC-06** The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
   Bats also stubs `uname`, `brew`, and `podman`

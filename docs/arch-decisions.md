@@ -1,6 +1,6 @@
 # Architecture decisions – agent sandbox
 
-Decisions behind `sbxctr.sh` and the project layout.
+Decisions behind `sbxctr` (`sbxctr.sh` before version 9, AD-88) and the project layout.
 Layout rules (L-, G-, C-, and M- IDs) refer to the project directory layout spec.
 Later decisions do not delete older ones; they mark the superseded parts.
 
@@ -482,6 +482,8 @@ Consequences:
 - Latest tool versions mean a run can break when an upstream release changes; the report lists the versions to help find the cause
 
 ## AD-27 – util-linux `getopt` for long options
+
+Superseded by AD-88: the Rust binary parses options with `clap`.
 
 Context:
 - The command line moves to long options (`--user`, `--dry-run`, `--service`) with `--opt value` and `--opt=value`, and every command needs `-h`
@@ -1515,3 +1517,70 @@ Consequences:
 - Differs from the text of issue #65
 - Copies stay until you delete them, and can hold credentials
 - `proxy` and `broker` have a read-only file system, so only their `/tmp` holds files worth keeping, and only while they run
+
+## AD-88 – `sbxctr` is one Rust binary
+
+Context:
+- `sbxctr.sh` had 6677 lines of Bash with parsers of its own for options and TOML
+- It needed Bash 4.3, util-linux `getopt`, `jq`, `sha256sum`, and on macOS the GNU tools
+
+Decision:
+- Version 9 is a Rust program with the same commands, texts, files, and exit codes; the bats suite is the spec, and `docs/port-map.md` lists where each function went
+- `sbxctr.sh` stays unchanged as the reference until version 9 is released; `SBXCTR_BIN=$PWD/sbxctr.sh bats tests` runs the suite against it
+- Crates do what the script did by hand: `clap` (options), `toml_edit` (config), `serde_json` (compose config), `sha2`, `similar` (diffs), `rustyline` (prompts), `signal-hook`, `tempfile`, and `jiff` (time)
+- Host programs run with an argument list, never through a shell, and `unsafe` code is forbidden
+- The clock, the version, and `uname` of the tests come from the feature `test-hooks`, which no release has
+- `doctor` no longer checks `jq`, `sha256sum`, and the GNU tools; Bash 4 is optional, because only the command `test` needs it, and so is the GNU `find` on macOS
+
+Alternatives:
+- Go: also one binary, but with weaker checks at compile time
+- A port in steps with both programs in one command: two parsers of the same files, for a program that one person maintains
+
+Consequences:
+- Supersedes AD-27, and the Bash part of MAC-01, MAC-02, and MAC-04
+- Tests of things that only Bash has, such as `getopt` and sourcing, skip for the binary (`script_only`)
+- New supply chain: the crates in `Cargo.lock`; `cargo deny` checks advisories, licenses, and sources
+
+## AD-89 – the App key goes through a pipe, not a FIFO
+
+Context:
+- The script made a FIFO in a temp folder, so that it could end `age` and `docker-compose exec` one by one on a signal
+- That needed a cleanup, a warning when the cleanup failed, and two tests
+
+Decision:
+- The binary starts both programs itself and connects them with a pipe; the key never has a name in the file system
+- INT, TERM, and a failure still end both programs, stop the broker, and give the same exit status
+
+Consequences:
+- The FIFO inside the broker container stays (KEY-04)
+- A run with a real Podman and a stub of `gh-app-token` received the key unchanged
+
+## AD-90 – completion stays a hand-written script
+
+Context:
+- `clap_complete` can generate completion scripts from the definition of the options
+
+Decision:
+- Keep the shell code of the script in `src/completion/`
+
+Why:
+- The suite pins its behavior: base files and shadows as candidates, aliases, and an fpath file for zsh
+- The generated scripts cover none of these; the dynamic engine of `clap_complete` was not tried
+
+Consequences:
+- A new option must be added in `src/cli.rs` and in `src/completion/`
+
+## AD-91 – releases carry one binary per target
+
+Context:
+- `cargo-dist` builds and publishes binaries, but reads the version from Semantic Versioning tags; tags here stay `v<n>` (AD-62)
+
+Decision (RL-01 and RL-03 of `docs/spec-layout-v2.md`):
+- `release.yaml` builds with plain `cargo` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, each on a runner of its own architecture
+- The assets are `sbxctr-<target>` and `SHA256SUMS`
+- `Cargo.toml` holds `<n>.0.0` for version `<n>`, and `<n>.0.0-<tag>` for a tagged build
+
+Consequences:
+- The Linux binaries are static, so they run on every distribution
+- The macOS binary is not notarized; Gatekeeper is expected to block it after a browser download, but not after `curl` (untested)
+- `install` still writes `sbxctr.sh` and the link `sbxctr`, so an update replaces the old script

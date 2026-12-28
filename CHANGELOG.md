@@ -1,16 +1,16 @@
 # Changelog
 
-All notable changes to `sbxctr.sh` and the sandbox files are listed in this file.
+All notable changes to `sbxctr` (`sbxctr.sh` until version 8) and the sandbox files are listed in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versions are the `VERSION` of `sbxctr.sh`, not Semantic Versioning.
+Versions are whole numbers, not Semantic Versioning; `Cargo.toml` holds version `<n>` as `<n>.0.0`.
 Each release has a Git tag `v<n>`; v1 to v3 have none.
 Version 7 has no upgrade path from older project folders: create the project again with `sbxctr init` (AD-61 in `docs/arch-decisions.md`).
 
 ## [Unreleased]
 
-The script is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
+The program is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
 
-Changes for version 9: one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-86 in `docs/arch-decisions.md`.
+Changes for version 9: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-91 in `docs/arch-decisions.md`.
 
 ### Added
 
@@ -23,6 +23,10 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 
 ### Changed
 
+- `sbxctr` is a Rust binary with the same commands, files, and exit codes (AD-88); a release carries `sbxctr-<target>` for Linux on x86-64 and arm64 and for macOS on Apple silicon, with `SHA256SUMS`, instead of `sbxctr.sh` (AD-91)
+  - To update, download the binary for your platform and run `./sbxctr install --force`; it replaces `~/.local/bin/sbxctr.sh`, so links, aliases, and completion stay
+- `doctor` lists `bash` as optional: only the command `test` needs it, version 4 or later
+- The GitHub App key goes from `age` to the broker through a pipe, without a temporary folder (AD-89)
 - `update` shows all changes and asks before it applies them; without a terminal it needs `--yes`, else it changes nothing and exits 1 (AD-85)
 - Podman 6.2 or later is required; `doctor` reports an older one as `Outdated`, `init` and `update` need it to look up images, and `up` still runs without it
 - `up --build` and `build` without a `build` key say that the images are published ones
@@ -38,11 +42,13 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 
 ### Removed
 
+- The need for Bash 4.3, util-linux `getopt`, `jq`, and `sha256sum` on the host, and for the GNU tools and `gnu-getopt` on macOS (AD-88)
 - Commands `images lock` and `images update`; `init` and `update` write the lock (AD-85)
 - Option `--progress` and env `SBXCTR_PROGRESS`; use `--console` and `SBXCTR_CONSOLE`
 
 ### Fixed
 
+- A failed read or write during the fetch of `init` ends the fetch; before, `MANIFEST` could hold a wrong hash or miss records (TD-19, TD-20)
 - New versions and rebuilds of the published images reach a machine that already has an older image: run `sbxctr update`, then `sbxctr up`; before, nothing reported them, and `up` kept the old image
 - `install`, `completion --write`, and `init` print and use folder paths without double slashes, for example with `--install-dir ~/bin/`
 - A leading `~` in the environment value of a path key, such as `SBXCTR_CODE_DIR='~/code'`, and in `--dir` and `--code-dir` of `init` means the home folder; before, `init` created a folder named `~`

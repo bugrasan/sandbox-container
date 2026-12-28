@@ -1,6 +1,6 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
-Sources: this repository (`sbxctr.sh`, `sbx-base/`, `images/`, `.github/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
+Sources: this repository (`src/`, `sbx-base/`, `images/`, `.github/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
 ## Layout
@@ -22,11 +22,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Where can I run `sbxctr` from?**
 - From any folder at or below a folder that holds `sbxctr.toml`: the command walks up from the current folder (`pwd -P`) to the first such folder
-- It never uses the location of the script; a project holds no copy of `sbxctr.sh` (`docs/spec-layout-v2.md`, CM-01)
+- It never uses its own location; a project holds no copy of `sbxctr` (`docs/spec-layout-v2.md`, CM-01)
 - It then uses that project's base files (`sbx-base/`, or a shadow in `sbx-local/`); the code of the commands is its own
 - Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
 - The installed copy `<dir>/sbxctr.sh` is a copy, not a link; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
-- To update it, download the release asset `sbxctr.sh` and run `./sbxctr.sh install --force`
+- To update it, download the release asset of your platform and run `./sbxctr install --force`
 - A `MANIFEST` of a newer format stops it with `... install a newer sbxctr.sh` (AD-55)
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
 
@@ -63,12 +63,10 @@ Statements marked "unverified" or "untested" have not been run.
 - `[project] name` and `[broker] gh_apps_token_repos` have no env name, because an exported variable would apply to every project (AD-78, AD-80)
 - `config keys` prints the env name of each key
 
-**Why does `sbxctr.sh` stop with `util-linux getopt not found`?**
-- Every command parses its options with util-linux `getopt`, and the script checks `getopt -T` first; it must exit with status 4 (AD-27)
-- Linux: install the `util-linux` package; it is part of most distributions
-- macOS ships BSD `getopt`, which exits with 0: run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`
-- The formula is keg-only, so Homebrew does not link it into `$(brew --prefix)/bin` ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
-- The check runs before `-h` and `-v`, so even `sbxctr -h` fails without it
+**Why is `sbxctr` a Rust program, and where is the old script?**
+- It was a Bash script of 6677 lines until version 8; the port keeps the commands, texts, files, and exit codes (AD-88)
+- `sbxctr.sh` stays in the repository as the reference until version 9 is released; `docs/port-map.md` lists where each function went
+- The host needs no `getopt`, `jq`, `sha256sum`, or GNU tools any more
 
 **Why is `mnt-workspaces/` mounted as one folder?**
 - With relative paths, `mnt-workspaces/worktrees/<repo>/<branch>/.git` holds `gitdir: ../../../<repo>/.git/worktrees/<id>`, and `<repo>/.git/worktrees/<id>/gitdir` points back the same way
@@ -90,8 +88,8 @@ Statements marked "unverified" or "untested" have not been run.
 - A separate `.env` could drift from the folder layout; the derived paths cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
-**Why does `sbxctr.sh` parse `compose.mounts.yaml` line by line?**
-- The host has no YAML parser that `sbxctr.sh` can rely on; it uses Bash and GNU tools only
+**Why does `sbxctr` parse `compose.mounts.yaml` line by line?**
+- `config mounts` edits single lines of the file and keeps your comments, and the commented examples are part of the format
 - It checks only one-line short-syntax entries such as `- "../mnt-home/.claude:/home/vscode/.claude"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
 - It warns about every other line except `services:`, `agent:`, `volumes:`, comments, and blank lines
 - In these "loose" lines it still finds `../mnt-home/<X>` and `/home/vscode/<Y>`: `config mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
@@ -333,9 +331,8 @@ Statements marked "unverified" or "untested" have not been run.
 **Why does macOS have no Podman or Docker?**
 - arm64 macOS runners have no nested virtualization, so no container engine can start a VM
 - The macOS cell runs bats only
-- The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the macOS prerequisite is that all required tools are on `PATH`
+- The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the tests and `sbxctr.sh`, the reference, need them
 - The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
-- `sbxctr.sh` has no macOS support yet (out of scope of the spec)
 
 **How does a PR add a tool its new tests need?**
 - Add one line to `tests/deps.tsv`: `name<TAB>apt package<TAB>brew formula`, with `-` for a platform without a package, for example `shellcheck	shellcheck	shellcheck`
@@ -358,14 +355,16 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Which tests use real containers?**
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
-- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `sbxctr.sh`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
+- It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
+- Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
 
 **How do I run the container tests by hand on a Mac?**
 - Only on Apple silicon, with the tools of `INSTRUCTIONS.md` (macOS), `bats-core` from Homebrew, and a running Podman machine
-- In the repository folder: `{ sw_vers; podman version; bats tests/live; } 2>&1 | tee live-macos.log`
+- In the repository folder, build the program first: `cargo build --profile bats --features test-hooks --locked`
+- Then: `{ sw_vers; podman version; bats tests/live; } 2>&1 | tee live-macos.log`
 - Report the file `live-macos.log`; it holds the versions and the output of each failed test
 - These tests have not run on a Mac yet, so a failure can also come from the test itself
 
@@ -373,32 +372,34 @@ Statements marked "unverified" or "untested" have not been run.
 - The other tests of `sbxctr` replace `podman` with a script, so they check the calls and messages of `sbxctr`, not the behavior of Podman
 
 **What do `doctor-before.txt` and `doctor-after.txt` show?**
-- The output of `sbxctr.sh doctor` on the runner before and after the install, in each cell artifact (AD-49)
+- The output of `sbxctr doctor` on the runner before and after the install, in each cell artifact (AD-49)
 - They never fail the cell; compare them when the install breaks
 
 **Why do the Linux cells install GNU coreutils?**
 - Ubuntu 26.04's uutils `timeout 0` does not forward TERM, so a broker test hangs (TD-10, AD-44)
 - The report's tool versions show `coreutils`, `timeout`, and `timeout-path` for each Linux cell
 
-## Testing `sbxctr.sh`
+## Testing `sbxctr`
+
+**How do I run the tests?**
+- `cargo test` runs the unit tests, and `cargo clippy --all-targets --all-features -- -D warnings` the lints
+- `bats --jobs "$(nproc)" tests` runs the suite, which is the specification; it first builds `target/bats/sbxctr` with `cargo` (`tests/setup_suite.bash`)
+- `SBXCTR_BIN=<path>` runs the same tests against another program, for example `SBXCTR_BIN=$PWD/sbxctr.sh` for the Bash script; it names a build with the feature `test-hooks` or that script
+- The tests keep temporary files for each test, so set `TMPDIR` to a folder on disk when `/tmp` is small
+
+**What does the feature `test-hooks` do?**
+- It lets the tests set the version (`SBXCTR_TEST_VERSION`), move `/proc` and `/sys` (`SBXCTR_ROOT`), use stubs for the clock, `sleep`, and `uname`, and call the image check alone (`__check-images`)
+- A release build has none of this
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- A release has a plain version such as `8`, so `install` and `completion --write` run without `--force`; between releases the repository script is a tagged build such as `9-dev`, which needs `--force`; without it, they refuse a tagged version and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- A release has a plain version such as `8`, so `install` and `completion --write` run without `--force`; between releases the repository has a tagged version such as `9-dev`, which needs `--force`; without it, they refuse and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
-- `--force` also skips the existing-target check (`<target> exists; use --force to replace it`); the bats tests cover that check and the install paths without `--force` on a copy pinned to `VERSION=5` (`plain_version` in `tests/sbxctr.bats`, `setup` in `tests/sbxctr-completion.bats`, `plain_installed` in `tests/sbxctr-help.bats`), so they do not depend on the repository version
-- Only the VE-05 tests in `tests/sbxctr.bats` and `tests/sbxctr-completion.bats` run `install` and `completion bash --write` on the repository version
-- To test the tagged guard, patch the version in a copy, never in the repository script (`tag_version` in `tests/sbxctr.bats` does this):
+- In a bats test, `set_version <version>` of `tests/sbxctr-helpers.bash` sets the version, and `repo_version` gives the version of the repository back
+- By hand, with a test build:
   ```bash
-  mkdir -p "$TMP/src"
-  sed 's/^readonly VERSION=.*$/readonly VERSION=8-my_tag/' sbxctr.sh > "$TMP/src/sbxctr.sh"
-  chmod +x "$TMP/src/sbxctr.sh"
-  HOME="$TMP/home" SHELL=/bin/bash "$TMP/src/sbxctr.sh" install --install-dir "$TMP/home/bin"
+  SBXCTR_TEST_VERSION=8-my_tag HOME="$TMP/home" SHELL=/bin/bash target/bats/sbxctr install --install-dir "$TMP/home/bin"
   ```
-- The version reader needs the line `readonly VERSION=<n>` or `readonly VERSION=<n>-<tag>` at the start of a line, so the `sed` pattern must keep that form
-- Use a tagged value such as `8-my_tag` to test the refusal and the forced install; there is no warning about an older copy, because a project holds no copy of the script
 - Set `HOME` (and `XDG_DATA_HOME`, `BASH_COMPLETION_USER_DIR`, `XDG_CONFIG_HOME` when needed) to a temporary folder, and set `SHELL`, because `install` reads `$SHELL` to pick the completion shell
-- The bats tests do the same with `sed -i` on a copy (`tests/sbxctr.bats`, `tests/sbxctr-completion.bats`); on macOS use GNU `sed`, which the `gh-test` setup puts first on `PATH`
-- Without `--force`, the tagged guard runs before config is read, so the refusal does not depend on any config file
 
 **How do I keep a new bats test fast?**
 - In a `tests/sbxctr*.bats` file, define `setup_file() { fixture_template; }`; `setup_fixture` and `init_fixture` then copy a per-file template instead of building it per test (AD-52)

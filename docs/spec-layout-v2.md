@@ -17,7 +17,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - `sbx-base/<f>`, `sbx-local/<f>`, and so on are paths below `<root>`
 - a "base file" is a regular file directly in `sbx-base/` other than `MANIFEST`
 - `<short>` is the first 7 characters of a commit sha; files store full 40-character shas
-- `sha256` is the lowercase hex sha256 of a file's bytes (`sha256sum`)
+- `sha256` is the lowercase hex sha256 of a file's bytes
 - record files (`MANIFEST`, `SHADOWS`, `IMAGES.lock`) hold one record per line, fields separated by one tab; empty lines and lines that start with `#` are ignored
 - exit codes: 0 ok, 1 runtime error, 2 usage error (unchanged)
 
@@ -250,7 +250,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 ## IV – invariant checks (D20)
 
-- IV-01 `up` and `config validate` run `docker-compose config --format json` with the effective `COMPOSE_FILE` and the exported variables, and check with `jq`:
+- IV-01 `up` and `config validate` run `docker-compose config --format json` with the effective `COMPOSE_FILE` and the exported variables, and check the result:
   - `services.agent.network_mode` is `none`
   - `services.agent.cap_drop` contains `ALL`
   - `services.agent.cap_add` is missing or empty (Copilot finding 4936577719, AD-75)
@@ -462,7 +462,7 @@ The minimum version of Podman:
 
   - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
-- CM-10 `doctor` adds `sha256sum` and `jq` to the required tools, and warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
+- CM-10 `doctor` warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
 
   | The containers were started from | `sbxctr` |
@@ -483,10 +483,10 @@ The minimum version of Podman:
 
 ## RL – releases and images in CI
 
-- RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the `VERSION` of `sbxctr.sh`
+- RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the version that each built binary prints (AD-91)
 - RL-02 Removed: the base snapshot asset and `.github/scripts/base-manifest.sh`; a project fetches the base from Git (SY-03, AD-67)
   - a CI check (in `image-checks.sh` or its own step) fails when the repo folder `sbx-base/` holds a reserved name of LY-04 or a folder
-- RL-03 It creates the GitHub release `<tag>` with the asset `sbxctr.sh` (O11); integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)
+- RL-03 It creates the GitHub release `<tag>` with one binary `sbxctr-<target>` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, and their checksums in `SHA256SUMS`; integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
 - RL-06 Triggers (O15, O36, D22):

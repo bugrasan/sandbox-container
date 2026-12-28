@@ -13,6 +13,17 @@
 - Run only the tests newly created for the requested code changes.
 - Run the full test suite only when the user explicitly requests it.
 
+## Rust
+- `sbxctr` is a Rust binary; the bats suite is the specification
+- A change of the behavior needs a change of the bats tests and an AD record
+- Host programs: `std::process::Command` with an argument list, never `sh -c`; `unsafe` is forbidden
+- A task that a mainstream crate does gets no code of its own
+- Before a commit: `cargo fmt`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `cargo test --locked`, and `cargo deny check` when `Cargo.lock` changes
+- `bats tests` builds the program under test first; `SBXCTR_BIN` names another one
+- `sbxctr.sh` is the reference of the port: do not change it (AD-88)
+- An option needs an entry in `src/cli.rs`, `src/help/`, and `src/completion/` (TD-24)
+- Porting order, for more parts: output and errors, config, command line, base files, checks, lifecycle, commands
+
 ## macOS
 - Supported: macOS on Apple silicon (arm64) only
 - Never add, run, or propose a test, a trial, or a CI job for macOS on Intel

@@ -1,11 +1,11 @@
 # Tech debt – agent sandbox
 
-These entries are known design limits of `sbxctr.sh`, the agent image, and the test workflow.
-TD-01 to TD-09 and TD-11 to TD-23 are not workarounds for upstream defects, so no upstream issue exists.
+These entries are known design limits of `sbxctr`, the agent image, and the test workflow.
+TD-01 to TD-09 and TD-11 to TD-24 are not workarounds for upstream defects, so no upstream issue exists.
 TD-12 to TD-20 are the Copilot findings F5 to F13 of the second review round of PR #52, accepted as edge cases.
 TD-21 is the `/code-review` finding BUG-08 of PR #52, out of scope under the threat model.
 TD-22 lists edge cases that the review of AD-78 to AD-81 found and the maintainer accepted.
-TD-03 and TD-23 are resolved and stay here as a record.
+TD-03, TD-19, TD-20, and TD-23 are resolved and stay here as a record.
 TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-01 – Docker UID remap changes owners only under `/home/vscode`
@@ -21,7 +21,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-02 – the mounts parser checks only one-line short-syntax entries
 
-- `sbxctr.sh` reads the effective `compose.mounts.yaml` (`sbx-local/` or `sbx-base/`) line by line, without a YAML parser
+- `sbxctr` reads the effective `compose.mounts.yaml` (`sbx-local/` or `sbx-base/`) line by line, without a YAML parser, so that `config mounts` keeps your comments and the commented examples
 - It checks only lines of the form `- "../mnt-home/<S>:/home/vscode/<T>"`, with an optional mode and trailing comment
 - It warns about other lines, and compose applies them unchecked, for example long-syntax mounts or extra settings
 - In those lines it only finds `../mnt-home/<X>` and `/home/vscode/<Y>` by pattern: `--update` adds no duplicate of `X`, and a repeated or nested `Y` is an error
@@ -163,8 +163,9 @@ TD-10 is a workaround for an upstream defect and links it.
 - Fix: let `pm down` and `pm up` run under the lock that `update` holds
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
 
-## TD-19 – a failed hash during the fetch of `init` (F12)
+## TD-19 – a failed hash during the fetch of `init` (F12, resolved)
 
+- Resolved in version 9: the Rust binary ends the fetch at every failed read, hash, or write (AD-88); the rest describes `sbxctr.sh`
 - `init` runs the fetch of `sbx-base/` inside a condition, where Bash's `set -e` is off
 - A failed `sha256sum` of a fetched file may then go unnoticed, so `MANIFEST` could hold a wrong hash
 - Why accepted: it needs a read error right after the fetch; `config validate` reports the mismatch (CM-09), and `sbxctr update` fetches the snapshot again
@@ -172,8 +173,9 @@ TD-10 is a workaround for an upstream defect and links it.
 - Fix: check the status of each hash explicitly in the fetch
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
 
-## TD-20 – a failed `MANIFEST` write during the fetch of `init` (F13)
+## TD-20 – a failed `MANIFEST` write during the fetch of `init` (F13, resolved)
 
+- Resolved in version 9: see TD-19
 - For the same reason as TD-19, a write error of `sbx-base/MANIFEST` in the middle of the file may go unnoticed in `init`
 - `sbx-base/` could then hold a short `MANIFEST`
 - Why accepted: it needs a write error, such as a full disk, during `init`; `config validate` reports the missing records, and `sbxctr update` writes the file again
@@ -218,3 +220,10 @@ These cases are judged too rare for more code:
 
 - `images/broker/broker-entrypoint` started `socat UNIX-LISTEN` without `backlog=`, so at most 5 connections waited in the queue; the macOS cell of `gh-test` failed when a test opened 20 at once ([run 51709695841](https://github.com/bugrasan/sandbox-container/actions/runs/51709695841))
 - Resolved in broker image 1.0.2: `backlog=64`
+
+## TD-24 – the options are defined twice
+
+- `src/cli.rs` defines the options for the parser, and `src/completion/` and `src/help/` hold them again for the completion scripts and the help
+- A new option that misses one of them is not completed or not listed; the bats suite checks the help and the completion against fixed texts, not against the parser
+- Why accepted: the texts of the help and the candidates are part of the specification, and the generators of `clap` do not make them
+- Decision: [AD-90](arch-decisions.md#ad-90--completion-stays-a-hand-written-script)

@@ -7,7 +7,8 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 
 | File | Purpose |
 |---|---|
-| `sbxctr.sh` | Sandbox control (version 9-dev, the development build of version 9; needs Podman 6.2 or later, util-linux `getopt`, Git, `sha256sum`, and `jq`); each release carries it as its only asset, and `./sbxctr.sh install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the script to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (version 9-dev, the development build of version 9; needs Podman 6.2 or later, `docker-compose`, and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy\|broker`); `pm` (`podman`) runs compose on rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `sbxctr.sh` | The Bash script that `sbxctr` was until version 8; it stays as the reference of the port until version 9 is released (AD-88) |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy` and `agent` (published images `ghcr.io/bugrasan/sbx-proxy:1` and `ghcr.io/bugrasan/sbx-agent:1`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `sbx-base/compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
@@ -18,11 +19,12 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
 | `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid` and `socat`; runs as UID 13 |
 | `images/broker/` | `Dockerfile` and `VERSION` of `sbx-broker`: `docker.io/library/debian:trixie-slim` plus `bash`, `openssl`, `curl`, `jq`, `socat`; runs as UID 10015; also the broker scripts: `gh-app-token` (mints and refreshes tokens), `broker-entrypoint`, `broker-load-key` (key over stdin into a FIFO), `broker-health` (health check), and `gh-token-client` (agent side: git credential helper, `gh` shim, and `check` for `broker-check`) |
-| `.github/workflows/` | `gh-test.yaml` (PR test matrix), `release.yaml` (release of a tag `v<n>`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
+| `.github/workflows/` | `gh-test.yaml` (PR test matrix), `rust.yaml` (format, lints, unit tests, and crate checks), `release.yaml` (release of a tag `v<n>`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
 | `docs/` | `spec-layout-v2.md` (project layout of version 8), `spec-cli.md`, `spec-toml-config.md`, `github-app-setup.md` (one-time GitHub App setup for the broker), `spec-gh-token-broker.md`, `spec-gh-test.md`, `dev-faq.md`, `arch-decisions.md`, `tech-debt.md` |
-| `CHANGELOG.md` | Changes per version of `sbxctr.sh`; add each change under `[Unreleased]` in the same commit |
-| `tests/sbxctr*.bats` | Tests of `sbxctr.sh` with stubbed container tools; no container engine needed |
+| `docs/port-map.md` | Where each Bash function of `sbxctr.sh` went in the Rust code |
+| `CHANGELOG.md` | Changes per version of `sbxctr`; add each change under `[Unreleased]` in the same commit |
+| `tests/sbxctr*.bats` | Tests of `sbxctr` with stubbed container tools, and its specification; no container engine needed |
 | `tests/broker.bats`, `tests/mock-github-api.py` | Tests of the broker scripts against a mock GitHub API; no container engine needed |
 
 ## Layout
@@ -63,14 +65,15 @@ The repository holds the sources of the base files and the images:
 
 ```text
 sandbox-container/
-├── sbxctr.sh                  # the command; the only release asset
+├── src/, Cargo.toml           # the command sbxctr; a release carries one binary per target
+├── sbxctr.sh                  # the script before the port to Rust
 ├── sbx-base/                  # base files, without MANIFEST
 ├── images/
 │   ├── agent/                 # Dockerfile, VERSION
 │   ├── proxy/                 # Dockerfile, VERSION
 │   └── broker/                # Dockerfile, VERSION, broker scripts
 ├── .github/
-│   ├── workflows/             # gh-test.yaml, release.yaml, images.yaml
+│   ├── workflows/             # gh-test.yaml, rust.yaml, release.yaml, images.yaml
 │   └── scripts/               # image-checks.sh, gh-test-*.sh
 ├── docs/
 └── tests/
@@ -89,14 +92,14 @@ With the broker on, the agent also mounts the volume `broker-sock` at `/run/brok
 ## Run
 
 Rootless Podman, after the one-time setup in `INSTRUCTIONS.md`.
-`sbxctr` needs util-linux `getopt`: Linux has it; on macOS run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH` (the formula is keg-only).
+`sbxctr` is one static binary; `sbxctr doctor` checks the tools it runs.
 
-Install `sbxctr` from the latest release, then create the project folder:
+Install `sbxctr` from the latest release, then create the project folder; on arm64 use the asset `sbxctr-aarch64-unknown-linux-musl`, on a Mac `sbxctr-aarch64-apple-darwin`:
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
-./sbxctr.sh install
+curl -fsSL -o sbxctr https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr-x86_64-unknown-linux-musl
+chmod +x sbxctr
+./sbxctr install
 sbxctr init --repo <git URL or path>
 cd ~/code/<name>
 ```
@@ -104,7 +107,7 @@ cd ~/code/<name>
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
 - `init` clones the repo into `mnt-workspaces/<repo>/`, writes `sbxctr.toml`, and fetches `sbx-base/` with Git from `[project] base_repo` at `base_ref`
 - `base_repo` (option `--base-repo`, default `bugrasan/sandbox-container`) takes `<owner>/<name>` on GitHub, an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local absolute or `~/` path
-- `base_ref` (option `--base-ref`, default `v<VERSION>`, the tag of the running `sbxctr.sh`) takes a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`
+- `base_ref` (option `--base-ref`, default `v<VERSION>`, the tag of the running `sbxctr`) takes a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`
 - The fetch is shallow and takes the repo folders `sbx-base/` and `images/`; `images/` lands in `sbx-base/images/`
 - Until the release of a version exists, a dev build needs `base_ref`, for example `--base-ref <branch>`
 - `init --here` in an existing folder keeps what exists and needs no `--repo`; see `INSTRUCTIONS.md`, "Use the current folder"
@@ -236,7 +239,7 @@ Images:
 Install options:
 
 ```bash
-./sbxctr.sh install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]
+./sbxctr install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]
 ```
 
 - It writes `<dir>/sbxctr.sh` (default `~/.local/bin`), the symlink `<dir>/sbxctr`, one symlink per alias, and completion for the shell in `$SHELL` (`bash` or `zsh`)
@@ -244,11 +247,12 @@ Install options:
 - It checks every target first and writes nothing when one fails; `--force` replaces only the existing targets selected for this run (by `<dir>`, the aliases, and the completion shells), without a backup
 - A tagged version such as `7-my_tag` is refused with `install: version <VERSION> is a tagged build; use --force to continue`; `--force` allows it
 - `completion bash|zsh --write` follows the same rules for the completion files of that shell
-- To update `sbxctr`, download the asset of the new release, run `./sbxctr.sh install --force`, and then `sbxctr update` in each project; `up` and `config validate` warn when `sbx-base/` is from another release
-- Run `./sbxctr.sh install -h` for the options
+- To update `sbxctr`, download the asset of the new release, run `./sbxctr install --force`, and then `sbxctr update` in each project; `up` and `config validate` warn when `sbx-base/` is from another release
+- Run `./sbxctr install -h` for the options
+- To build it yourself: `cargo build --release --locked`, then `target/release/sbxctr install --force`
 
 `sbxctr` walks up from the current folder to the first folder that holds a file `sbxctr.toml`, and works on that project.
-It never looks at its own location; a project holds no copy of `sbxctr.sh`.
+It never looks at its own location; a project holds no copy of `sbxctr`.
 Without a marker it stops with `no project root found`; add one to an existing project folder with `sbxctr init --here`.
 `sbxctr.toml` also holds project settings and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
@@ -306,7 +310,7 @@ The manual path is untested (full steps: `INSTRUCTIONS.md`, section 11):
 Untested: the handover marks CFG-01-compose as untested (S-02), and this environment had no container engine.
 Run AT-01 to AT-26 (handover section 12) and AT-L1 to AT-L6 on Docker and on Podman before relying on it.
 Open points that affect this build: IPv6 (OPEN-08) and agent UID without an account (OPEN-15).
-The token broker (`5-toml_conf_broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr.sh` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
+The token broker (`5-toml_conf_broker`) and the macOS support are untested on a container engine; the broker scripts and `sbxctr` are tested with a mock GitHub API and stubbed tools (`bats tests/`).
 Run AT-B01 to AT-B07 on Linux and macOS, and check `exec -T` stdin on Podman, before relying on it (FUT-07 in `docs/spec-gh-token-broker.md`).
 The 2026-12-02 macOS `gh-test` cell ran with failures; a successful run after the planned fixes is unverified.
 The lifecycle, health, `broker-check`, and revoke-grace behavior follows the settled spec (`docs/spec-gh-token-broker.md`, v4); no container-engine run has verified it.
@@ -328,7 +332,7 @@ The `project` and `lan` ACLs in `sbx-base/squid.conf` are commented examples; sh
   - Goal: no stale `http.sock` after `down` without `-v`, and possibly no need for `socket`
   - Check on Docker and on rootless Podman: Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless tmpfs volumes may fail (unverified)
   - Check that docker-compose passes the options through Podman's API socket (AT-26, OPEN-21)
-- Phase 2: implement the `dk` group of `sbxctr.sh` for Docker
+- Phase 2: implement the `dk` group of `sbxctr` for Docker
 - Phase 3 or later (optional): hide the host username and home path that `mount` shows inside rootless Podman containers
   - Cause: the overlay mount options (`lowerdir`, `upperdir`, `workdir`) list the host's Podman storage path under `~/.local/share/containers/storage`
   - Option: set `graphroot` in `~/.config/containers/storage.conf` to a neutral path, or run the sandbox under a dedicated host user (untested)

@@ -5,6 +5,7 @@ Test writers and implementers work from this file and from `docs/spec-toml-confi
 Every rule has an ID (for example `H-03`) so tests can cite it.
 Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section V7; a V7 rule replaces every rule it names, and the named rule stays here only for its ID.
 Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT; the V7 IDs stay.
+Version `9` is a Rust binary (AD-88): "the script" means the program, and rules marked "Bash script only" hold only for `sbxctr.sh`.
 
 ## Conventions
 
@@ -19,15 +20,15 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 
 ## PR – program name and prerequisites
 
-- PR-01 The script refuses to be sourced exactly as today (bash and zsh guard, exit 2); only the hint text changes to `completion` (see PR-05)
+- PR-01 (Bash script only) The script refuses to be sourced exactly as today (bash and zsh guard, exit 2); only the hint text changes to `completion` (see PR-05)
 - PR-02 `PROG` is `basename "$0"`, evaluated once at start
   - usage lines, help text, the message prefix `<PROG>: `, `-v` output, and `see` hints use `PROG`
   - an installed copy named `sbxctr` reports `sbxctr`; the project copy reports `sbxctr.sh`
   - `RUN` (hint text that the user runs) stays as today: `./sbxctr.sh` when `PROG` is `sbxctr.sh`, else `PROG`
-- PR-03 Prerequisite check: right after the source guard and before any argument is read (also before `-h` and `-v`), the script runs `getopt -T`
+- PR-03 (Bash script only) Prerequisite check: right after the source guard and before any argument is read (also before `-h` and `-v`), the script runs `getopt -T`
   - it passes only if the exit status is exactly 4 (util-linux enhanced getopt)
   - a missing `getopt` (status 127) or BSD getopt (status 0) fails
-- PR-04 On failure the script prints to stderr and exits 1:
+- PR-04 (Bash script only) On failure the script prints to stderr and exits 1:
 
   ```text
   sbxctr: error: util-linux getopt not found: 'getopt -T' must exit 4
@@ -39,21 +40,19 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 
   - the errors of PR-04, PR-05, and PR-06 have no color and ignore the key `hints`, because no setting is read yet
   - reference for the macOS formula: https://formulae.brew.sh/formula/gnu-getopt (keg-only)
-- PR-05 A sourced script prints `sbxctr.sh: error: run this file as a command with bash; do not source it` and `hint: load bash completion with: eval "$(sbxctr completion bash)"`, or the same line for zsh, and returns 2
-- PR-06 Bash older than 4.3 prints `sbxctr.sh: error: bash 4.3 or later is needed; this is bash <version>` and `hint: install a newer bash; on macOS: brew install bash`, exit 2
+- PR-05 (Bash script only) A sourced script prints `sbxctr.sh: error: run this file as a command with bash; do not source it` and `hint: load bash completion with: eval "$(sbxctr completion bash)"`, or the same line for zsh, and returns 2
+- PR-06 (Bash script only) Bash older than 4.3 prints `sbxctr.sh: error: bash 4.3 or later is needed; this is bash <version>` and `hint: install a newer bash; on macOS: brew install bash`, exit 2
 
 ## OP – option parsing
 
-- OP-01 Every command parses its arguments with `getopt` (util-linux, long options) called with the name `<PROG> <command>`
+- OP-01 Every command parses its arguments with one parser: `clap`; the Bash script uses `getopt` (util-linux, long options), called with the name `<PROG> <command>`
 - OP-02 Short options exist only for `-h` (help, every command) and `-v` (version, top level only)
   - clustered shorts, `-x`, and `-v` after a command are unknown options
 - OP-03 Long options accept `--opt value` and `--opt=value` for options with a value
 - OP-04 Abbreviated long options are rejected as unknown options
-  - util-linux getopt accepts unambiguous prefixes; the script must not
-  - implementation hint: before calling getopt, compare each `--word` token (up to `--` and up to `=`) with the allowed list of the command
 - OP-05 Options end at `--`, except for the first operand rule of `exec` (EX-03)
   - for all other commands options and operands may mix, and every operand count is checked after parsing
-  - the script unsets `POSIXLY_CORRECT` and `GETOPT_COMPATIBLE` at start; neither changes option parsing
+  - `POSIXLY_CORRECT` and `GETOPT_COMPATIBLE` do not change option parsing
 - OP-06 `-h` or `--help` anywhere before `--` makes the command print its help to stdout and exit 0
   - the check runs before any other validation, before any config or project lookup, and before any file access
   - it wins over every other error, including unknown options and missing values
@@ -388,7 +387,7 @@ Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT
 - CF-09 Diff color applies to all four paths of CF-08
   - color only when the script's stdout is a terminal (`[ -t 1 ]`) and `NO_COLOR` is unset (`[ -z "${NO_COLOR+set}" ]`, as UP-10); an empty `NO_COLOR=` also turns color off
   - the test runs once in the script's own shell on its stdout, never inside a command substitution; when the output is captured (`$(...)`, a pipe, a file, a test harness), no escape code is printed
-  - the script runs plain `diff -u`, never `diff --color`: GNU `--color=auto` ignores `NO_COLOR`, and BSD and macOS `auto` also need `COLORTERM`
+  - `sbxctr` makes the diff itself, in the form of `diff -u`, and colors it by the rules of OUT-04
   - each diff output (one per file pair) goes through one shared POSIX `awk` filter:
     - its first two lines (the `--- ` and `+++ ` header): bold `\e[1m`
     - every other line that starts with `@@`: cyan `\e[36m`
@@ -778,7 +777,7 @@ IM-02 and IM-03 are unchanged; `install` changes (IM-04 to IM-12).
   - the policy hints name `config policy`
 - IM-03 `dk` and `docker` exit 1 with `dk (Docker) is not implemented yet; see INSTRUCTIONS.md`; `dk -h` prints the command help (H-09) first
 - IM-04 Syntax: `install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]`
-  - options are parsed with getopt (OP-01); `-h` works (OP-06); no operands (OP-10)
+  - options are parsed as in OP-01; `-h` works (OP-06); no operands (OP-10)
   - `--completion` and `--no-completion` exclude each other (OP-11)
   - `--completion` with no item left after OP-12: `install: --completion needs a value`, exit 2
   - a `--completion` item other than `bash` or `zsh`: `install: unknown shell '<word>'`, exit 2, with the hint `use bash or zsh`
@@ -1140,7 +1139,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | Line | Hint |
   |---|---|
   | a tool is `Missing` or `Outdated` | `install <tool> with the package manager of your system`, with `<version> or later` after the tool when it has a minimum |
-  | `GNU tools  Missing` (macOS) | `install coreutils, findutils, and gnu-sed with Homebrew` |
+  | `GNU tools  Missing` (macOS; only the command `test` needs them) | `install findutils with Homebrew` |
   | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
   | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |
   | `XDG_RUNTIME_DIR  Missing  not set` | `log in as this user, not with su or sudo` |

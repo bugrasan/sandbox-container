@@ -1,21 +1,18 @@
 # Run the agent sandbox: step by step
 
 Run all commands as your normal user, never with `sudo`.
-`sbxctr.sh` needs Bash 4.3 or newer, Podman 6.2 or newer, Git, util-linux `getopt`, `docker-compose`, `sha256sum`, and `jq`; Podman runs through its user API socket.
-Linux has `getopt` in the `util-linux` package.
-On macOS, run `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH`; the formula is keg-only, so Homebrew does not link it (see `docs/arch-decisions.md`, AD-27).
-Without it, `sbxctr.sh` stops with `util-linux getopt not found`.
+`sbxctr` is one static binary; it runs Podman 6.2 or newer, `docker-compose`, and Git, and `age` when the broker is on.
+Podman runs through its user API socket.
 
-Install the command `sbxctr` once from the latest release (details in section 7, "Install a copy and run it from any folder"):
+Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
-./sbxctr.sh install
+curl -fsSL -o sbxctr https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr-x86_64-unknown-linux-musl
+chmod +x sbxctr
+./sbxctr install
 ```
 
 Run `sbxctr help` for all commands, and `sbxctr help <group>` or `sbxctr <group> -h` for one group.
-Run `sbxctr.sh` as a command; it refuses to be sourced.
 Examples use `sbxctr`, the link that `install` makes; it runs from any folder inside the project.
 Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.toml` (section 7).
 
@@ -255,7 +252,6 @@ A hint with more than one step continues on lines indented by two spaces: comman
 An error without a specific next step gets the hint `run 'sbxctr config validate' to check the project, or 'sbxctr help <command>' for the command`.
 The hint of most usage errors (exit code 2) is `see 'sbxctr help ...'`.
 `hints = "off"` in `[user]` of the user file, or `SBXCTR_HINTS=off`, drops every hint line on stdout and stderr; the other lines and the exit code stay.
-Only the errors about an old Bash, a missing `getopt`, and a sourced script always show their hint.
 Error lines are red, warnings are orange, and hints are cyan when their stream is a terminal and `NO_COLOR` is unset.
 
 ## 2. Create a project folder (`init`)
@@ -1016,7 +1012,7 @@ Only a build reads `base_image`.
 ### Invariant checks
 
 A shadowed compose file can weaken the isolation of the agent.
-`up` and `config validate` therefore run `docker-compose config --format json` on the effective compose files and check with `jq`:
+`up` and `config validate` therefore run `docker-compose config --format json` on the effective compose files and check the result:
 - `agent` has `network_mode: none`
 - the `cap_drop` of `agent` contains `ALL`
 - the `cap_add` of `agent` is missing or empty
@@ -1050,23 +1046,31 @@ No `pm` command has the name of a group, so a name never means two things.
 
 ### Install a copy and run it from any folder
 
-Each release carries `sbxctr.sh` as its only asset; the base files come from Git (section 2, "Base source").
-Download it, and run `install` to put the script, the command links, and shell completion in place, so `sbxctr` runs from any folder:
+Each release carries one binary per platform; the base files come from Git (section 2, "Base source"):
+
+| Platform | Asset |
+|---|---|
+| Linux on x86-64 | `sbxctr-x86_64-unknown-linux-musl` |
+| Linux on arm64 | `sbxctr-aarch64-unknown-linux-musl` |
+| macOS on Apple silicon | `sbxctr-aarch64-apple-darwin` |
+| all | `SHA256SUMS`, the checksums of the binaries |
+
+Download it, and run `install` to put the binary, the command links, and shell completion in place, so `sbxctr` runs from any folder:
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
-./sbxctr.sh install                                  # ~/.local/bin/sbxctr.sh, the link ~/.local/bin/sbxctr, and completion for $SHELL
-./sbxctr.sh install --install-dir ~/bin              # the same in ~/bin
-./sbxctr.sh install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
-./sbxctr.sh install --completion bash,zsh            # completion for both shells
-./sbxctr.sh install --no-completion                  # no completion
-./sbxctr.sh install --force                          # replace existing targets; also allows a tagged build
+curl -fsSL -o sbxctr https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr-x86_64-unknown-linux-musl
+chmod +x sbxctr
+./sbxctr install                                  # ~/.local/bin/sbxctr.sh, the link ~/.local/bin/sbxctr, and completion for $SHELL
+./sbxctr install --install-dir ~/bin              # the same in ~/bin
+./sbxctr install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
+./sbxctr install --completion bash,zsh            # completion for both shells
+./sbxctr install --no-completion                  # no completion
+./sbxctr install --force                          # replace existing targets; also allows a tagged build
 ```
 
-To update `sbxctr`, download the asset of the new release and run `./sbxctr.sh install --force`.
+To update `sbxctr`, download the asset of the new release and run `./sbxctr install --force`.
 Then run `sbxctr update` in each project, so its base files match the new version.
-A checkout of this repository works the same way: run `./sbxctr.sh install` in it.
+From a checkout of this repository, run `cargo build --release --locked` and then `target/release/sbxctr install`; [rustup](https://rustup.rs) installs the toolchain that `rust-toolchain.toml` names.
 
 Example, with `HOME=/home/u` and `PROG` `sbxctr`:
 
@@ -1094,7 +1098,7 @@ add this line to ~/.zshrc before compinit:
 - `install` checks every target before it writes any, and the first failed check stops it with nothing written:
   1. A tagged version such as `5-toml_conf` is refused without `--force`: `install: version <VERSION> is a tagged build; use --force to continue`
   2. A target that is a folder, or a link to a folder, fails with `<target> is a folder`, also with `--force`
-  3. A copy target that is the source script fails with `<target> and <src> are the same file`, also with `--force`
+  3. A copy target that is the running program fails with `<target> and <src> are the same file`, also with `--force`
   4. Without `--force`, a target that exists, also as a dangling symlink or a link with the wanted value, fails with `<target> exists; use --force to replace it`
 - `--force` skips checks 1 and 4 only: it allows a tagged build and replaces existing targets; checks 2 and 3 and all other validation still apply
 - A tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy and selected links, are replaced without a backup
@@ -1102,14 +1106,14 @@ add this line to ~/.zshrc before compinit:
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 - It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
 - A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
-- To test the tagged-build check of `install`, patch `VERSION` to a tagged version such as `7-my_tag` in a copy of the script (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
+- To test the tagged-build check of `install`, use a test build with another version (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
 
-Every copy of the script finds its project from the current folder, never from its own location:
+Every copy of `sbxctr` finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
 2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
 3. It runs from the project root and needs `sbx-base/` with `MANIFEST`; a missing one stops it with `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`, and the hint `run 'sbxctr update --base'`
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
-5. There is no fallback to the folder of the script, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
+5. There is no fallback to the folder of the program, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
 
 - A project holds no copy of `sbxctr.sh`: the base files come from the project's `sbx-base/` and `sbx-local/`, and the logic of the commands comes from the installed copy
 - Hints in messages name the command as you called it, for example `run 'sbxctr update'`
@@ -1195,7 +1199,7 @@ Images:
 - When the registry cannot be read, nothing changes and the exit code is 1; `sbxctr update --base` updates the base files alone
   - This also happens with a branch as `base_ref` that raises an image version before CI has published it, even for a broker that is off
 
-The script itself does not change: a new `sbxctr.sh` comes from a release (section 7, "Install a copy and run it from any folder").
+The program itself does not change: a new `sbxctr` comes from a release (section 7, "Install a copy and run it from any folder").
 
 `sbxctr.sh` and `sbx-base/` are updated separately, so they can differ.
 `up` and `config validate` warn when the release tag of `sbx-base/` is not the version of `sbxctr`; the warning never stops them:
@@ -1688,25 +1692,23 @@ Extra reachable repos are reported but do not fail the check.
 It prints one status line per check under the headings `required`, `optional`, and `info`, and exits 1 if a required check fails:
 - `<tool>  OK  <version>` when the check passes
 - `<tool>  Missing` with `✘` when a required tool is missing
-- `<tool>  Outdated  <version>` with `✘` when bash or Podman is too old
+- `<tool>  Outdated  <version>` with `✘` when Podman is too old, and with `!` for a Bash older than 4
 - `<tool>  Skipped  optional, not found` with `-` when an optional tool is missing
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
-- Below each `!` and `✘` line, a hint says what to do, such as `install jq with the package manager of your system`
+- Below each `!` and `✘` line, a hint says what to do, such as `install age with the package manager of your system`
 
 ```text
 sbxctr version 8
 required
- ✔ bash                OK       5.2 (needs 4.3 or later)
  ✔ podman              OK       6.2.1 (needs 6.2 or later)
  ✔ docker-compose      OK       2.33.1
  ✔ git                 OK       2.49.0 (2.48 or later for relative worktrees)
- ✔ jq                  OK       1.7
  ✔ age                 OK       1.1.1
- ✔ sha256sum           OK       256
  ✔ systemctl           OK
  ✔ XDG_RUNTIME_DIR     OK
 optional
  - age-plugin-yubikey  Skipped  optional, not found
+ ✔ bash                OK       5.2
  ✔ shellcheck          OK       0.9.0
  ✔ bats                OK       1.11.0
  ✔ timeout             OK       (GNU coreutils) 9.4
@@ -1714,27 +1716,27 @@ info
 swap: no swap
 ```
 
-- Required: `bash` 4.3 or later, `podman`, `docker-compose`, `git`, `jq`, `age`, and `sha256sum`
+- Required: `podman`, `docker-compose`, `git`, and `age`
 - `podman` needs 6.2 or later, because `init` and `update` read image digests through its API; `up` and the other commands still run with an older one
   - On macOS, the version of the Podman machine counts
   - With `runtime = "docker"`, `podman` is optional
 - `git` older than 2.48 gives a warning, not a failure: relative worktrees need 2.48 or later
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
-- Required on macOS: the Homebrew GNU tools on `PATH`, and a running Podman machine
-- Optional: `age-plugin-yubikey`, `shellcheck`, `bats`, `timeout` (GNU coreutils 9; the tests need it)
+- Required on macOS: a running Podman machine
+- Optional: `age-plugin-yubikey`, `bash` 4 or later (for `sbxctr test`; on macOS also the GNU `find`), `shellcheck`, `bats`, and `timeout` (GNU coreutils 9); the last three are for the tests of this repository
 - Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-07 in `docs/tech-debt.md`)
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
-- Only Git 2.48, bash 4.3, and Podman 6.2 are verified minimums; other tools show their version with no minimum
+- Only Git 2.48 and Podman 6.2 are verified minimums; other tools show their version with no minimum
 
 ### macOS (Podman machine)
 
 Only Apple silicon (arm64) is supported.
 No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot run a Podman machine (`docs/spec-gh-test.md`, G9).
 
-- Needs bash 4.3 or later; the macOS default `/bin/bash` is older, so install bash with Homebrew; the script stops with a hint otherwise
-- The script prepends the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`) to `PATH` when they exist, because it uses `realpath -m`, `readlink -f`, and `find -printf`
-- Install the GNU tools and `age` with Homebrew: `brew install bash coreutils findutils gnu-sed age`
-- Start the machine first: `podman machine start`; the script reads the socket path from `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` and stops with `podman machine is not running; run: podman machine start` otherwise ([podman machine inspect](https://docs.podman.io/en/latest/markdown/podman-machine-inspect.1.html))
+- `sbxctr` itself needs no GNU tools; only `sbxctr test` runs a Bash script that needs Bash 4 and the GNU `find`: `brew install bash coreutils findutils gnu-sed`
+- For that command, `sbxctr` puts the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`
+- With the broker, install `age`: `brew install age`
+- Start the machine first: `podman machine start`; `sbxctr` reads the socket path from `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` and stops with `podman machine is not running; run: podman machine start` otherwise ([podman machine inspect](https://docs.podman.io/en/latest/markdown/podman-machine-inspect.1.html))
 - Bind mounts work only for folders shared into the machine; `podman machine init` mounts `$HOME:$HOME` by default, so `~/code` works; use `-v` to share other folders ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html))
 
 ### Limits and status
@@ -1783,7 +1785,6 @@ Your data lives in five places of the project folder:
 
 Each error and warning prints a `hint:` line with the next step (section 1, "Hints"); the entries below explain the common ones.
 
-- `util-linux getopt not found: 'getopt -T' must exit 4`: install util-linux (Linux) or `brew install gnu-getopt` and put `$(brew --prefix gnu-getopt)/bin` first on `PATH` (macOS); the check runs before every command, also `-h`
 - `no project root found: no sbxctr.toml in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `init --here` in the project folder (existing projects), or create a project with `init`
 - `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`: the project has no base snapshot, for example after a failed fetch in `init`; run `sbxctr update`
 - `[project] name is not set in <root>/sbxctr.toml`: add the line `name = "<name>"` under `[project]`; the hint suggests a name
@@ -1817,7 +1818,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `base_ref '<v>' looks like a partial commit hash`: give the full 40-character hash
 - `base_repo <path> is writable by the agent`: the local repo lies inside, equals, or contains `mnt-workspaces/` or `mnt-home/` of the project; use a checkout outside them
 - `base snapshot check failed: no base files in <repo> at <ref>`: the commit has no files in the repo folder `sbx-base/`; check `base_repo` and `base_ref`; nothing was written, so `sbx-base/` stays as it was
-- `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`: install the script of a newer release (section 7)
+- `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`: install the binary of a newer release (section 7)
 - `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
 - `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
 - `invariant: <text>` and `refusing to start`: a shadowed compose file breaks an isolation check; fix the shadow (section 7, "Invariant checks")
@@ -1844,7 +1845,6 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `pm proxy-restart` fails with `ERROR: ACL not found: <acl>` and `FATAL: Bungled ...`: a line names an ACL whose `acl` line is commented out; see "Change the allowlist"
 - A site is blocked (403): add its hostname to `sbx-local/squid.conf` as described in "Change the allowlist"
 - Files in the repo have the wrong owner: on Podman start through `sbxctr pm`, which adds `compose.podman.yaml`; on Docker see section 11 and TD-01 in `docs/tech-debt.md`
-- `do not source it`: run `sbxctr.sh` as a command; load completion with `eval "$(sbxctr.sh completion bash)"`
 - A push fails when it changes `.github/workflows/`: the app lacks the Workflows permission; see [Workflows permission](docs/github-app-setup.md#workflows-permission), and add it only for a project that needs it
 - `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `gh_apps_key_file`, and `sbxctr pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
 - `key load failed; the broker was stopped`: the same causes, from `pm broker-restart`; the agent keeps running without a token until you repeat `pm broker-restart`
