@@ -119,7 +119,7 @@ fn zsh_file(aliases: &[String]) -> String {
 
 /// Fails for a tagged build
 fn check_tagged(cmd: &str) -> Result<()> {
-    if sys::release_number().is_some() {
+    if sys::release_number(&VERSION).is_some() {
         return Ok(());
     }
     Err(fail_hint(

@@ -893,6 +893,28 @@ hint: install a newer sbxctr" ] ||
   warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update --base'"
 }
 
+@test "MF-06 AD-94 semantic versions compare part by part, also with the tags until v8" {
+  ! is_script || skip "only the binary: the Bash script has whole numbers"
+  set_version 10.2.0
+  local v
+  for v in v8 10.1.9; do
+    rewrite_manifest "$v" "$DEFAULT_SOURCE"
+    set_key project base_ref "$v"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+    warned "sbx-base/ $v is older than sbxctr 10.2.0" \
+      "set base_ref = \"10.2.0\" or remove it, then run '$RUN_HINT update --base'"
+  done
+  rewrite_manifest 10.10.0 "$DEFAULT_SOURCE"
+  sbx up
+  warned "sbx-base/ 10.10.0 is newer than sbxctr 10.2.0" 'install a newer sbxctr'
+  for v in 10.2.0 v10.1.0 10.1.0-rc1; do
+    rewrite_manifest "$v" "$DEFAULT_SOURCE"
+    sbx up
+    lacks_line_re 'than sbxctr' "$stderr" || return 1
+  done
+}
+
 @test "MF-06 config validate prints an Outdated warning line and exits 0" {
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx config validate
@@ -2265,11 +2287,26 @@ EOF
   [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
 }
 
-@test "V7-18 -v prints the repository version 9-dev" {
+@test "V7-18 -v prints the repository version, and the binary its commit" {
   repo_version
   sbx -v
   [ "$status" -eq 0 ]
-  [ "$output" = "sbxctr.sh version 9-dev" ]
+  [ -n "$REPO_VERSION" ]
+  if is_script; then
+    [ "$output" = "sbxctr.sh version $REPO_VERSION" ]
+  else
+    [[ $output =~ ^"sbxctr.sh version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
+  fi
+}
+
+@test "AD-94 the default base_ref of a semantic version is the version without a v" {
+  ! is_script || skip "only the binary: the Bash script has whole numbers"
+  set_version 10.0.0
+  sbx config keys
+  [ "$status" -eq 0 ]
+  [[ $output == *$'base_ref\n'*$'  default:   10.0.0\n'* ]]
+  sbx init --help
+  [[ $output == *"(default 10.0.0)"* ]]
 }
 
 # --- keys and sections (S13, V7-21) ---

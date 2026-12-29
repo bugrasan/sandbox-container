@@ -990,16 +990,16 @@ tag_version() {
   [ "$status" -eq 0 ]
 }
 
-@test "V7-18 install: the repository version 9-dev installs only with --force" {
+@test "V7-18 install: the repository version installs only with --force" {
   repo_version
   run --separate-stderr "$SCRIPT" install
   [ "$status" -eq 1 ]
-  [[ $stderr == *"install: version 9-dev is a tagged build"* ]]
+  [[ $stderr == *"install: version $REPO_VERSION is a tagged build"* ]]
   [ ! -e "$HOME/.local/bin/sbxctr.sh" ]
   run "$SCRIPT" install --force
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
-  [ "$("$HOME/.local/bin/sbxctr.sh" --version)" = 'sbxctr.sh version 9-dev' ]
+  [[ $("$HOME/.local/bin/sbxctr.sh" --version) == "sbxctr.sh version $REPO_VERSION"* ]]
 }
 
 @test "IM-08 install: copies the script to ~/.local/bin/sbxctr.sh with mode 755" {

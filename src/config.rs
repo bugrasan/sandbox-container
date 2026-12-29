@@ -313,7 +313,7 @@ impl Key {
     /// The default as `config keys` shows it
     pub fn default_text(&self) -> String {
         if self.name == "base_ref" {
-            format!("v{}", *VERSION)
+            sys::release_tag(&VERSION)
         } else {
             self.default.into()
         }

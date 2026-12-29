@@ -165,7 +165,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - MF-05 A fetch fails, and writes nothing, when the fetched commit has no base file: `base snapshot check failed: no base files in <repo> at <ref>`, exit 1 (T9, AD-73)
   - the hashes of `MANIFEST` are written by `sbxctr` right after the fetch, and Git verifies the content, so a fetch does not check them again; `config validate` (CM-09) and `update` (CM-05) use them to find edits in `sbx-base/`
 - MF-06 Version check (O97, AD-81): `up` and `config validate` compare the base version with the `VERSION` of `sbxctr`
-  - only when `source` is the default repo and `version` matches `^v[0-9]+$`, that is, a release tag; a branch or a commit hash has no order, and a fork may number its tags differently
+  - only when `source` is the default repo and `version` is a release tag: `<major>.<minor>.<patch>`, or `v<n>` until version 8, which counts as `<n>.0.0` (AD-94); the parts compare as numbers; a branch or a commit hash has no order, and a fork may number its tags differently
   - it is a warning, never an error: an older snapshot may still work, and a pinned `base_ref` may be on purpose
 
   | Case | `sbx-base/  Outdated` | Hint |
@@ -180,7 +180,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - SY-01 Two keys select the base (D12, AD-71), in the style of `chezmoi init <repo>` with its separate `--branch`, `--tag`, and `--revision` flags ([chezmoi init](https://raw.githubusercontent.com/twpayne/chezmoi/master/assets/chezmoi.io/docs/reference/commands/init.md)):
   - `base_repo`: the Git repo, as SY-02 describes; the default is `bugrasan/sandbox-container`
-  - `base_ref`: a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`, so script and base come from the same release
+  - `base_ref`: a branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head`; the default is `<VERSION>`, the tag of the running `sbxctr` (AD-94), so program and base come from the same release
   - a partial hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`, exit 1
   - examples: `base_ref = "v8"`, `base_ref = "claude/practical-johnson-wgp6ol"`, `base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"`
 - SY-02 `base_repo` takes, checked in this order:
@@ -198,7 +198,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - a ref that `ls-remote` does not list and that is not 40-hex: `ref '<ref>' not found in <url>`, exit 1
 - SY-04 Removed: the test variable `SBXCTR_GITHUB_URL`; tests use local repos as `base_repo` (AD-67)
 - SY-05 A failed `ls-remote` or `fetch` dies `cannot fetch <ref> from <url>: <first line of the Git error>`, exit 1, with the hint of HN-05 (T1)
-  - the default `base_ref` names a tag that exists only after the release of that version; so a dev build fails with `ref 'v<VERSION>' not found in <url>` until `base_ref` is set
+  - the default `base_ref` names a tag that exists only after the release of that version; so a dev build fails with `ref '<VERSION>' not found in <url>` until `base_ref` is set
 - SY-06 Every fetch builds the new snapshot in a temp folder inside `<root>`, verifies it (MF-05), writes `MANIFEST`, sets the modes of LY-06, and only then replaces `sbx-base/` (rename of the old folder, rename of the new one, removal of the old one); an error leaves `sbx-base/` as it was
   - a file that cannot be copied into the temp folder dies `cannot copy <f> from <folder>`, exit 1 (also in `init`)
 
@@ -484,7 +484,7 @@ The minimum version of Podman:
 
 ## RL – releases and images in CI
 
-- RL-01 `release.yaml` runs on a pushed tag `v*`; it fails unless the tag matches `^v[0-9]+$` and equals `v` plus the version that each built binary prints (AD-91)
+- RL-01 `release.yaml` runs on a pushed tag `<major>.<minor>.<patch>`, without a `v`; it fails unless each built binary prints that version and the commit of the tag (AD-91, AD-94)
 - RL-02 Removed: the base snapshot asset and `.github/scripts/base-manifest.sh`; a project fetches the base from Git (SY-03, AD-67)
   - a CI check (in `image-checks.sh` or its own step) fails when the repo folder `sbx-base/` holds a reserved name of LY-04 or a folder
 - RL-03 It creates the GitHub release `<tag>` with one binary `sbxctr-<target>` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, and their checksums in `SHA256SUMS`; integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)

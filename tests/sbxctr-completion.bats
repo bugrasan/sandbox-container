@@ -972,12 +972,12 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "V7-18 bash --write: the repository version 9-dev writes only with --force" {
+@test "V7-18 bash --write: the repository version writes only with --force" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
   repo_version
   run --separate-stderr "$SCRIPT" completion bash --write
   [ "$status" -eq 1 ]
-  [[ $stderr == *"completion: version 9-dev is a tagged build"* ]]
+  [[ $stderr == *"completion: version $REPO_VERSION is a tagged build"* ]]
   [ ! -e "$dir/sbxctr.sh" ]
   run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]

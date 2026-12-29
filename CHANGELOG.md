@@ -2,15 +2,15 @@
 
 All notable changes to `sbxctr` (`sbxctr.sh` until version 8) and the sandbox files are listed in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versions are whole numbers, not Semantic Versioning; `Cargo.toml` holds version `<n>` as `<n>.0.0`.
-Each release has a Git tag `v<n>`; v1 to v3 have none.
+Versions follow [Semantic Versioning](https://semver.org/) from 10.0.0 on, with the version as the Git tag; version 9 was skipped.
+Versions until 8 are whole numbers with a Git tag `v<n>`; v1 to v3 have none.
 Version 7 has no upgrade path from older project folders: create the project again with `sbxctr init` (AD-61 in `docs/arch-decisions.md`).
 
 ## [Unreleased]
 
-The program is `9-dev` until version 9 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `v9-dev` exists.
+The program is `10.0.0-dev` until version 10.0.0 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `10.0.0-dev` exists.
 
-Changes for version 9: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-93 in `docs/arch-decisions.md`.
+Changes for version 10.0.0: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-94 in `docs/arch-decisions.md`.
 
 ### Added
 
@@ -25,6 +25,7 @@ Changes for version 9: a static binary instead of a Bash script, one option for 
 
 - `sbxctr` is a Rust binary with the same commands, files, and exit codes (AD-88); a release carries `sbxctr-<target>` for Linux on x86-64 and arm64 and for macOS on Apple silicon, with `SHA256SUMS`, instead of `sbxctr.sh` (AD-91)
   - To update, download the binary for your platform and run `./sbxctr install --force`; it replaces `~/.local/bin/sbxctr.sh`, so links, aliases, and completion stay
+- Versions and release tags are `<major>.<minor>.<patch>` without a `v`, and `--version` also prints the commit of the build (AD-94)
 - An argument that is not valid UTF-8 is a usage error, except in the command words of `exec`, and `config mounts` refuses such a mounts file (AD-92)
 - A project in `mnt-workspaces/` or `mnt-home/` of another project is refused, because its agent can write it (AD-93)
 - Messages and status lines print `?` for a control character, so that a repo name of the agent cannot send escape sequences to the terminal

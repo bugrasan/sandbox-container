@@ -385,10 +385,14 @@ set_version() {
   ! is_script || sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$1/" "${2:-$SCRIPT}"
 }
 
-# Gives $SCRIPT the version of the repository back, which setup pins
+# Gives $SCRIPT the version of the repository back, which setup pins, and sets
+# REPO_VERSION to it
 repo_version() {
   if is_script; then
-    set_version "$(sed -n 's/^readonly VERSION=//p' "$SBXCTR_BIN")"
+    REPO_VERSION=$(sed -n 's/^readonly VERSION=//p' "$SBXCTR_BIN")
+    set_version "$REPO_VERSION"
+  else
+    REPO_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml")
   fi
   unset SBXCTR_TEST_VERSION
 }

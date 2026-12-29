@@ -165,7 +165,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-19 – a failed hash during the fetch of `init` (F12, resolved)
 
-- Resolved in version 9: the Rust binary ends the fetch at every failed read, hash, or write (AD-88); the rest describes `sbxctr.sh`
+- Resolved in version 10.0.0: the Rust binary ends the fetch at every failed read, hash, or write (AD-88); the rest describes `sbxctr.sh`
 - `init` runs the fetch of `sbx-base/` inside a condition, where Bash's `set -e` is off
 - A failed `sha256sum` of a fetched file may then go unnoticed, so `MANIFEST` could hold a wrong hash
 - Why accepted: it needs a read error right after the fetch; `config validate` reports the mismatch (CM-09), and `sbxctr update` fetches the snapshot again
@@ -175,7 +175,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-20 – a failed `MANIFEST` write during the fetch of `init` (F13, resolved)
 
-- Resolved in version 9: see TD-19
+- Resolved in version 10.0.0: see TD-19
 - For the same reason as TD-19, a write error of `sbx-base/MANIFEST` in the middle of the file may go unnoticed in `init`
 - `sbx-base/` could then hold a short `MANIFEST`
 - Why accepted: it needs a write error, such as a full disk, during `init`; `config validate` reports the missing records, and `sbxctr update` writes the file again

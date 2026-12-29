@@ -78,7 +78,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
 | `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test`: `podman` or `docker` |
 | `base_repo` | `project` | user, project | `bugrasan/sandbox-container` | Git repo of `sbx-base/` (section 2, "Base source") |
-| `base_ref` | `project` | user, project | `v<VERSION>` | Branch, tag, full commit hash, or full ref of `base_repo` (section 2, "Base source") |
+| `base_ref` | `project` | user, project | `<VERSION>` | Branch, tag, full commit hash, or full ref of `base_repo` (section 2, "Base source") |
 | `stale_shadow` | `project` | user, project | `refuse` | What `up` does with a stale shadow: `refuse` or `warn` (section 4) |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
 | `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `down --now`, 1 to 3600 (section 7) |
@@ -195,7 +195,7 @@ These commands are `init`, `update`, `shadow`, `keep`, `config mounts`, `config 
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
- ✔ sbx-base/   Updated   v8 -> v9
+ ✔ sbx-base/   Updated   v8 -> 10.0.0
  ✔ squid.conf  Changed
  ! squid.conf  Stale     base changed since the shadow
                          hint: run 'sbxctr diff squid.conf'
@@ -217,8 +217,8 @@ On a terminal, a status line holds a glyph, the object, a status word, and optio
 In a pipe or a file, the plain form prints the same lines with single spaces, no glyph, no color, and the working line as a line of its own:
 
 ```text
-sbx-base/ Fetching bugrasan/sandbox-container at v9
-sbx-base/ Updated v8 -> v9
+sbx-base/ Fetching bugrasan/sandbox-container at 10.0.0
+sbx-base/ Updated v8 -> 10.0.0
 squid.conf Changed
 squid.conf Stale base changed since the shadow
 hint: run 'sbxctr diff squid.conf'
@@ -455,7 +455,7 @@ Two keys in `[project]` say where `sbx-base/` comes from (`docs/spec-layout-v2.m
 | Key | Takes | Default |
 |---|---|---|
 | `base_repo` | `<owner>/<name>` on GitHub, an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local absolute or `~/` path | `bugrasan/sandbox-container` |
-| `base_ref` | A branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head` | `v<VERSION>`, the tag of the running `sbxctr.sh` |
+| `base_ref` | A branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head` | `<VERSION>`, the release tag of the running `sbxctr` |
 
 For example, a fork at a fixed commit:
 
@@ -483,7 +483,7 @@ A full commit hash as `base_ref` keeps the agent from changing what the fetch in
 - Every fetch builds the new snapshot in a temporary folder inside the project and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
 - A commit without base files fails: `base snapshot check failed: no base files in <repo> at <ref>`
 - After a fetch, the files in `sbx-base/` are read-only; change them through shadows (section 4)
-- The default `base_ref` names a release tag, so a dev build of `sbxctr.sh` fails with `ref 'v<VERSION>' not found in <url>` until that release exists; set `base_ref`, for example to a branch
+- The default `base_ref` names a release tag, so a dev build fails with `ref '<VERSION>' not found in <url>` until that release exists; set `base_ref`, for example to a branch
 
 Fetch errors name the repo and the ref, and print this hint block:
 
@@ -1161,7 +1161,7 @@ It changes files only; the next `sbxctr up` changes the containers.
 | `--yes`, `-y` | Apply without the question |
 
 ```text
- ! sbx-base/     Outdated    v8 -> v9
+ ! sbx-base/     Outdated    v8 -> 10.0.0
  ! compose.yaml  Changed
  ! squid.conf    Changed
  ! squid.conf    Stale       base changed since the shadow
@@ -1173,7 +1173,7 @@ It changes files only; the next `sbxctr up` changes the containers.
 The next 'sbxctr up' downloads missing images and recreates: proxy
 With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost
 Apply? [y/N] y
- ✔ sbx-base/     Updated     v8 -> v9
+ ✔ sbx-base/     Updated     v8 -> 10.0.0
  ✔ IMAGES.lock   Written
 ```
 
@@ -1209,7 +1209,7 @@ The program itself does not change: a new `sbxctr` comes from a release (section
                         hint: run 'sbxctr update --base'
 ```
 
-- When `base_ref` names another version, the hint says to set `base_ref = "v9"` or remove it first
+- When `base_ref` names another version, the hint says to set `base_ref = "10.0.0"` or remove it first
 - When `sbx-base/` is newer, the hint says to install a newer `sbxctr`
 - A snapshot from a branch, a commit hash, or a fork has no comparable version, so there is no warning
 
@@ -1811,7 +1811,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
   After an interrupted `init`, run `sbxctr init --here --repo <url>` in that folder to continue.
 - `<f> missing in sbx-base/ and sbx-local/`: a base file is gone from both folders; `sbxctr update` fetches the snapshot again
 - `stale shadow: <f> (base changed since the shadow)`: an `update` changed the base file of a shadow; merge it as described in section 4, "Stale shadows", or set `[project] stale_shadow = "warn"`
-- `ref 'v<VERSION>' not found in <url>`: the release tag of your `sbxctr.sh` does not exist yet, for example for a dev build; set `base_ref` to a branch, a tag, or a commit (section 2, "Base source")
+- `ref '<VERSION>' not found in <url>`: the release tag of your `sbxctr` does not exist yet, for example for a dev build; set `base_ref` to a branch, a tag, or a commit (section 2, "Base source")
 - `ref '<ref>' not found in <url>`: `base_ref` names no branch, tag, or full ref of `base_repo`; fix `base_ref`, or use a full 40-character commit hash
 - `cannot fetch <ref> from <url>: <Git error>`: `git ls-remote` or `git fetch` failed; check the network and `base_repo`; a local checkout works as well (section 2, "Base source")
 - `base_repo '<v>' is invalid; use ...`: use `<owner>/<name>`, an `https://` or `ssh://` URL, `git@<host>:<path>`, or an absolute or `~/` path

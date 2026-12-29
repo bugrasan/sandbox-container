@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use crate::app::{App, prog};
 use crate::config::DEFAULT_BASE_REPO;
 use crate::error::{Error, IoContext, Result, fail, fail_hint};
-use crate::sys::{self, overlaps, re, real};
+use crate::sys::{self, VERSION, overlaps, re, real};
 use crate::ui::Message;
 
 /// Names that are never base files and never shadows (LY-04)
@@ -282,24 +282,27 @@ impl App {
     /// take; nothing when they match or have no order, as only a release tag of
     /// the default repo has the numbers of sbxctr
     pub fn base_version_problem(&self, m: &Manifest) -> Option<Message> {
-        let have = sys::release_number()?;
-        if m.source != base_url(DEFAULT_BASE_REPO) || !re!("^v[0-9]+$").is_match(&m.version) {
+        let have = sys::release_number(&VERSION)?;
+        let number = m.version.strip_prefix('v').unwrap_or(&m.version);
+        if m.source != base_url(DEFAULT_BASE_REPO) || sys::release_tag(number) != m.version {
             return None;
         }
-        let base: u64 = m.version[1..].parse().ok()?;
+        let base = sys::release_number(number)?;
         let mut fix = self.update_base();
         if base > have {
-            let msg = format!("{} is newer than sbxctr {have}", m.version);
+            let msg = format!("{} is newer than sbxctr {}", m.version, *VERSION);
             return Some((msg, "install a newer sbxctr".into()));
         }
         if base == have {
             return None;
         }
         // update fetches base_ref, so another ref would keep the old version
-        if self.setting("project", "base_ref") != format!("v{have}") {
-            fix = format!("set base_ref = \"v{have}\" or remove it, then {fix}");
+        let tag = sys::release_tag(&VERSION);
+        if self.setting("project", "base_ref") != tag {
+            fix = format!("set base_ref = \"{tag}\" or remove it, then {fix}");
         }
-        Some((format!("{} is older than sbxctr {have}", m.version), fix))
+        let msg = format!("{} is older than sbxctr {}", m.version, *VERSION);
+        Some((msg, fix))
     }
 }
 

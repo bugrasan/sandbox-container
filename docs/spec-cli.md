@@ -5,7 +5,7 @@ Test writers and implementers work from this file and from `docs/spec-toml-confi
 Every rule has an ID (for example `H-03`) so tests can cite it.
 Version `7` (layout v2, `docs/spec-layout-v2.md`) changes rules through section V7; a V7 rule replaces every rule it names, and the named rule stays here only for its ID.
 Version `8` (AD-77 to AD-81) changes the rules in place and adds the section OUT; the V7 IDs stay.
-Version `9` is a Rust binary (AD-88): "the script" means the program, and rules marked "Bash script only" hold only for `sbxctr.sh`.
+Version `10.0.0` is a Rust binary (AD-88): "the script" means the program, and rules marked "Bash script only" hold only for `sbxctr.sh`.
 
 ## Conventions
 
@@ -348,7 +348,7 @@ Version `9` is a Rust binary (AD-88): "the script" means the program, and rules 
 - TL-01 Dispatch on the first word after PR-03
   - none: short help (H-01); exit 0
   - `-h`, `--help`: short help
-  - `-v`, `--version`: print `<PROG> version <VERSION>` to stdout, exit 0
+  - `-v`, `--version`: print `<PROG> version <VERSION>, build <commit>` to stdout, exit 0
   - `help`, `init`, `update`, `exec`, `completion`, `install`, `doctor`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, and the ten shortcuts `build up ps stop start down proxy-restart broker-restart broker-check test`
   - anything else: unknown command (ER-02), exit 2
 - TL-02 The shortcuts load config and find the project only after `-h` handling; they forward to `pm` for runtime `podman` and to the `dk` stub for runtime `docker` (unchanged)
@@ -963,7 +963,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
   | option | used by | description |
   |---|---|---|
   | `--base-repo <repo>` | init | `base repo: <owner>/<name>, Git URL, or path` |
-  | `--base-ref <ref>` | init | `base branch, tag, or commit (default v<VERSION>)` |
+  | `--base-ref <ref>` | init | `base branch, tag, or commit (default <VERSION>)` |
   | `--ack` | shadow | `accept the current base file as the new ancestor` |
   | `--unsafe` | pm up, up | `start despite failed invariant checks` |
 
@@ -1054,7 +1054,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-15 Changes CO-07: word 1 adds `shadow diff`; `update`: `--base --images --dry-run --yes -y --console --help`, where `--yes` and `--dry-run` hide each other; `init` offers `--base-repo` and `--base-ref` instead of `--sandbox-url`, `--here`, `--dir`, and `--code-dir` hide each other, and `--name` stays offered; `shadow`: `--ack --help`, then the base file names of the project; `diff`: `--help`, then the shadowed file names; `config`/`cf` verbs without `policy`; `up` (also `pm up`): `--build --unsafe --max-runtime --revoke-grace --help`
 - V7-16 Replaces UP-01 to UP-08 and UP-12 (`update`): `docs/spec-layout-v2.md`, CM-05 and UL; UP-09 (`--rebuild`), UP-10, and UP-11 stay with the steps of CM-05
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
-- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=<n>`, or `<n>-dev` between two releases; `-v` prints `<PROG> version <VERSION>`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
+- V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: the version is `<major>.<minor>.<patch>` (AD-94), with `-dev` between two releases; `-v` prints `<PROG> version <VERSION>, build <commit>`, without the build part when built outside Git; the project-copy check is removed (CM-01); `install` and `completion --write` accept `10.0.0` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
 - V7-21 Config sections of version 8 (T10, `docs/spec-toml-config.md`, S13, AD-74):

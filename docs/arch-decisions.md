@@ -1,6 +1,6 @@
 # Architecture decisions – agent sandbox
 
-Decisions behind `sbxctr` (`sbxctr.sh` before version 9, AD-88) and the project layout.
+Decisions behind `sbxctr` (`sbxctr.sh` before version 10.0.0, AD-88) and the project layout.
 Layout rules (L-, G-, C-, and M- IDs) refer to the project directory layout spec.
 Later decisions do not delete older ones; they mark the superseded parts.
 
@@ -1105,6 +1105,8 @@ Consequences:
 
 ## AD-62 – release tags stay `v<n>`
 
+Superseded by AD-94 from version 10.0.0 on.
+
 Context:
 - The tags `v4` to `v6` are the plain `VERSION` of `sbxctr.sh`, not semver
 
@@ -1525,8 +1527,8 @@ Context:
 - It needed Bash 4.3, util-linux `getopt`, `jq`, `sha256sum`, and on macOS the GNU tools
 
 Decision:
-- Version 9 is a Rust program with the same commands, texts, files, and exit codes; the bats suite is the spec, and `docs/port-map.md` lists where each function went
-- `sbxctr.sh` stays unchanged as the reference until version 9 is released; `SBXCTR_BIN=$PWD/sbxctr.sh bats tests` runs the suite against it
+- Version 10.0.0 is a Rust program with the same commands, texts, files, and exit codes; the bats suite is the spec, and `docs/port-map.md` lists where each function went
+- `sbxctr.sh` stays unchanged as the reference until version 10.0.0 is released; `SBXCTR_BIN=$PWD/sbxctr.sh bats tests` runs the suite against it
 - Crates do what the script did by hand: `clap` (options), `toml_edit` (config), `serde_json` (compose config), `sha2`, `similar` (diffs), `rustyline` (prompts), `signal-hook`, `tempfile`, and `jiff` (time)
 - Host programs run with an argument list, never through a shell, and `unsafe` code is forbidden
 - The clock, the version, and `uname` of the tests come from the feature `test-hooks`, which no release has
@@ -1573,12 +1575,12 @@ Consequences:
 ## AD-91 – releases carry one binary per target
 
 Context:
-- `cargo-dist` builds and publishes binaries, but reads the version from Semantic Versioning tags; tags here stay `v<n>` (AD-62)
+- `cargo-dist` builds and publishes binaries, but reads the version from Semantic Versioning tags; tags here were `v<n>` (AD-62) when this was decided
 
 Decision (RL-01 and RL-03 of `docs/spec-layout-v2.md`):
 - `release.yaml` builds with plain `cargo` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, each on a runner of its own architecture
 - The assets are `sbxctr-<target>` and `SHA256SUMS`
-- `Cargo.toml` holds `<n>.0.0` for version `<n>`, and `<n>.0.0-<tag>` for a tagged build
+- `Cargo.toml` holds the version (AD-94), with `-<tag>` for a tagged build
 
 Consequences:
 - The Linux binaries are static, so they run on every distribution
@@ -1614,3 +1616,18 @@ Decision:
 Consequences:
 - `sbxctr` run anywhere else in `mnt-workspaces/` still finds the outer project
 - A `mnt-workspaces/` that is a symlink to another place is not covered: such a setup is built by hand (TM-05)
+
+## AD-94 – versions are Semantic Versioning from 10.0.0 on
+
+Context:
+- The versions until 8 are whole numbers with tags `v<n>` (AD-62), which Cargo and most release tools do not accept
+
+Decision:
+- The Rust binary is released as `10.0.0`; there is no version 9
+- A release tag is the version in `Cargo.toml`, without a `v`; it is also the default `base_ref`
+- The release workflow of AD-91 stays, although `cargo-dist` would accept these tags now
+- `--version` prints `sbxctr version 10.0.0, build <commit>`, as `docker --version` does; `build.rs` reads the commit from Git
+
+Consequences:
+- The tags `v4` to `v8` stay, and MF-06 compares `v<n>` as `<n>.0.0`
+- The commit of a build with uncommitted changes is the last one, without a mark

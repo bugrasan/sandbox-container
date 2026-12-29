@@ -324,7 +324,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `name` | project | project | none, required | project name, used for the containers (WS-07 of `docs/spec-layout-v2.md`) |
 | `runtime` | project | user, project | `podman` | container runtime for top-level commands: podman or docker |
 | `base_repo` | project | user, project | `bugrasan/sandbox-container` | Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path |
-| `base_ref` | project | user, project | `v<VERSION>` | branch, tag, or full commit hash of base_repo |
+| `base_ref` | project | user, project | `<VERSION>` | branch, tag, or full commit hash of base_repo |
 | `stale_shadow` | project | user, project | `refuse` | up with a stale shadow: refuse or warn |
 | `relative_worktrees` | project | user, project | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
 | `down_now_timeout` | project | user, project | `3` | seconds per container for `down --now`, 1 to 3600 |

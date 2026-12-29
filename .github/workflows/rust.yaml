@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: &paths
       - "Cargo.*"
+      - "build.rs"
       - "deny.toml"
       - "rust-toolchain.toml"
       - "src/**"

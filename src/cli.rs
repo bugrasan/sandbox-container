@@ -244,7 +244,7 @@ pub struct InitArgs {
         allow_hyphen_values = true
     )]
     pub base_repo: Option<String>,
-    #[arg(long, value_name = "ref", help = format!("base branch, tag, or commit (default v{})", *VERSION), allow_hyphen_values = true)]
+    #[arg(long, value_name = "ref", help = format!("base branch, tag, or commit (default {})", crate::sys::release_tag(&VERSION)), allow_hyphen_values = true)]
     pub base_ref: Option<String>,
     #[arg(long, help = "skip git worktree.useRelativePaths")]
     pub no_relative_worktrees: bool,

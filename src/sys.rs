@@ -27,25 +27,29 @@ pub(crate) use re;
 
 // --- facts of the build and the host ---
 
-fn built_version() -> String {
-    let pre = env!("CARGO_PKG_VERSION_PRE");
-    let dash = if pre.is_empty() { "" } else { "-" };
-    format!("{}{dash}{pre}", env!("CARGO_PKG_VERSION_MAJOR"))
-}
-
-/// The version: a number for a release, else a tagged build such as 9-dev
+/// The version: 10.0.0 for a release, else a tagged build such as 10.0.0-dev
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     if cfg!(feature = "test-hooks")
         && let Some(v) = env("SBXCTR_TEST_VERSION")
     {
         return v;
     }
-    built_version()
+    env!("CARGO_PKG_VERSION").into()
 });
 
-/// The number of a release version; none for a tagged build
-pub fn release_number() -> Option<u64> {
-    VERSION.parse().ok()
+/// The parts of a release version, in their order; none for a tagged build. The
+/// whole number of a release until 8 counts as <n>.0.0
+pub fn release_number(version: &str) -> Option<[u64; 3]> {
+    let parts = re!(r"^([0-9]+)(?:\.([0-9]+)\.([0-9]+))?$").captures(version)?;
+    let part = |i| parts.get(i).map_or(Some(0), |p| p.as_str().parse().ok());
+    Some([part(1)?, part(2)?, part(3)?])
+}
+
+/// The Git tag of release `version` (AD-94); only the bats suite still runs as
+/// a version until 8, whose tag has a v
+pub fn release_tag(version: &str) -> String {
+    let v = if version.contains('.') { "" } else { "v" };
+    format!("{v}{version}")
 }
 
 static OS: LazyLock<String> = LazyLock::new(|| {
@@ -673,6 +677,19 @@ mod tests {
         assert!(version_ge("2.100.1", "2.48"));
         assert!(!version_ge("2.47.3", "2.48"));
         assert!(!version_ge("", "6.2"));
+    }
+
+    #[test]
+    fn release_versions_have_a_number_and_a_tag() {
+        assert_eq!(release_number("10.2.3"), Some([10, 2, 3]));
+        assert_eq!(release_number("8"), Some([8, 0, 0]));
+        assert!(release_number("10.0.0") > release_number("8"));
+        assert!(release_number("10.10.0") > release_number("10.9.1"));
+        for v in ["10.0.0-dev", "8-my_tag", "10.0", "v8", ""] {
+            assert_eq!(release_number(v), None, "{v}");
+        }
+        assert_eq!(release_tag("10.0.0"), "10.0.0");
+        assert_eq!(release_tag("8"), "v8");
     }
 
     #[test]

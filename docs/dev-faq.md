@@ -65,7 +65,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why is `sbxctr` a Rust program, and where is the old script?**
 - It was a Bash script of 6677 lines until version 8; the port keeps the commands, texts, files, and exit codes (AD-88)
-- `sbxctr.sh` stays in the repository as the reference until version 9 is released; `docs/port-map.md` lists where each function went
+- `sbxctr.sh` stays in the repository as the reference until version 10.0.0 is released; `docs/port-map.md` lists where each function went
 - The host needs no `getopt`, `jq`, `sha256sum`, or GNU tools any more
 
 **Why is `mnt-workspaces/` mounted as one folder?**
@@ -392,7 +392,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A release build has none of this
 
 **How do I test `install` and `completion --write` with a plain or a tagged version?**
-- A release has a plain version such as `8`, so `install` and `completion --write` run without `--force`; between releases the repository has a tagged version such as `9-dev`, which needs `--force`; without it, they refuse and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
+- A release has a plain version such as `10.0.0`, so `install` and `completion --write` run without `--force`; between releases the repository has a tagged version such as `10.0.0-dev`, which needs `--force`; without it, they refuse and write nothing (`install: version 7-my_tag is a tagged build; use --force to continue`, exit 1)
 - With `--force`, a tagged build installs and replaces existing targets without a backup; the folder and same-file checks still apply
 - In a bats test, `set_version <version>` of `tests/sbxctr-helpers.bash` sets the version, and `repo_version` gives the version of the repository back
 - By hand, with a test build:
@@ -499,12 +499,12 @@ Statements marked "unverified" or "untested" have not been run.
 ## Releases and images
 
 **How is a release made?**
-- Set `readonly VERSION=<n>` in `sbxctr.sh` and add the changes to `CHANGELOG.md`, then push the tag `v<n>`; the tag must equal `v` plus `VERSION` (AD-62)
-- Between releases, `VERSION` is `<n>-dev` of the next release, for example `9-dev`; do not push a tag for it, as the release workflow accepts only `v<n>`
-- `.github/workflows/release.yaml` runs on the tag: it fails unless the tag matches `^v[0-9]+$` and equals `v` plus `VERSION`
-- It creates the GitHub release `v<n>` with `sbxctr.sh` as its only asset (RL-01 to RL-03); projects fetch the base files from Git, not from the release (AD-67)
-- The default `base_ref` of a `sbxctr.sh` is its own tag `v<VERSION>`, so the script and the base come from the same release (AD-71)
-- Until the tag exists, a dev build fails with `ref 'v<VERSION>' not found in <url>`; set `base_ref`, for example to `main` or a commit
+- Set `version` in `Cargo.toml`, for example to `10.0.0`, run `cargo check` to update `Cargo.lock`, and add the changes to `CHANGELOG.md`; then push the tag `10.0.0`, which must equal the version, without a `v` (AD-94)
+- Between releases, the version is that of the next release with `-dev`, for example `10.0.0-dev`; do not push a tag for it, as the release workflow accepts only `<major>.<minor>.<patch>`
+- `.github/workflows/release.yaml` runs on the tag: it fails unless each built binary prints the version of the tag and its commit
+- It creates the GitHub release with one binary for each target and `SHA256SUMS` (RL-01 to RL-03); projects fetch the base files from Git, not from the release (AD-67)
+- The default `base_ref` of `sbxctr` is its own release tag, so the program and the base come from the same release (AD-71)
+- Until the tag exists, a dev build fails with `ref '<VERSION>' not found in <url>`; set `base_ref`, for example to `main` or a commit
 
 **How do I bump an image version?**
 - Each image has its own semantic version in `images/<image>/VERSION`, starting at `1.0.0` (AD-57)

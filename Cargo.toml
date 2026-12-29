@@ -1,14 +1,14 @@
 [package]
 name = "sbxctr"
-# <n>.0.0 is release v<n>; the pre-release part marks a tagged build (V7-18)
-version = "9.0.0-dev"
+# The release tag is this version; a pre-release part marks a tagged build (V7-18)
+version = "10.0.0-dev"
 edition = "2024"
 rust-version = "1.101"
 description = "Sandbox control: run an AI agent in a rootless container sandbox"
 license-file = "LICENSE"
 repository = "https://github.com/bugrasan/sandbox-container"
 publish = false
-include = ["/src/**", "/LICENSE", "/README.md"]
+include = ["/build.rs", "/src/**", "/LICENSE", "/README.md"]
 
 [features]
 # Hooks of the bats suite: another version, and the stubbed clock and uname.

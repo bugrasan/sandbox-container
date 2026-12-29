@@ -1,11 +1,11 @@
 name: release
 
-# Publishes the release of a tag v<n> with one static binary per target and
+# Publishes the release of a tag such as 10.0.0 with one static binary per target and
 # their checksums (RL-01 and RL-03 of docs/spec-layout-v2.md); projects fetch
 # the base from Git (SY-03)
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
 
 permissions: {}
 
@@ -35,9 +35,9 @@ jobs:
 
       - name: Check the tag
         run: |
-          # AD-62: a release tag is v<n>
-          if [[ ! $TAG =~ ^v[0-9]+$ ]]; then
-            echo "::error::tag '$TAG' does not match ^v[0-9]+\$"
+          # AD-94: a release tag is the semantic version, without a v
+          if [[ ! $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' is not <major>.<minor>.<patch>"
             exit 1
           fi
 
@@ -50,10 +50,10 @@ jobs:
 
       - name: Check the version of the binary
         run: |
-          # 9.0.0 in Cargo.toml is version 9; a tagged build such as 9-dev fails
+          # A tagged build such as 10.0.0-dev fails
           version=$("dist/sbxctr-$TARGET" --version)
-          if [[ $version != "sbxctr-$TARGET version ${TAG#v}" ]]; then
-            echo "::error::tag '$TAG' is not v + the version in Cargo.toml ('$version')"
+          if [[ $version != "sbxctr-$TARGET version $TAG, build $(git rev-parse --short=10 HEAD)" ]]; then
+            echo "::error::tag '$TAG' and its commit are not those of the binary ('$version')"
             exit 1
           fi
 

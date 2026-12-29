@@ -260,7 +260,13 @@ impl App {
     }
 }
 
-/// CMD-10, for the hint of doctor and the other commands
+/// CMD-10, for the hint of doctor and the other commands; the commit follows as
+/// in `docker --version`, but not a version that a test sets
 pub fn version_line() -> String {
-    format!("{} version {}", prog(), *sys::VERSION)
+    let version = &*sys::VERSION;
+    let build = option_env!("SBXCTR_BUILD")
+        .filter(|_| version == env!("CARGO_PKG_VERSION"))
+        .map(|b| format!(", build {b}"))
+        .unwrap_or_default();
+    format!("{} version {version}{build}", prog())
 }
