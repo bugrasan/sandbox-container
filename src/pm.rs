@@ -156,10 +156,6 @@ impl App {
         if let RunCmd::Up(a) = cmd {
             self.up_invariants(a.r#unsafe)?;
         }
-        // TODO(v10): remove with remove_renamed_containers
-        if changes {
-            self.remove_renamed_containers()?;
-        }
         match cmd {
             RunCmd::Build(a) => {
                 let mut c = self.compose(["build"]);
@@ -309,38 +305,6 @@ impl App {
             c.env("PATH", path);
         }
         sys::must(c)
-    }
-
-    /// Removes containers left by the old socket-owner and token-broker names.
-    /// Compose treats them as orphans and does not remove them itself.
-    // TODO(v10): remove this function and its call
-    fn remove_renamed_containers(&self) -> Result<()> {
-        for service in ["socket-owner", "token-broker"] {
-            let old = format!("{}.{service}", self.name);
-            if !container_exists(&old)? {
-                continue;
-            }
-            let quiet = |args: &[&str]| {
-                let mut c = Command::new("podman");
-                c.args(args).arg(&old);
-                sys::capture(c)
-            };
-            quiet(if service == "token-broker" {
-                &["stop", "--time", "60"]
-            } else {
-                &["stop"]
-            })?;
-            // not rm -f, which can kill the broker before it revokes its tokens
-            if quiet(&["rm"])?.code != 0 {
-                return Err(fail_hint(
-                    format!("cannot remove old container {old}"),
-                    format!(
-                        "run 'podman stop --time 60 {old}' and 'podman rm {old}', then run the command again"
-                    ),
-                ));
-            }
-        }
-        Ok(())
     }
 
     // --- the agent after up ---

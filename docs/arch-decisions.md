@@ -781,6 +781,7 @@ Decision:
 - Rename the default image `localhost/token-broker:1` to `localhost/broker:1`
 - Before `up`, `start`, `stop`, `down`, and `broker-restart`, `sbxctr.sh` stops and removes containers with the old names
   - the old broker gets a 60 s grace period so it can revoke its token
+  - removed in version 10.0.0 ([issue #30](https://github.com/bugrasan/sandbox-container/issues/30)); only `sbxctr.sh` still does it
 - Keep `VERSION` unchanged; the file names `spec-gh-token-broker.md` and `Dockerfile.broker` stay
 
 Consequences:
@@ -788,7 +789,7 @@ Consequences:
   - superseded by AD-41: a tagged build installs with `--force`; users run `./sbxctr.sh` from `sandbox/` or replace the installed copy with `install --force`
 - A `sbxctr.sh` on `PATH` that copies or links another checkout still calls the old names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it
 - The old image stays on the host until `podman rmi localhost/token-broker:1`
-- The removal code and its tests keep the old names on purpose; delete them in v10
+- The removal code in `sbxctr.sh` and its tests keep the old names on purpose; delete them together with `sbxctr.sh`
 - Text in earlier ADs and released changelog sections keeps the old names
 
 ## AD-41 – `--force` allows a tagged build for `install` and `completion --write`

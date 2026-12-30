@@ -1704,7 +1704,17 @@ compose_config() {
   grep -qF 'container_name: ${SBXI_NAME}.broker' "$REPO_ROOT/sbx-base/compose.broker.yaml"
 }
 
+@test "lifecycle leaves containers with the names from before version 6 alone" {
+  ! is_script || skip "only the binary: the Bash script still removes them"
+  cd "$WS/demo"
+  STUB_OLD_CONTAINERS=1 run "$SCRIPT" pm down </dev/null
+  [ "$status" -eq 0 ]
+  grep -Fq 'docker-compose down -v' "$STUB_LOG"
+  ! grep -Eq 'socket-owner|token-broker' "$STUB_LOG"
+}
+
 @test "lifecycle removes containers using the old names safely" {
+  script_only 'the cleanup of old names; version 10 dropped it'
   cd "$WS/demo"
   STUB_OLD_CONTAINERS=1 run "$SCRIPT" pm down </dev/null
   [ "$status" -eq 0 ]
@@ -1716,6 +1726,7 @@ compose_config() {
 }
 
 @test "HN-03 an old container that cannot be removed gets a hint with a slow stop" {
+  script_only 'the cleanup of old names; version 10 dropped it'
   mv "$TMP/stubs/podman" "$TMP/stubs/podman-orig"
   printf '#!/bin/sh\n[ "$1" != rm ] || exit 1\nexec "${0%%/*}/podman-orig" "$@"\n' >"$TMP/stubs/podman"
   chmod +x "$TMP/stubs/podman"

@@ -255,7 +255,7 @@ Delete this file together with `sbxctr.sh`.
 | `broker_up` | 4031 | broker | `broker::broker_up` |
 | `broker_start` | 4046 | broker | `broker::broker_start` |
 | `broker_restart` | 4066 | broker | `broker::broker_restart` |
-| `remove_renamed_containers` | 4077 | lifecycle | `pm::remove_renamed_containers` |
+| `remove_renamed_containers` | 4077 | lifecycle | none: version 10.0.0 dropped it (AD-40) |
 | `broker_check` | 4095 | broker | `broker::broker_check` |
 | `proxy_restart` | 4112 | lifecycle | `pm::proxy_restart` |
 | `run_acceptance` | 4125 | lifecycle | `pm::run_acceptance` |

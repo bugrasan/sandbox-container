@@ -49,6 +49,7 @@ Changes for version 10.0.0: a static binary instead of a Bash script, one option
 - The need for Bash 4.3, util-linux `getopt`, `jq`, and `sha256sum` on the host, and for the GNU tools and `gnu-getopt` on macOS (AD-88)
 - Commands `images lock` and `images update`; `init` and `update` write the lock (AD-85)
 - Option `--progress` and env `SBXCTR_PROGRESS`; use `--console` and `SBXCTR_CONSOLE`
+- The cleanup of containers with the names from before version 6, `<name>.socket-owner` and `<name>.token-broker` ([issue #30](https://github.com/bugrasan/sandbox-container/issues/30)); if you still have them, run `podman stop --time 60 <container>` and `podman rm <container>`
 
 ### Fixed
 
