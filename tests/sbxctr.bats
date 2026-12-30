@@ -990,13 +990,17 @@ tag_version() {
   [ "$status" -eq 0 ]
 }
 
-@test "V7-18 install: the repository version installs only with --force" {
+@test "V7-18 install: the repository version needs --force only between releases" {
+  local force=()
   repo_version
-  run --separate-stderr "$SCRIPT" install
-  [ "$status" -eq 1 ]
-  [[ $stderr == *"install: version $REPO_VERSION is a tagged build"* ]]
-  [ ! -e "$HOME/.local/bin/sbxctr.sh" ]
-  run "$SCRIPT" install --force
+  if ! repo_is_release; then
+    run --separate-stderr "$SCRIPT" install
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"install: version $REPO_VERSION is a tagged build"* ]]
+    [ ! -e "$HOME/.local/bin/sbxctr.sh" ]
+    force=(--force)
+  fi
+  run "$SCRIPT" install "${force[@]}"
   [ "$status" -eq 0 ]
   [ -x "$HOME/.local/bin/sbxctr.sh" ]
   [[ $("$HOME/.local/bin/sbxctr.sh" --version) == "sbxctr.sh version $REPO_VERSION"* ]]

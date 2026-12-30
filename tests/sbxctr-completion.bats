@@ -972,14 +972,17 @@ EOF
   [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
 }
 
-@test "V7-18 bash --write: the repository version writes only with --force" {
-  local dir=$XDG_DATA_HOME/bash-completion/completions
+@test "V7-18 bash --write: the repository version needs --force only between releases" {
+  local dir=$XDG_DATA_HOME/bash-completion/completions force=()
   repo_version
-  run --separate-stderr "$SCRIPT" completion bash --write
-  [ "$status" -eq 1 ]
-  [[ $stderr == *"completion: version $REPO_VERSION is a tagged build"* ]]
-  [ ! -e "$dir/sbxctr.sh" ]
-  run "$SCRIPT" completion bash --write --force
+  if ! repo_is_release; then
+    run --separate-stderr "$SCRIPT" completion bash --write
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"completion: version $REPO_VERSION is a tagged build"* ]]
+    [ ! -e "$dir/sbxctr.sh" ]
+    force=(--force)
+  fi
+  run "$SCRIPT" completion bash --write "${force[@]}"
   [ "$status" -eq 0 ]
   output_has_line "$dir/sbxctr.sh Written"
   [ -f "$dir/sbxctr.sh" ]

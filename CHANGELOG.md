@@ -8,9 +8,9 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-The program is `10.0.0-dev` until version 10.0.0 is released: `install` and `completion --write` need `--force`, and projects need `base_ref`, for example `main`, because no tag `10.0.0-dev` exists.
+## [10.0.0] - 2026-12-30
 
-Changes for version 10.0.0: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-94 in `docs/arch-decisions.md`.
+Version 10.0.0: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-94 in `docs/arch-decisions.md`.
 
 ### Added
 

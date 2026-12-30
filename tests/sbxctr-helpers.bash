@@ -397,6 +397,12 @@ repo_version() {
   unset SBXCTR_TEST_VERSION
 }
 
+# True when $REPO_VERSION is that of a release, not a tagged one such as
+# 10.0.0-dev; the Bash script has whole numbers
+repo_is_release() {
+  [[ $REPO_VERSION =~ ^[0-9]+(\.[0-9]+\.[0-9]+)?$ ]]
+}
+
 # --- running the script ---
 
 # Runs the script with stdout in $output and stderr in $stderr
