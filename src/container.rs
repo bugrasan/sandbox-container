@@ -8,9 +8,11 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::app::{App, prog};
+use crate::ca;
 use crate::error::{Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::sys::{self, env, re, real};
+use crate::ui::Kind;
 
 /// The labels of a container; the first three also of a network
 const PROJECT: &str = "sbxctr.project";
@@ -18,6 +20,8 @@ const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
 const CONFIG: &str = "sbxctr.config";
+/// The folder of the CA that the container uses
+const CA: &str = "sbxctr.ca";
 
 pub const AGENT: &str = "agent";
 pub const PROXY: &str = "proxy";
@@ -429,7 +433,15 @@ impl App {
             target: "/workspaces".into(),
             mode: String::new(),
         }];
+        binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
+        let mut env = vec![
+            ("HOME", crate::mounts::AGENT_HOME),
+            ("NODE_USE_ENV_PROXY", "1"),
+            ("DISABLE_TELEMETRY", "1"),
+            ("DISABLE_ERROR_REPORTING", "1"),
+        ];
+        env.extend(ca::AGENT_ENV);
         Ok(Spec {
             role: AGENT,
             image: self.ready_image(i, build)?,
@@ -439,12 +451,7 @@ impl App {
             // no way out until the proxy has a network for each agent (Isolation 03)
             network: "none".into(),
             memory: &[],
-            env: vec![
-                ("HOME", crate::mounts::AGENT_HOME),
-                ("NODE_USE_ENV_PROXY", "1"),
-                ("DISABLE_TELEMETRY", "1"),
-                ("DISABLE_ERROR_REPORTING", "1"),
-            ],
+            env,
             binds,
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
@@ -465,11 +472,14 @@ impl App {
             // Squid does not start without a writable /dev/shm (AD-95)
             memory: &["/tmp", "/dev/shm:size=64m"],
             env: Vec::new(),
-            binds: vec![Bind {
-                source: format!("{}/{}", self.root, self.resolve("squid.conf")?),
-                target: "/config/squid.conf".into(),
-                mode: "ro".into(),
-            }],
+            binds: vec![
+                Bind {
+                    source: format!("{}/{}", self.root, self.resolve("squid.conf")?),
+                    target: "/config/squid.conf".into(),
+                    mode: "ro".into(),
+                },
+                ca::proxy_bind(),
+            ],
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
             // Squid first
@@ -582,6 +592,7 @@ impl App {
             (ROOT, &self.root),
             (CONFIG, &spec.hash()),
             ("sbxctr.image", &spec.reference),
+            (CA, &ca::dir()),
         ] {
             args.push(format!("--label={label}={value}"));
         }
@@ -774,6 +785,47 @@ impl App {
         }
         self.ensure(&spec, found.get(PROXY), true)?;
         self.wait_proxy()
+    }
+
+    /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and
+    /// their volumes in memory; `hint` says what the agents need then. The CA
+    /// is replaced already, so a failure is only a warning
+    pub fn restart_proxies(&mut self, hint: &str) -> Result<()> {
+        if !sys::has("podman") {
+            return Ok(());
+        }
+        let role = format!("--filter=label={ROLE}={PROXY}");
+        let ca = format!("--filter=label={CA}={}", ca::dir());
+        let args = [
+            "ps",
+            &role,
+            &ca,
+            "--filter=status=running",
+            "--format={{.Names}}",
+        ];
+        let o = sys::capture(podman(args))?;
+        if o.code != 0 {
+            self.ui.warn(
+                "cannot list the running proxies; they still use the old CA",
+                "when podman works again, run 'podman restart <name>.proxy' for each",
+            );
+            return Ok(());
+        }
+        for name in o.out.lines() {
+            self.ui.working(name, "Restarting", "");
+            if sys::capture(podman(["restart", name]))?.code == 0 {
+                self.ui.ok(name, "Restarted", "");
+            } else {
+                self.ui.warn(
+                    format!("cannot restart {name}; it still uses the old CA"),
+                    format!("run 'podman restart {name}'"),
+                );
+            }
+        }
+        if !o.out.is_empty() {
+            self.ui.line(Kind::Skip, "agents", "Unchanged", "", hint);
+        }
+        Ok(())
     }
 
     /// podman exec in the agent, without input

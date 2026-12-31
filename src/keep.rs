@@ -179,6 +179,7 @@ impl App {
         self.load_project_config()?;
         self.project_name()?;
         self.check_container_folder()?;
+        self.warn_ca();
         let mut c = Command::new("podman");
         c.args(["exec", "-i"]);
         if sys::stdin_is_tty() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {

@@ -152,6 +152,7 @@ Flags come after the command.
 | `sbxctr config gen --user --dry-run` | Print the template to stdout; write nothing |
 | `sbxctr config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
 | `sbxctr config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
+| `sbxctr config ca` | Make the CA of the proxy if it is missing, and show its file and the days left; `--replace` makes a new one and restarts the running proxies; programs that already run in an agent, such as `claude`, must start again. `up` makes a missing CA; with 30 days or less left, `up` and `start` ask for a new one. Never add this CA to the trust store of the host or of a browser: whoever has its key could read that traffic |
 | `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the base snapshot, the shadows, and the mounts (section 6) |
 
 `config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.

@@ -1634,7 +1634,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 @test "WS-01 AC2 mnt-workspaces is one bind mount at /workspaces; a new repo needs no change" {
   sbx up
   [ "$status" -eq 0 ]
-  [ "$(created_opt agent mount)" = "type=bind,source=$WS,target=/workspaces" ]
+  [ "$(created_opt agent mount | grep -F "$WS")" = "type=bind,source=$WS,target=/workspaces" ]
   make_workspace_repo "$WS/newrepo" https://example.com/new.git t t@t
   : >"$STUB_LOG"
   sbx up
@@ -2004,7 +2004,7 @@ EOF
 
 @test "V7-15 completion: config verbs have no policy" {
   gen_completion
-  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
+  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts ca --help)" ]
 }
 
 @test "V7-18 -v prints the repository version, and the binary its commit" {

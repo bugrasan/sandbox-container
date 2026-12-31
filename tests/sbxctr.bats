@@ -371,7 +371,7 @@ calls() {
     '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$' '^proxy-health: healthy$' \
     '^podman create --name=demo.agent.new ' '^podman start demo.agent$'
   [ "$(created_opt agent label)" = "$(printf 'sbxctr.%s\n' project=demo role=agent "root=$DEMO" \
-    "config=$(cat "$STUB_LOG.ctr/c/demo.agent/label.sbxctr.config")" image="$(created_image agent)")" ]
+    "config=$(cat "$STUB_LOG.ctr/c/demo.agent/label.sbxctr.config")" image="$(created_image agent)" "ca=$XDG_CONFIG_HOME/sbxctr/ca")" ]
   # no lookup of a digest, so no socket
   log_lacks systemctl
 }
