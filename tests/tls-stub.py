@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TLS server for tests/live/proxy-image.bats.
+"""TLS server for tests/live/proxy-image.bats and ca.bats.
 
 Usage: tls-stub.py <port>:<certificate>:<key>...
 Prints one JSON line per request that it gets: port, path, and headers.
@@ -25,6 +25,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # claude sends POST; the body does not matter, as the connection ends here
+    def do_POST(self):
+        self.close_connection = True
+        self.do_GET()
 
     def log_message(self, *_args):
         pass
