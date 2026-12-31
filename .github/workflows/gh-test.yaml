@@ -221,12 +221,10 @@ jobs:
           cd src
           # A PR from before the Rust port has only sbxctr.sh
           [[ -f Cargo.toml ]] || exit 0
-          # The cells without a runtime only run bats
-          if [[ $RUNTIME == none ]]; then
-            cargo build --profile bats --features test-hooks --locked
-          else
-            cargo build --release --locked
-          fi
+          # bats needs the program with test-hooks, also for tests/live; the cells
+          # with a runtime try the real one, too
+          cargo build --profile bats --features test-hooks --locked
+          [[ $RUNTIME == none ]] || cargo build --release --locked
 
       - name: Doctor after install
         continue-on-error: true

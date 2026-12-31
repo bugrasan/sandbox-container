@@ -17,6 +17,9 @@ setup_file() {
   export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxshare$$
   export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test}
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
+  # without test-hooks, the tests would change the proxy that you use
+  ! "$SBXCTR" __check-images 2>&1 | grep -q 'unknown command' ||
+    { echo "$SBXCTR has no test-hooks; build it with: cargo build --profile bats --features test-hooks" >&2; return 1; }
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"

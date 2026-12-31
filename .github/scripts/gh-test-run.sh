@@ -25,8 +25,10 @@ out=$(cd "$out" && pwd)
 # Rust port has only the Bash script
 if [[ -f $src/Cargo.toml ]]; then
   sbxctr=$src/target/release/sbxctr
+  live_sbxctr=$src/target/bats/sbxctr
 else
   sbxctr=$src/sbxctr.sh
+  live_sbxctr=$sbxctr
 fi
 
 bats_status=error
@@ -293,7 +295,8 @@ run_e2e() {
     [[ $group != pm ]] || e2e_keep || true
   fi
   # Tests with containers of their own (KP); they need podman, not the sandbox
-  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$sbxctr" \
+  # and a program with test-hooks, for a shared proxy of their own (AD-103)
+  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$live_sbxctr" \
     bats --jobs "$bats_jobs" "$src/tests/live" || true
   # The sandbox is always taken down, whatever the outcome or budget
   timeout -k 10s 120s "$sbxctr" "$group" down >>"$out/e2e.log" 2>&1 ||

@@ -291,7 +291,7 @@ impl Key {
     /// Keys for which a wrong value ends the command, as their default can open
     /// more than the user wants, or drops a mount
     fn is_strict(&self) -> bool {
-        self.is_list() || self.is_file()
+        self.is_list() || self.is_file() || self.name == "mode"
     }
 
     /// Keys that hold a list; its value is one item per line

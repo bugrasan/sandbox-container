@@ -54,6 +54,19 @@ refused() {
   refused "[proxy] mode is 'Shared'" 'use "shared" or "dedicated"'
 }
 
+@test "a mode that cannot be read does not count as shared" {
+  local lines
+  for lines in '[proxy]|mode = ["dedicated"]' '[agent]|mode = "dedicated"'; do
+    write_proj "${lines%%|*}" "${lines#*|}"
+    : >"$STUB_LOG"
+    run --separate-stderr "$SCRIPT" up
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"error: mode for [proxy] in $PROJFILE cannot be used"* ]] || { echo "$stderr" >&2; return 1; }
+    no_change
+    run -1 "$SCRIPT" config validate
+  done
+}
+
 @test "a project cannot change the shared proxy, and the error names mode = \"dedicated\"" {
   local key value
   for key in 'image = "x:1"' 'pull_policy = "never"' 'proxy_timeout = "30"' 'squid_file = "a"' \
@@ -292,6 +305,34 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   STUB_PARSE_RC=1 run -1 "$SCRIPT" proxy-restart
   no_change
   [ -z "$(ls "$XDG_CONFIG_HOME/sbxctr/proxy")" ]
+}
+
+@test "proxy-restart without a running agent leaves the shared proxy stopped" {
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  "$SCRIPT" proxy-restart
+  [ -z "$(containers running)" ]
+  grep -q target=/config/allowed-hosts "$STUB_LOG.ctr/c/$SHARED/args"
+}
+
+@test "down removes a new proxy that a signal left" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  cp -r "$STUB_LOG.ctr/c/$SHARED" "$STUB_LOG.ctr/c/$SHARED.new"
+  : >"$STUB_LOG"
+  "$SCRIPT" down
+  assert_order "^podman rm .*$SHARED.new$" '^podman network rm shop.agent$'
+  [ "$(containers)" = "demo.agent $SHARED" ]
+}
+
+@test "a failed change to an own proxy leaves the agent with the shared one" {
+  "$SCRIPT" up
+  write_proj '[proxy]' 'mode = "dedicated"'
+  STUB_FAIL=create:proxy run -1 "$SCRIPT" up
+  [ "$(containers running)" = "demo.agent $SHARED" ]
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy' ]
 }
 
 # --- the lock ---

@@ -72,8 +72,15 @@ impl App {
             return Ok(None);
         };
         let end = format!(".{AGENT}");
-        let networks = networks_of(&name())?.into_keys();
-        let projects = networks.filter_map(|n| n.strip_suffix(&end).map(String::from));
+        let networks = match networks_of(&name()) {
+            Ok(n) => n,
+            // without the lock: another command has just removed it
+            Err(_) if !self.containers(&owner())?.contains_key(PROXY) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let projects = networks
+            .into_keys()
+            .filter_map(|n| n.strip_suffix(&end).map(String::from));
         Ok(Some(Shared {
             found,
             projects: projects.collect(),
@@ -218,25 +225,22 @@ impl App {
     /// any more, and with `leave` also the connection. Without a running agent the
     /// proxy stops, and without a connected project it goes
     pub fn release_shared(&mut self, leave: bool, timeout: Option<u64>) -> Result<()> {
-        let ours = |s: &Shared, me: &str| {
-            // none: an up that did not end left it
-            s.projects.is_empty() || s.projects.iter().any(|p| p == me)
-        };
-        if !self.shared_proxy()?.is_some_and(|s| ours(&s, &self.name)) {
+        if !self.is_shared() && self.joined_shared()?.is_none() {
             return Ok(());
         }
         let _lock = self.lock_shared()?;
-        let Some(mut shared) = self.shared_proxy()? else {
-            return Ok(());
-        };
         let name = name();
+        // one that a signal left is in the networks too, and would keep them
+        self.remove_unchecked(&name)?;
+        let Some(mut shared) = self.shared_proxy()? else {
+            return self.remove_networks(&owner());
+        };
         if leave && shared.projects.contains(&self.name) {
             self.leave(&name, &self.container(AGENT))?;
             shared.projects.retain(|p| *p != self.name);
         }
         if shared.projects.is_empty() {
             self.remove(&name, timeout)?;
-            self.remove_unchecked(&name)?;
             return self.remove_networks(&owner());
         }
         let others = self.other_users(&shared)?;
@@ -261,6 +265,15 @@ impl App {
     /// The settings of the shared proxy come from the user file only: else the
     /// projects would change it in turns, and one could open it for all
     pub fn check_mode(&mut self) -> Result<()> {
+        // config validate has a line for it already
+        let broken = self.broken.iter().find(|(_, id)| id == "proxy.mode");
+        if let Some((file, _)) = broken.filter(|_| !self.ui.report) {
+            let msg = format!("mode for [proxy] in {file} cannot be used");
+            return self.ui.problem(
+                msg,
+                "correct it as the warning says; without it, the project would use the shared proxy",
+            );
+        }
         let mode = self.setting("proxy", "mode");
         if mode == DEDICATED {
             return Ok(());

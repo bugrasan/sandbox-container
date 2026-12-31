@@ -852,6 +852,10 @@ impl App {
             true => Some(self.lock_shared()?),
             false => None,
         };
+        if shared {
+            // another command can have pulled one while this one waited
+            proxy.image = image_id(&proxy.reference)?.unwrap_or(proxy.image);
+        }
         // the proxy that the project had before the mode changed
         let mut own_proxy = found.remove(PROXY);
         let mut old = None;
@@ -877,19 +881,21 @@ impl App {
             _ => Vec::new(),
         };
         self.network(&proxy.owner, PROXY)?;
-        if !same && others.is_empty() {
+        let name = proxy.name();
+        let make = !same && others.is_empty();
+        if make {
             self.ready_proxy_files(files, &proxy)?;
+            // before the project leaves the shared proxy, so that a failure here
+            // costs nothing
+            self.create(&proxy, before.is_some())?;
         }
         if !shared {
             self.release_shared(true, None)?;
         }
-        let name = proxy.name();
-        if others.is_empty() {
-            self.ensure(&proxy, before, !same)?;
-        } else {
+        if !others.is_empty() {
             self.warn_old_proxy(&others);
-            self.ensure_running(&name, before)?;
         }
+        self.ensure_running(&name, before.filter(|_| !make))?;
         self.wait_proxy(&name)?;
         if shared && own_proxy.take().is_some() {
             self.remove(&own.container(PROXY), None)?;
@@ -982,11 +988,12 @@ impl App {
     pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
         let owner = self.proxy_owner();
         let name = owner.container(PROXY);
-        if !self.containers(&owner)?.contains_key(PROXY) {
+        if !self.is_shared() && !self.containers(&owner)?.contains_key(PROXY) {
             return Err(missing(&name));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
         let mut spec = self.proxy_spec(owner.clone(), image, files);
+        let mut used = true;
         let _lock = match self.is_shared() {
             true => Some(self.lock_shared()?),
             false => None,
@@ -995,6 +1002,8 @@ impl App {
             let old = self.shared_proxy()?.ok_or_else(|| missing(&name))?;
             spec.joined = self.shared_networks(&old)?;
             let others = self.other_users(&old)?;
+            let agent = self.containers(&self.owner())?.remove(AGENT);
+            used = !others.is_empty() || agent.is_some_and(|a| a.running);
             if !others.is_empty() {
                 let text = format!("of other projects, for a short time: {}", others.join(", "));
                 self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
@@ -1007,7 +1016,13 @@ impl App {
         self.ready_proxy_files(files, &spec)?;
         let found = self.containers(&owner)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.wait_proxy(&name)
+        self.wait_proxy(&name)?;
+        if !used {
+            // the shared proxy runs only with an agent
+            self.stop_one(&name, None)?;
+            self.ui.ok(&name, "Stopped", "");
+        }
+        Ok(())
     }
 
     /// The container of a service that the project uses, whatever the settings say

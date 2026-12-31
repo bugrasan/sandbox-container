@@ -265,13 +265,14 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the variable of such a key: `<variable> cannot change the shared proxy`
   - `build` in the user file: `build in [proxy] of <file> is not possible for the shared proxy`
   - each hint names `mode = "dedicated"`; another mode: `[proxy] mode is '<v>'; use "shared" or "dedicated"`
+  - a `mode` of a wrong type or in another section ends the command too: `mode for [proxy] in <file> cannot be used`
 - SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the address of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents
 - SP-04 `start` starts a stopped shared proxy, or uses the running one
 - SP-05 `stop` and `down` end the agent first. The proxy stops when no agent of a connected project runs; else the line is `sbxctr.shared.proxy  Kept  used by <projects>`. `down` disconnects it from `<name>.agent`, and removes it with its way out when no project is connected any more
-- SP-06 `stop`, `start`, `down`, `ps`, `exec`, `keep`, and `test` use the proxy that the containers have, whatever `mode` says now; `up` applies another mode, and keeps the agent
+- SP-06 `stop`, `start`, `down`, `ps`, `exec`, `keep`, and `test` use the proxy that the containers have, whatever `mode` says now; `up` applies another mode, and keeps the agent; the own proxy is made and checked before the project leaves the shared one
 - SP-07 A lock for all projects, `flock` on `~/.config/sbxctr/proxy/`: `up` and `start` hold it from the look at the proxy until the agent runs; `stop`, `down`, `proxy-restart`, `keep --service proxy`, and `config ca --replace` hold it for their change. Another command waits; the lock is not held during a question or a pull
 - SP-08 When the settings or the image differ and agents of other projects run, `up` names them and asks `Do it now? [y/N]`; without a terminal or with "no", it warns `the shared proxy still uses its old settings, because agents of other projects run: <projects>` and goes on. The new proxy joins all networks of the old one
-- SP-09 `proxy-restart` makes it new without a question, and names the projects it interrupts
+- SP-09 `proxy-restart` makes it new without a question, and names the projects it interrupts; without a running agent, the new one is stopped again
 - SP-10 The proxy has `--sysctl=net.ipv4.ip_forward=0`, in both modes
 
 ## IV – walls (D20, AD-97)
