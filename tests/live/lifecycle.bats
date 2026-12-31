@@ -283,8 +283,9 @@ reach() {
 }
 
 @test "a squid.conf that the agent cannot reach fails at up" {
-  "$SBXCTR" shadow squid.conf
-  sed -i.bak 's/^http_port 0.0.0.0:3128/http_port 127.0.0.1:3128/' sbx-local/squid.conf
+  podman run --rm "$PROXY_IMAGE" cat /config/squid.conf >my.conf
+  echo 'squid_file = "my.conf"' >>sbxctr.toml
+  sed -i.bak 's/^http_port 0.0.0.0:3128/http_port 127.0.0.1:3128/' my.conf
   echo 'proxy_timeout = "10"' >timeout
   sed -i.bak '/^\[proxy\]/r timeout' sbxctr.toml
   run -1 "$SBXCTR" up
