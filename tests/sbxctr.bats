@@ -84,7 +84,7 @@ teardown() {
 
 # The project name of the last lookup of containers
 ps_name() {
-  sed -n 's/^podman ps .*label=sbxctr.project=\([^ ]*\) .*/\1/p' "$STUB_LOG" | tail -n 1
+  sed -n 's/^podman ps .*label=sbxctr.project=\([^ ]*\) .*/\1/p' "$STUB_LOG" | grep -vx sbxctr.shared | tail -n 1
 }
 
 @test "CM-01 context: the root is found from the root, sbx-local/, mnt-home/, and a repo subfolder" {
@@ -367,8 +367,8 @@ calls() {
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(calls)" = 'create,start proxy,create,start agent' ] || { calls >&2; return 1; }
-  assert_order '^podman network create --ignore --label=sbxctr.project=demo --opt=isolate=strict demo.proxy$' \
-    '^podman network create --ignore --label=sbxctr.project=demo --internal --disable-dns demo.agent$' \
+  assert_order '^podman network create --ignore --label=sbxctr.project=demo --internal --disable-dns demo.agent$' \
+    '^podman network create --ignore --label=sbxctr.project=demo --opt=isolate=strict demo.proxy$' \
     '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$' '^proxy-health: healthy$' \
     '^podman create --name=demo.agent.new ' '^podman start demo.agent$'
   [ "$(created_opt agent label)" = "$(printf 'sbxctr.%s\n' project=demo role=agent "root=$DEMO" \

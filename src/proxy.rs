@@ -188,7 +188,8 @@ impl App {
 
     /// A setting must not name a file that sbxctr overwrites
     fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
-        let made = [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.owner().files)));
+        let made =
+            [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.proxy_owner().files)));
         made.contains(&real(path)).then(|| {
             (
                 format!("{key} {path} is a file that sbxctr writes for Squid"),

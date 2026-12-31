@@ -792,18 +792,32 @@ case $sub in
           UsernsMode: (if $userns == "host" then "" else "private" end)}}]' |
       jq "${STUB_WALLS:-.}" ;;
   ps)
-    want='' role='' ca=''
+    want='' role='' ca='' names=''
     for a in "$@"; do
       case $a in
         --filter=label=sbxctr.project=*) want=${a##*=} ;;
         --filter=label=sbxctr.role=*) role=${a##*=} ;;
         --filter=label=sbxctr.ca=*) ca=${a##*=} ;;
+        --filter=name=*) names=${a#--filter=name=} ;;
         --format=*) form=${a#*=} ;;
       esac
     done
     [[ $form != table* ]] || { echo 'NAMES  IMAGE'; form=table; }
     if [[ $form == *root* ]] && [ -n "${STUB_PS_DIRS-}" ]; then
       printf '%s\n' "$STUB_PS_DIRS"
+      exit 0
+    fi
+    # all agents, with their state
+    if [[ $role == agent && $form == *State* ]]; then
+      for d in "$ctr"/c/*/; do
+        [ "$(cat "$d/label.sbxctr.role" 2>/dev/null)" = agent ] || continue
+        [ -e "$d/running" ] && state=running || state=exited
+        echo "$(basename "$d")|$state"
+      done
+      exit 0
+    fi
+    if [ -n "$names" ]; then
+      for d in "$ctr"/c/*/; do basename "$d"; done | grep -E "$names"
       exit 0
     fi
     # the running containers with a role and a CA, of all projects

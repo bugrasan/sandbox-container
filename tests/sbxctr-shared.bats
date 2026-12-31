@@ -93,3 +93,234 @@ refused() {
   refused "build in [proxy] of $CONF is not possible for the shared proxy" \
     "remove it, or set mode = \"dedicated\" in [proxy] of $PROJFILE"
 }
+
+# --- start, connect, and end ---
+
+SHARED=sbxctr.shared.proxy
+
+# A second project next to $DEMO, with another name; changes to its folder
+second() {
+  cp -a "$DEMO" "$TMP/${1:-shop}"
+  cd "$TMP/${1:-shop}" || return 1
+  sed -i "s/^name = .*/name = \"${1:-shop}\"/" sbxctr.toml
+}
+
+# The names of the containers, or with "running" only of those that run
+containers() {
+  local d
+  for d in "$STUB_LOG.ctr"/c/*/; do
+    [ -e "$d/args" ] && { [ -z "${1-}" ] || [ -e "$d/running" ]; } || continue
+    basename "$d"
+  done | paste -sd' '
+}
+
+# The networks of the shared proxy
+joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | paste -sd' '; }
+
+@test "two projects use one proxy, and it ends with the last of them" {
+  "$SCRIPT" up
+  [ "$(containers running)" = "demo.agent $SHARED" ]
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy' ]
+  # nothing in it names a project
+  run ! grep -E "$DEMO|label=.*demo" "$STUB_LOG.ctr/c/$SHARED/args"
+  grep -qx -- "--label=sbxctr.root=$XDG_CONFIG_HOME/sbxctr" "$STUB_LOG.ctr/c/$SHARED/args"
+
+  : >"$STUB_LOG"
+  second
+  run -0 "$SCRIPT" up
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
+  # only connected: no other command touches the proxy
+  assert_order "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$" '^podman start shop.agent$'
+  run ! grep -E "^podman (create|start|stop|restart|rm|rename) .*$SHARED( |\$)" "$STUB_LOG"
+
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" stop
+  [[ $output == *"$SHARED"*'Kept'*'used by demo'* ]]
+  run -0 "$SCRIPT" start
+  run -0 "$SCRIPT" down
+  assert_order "^podman network disconnect shop.agent $SHARED\$" '^podman network rm shop.agent$'
+  run ! grep -E "^podman (create|start|stop|restart|rm|rename) .*$SHARED( |\$)" "$STUB_LOG"
+  [ "$(containers running)" = "demo.agent $SHARED" ]
+
+  cd "$DEMO"
+  "$SCRIPT" stop
+  [ "$(containers) / $(containers running)" = "demo.agent $SHARED / " ]
+  "$SCRIPT" start
+  [ "$(containers running)" = "demo.agent $SHARED" ]
+  "$SCRIPT" down
+  [ -z "$(containers)" ]
+  [ -z "$(ls "$STUB_LOG.ctr" | grep ^net)" ]
+}
+
+@test "the last running agent stops the proxy, which stays for the stopped project" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  cd "$DEMO"
+  : >"$STUB_LOG"
+  "$SCRIPT" down
+  # the agent ends first
+  assert_order '^podman stop demo.agent$' "^podman stop $SHARED\$"
+  [ "$(containers) / $(containers running)" = "$SHARED shop.agent / " ]
+  [ "$(joined)" = 'sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
+}
+
+@test "ps, exec, and keep find the shared proxy" {
+  "$SCRIPT" up
+  run -0 "$SCRIPT" ps
+  [ "$output" = $'NAMES  IMAGE\ndemo.agent\n'"$SHARED" ]
+  "$SCRIPT" exec --service proxy ls
+  log_has "podman exec .*$SHARED ls"
+}
+
+@test "start needs the containers of up" {
+  run --separate-stderr "$SCRIPT" start
+  assert_error_hint 'container demo.agent does not exist' "run 'sbxctr.sh up'"
+  "$SCRIPT" up
+  rm -r "$STUB_LOG.ctr/c/$SHARED"
+  run --separate-stderr "$SCRIPT" start
+  assert_error_hint "container $SHARED does not exist" "run 'sbxctr.sh up'"
+}
+
+@test "a network with another address is connected again before the agent starts" {
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  sed -i 's/ip=10.89.0.2/ip=10.89.0.7/' "$STUB_LOG.ctr/c/$SHARED/args"
+  : >"$STUB_LOG"
+  "$SCRIPT" start
+  assert_order "^podman network disconnect demo.agent $SHARED\$" \
+    "^podman network connect --ip=10.89.0.2 demo.agent $SHARED\$" '^podman start demo.agent$'
+  STUB_FAIL=connect run --separate-stderr "$SCRIPT" down
+  "$SCRIPT" up
+  second
+  STUB_FAIL=connect run -1 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"cannot connect $SHARED to the network shop.agent"* ]]
+  [[ " $(containers) " != *' shop.agent '* ]]
+}
+
+@test "a change of the mode moves the project, in both directions" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  write_proj_name() { printf '[project]\nname = "shop"\n[proxy]\nmode = "%s"\n' "$1" >sbxctr.toml; }
+  write_proj_name dedicated
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent shop.proxy" ]
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy' ]
+  # the address is free before the own proxy takes it, and the agent stays
+  assert_order "^podman network disconnect shop.agent $SHARED\$" '^podman start shop.proxy$'
+  log_lacks 'podman stop shop.agent'
+  "$SCRIPT" exec --service proxy ls
+  log_has 'podman exec .*shop.proxy ls'
+
+  write_proj_name shared
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  assert_order '^podman rm .*shop.proxy$' "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$"
+  [ ! -e "$STUB_LOG.ctr/net.shop.proxy" ]
+}
+
+@test "mode = \"dedicated\" in the user file gives each project its own proxy" {
+  write_conf '[proxy]' 'mode = "dedicated"'
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  [ "$(containers running)" = 'demo.agent demo.proxy shop.agent shop.proxy' ]
+}
+
+# --- the proxy is made new ---
+
+@test "new settings make the proxy new at once when no other agent runs" {
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  "$SCRIPT" up
+  grep -q "source=$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts,target=/config/allowed-hosts,ro" \
+    "$STUB_LOG.ctr/c/$SHARED/args"
+  grep -qx a.org "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts"
+  [ ! -e sbx-local/allowed-hosts ]
+  [ "$(stat -c %a "$XDG_CONFIG_HOME/sbxctr/proxy")" = 700 ]
+}
+
+@test "with other agents, up keeps the old proxy and warns; proxy-restart makes it new" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  : >"$STUB_LOG"
+  run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'warning: the shared proxy still uses its old settings, because agents of other projects run: demo'* ]]
+  [[ $stderr == *"hint: run 'sbxctr.sh proxy-restart' when an interruption is fine"* ]]
+  no_change
+  # a restart of the old proxy must not find the new file
+  [ ! -e "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts" ]
+
+  run -0 "$SCRIPT" proxy-restart
+  [[ $output == *'agents'*'Interrupted'*'demo'* ]]
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  # with the addresses that both agents know
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
+  log_lacks 'podman stop demo.agent'
+  : >"$STUB_LOG"
+  run --separate-stderr "$SCRIPT" up
+  [ "$stderr" = '' ] || { echo "$stderr" >&2; return 1; }
+  no_change
+}
+
+@test "in a terminal, up asks before it interrupts other agents" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  : >"$STUB_LOG"
+  run run_in_tty "'$SCRIPT' up" <<<n
+  [[ $output == *'for a short time:'*demo*'Do it now? [y/N]'*'old settings'* ]] || { echo "$output" >&2; return 1; }
+  no_change
+  run run_in_tty "'$SCRIPT' up" <<<y
+  grep -q "^podman create --name=$SHARED.new " "$STUB_LOG" || { echo "$output" >&2; return 1; }
+  [[ $output != *'old settings'* ]]
+}
+
+@test "files that Squid refuses leave the shared proxy as it is" {
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  : >"$STUB_LOG"
+  STUB_PARSE_RC=1 run -1 "$SCRIPT" proxy-restart
+  no_change
+  [ -z "$(ls "$XDG_CONFIG_HOME/sbxctr/proxy")" ]
+}
+
+# --- the lock ---
+
+@test "a second command waits until the first one is done with the shared proxy" {
+  local first i
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  # down holds the lock while it stops nothing: hold it from outside
+  exec 9<"$XDG_CONFIG_HOME/sbxctr/proxy"
+  flock 9
+  : >"$STUB_LOG"
+  "$SCRIPT" down >"$TMP/out" 2>&1 9<&- &
+  first=$!
+  for ((i = 0; i < 100; i++)); do ! grep -q '^podman rm .*shop.agent$' "$STUB_LOG" || break; command -p sleep 0.05; done
+  command -p sleep 0.3
+  log_lacks 'podman network disconnect'
+  exec 9<&-
+  wait "$first"
+  log_has 'podman network disconnect shop.agent'
+}
+
+@test "config ca --replace restarts the shared proxy once for all projects" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  "$SCRIPT" config ca --replace
+  [ "$(grep -c '^podman restart ' "$STUB_LOG")" = 1 ]
+  log_has "podman restart $SHARED"
+}

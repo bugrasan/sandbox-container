@@ -10,16 +10,17 @@ use serde::Deserialize;
 
 use crate::app::{App, prog};
 use crate::ca;
-use crate::error::{Result, fail, fail_hint};
+use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
 use crate::proxy::ProxyFiles;
+use crate::shared;
 use crate::sys::{self, env, re, real};
 use crate::ui::Kind;
 
 /// The labels of a container; the first one also of a network
 pub const PROJECT: &str = "sbxctr.project";
-const ROLE: &str = "sbxctr.role";
+pub const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
 const CONFIG: &str = "sbxctr.config";
@@ -169,7 +170,14 @@ impl Spec {
         o
     }
 
-    pub fn hash(&self) -> String {
+    /// Whether container `found` has these settings. The mounted files are read at
+    /// each start of a container, so other files on the disk can be in use although
+    /// the settings are the same
+    pub fn is_up_to_date(&self, found: &Found, files: &ProxyFiles) -> bool {
+        found.config == self.hash() && files.in_place(&self.owner.files)
+    }
+
+    fn hash(&self) -> String {
         let mut parts = self.options();
         parts.push(self.image.clone());
         parts.push(self.contents.clone());
@@ -314,6 +322,14 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
         out.push(format!("its user is '{}', not {user}", i.config.user));
     }
     out
+}
+
+/// The error of a command that needs a container
+fn missing(name: &str) -> Error {
+    fail_hint(
+        format!("container {name} does not exist"),
+        format!("run '{} up'", prog()),
+    )
 }
 
 /// The name of a container that is not checked yet
@@ -753,14 +769,13 @@ impl App {
     fn ensure(&mut self, spec: &Spec, found: Option<&Found>, force: bool) -> Result<()> {
         match found {
             Some(f) if f.config == spec.hash() && !force => {
-                if f.running {
-                    self.ui.ok(&spec.name(), "Running", "");
-                    return Ok(());
-                }
+                self.ensure_running(&spec.name(), found)
             }
-            _ => self.create(spec, found.is_some())?,
+            _ => {
+                self.create(spec, found.is_some())?;
+                self.start_one(&spec.name())
+            }
         }
-        self.start_one(&spec.name())
     }
 
     /// Polls the health of the proxy before the agent is used, for at most
@@ -821,40 +836,102 @@ impl App {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
-        let owner = self.owner();
-        self.network(&owner, PROXY)?;
-        let at = self.network(&owner, AGENT)?;
+        let shared = self.is_shared();
+        let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files);
+        let renew = !shared || self.ask_renewal(&proxy, files)?;
+        let own = self.owner();
+        let network = own.container(AGENT);
+        let at = self.network(&own, AGENT)?;
         let agent = self.agent_spec(agent, &at)?;
-        let mut proxy = self.proxy_spec(owner.clone(), proxy, files);
-        proxy.joined = vec![(owner.container(AGENT), at.proxy)];
-        let found = self.containers(&owner)?;
-        // the mounted files are read at each start of the container, so other files
-        // on the disk can be in use although the settings are the same
-        let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
-            && files.in_place(&owner.files);
-        if !same {
+        let mut found = self.containers(&own)?;
+        // held until the agent runs
+        let _lock = match shared {
+            true => Some(self.lock_shared()?),
+            false => None,
+        };
+        // the proxy that the project had before the mode changed
+        let mut own_proxy = found.remove(PROXY);
+        let mut old = None;
+        if shared {
+            old = self.shared_proxy()?;
+            if let Some(o) = &old {
+                proxy.joined = self.shared_networks(o)?;
+            }
+        }
+        let connected = proxy.joined.iter().any(|(n, _)| *n == network);
+        // else the address is still in use; it is connected below
+        if !connected && (own_proxy.is_none() || !shared) {
+            proxy.joined.push((network.clone(), at.proxy));
+        }
+        let before = match &old {
+            Some(o) => Some(&o.found),
+            None if shared => None,
+            None => own_proxy.as_ref(),
+        };
+        let same = before.is_some_and(|f| proxy.is_up_to_date(f, files));
+        let others = match &old {
+            Some(o) if !same && !renew => self.other_users(o)?,
+            _ => Vec::new(),
+        };
+        self.network(&proxy.owner, PROXY)?;
+        if !same && others.is_empty() {
             self.ready_proxy_files(files, &proxy)?;
         }
-        self.ensure(&proxy, found.get(PROXY), !same)?;
-        self.wait_proxy(&proxy.name())?;
-        self.join(&proxy.name(), &owner.container(AGENT), at.proxy)?;
+        if !shared {
+            self.release_shared(true, None)?;
+        }
+        let name = proxy.name();
+        if others.is_empty() {
+            self.ensure(&proxy, before, !same)?;
+        } else {
+            self.warn_old_proxy(&others);
+            self.ensure_running(&name, before)?;
+        }
+        self.wait_proxy(&name)?;
+        if shared && own_proxy.take().is_some() {
+            self.remove(&own.container(PROXY), None)?;
+            self.remove_these_networks(&own, &[PROXY])?;
+        }
+        self.join(&name, &network, at.proxy)?;
         self.ensure(&agent, found.get(AGENT), false)
+    }
+
+    fn ensure_running(&mut self, name: &str, found: Option<&Found>) -> Result<()> {
+        if found.is_some_and(|f| f.running) {
+            self.ui.ok(name, "Running", "");
+            return Ok(());
+        }
+        self.start_one(name)
     }
 
     pub fn containers_start(&mut self) -> Result<()> {
         let found = self.containers(&self.owner())?;
-        for role in [PROXY, AGENT] {
-            if !found.contains_key(role) {
-                return Err(fail_hint(
-                    format!("container {} does not exist", self.container(role)),
-                    format!("run '{} up'", prog()),
-                ));
+        let agent = self.container(AGENT);
+        // what exists decides, not the settings: another mode applies with up
+        if found.contains_key(PROXY) || !(self.is_shared() || self.joined_shared()?.is_some()) {
+            let proxy = self.container(PROXY);
+            for (role, name) in [(PROXY, &proxy), (AGENT, &agent)] {
+                if !found.contains_key(role) {
+                    return Err(missing(name));
+                }
             }
+            self.start_one(&proxy)?;
+            self.wait_proxy(&proxy)?;
+            return self.start_one(&agent);
         }
-        let proxy = self.container(PROXY);
-        self.start_one(&proxy)?;
+        if !found.contains_key(AGENT) {
+            return Err(missing(&agent));
+        }
+        let _lock = self.lock_shared()?;
+        let proxy = shared::name();
+        let Some(old) = self.shared_proxy()? else {
+            return Err(missing(&proxy));
+        };
+        self.ensure_running(&proxy, Some(&old.found))?;
         self.wait_proxy(&proxy)?;
-        self.start_one(&self.container(AGENT))
+        let at = self.checked_network(&self.name, AGENT)?;
+        self.join(&proxy, &agent, at.proxy)?;
+        self.start_one(&agent)
     }
 
     /// The agent ends first, so that its last requests still reach the proxy
@@ -870,7 +947,7 @@ impl App {
                 }
             }
         }
-        Ok(())
+        self.release_shared(false, None)
     }
 
     pub fn containers_down(&mut self, timeout: Option<u64>) -> Result<()> {
@@ -883,33 +960,63 @@ impl App {
             }
             self.remove_unchecked(&name)?;
         }
+        self.release_shared(true, timeout)?;
         self.remove_networks(&owner)
     }
 
     pub fn containers_ps(&self) -> Result<()> {
         let form = format!("--format={PS_TABLE}");
-        sys::must(podman(["ps", "-a", &self.filter(), &form]))
+        let mut filter = self.filter();
+        if self.joined_shared()?.is_some() {
+            // Podman joins two labels with "and"
+            let names = [self.container(AGENT), self.container(PROXY), shared::name()];
+            filter = format!("--filter=name=^({})$", names.join("|").replace('.', "[.]"));
+        }
+        sys::must(podman(["ps", "-a", &filter, &form]))
     }
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
     pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
-        let owner = self.owner();
-        let found = self.containers(&owner)?;
-        if found.is_empty() {
-            return Err(fail_hint(
-                format!("container {} does not exist", self.container(PROXY)),
-                format!("run '{} up'", prog()),
-            ));
+        let owner = self.proxy_owner();
+        let name = owner.container(PROXY);
+        if !self.containers(&owner)?.contains_key(PROXY) {
+            return Err(missing(&name));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
-        self.network(&owner, PROXY)?;
-        let at = self.network(&owner, AGENT)?;
         let mut spec = self.proxy_spec(owner.clone(), image, files);
-        spec.joined = vec![(owner.container(AGENT), at.proxy)];
+        let _lock = match self.is_shared() {
+            true => Some(self.lock_shared()?),
+            false => None,
+        };
+        if self.is_shared() {
+            let old = self.shared_proxy()?.ok_or_else(|| missing(&name))?;
+            spec.joined = self.shared_networks(&old)?;
+            let others = self.other_users(&old)?;
+            if !others.is_empty() {
+                let text = format!("of other projects, for a short time: {}", others.join(", "));
+                self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
+            }
+        } else {
+            let at = self.network(&owner, AGENT)?;
+            spec.joined = vec![(owner.container(AGENT), at.proxy)];
+        }
+        self.network(&owner, PROXY)?;
         self.ready_proxy_files(files, &spec)?;
+        let found = self.containers(&owner)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.wait_proxy(&spec.name())?;
-        self.join(&spec.name(), &owner.container(AGENT), at.proxy)
+        self.wait_proxy(&name)
+    }
+
+    /// The container of a service that the project uses, whatever the settings say
+    /// now
+    pub fn service_container(&self, service: &str) -> Result<String> {
+        if service == PROXY
+            && !self.containers(&self.owner())?.contains_key(PROXY)
+            && (self.is_shared() || self.joined_shared()?.is_some())
+        {
+            return Ok(shared::name());
+        }
+        Ok(self.container(service))
     }
 
     /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and
@@ -937,18 +1044,28 @@ impl App {
             return Ok(());
         }
         for name in o.out.lines() {
-            self.ui.working(name, "Restarting", "");
-            if sys::capture(podman(["restart", name]))?.code == 0 {
-                self.ui.ok(name, "Restarted", "");
-            } else {
-                self.ui.warn(
-                    format!("cannot restart {name}; it still uses the old CA"),
-                    format!("run 'podman restart {name}'"),
-                );
-            }
+            self.restart_proxy(name)?;
         }
         if !o.out.is_empty() {
             self.ui.line(Kind::Skip, "agents", "Unchanged", "", hint);
+        }
+        Ok(())
+    }
+
+    /// Restarts a proxy after its CA was replaced
+    pub fn restart_proxy(&mut self, name: &str) -> Result<()> {
+        let _lock = match name == shared::name() {
+            true => Some(self.lock_shared()?),
+            false => None,
+        };
+        self.ui.working(name, "Restarting", "");
+        if sys::capture(podman(["restart", name]))?.code == 0 {
+            self.ui.ok(name, "Restarted", "");
+        } else {
+            self.ui.warn(
+                format!("cannot restart {name}; it still uses the old CA"),
+                format!("run 'podman restart {name}'"),
+            );
         }
         Ok(())
     }
