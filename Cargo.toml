@@ -8,7 +8,7 @@ description = "Sandbox control: run an AI agent in a rootless container sandbox"
 license-file = "LICENSE"
 repository = "https://github.com/bugrasan/sandbox-container"
 publish = false
-include = ["/build.rs", "/src/**", "/images/proxy/allowed-hosts", "/LICENSE", "/README.md"]
+include = ["/build.rs", "/src/**", "/images/proxy/allowed-hosts", "/images/proxy/VERSION", "/LICENSE", "/README.md"]
 
 [features]
 # Hooks of the bats suite: another version, and the stubbed clock and uname.

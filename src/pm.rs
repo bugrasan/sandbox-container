@@ -112,6 +112,7 @@ impl App {
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;
+                self.check_proxy_files()?;
                 // ST-02: after the settings checks, before any change
                 self.check_stale(&stale_mode)?;
                 // BI-05: up --build needs a service with a build key

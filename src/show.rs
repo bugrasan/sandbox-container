@@ -149,7 +149,11 @@ impl App {
             let value = value.replace('\n', ", ");
             rows.push((
                 id,
-                if value.is_empty() {
+                if value.is_empty() && k.name == "allowed_hosts" && origin == "default" {
+                    k.default_text()
+                } else if value.is_empty() && k.is_list() && origin != "default" {
+                    "[]".into()
+                } else if value.is_empty() {
                     "\"\"".into()
                 } else {
                     value

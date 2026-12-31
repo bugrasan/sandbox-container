@@ -118,6 +118,7 @@ pub fn from_file(text: &str) -> Result<Vec<String>, Vec<(usize, Message)>> {
 }
 
 /// The text of the file for Squid
+#[cfg(test)] // until container.rs mounts it
 pub fn squid_file(hosts: &[String]) -> String {
     let mut text = "# Made by sbxctr from [proxy]; do not edit\n".to_string();
     for h in hosts {
