@@ -1,0 +1,286 @@
+//! The commands of `cred`: which credential files are enabled, and their secrets in
+//! the age file (AD-102). They change only files; up brings a change into the proxy
+
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+
+use toml_edit::{DocumentMut, Item, Table, value};
+
+use crate::age;
+use crate::app::{App, prog};
+use crate::cli::{CredArgs, CredCmd, CredListArgs};
+use crate::container::AGENT;
+use crate::credentials::{Place, Secrets, is_secret, lines, parse, reserved};
+use crate::definitions::{self, Definition, USER_HINT};
+use crate::error::{IoContext, Result, fail, fail_hint, usage, usage_hint};
+use crate::sys;
+use crate::ui::Kind;
+
+/// The one name among the arguments. A further one is not quoted, as it can be the
+/// secret
+fn one_name(args: &[String]) -> Result<&str> {
+    match args {
+        [name] => Ok(name),
+        [] => Err(usage("credential required")),
+        _ => Err(usage_hint(
+            "unexpected argument after the credential",
+            "give no secret as an argument: 'cred set' asks for it, or reads it from stdin",
+        )),
+    }
+}
+
+impl App {
+    pub fn cred(&mut self, cmd: &CredCmd) -> Result<()> {
+        self.load_config()?;
+        self.check_credential_keys()?;
+        let place = self.credential_place();
+        match cmd {
+            CredCmd::List(a) => self.cred_list(a, &place),
+            CredCmd::Set(a) => self.cred_set(one_name(&a.args)?, &place),
+            CredCmd::Unset(a) => self.cred_unset(one_name(&a.args)?, &place),
+            CredCmd::Enable(a) => self.cred_enable(one_name(&a.args)?, &place),
+            CredCmd::Disable(a) => self.cred_disable(one_name(&a.args)?, &place),
+            CredCmd::Provision(a) => self.cred_provision(a),
+        }
+    }
+
+    /// The definition `name`: the enabled file, else the available one
+    fn any_definition(&self, name: &str, place: &Place) -> Result<Definition> {
+        let folder = match definitions::has(&place.enabled, name) {
+            true => place.enabled.clone(),
+            false => definitions::available(),
+        };
+        Ok(definitions::load(&self.root, &folder, name)?)
+    }
+
+    /// The text of the age file; empty when there is none
+    fn age_text(&mut self, place: &Place) -> Result<String> {
+        self.check_age(place)?;
+        match sys::exists(&place.age_file) {
+            true => age::decrypt(&place.age_file, place.identity.as_deref()),
+            false => Ok(String::new()),
+        }
+    }
+
+    fn cred_list(&mut self, a: &CredListArgs, place: &Place) -> Result<()> {
+        let available = definitions::available();
+        let mut names = definitions::names(&available);
+        names.extend(definitions::names(&place.enabled));
+        names.sort();
+        names.dedup();
+        let secrets: Option<Secrets> = match a.check {
+            true => Some(parse(&place.age_file, &self.age_text(place)?)?),
+            false => None,
+        };
+        if names.is_empty() {
+            let details = "no credential files";
+            let hint = "copy one there; see 'Credential files' in INSTRUCTIONS.md";
+            self.ui.line(Kind::Skip, &available, "Empty", details, hint);
+        }
+        for n in &names {
+            let enabled = definitions::has(&place.enabled, n);
+            let d = match self.any_definition(n, place) {
+                Ok(d) => d,
+                Err(e) => {
+                    let crate::error::Error::Fail { msg, hint, .. } = e else {
+                        return Err(e);
+                    };
+                    let hint = hint.unwrap_or_default();
+                    self.ui.line(Kind::Warn, n, "Error", &msg, &hint);
+                    continue;
+                }
+            };
+            let mut details = d.inject.hosts.join(", ");
+            if let Some(s) = &secrets {
+                let stored = match s.contains_key(n) {
+                    true => "stored",
+                    false => "not stored",
+                };
+                details += &format!("; {stored}");
+            }
+            let (kind, word) = match enabled {
+                true => (Kind::Ok, "Enabled"),
+                false => (Kind::Skip, "Disabled"),
+            };
+            self.ui.line(kind, n, word, &details, "");
+        }
+        self.ui.end();
+        Ok(())
+    }
+
+    fn cred_set(&mut self, name: &str, place: &Place) -> Result<()> {
+        let d = self.any_definition(name, place)?;
+        let old = self.age_text(place)?;
+        let mut doc = document(place, &old)?;
+        // a comment above the section stays
+        let mut entry = Table::new();
+        if let Some(old) = doc.get(name).and_then(Item::as_table) {
+            entry.clone_from(old);
+            entry.clear();
+        }
+        if d.is_basic() {
+            let default = d.user.as_deref();
+            let shown = default.map(|u| format!(" [{u}]")).unwrap_or_default();
+            let user = self.ui.ask(&format!("User for {name}{shown}: "))?;
+            if !user.is_empty() {
+                entry["user"] = value(user);
+            } else if default.is_none() {
+                return Err(fail_hint(format!("{name} needs a user"), USER_HINT));
+            }
+        }
+        let secret = age::ask_secret(&format!("Secret for {name} (not shown): "))?;
+        if !is_secret(&secret) {
+            return Err(fail_hint(
+                "this is not a secret",
+                "a token or password is one line and not empty; run the command again",
+            ));
+        }
+        entry["secret"] = value(secret);
+        doc[name] = Item::Table(entry);
+        let new = doc.to_string();
+        // the same check as in up, before the old file is gone
+        let file = &place.age_file;
+        lines(std::slice::from_ref(&d), &parse(file, &new)?, file)?;
+        self.seal(place, &new, name)?;
+        let run = prog();
+        self.ui
+            .print_hint(&match definitions::has(&place.enabled, name) {
+                true => format!("run '{run} up' to give it to the proxy"),
+                false => format!("run '{run} cred enable {name}', then '{run} up'"),
+            });
+        Ok(())
+    }
+
+    fn cred_unset(&mut self, name: &str, place: &Place) -> Result<()> {
+        let old = self.age_text(place)?;
+        let mut doc = document(place, &old)?;
+        let file = &place.age_file;
+        if doc.remove(name).is_none() {
+            let details = format!("no credential for {name}");
+            self.ui.line(Kind::Skip, file, "Unchanged", &details, "");
+            return Ok(());
+        }
+        if doc.is_empty() {
+            std::fs::remove_file(sys::real(file)).or_fail(format!("cannot remove {file}"))?;
+            self.ui.ok(file, "Removed", name);
+        } else {
+            self.seal(place, &doc.to_string(), name)?;
+        }
+        if definitions::has(&place.enabled, name) {
+            let run = prog();
+            self.ui
+                .print_hint(&format!("run '{run} cred disable {name}', then '{run} up'"));
+        }
+        Ok(())
+    }
+
+    /// Encrypts the text and replaces the age file
+    fn seal(&mut self, place: &Place, text: &str, name: &str) -> Result<()> {
+        let sealed = age::encrypt(text, place.identity.as_deref())?;
+        let word = match sys::exists(&place.age_file) {
+            true => "Updated",
+            false => "Created",
+        };
+        write_private(&place.age_file, &sealed)?;
+        self.ui.ok(&place.age_file, word, name);
+        Ok(())
+    }
+
+    /// Puts a link into the folder of the enabled files, when the file fits to them
+    fn cred_enable(&mut self, name: &str, place: &Place) -> Result<()> {
+        let available = definitions::available();
+        if !definitions::has(&place.enabled, name) {
+            let mut all = vec![definitions::load(&self.root, &available, name)?];
+            for n in definitions::names(&place.enabled) {
+                all.push(definitions::load(&self.root, &place.enabled, &n)?);
+            }
+            self.ui
+                .problems(&definitions::conflicts(&all, &reserved()))?;
+            sys::mkdir(&place.enabled)?;
+            let link = format!("{}/{name}.toml", place.enabled);
+            // short between neighbours, so that both folders can move together
+            let target = match sys::parent(&available) == sys::parent(&place.enabled) {
+                true => format!("../{}/{name}.toml", sys::basename(&available)),
+                false => format!("{available}/{name}.toml"),
+            };
+            std::os::unix::fs::symlink(&target, &link).or_fail(format!("cannot create {link}"))?;
+        } else {
+            definitions::load(&self.root, &place.enabled, name)?;
+        }
+        self.ui.ok(name, "Enabled", "");
+        let run = prog();
+        self.ui.print_hint(&format!(
+            "run '{run} up' to apply it, after '{run} cred set {name}' if it has no secret yet"
+        ));
+        Ok(())
+    }
+
+    fn cred_disable(&mut self, name: &str, place: &Place) -> Result<()> {
+        let link = format!("{}/{name}.toml", place.enabled);
+        if !definitions::has(&place.enabled, name) {
+            self.ui
+                .line(Kind::Skip, name, "Disabled", "it was not enabled", "");
+            return Ok(());
+        }
+        if !sys::is_link(&link) {
+            return Err(fail_hint(
+                format!("{link} is a file, not a link"),
+                format!("move it to {} yourself", definitions::available()),
+            ));
+        }
+        std::fs::remove_file(&link).or_fail(format!("cannot remove {link}"))?;
+        self.ui.ok(name, "Disabled", "");
+        self.ui
+            .print_hint(&format!("run '{} up' to apply it", prog()));
+        Ok(())
+    }
+
+    /// Sets the variables of the agent of this project again, and runs the scripts
+    fn cred_provision(&mut self, a: &CredArgs) -> Result<()> {
+        let only = match a.args.as_slice() {
+            [] => None,
+            args => Some(one_name(args)?),
+        };
+        self.load_context()?;
+        self.check_container_folder()?;
+        let c = self.check_credentials()?;
+        if let Some(n) = only.filter(|n| !c.enabled.iter().any(|d| d.name == *n)) {
+            return Err(fail_hint(
+                format!("the credential {n} is not enabled"),
+                format!("run '{} cred enable {n}'", prog()),
+            ));
+        }
+        if !self.is_running(AGENT)? {
+            return Err(fail_hint(
+                format!("container {} does not run", self.container(AGENT)),
+                format!("run '{} up'", prog()),
+            ));
+        }
+        self.provision_agent(&c, only)
+    }
+}
+
+/// The text of the age file as a document that keeps comments and order
+fn document(place: &Place, text: &str) -> Result<DocumentMut> {
+    parse(&place.age_file, text)?;
+    text.parse()
+        .map_err(|_| fail(format!("{} holds no TOML", place.age_file)))
+}
+
+/// Writes a file that only the user can read, by a rename: a failure keeps the old
+/// one. A link stays, and the file that it leads to is replaced
+fn write_private(file: &str, data: &[u8]) -> Result<()> {
+    let file = sys::real(file);
+    let dir = sys::parent(&file);
+    sys::mkdir(&dir)?;
+    let what = || format!("cannot write {file}");
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".credentials.")
+        .permissions(std::fs::Permissions::from_mode(0o600))
+        .tempfile_in(&dir)
+        .or_fail(what())?;
+    tmp.write_all(data).or_fail(what())?;
+    tmp.as_file().sync_all().or_fail(what())?;
+    tmp.persist(&file).map_err(|e| e.error).or_fail(what())?;
+    Ok(())
+}

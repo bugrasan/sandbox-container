@@ -9,6 +9,9 @@ mod checks;
 mod cli;
 mod config;
 mod container;
+mod cred;
+mod credentials;
+mod definitions;
 mod doctor;
 mod error;
 mod hosts;
@@ -21,11 +24,9 @@ mod mounts;
 mod network;
 mod pm;
 mod proxy;
-mod services;
 mod shadow;
 mod show;
 mod sys;
-mod tokens;
 mod ui;
 mod update;
 
@@ -75,8 +76,8 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
             ConfigCmd::Validate(a) => app.config_validate(a),
             ConfigCmd::Mounts(a) => app.config_mounts(a),
             ConfigCmd::Ca(a) => app.config_ca(a),
-            ConfigCmd::Tokens(a) => app.config_tokens(a),
         },
+        Cmd::Cred { cmd } => app.cred(cmd),
         Cmd::Pm { cmd } => app.podman(cmd),
         Cmd::Run(cmd) => app.run_runtime(cmd),
     }

@@ -1,9 +1,9 @@
 # Run the agent sandbox: step by step
 
 Run all commands as your normal user, never with `sudo`.
-`sbxctr` is one static binary; it runs Podman 6.2 or newer and Git, and `age` when the proxy gets tokens (section 8).
+`sbxctr` is one static binary; it runs Podman 6.2 or newer and Git, and `age` when the proxy gets credentials (section 8).
 
-**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds the token of a Claude subscription (section 8); one for GitHub comes later.
+**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds the credential of a Claude subscription (section 8); one for GitHub comes later.
 
 Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
@@ -81,16 +81,16 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `allowed_hosts` | `proxy` | user, project | the list of the proxy image | List of the hosts that the agent may reach (section 9) |
 | `allowed_hosts_file` | `proxy` | user, project | empty | File with the allowed hosts, instead of `allowed_hosts` (section 9) |
 | `squid_file` | `proxy` | user, project | empty | Own `squid.conf` instead of the one of the proxy image (section 9) |
-| `use` | `tokens` | user, project | empty | List of the services that get a login of yours from the proxy (section 8) |
-| `file` | `tokens` | user, project | `~/.config/sbxctr/tokens.age` | `age` file with the tokens (section 8) |
-| `identity` | `tokens` | user, project | empty | File with your `age` key; empty means a passphrase (section 8) |
+| `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files (section 8) |
+| `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials (section 8) |
+| `age_identity` | `proxy.credentials` | user, project | empty | File with your `age` key; empty means a passphrase (section 8) |
 
 File scope:
 - A `[user]` key reads from the user file only
 - `[project] name`, `[agent] working_dir`, and `[agent] mounts` read only from `sbxctr.toml`
 - Every other key reads from both files
 - A project-only key in the user file prints `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- An environment variable overrides a key in both files; `name`, `mounts`, `allowed_hosts`, and `use` have none
+- An environment variable overrides a key in both files; `name`, `mounts`, and `allowed_hosts` have none
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
 - `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`; `mounts` and `allowed_hosts` are TOML lists
 
@@ -149,7 +149,6 @@ Flags come after the command.
 | `sbxctr config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
 | `sbxctr config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
 | `sbxctr config ca` | Make the CA of the proxy if it is missing, and show its file and the days left; `--replace` makes a new one and restarts the running proxies; programs that already run in an agent, such as `claude`, must start again. `up` makes a missing CA; with 30 days or less left, `up` and `start` ask for a new one. Never add this CA to the trust store of the host or of a browser: whoever has its key could read that traffic |
-| `sbxctr config tokens <service>` | Ask for the token of a service, and write it into the encrypted token file (section 8) |
 | `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the base snapshot, the shadows, and the mounts (section 6) |
 
 `config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
@@ -163,7 +162,7 @@ The project body has no `[user]` section, and its line `name = "<name>"` is acti
 ### Environment variables
 
 - The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR` and `base_ref` is `SBXCTR_BASE_REF`
-- A key that exists in more than one section, and the key `working_dir`, add the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_PULL_POLICY`, `SBXCTR_AGENT_WORKING_DIR`, `SBXCTR_TOKENS_FILE`, and `SBXCTR_TOKENS_IDENTITY`
+- A key that exists in more than one section, and the key `working_dir`, add the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_PULL_POLICY`, and `SBXCTR_AGENT_WORKING_DIR`; the keys of `[proxy.credentials]` have `SBXCTR_CREDENTIALS_FOLDER`, `SBXCTR_CREDENTIALS_AGE_FILE`, and `SBXCTR_CREDENTIALS_AGE_IDENTITY`
 - `image` has no `SBXCTR_` name; its variable is `SBX_AGENT_IMAGE` or `SBX_PROXY_IMAGE` (section 7, "Images")
 - `[project] name` and `[agent] mounts` have no env name, because an exported variable would apply to every project
 - `config keys` prints the env name of each key, or `none`
@@ -699,7 +698,7 @@ It skips symlinks and names with `:`, `\`, or a control character, with a warnin
 
 Warnings:
 - Mounting `.local` or `.config` hides the files of the image in that folder, for example herdr and `hc` in `~/.local/bin` and `~/.config/herdr/config.toml` (see `.devcontainer/base/devcontainer.json` in `bugrasan/devcontainer-base-ai`); mount a deeper path instead
-- Entries may hold credentials or tokens; protecting them is your responsibility. For Claude, use the token file (section 8) and put no `.claude/.credentials.json` here: the agent could read it
+- Entries may hold credentials or tokens; protecting them is your responsibility. For Claude, use `sbxctr cred` (section 8) and put no `.claude/.credentials.json` here: the agent could read it
 
 ### Keep files of a container (`keep`)
 
@@ -830,7 +829,7 @@ The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 | Linux capabilities, new privileges | none | none |
 | Network | `<name>.agent`, which has no way out and resolves no names | `<name>.agent` and `<name>.proxy`, the way out; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
-| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, and the list of the hosts with a token, if set, read-only |
+| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, and the list of the hosts with a credential, if set, read-only |
 
 After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
@@ -1075,31 +1074,33 @@ Read the proxy log with `podman logs <name>.proxy` (untested).
 
 ### Use your Claude subscription in the agent
 
-The agent never gets the token: it sees a dummy, and the proxy puts the real token into each request to `api.anthropic.com`.
+The agent never gets the secret: it sees a dummy, and the proxy puts the real token into each request to `api.anthropic.com`.
 The proxy also removes every login that the agent sends itself, for all hosts.
 
 You need `age` on the host ([installation](https://github.com/FiloSottile/age#installation)) and a Claude subscription.
 
-1. On the host, never in the agent, create a token. It is valid for one year:
+1. Copy the credential file and its script from the folder `credentials-config/` of the repository:
+
+   ```bash
+   git clone --depth 1 --branch feat/rust-port https://github.com/bugrasan/sandbox-container.git /tmp/sbx
+   mkdir -p ~/.config/sbxctr/credentials.available
+   cp /tmp/sbx/credentials-config/claude* ~/.config/sbxctr/credentials.available/
+   sbxctr cred enable claude
+   ```
+
+2. On the host, never in the agent, create a token. It is valid for one year:
 
    ```bash
    claude setup-token
    ```
 
-2. Put it into the encrypted file `~/.config/sbxctr/tokens.age`. `sbxctr` asks for the token without showing it, then `age` asks twice for a new passphrase:
+3. Store it in the encrypted file `~/.config/sbxctr/credentials.age`. `sbxctr` asks for the token without showing it, then `age` asks twice for a new passphrase:
 
    ```bash
-   sbxctr config tokens claude
+   sbxctr cred set claude
    ```
 
-3. Switch it on in `sbxctr.toml`, or in the user file for all your projects:
-
-   ```toml
-   [tokens]
-   use = ["claude"]
-   ```
-
-4. Start the sandbox. `age` asks for the passphrase first, then `sbxctr` starts the proxy and sends it the token:
+4. Start the sandbox. `age` asks for the passphrase first, then `sbxctr` starts the proxy and sends it the credential:
 
    ```bash
    sbxctr up
@@ -1108,48 +1109,78 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 
 | When | What happens |
 |---|---|
-| `up` again, or a restart of the proxy | No question: the proxy still has the token |
-| `start` after `stop`, after a reboot, and `proxy-restart` | `age` asks again: the token is only in memory |
-| The token expires, or you want another one | Repeat steps 1 and 2, then run `sbxctr up`; nothing restarts |
-| The proxy has no token | `claude` shows the message `The proxy of the sandbox has no token for api.anthropic.com`; run `sbxctr up` |
+| `up` again, or a restart of the proxy | No question: the proxy still has the credential |
+| `start` after `stop`, after a reboot, and `proxy-restart` | `age` asks again: the credential is only in memory |
+| The token expires, or you want another one | Repeat steps 2 and 3, then run `sbxctr up`; nothing restarts |
+| The proxy has no credential | `claude` shows `The proxy of the sandbox has no credential for api.anthropic.com`; run `sbxctr up` |
 
 - **Do not log in inside the agent** (`/login`): the proxy removes that login, and its token would be in a file that the agent can read
-- The agent cannot read the token, but it can use it for everything that the token allows
-- To use your `age` key instead of a passphrase, set `identity = "<file>"` in `[tokens]`; `config tokens` then encrypts for this key; it asks for the old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
-- To edit the file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/tokens.age >"$XDG_RUNTIME_DIR/t"`, edit it, `age -p -o ~/.config/sbxctr/tokens.age "$XDG_RUNTIME_DIR/t"`, and remove it. Each service is a section such as `[claude]` with `token = "..."`
+- The agent cannot read the credential, but it can use it for everything that it allows
 
-### Own services
+### Manage credentials (`cred`)
 
-A service says which hosts get which login.
-`claude` is part of `sbxctr`; your own ones are files in `~/.config/sbxctr/services/`, and the name of the file is the name of the service.
-Such a file holds no token, so you can share it.
-Example `registry.toml`, used with `use = ["claude", "registry"]` and `sbxctr config tokens registry`:
+| Command | Effect |
+|---|---|
+| `sbxctr cred list` | Show all credential files, whether they are enabled, and their hosts; `--check` decrypts the age file and also shows what is stored |
+| `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
+| `sbxctr cred unset <credential>` | Remove them from the age file |
+| `sbxctr cred enable <credential>`, `disable` | Add or remove a link; the next `up` applies it |
+| `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
+
+| Path in `~/.config/sbxctr/` | Content |
+|---|---|
+| `credentials.available/` | All credential files, with their scripts |
+| `credentials.enabled/` | Links to those in use, for all projects |
+| `credentials.age` | The secrets, encrypted |
+
+Settings, all optional, in the user file or in `sbxctr.toml`:
 
 ```toml
-# dummy values for the agent, for programs that do not start without a login
-[env]
+[proxy.credentials]
+folder = "my-credentials"              # instead of credentials.enabled
+age_file = "my-credentials/my.age"     # instead of credentials.age
+age_identity = "~/.config/sbxctr/key.txt"
+```
+
+- With `age_identity`, `cred set` encrypts for your `age` key instead of a passphrase; it asks for an old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
+- To edit the age file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/credentials.age >"$XDG_RUNTIME_DIR/c"`, edit it, `age -p -o ~/.config/sbxctr/credentials.age "$XDG_RUNTIME_DIR/c"`, and remove it. Each credential is a section such as `[claude]` with `secret = "..."`, and `user = "..."` where it needs one
+- An enabled credential without a secret stops `up`
+
+### Credential files
+
+A credential file says which hosts get which login.
+It holds no secret, so you can share it.
+Example `~/.config/sbxctr/credentials.available/registry.toml`; the name of the file is the name of the credential:
+
+```toml
+format = 1                       # version of this file format
+
+[env]                            # optional
 REGISTRY_TOKEN = "dummy"
 
-[[inject]]                       # once per host
-host = "registry.example.org"
+[inject]
+hosts = ["registry.example.org", "cdn.example.org"]
 header = "Authorization"         # or X-Api-Key
-format = "Bearer {token}"
+format = "Bearer {secret}"
 ```
 
 | Part | Meaning |
 |---|---|
-| `host` | One exact name, without subdomains. It must also be in the allowed hosts (section 9); a service never opens a host |
-| `format` | The value of the header. `{token}` is the token; `{basic}` is the Base64 text of `<user>:<token>`, for `format = "Basic {basic}"` |
-| `user = "<name>"`, first in the file | The user name for `{basic}`; one in the token file wins |
-| `[env]` | Variables of the agent. Never write a real token here: the agent can read them |
-| `tool = true`, first in the file | A script or program with the name of the service, next to the file and without an ending, runs in the agent after each `up` |
+| `hosts` | Exact names, without subdomains. They must also be in the allowed hosts (section 9); a credential never opens a host |
+| `format` in `[inject]` | The value of the header. `{secret}` is the token or password; `{basic}` is the Base64 text of `<user>:<secret>`, for `format = "Basic {basic}"` |
+| `user = "<name>"`, before the first section | The user for `{basic}`, if `cred set` got none |
+| `[env]` | Variables of the agent, for programs that do not start without a login. Never write a real secret here: the agent can read them |
+| `provision = true`, before the first section | The script or program `registry`, next to the file and without an ending, runs in the agent after each `up` and `start` |
 
-About tools:
+- A provider that needs several forms of login gets several files, for example one for `git` and one for its API; each has its own secret
+- Two enabled files must not name the same host or the same variable
+
+About scripts:
 - Use one only when a variable is not enough. `claude` needs it, for example: without the key `hasCompletedOnboarding` in `~/.claude.json`, it asks for a login at its first start
-- It runs only in the agent, as its user, and never gets the token. `sbxctr` refuses one that is executable on the host: run `chmod a-x <file>`
+- It runs only in the agent, as its user, after the variables are set, and never gets the secret. `sbxctr` refuses one that is executable on the host: run `chmod a-x <file>`
 - It must work when it runs again, and print a reason when it fails; `up` then only warns
-- **Read a tool of somebody else before you use it:** it can read and change your files in the agent
-- Agents in a microVM (krun) do not support tools
+- **Read a script of somebody else before you use it:** it can read and change your files in the agent
+- Agents in a microVM (krun) do not support scripts
 
 ## Update the sandbox
 
@@ -1255,7 +1286,7 @@ sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
 ```
 
 - The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, `allowed_hosts` has no effect, and `up` warns
-- With `[tokens] use`, start again from the file of the image 2.3.0 or later, and make your changes there. The rules for tokens are in several places, and a missing one lets a login of the agent pass, or refuses every token. `up` stops only when the file does not read `/config/token-hosts`
+- With an enabled credential, start again from the file of the image 2.3.0 or later, and make your changes there. The rules for credentials are in several places, and a missing one lets a login of the agent pass, or refuses every credential. `up` stops only when the file does not read `/config/credential-hosts`
 - It must listen on `0.0.0.0:3128`, and use the CA at `/ca/ca-key.pem` to decrypt
 - A new proxy image can bring new rules; compare your file with it after an `update`
 

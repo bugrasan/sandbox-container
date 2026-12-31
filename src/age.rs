@@ -110,8 +110,8 @@ pub fn decrypt(file: &str, identity: Option<&str>) -> Result<String> {
     args.push(file);
     let out = run(&args, None)?.ok_or_else(|| {
         let hint = match identity {
-            Some(i) => format!("see the message of age above; [tokens] identity is {i}"),
-            None => "see the message of age above, and run the command again; a file for a key needs [tokens] identity".into(),
+            Some(i) => format!("see the message of age above; age_identity is {i}"),
+            None => "see the message of age above, and run the command again; a file for a key needs age_identity".into(),
         };
         fail_hint(format!("cannot decrypt {file}"), hint)
     })?;
@@ -121,8 +121,8 @@ pub fn decrypt(file: &str, identity: Option<&str>) -> Result<String> {
 /// `text` encrypted for the key of `identity`, or with a new passphrase
 pub fn encrypt(text: &str, identity: Option<&str>) -> Result<Vec<u8>> {
     errln(match identity {
-        Some(_) => "Encrypting the tokens for your key",
-        None => "Encrypting the tokens with a passphrase, a new one or the same as before",
+        Some(_) => "Encrypting the credentials for your key",
+        None => "Encrypting the credentials with a passphrase, a new one or the same as before",
     });
     let args = match identity {
         Some(i) => vec!["-e", "-i", i],
@@ -130,7 +130,7 @@ pub fn encrypt(text: &str, identity: Option<&str>) -> Result<Vec<u8>> {
     };
     run(&args, Some(text))?.ok_or_else(|| {
         fail_hint(
-            "cannot encrypt the tokens; nothing is changed",
+            "cannot encrypt the credentials; nothing is changed",
             "see the message of age above, and run the command again",
         )
     })
@@ -162,7 +162,7 @@ pub fn ask_secret(question: &str) -> Result<String> {
     if more {
         return Err(fail_hint(
             "the input has more than one line",
-            "copy the token as one line; a narrow terminal breaks it into several",
+            "copy the secret as one line; a narrow terminal breaks it into several",
         ));
     }
     Ok(edited(&secret))

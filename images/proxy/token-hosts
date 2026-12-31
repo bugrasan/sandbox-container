@@ -1,4 +1,0 @@
-# The hosts that get a login of the user from the proxy (AD-102), one per line.
-# sbxctr mounts another list here when [tokens] use has a service. This name
-# never exists; Squid warns about a list without a host.
-none.invalid

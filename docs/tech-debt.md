@@ -61,14 +61,14 @@ TD-10 is a workaround for an upstream defect and links it; TD-26 is an upstream 
 - Fix: pin a commit of `Homebrew/install` and update it on purpose
 - Decision: [AD-26](arch-decisions.md#ad-26--manual-pr-test-matrix-on-github-hosted-runners)
 
-## TD-07 – a token in memory can reach swap
+## TD-07 – a credential in memory can reach swap
 
-- `age` and `sbxctr` hold the tokens for a moment, and the volume of the proxy and the helper `proxy-token` as long as the proxy runs (AD-102)
-- The operating system can write that memory to swap, also that of a volume of type `tmpfs`; an unencrypted swap area then holds the token on disk
+- `age` and `sbxctr` hold the credentials for a moment, and the volume of the proxy and the helper `proxy-credential` as long as the proxy runs (AD-102)
+- The operating system can write that memory to swap, also that of a volume of type `tmpfs`; an unencrypted swap area then holds the secret on disk
 - `sbxctr doctor` reports the swap state (`no swap`, `zram (in memory)`, `encrypted`, `not encrypted`, `encryption unknown`, or `unknown`); it never fails on it
 - `encryption unknown` also covers a device-mapper swap that is not dm-crypt, and swap files and other devices
 - Fix: enable encrypted swap on the host
-- Decision: [AD-102](arch-decisions.md#ad-102--logins-of-the-user-come-from-an-age-file-and-definitions-say-where-they-go)
+- Decision: [AD-102](arch-decisions.md#ad-102--the-proxy-gets-the-credentials-of-the-user-and-files-say-where-they-go)
 
 ## TD-08 – git helpers in user-writable config can bypass the broker helper
 

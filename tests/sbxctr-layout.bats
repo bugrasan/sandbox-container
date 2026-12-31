@@ -2001,7 +2001,7 @@ EOF
 
 @test "V7-15 completion: config verbs have no policy" {
   gen_completion
-  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts ca tokens --help)" ]
+  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts ca --help)" ]
 }
 
 @test "V7-18 -v prints the repository version, and the binary its commit" {
@@ -2129,10 +2129,10 @@ EOF
   log_lacks 'podman build'
 }
 
-@test "S13.5 V7-21 the project template has [project], [agent], [proxy], and [tokens]" {
+@test "S13.5 V7-21 the project template has [project], [agent], [proxy], and [proxy.credentials]" {
   sbx config gen --project --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] [tokens] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] [proxy.credentials] " ]
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   sed -n '/^\[proxy\]$/,$p' <<<"$output" >"$TMP/proxy"
@@ -2168,7 +2168,7 @@ EOF
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] [tokens] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] [proxy.credentials] " ]
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"

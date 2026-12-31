@@ -10,12 +10,12 @@ use serde::Deserialize;
 
 use crate::app::{App, prog};
 use crate::ca;
+use crate::credentials::{self, Credentials, Prepared};
 use crate::error::{Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
 use crate::proxy::ProxyFiles;
 use crate::sys::{self, env, re, real};
-use crate::tokens::{self, Prepared, Tokens};
 use crate::ui::Kind;
 
 /// The labels of a container; the first one also of a network
@@ -24,8 +24,8 @@ const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
 const CONFIG: &str = "sbxctr.config";
-/// What the container was made for in [tokens] (Tokens::label)
-const TOKENS: &str = "sbxctr.tokens";
+/// The enabled credentials that the proxy was made for (Credentials::label)
+const CREDENTIALS: &str = "sbxctr.credentials";
 /// The folder of the CA that the container uses
 const CA: &str = "sbxctr.ca";
 
@@ -90,8 +90,8 @@ pub struct Spec {
     binds: Vec<Bind>,
     /// The name of a volume, mounted read-only, and its place
     volume: Option<(String, &'static str)>,
-    /// The label TOKENS
-    tokens: String,
+    /// The label CREDENTIALS; empty for the agent, whose variables can change
+    credentials: String,
     /// A hash of the mounted files that the container reads only at its start; the
     /// mounts themselves name only the paths
     contents: String,
@@ -163,9 +163,9 @@ impl Spec {
 
 /// A container that Podman lists for the project
 pub struct Found {
-    running: bool,
+    pub running: bool,
     config: String,
-    tokens: String,
+    credentials: String,
 }
 
 /// What podman inspect says about the walls of a container
@@ -489,7 +489,7 @@ impl App {
     }
 
     /// `image` is the ID of the image on this machine
-    fn agent_spec(&self, image: String, at: &Addresses, t: &Tokens) -> Result<Spec> {
+    fn agent_spec(&self, image: String, at: &Addresses) -> Result<Spec> {
         let mut binds = vec![Bind {
             source: self.ws_dir(),
             target: "/workspaces".into(),
@@ -497,8 +497,7 @@ impl App {
         }];
         binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
-        let mut env = agent_env(&at.proxy.to_string());
-        env.extend(t.env().cloned());
+        let env = agent_env(&at.proxy.to_string());
         Ok(Spec {
             role: AGENT,
             image,
@@ -511,7 +510,7 @@ impl App {
             env,
             binds,
             volume: None,
-            tokens: t.label(AGENT),
+            credentials: String::new(),
             contents: String::new(),
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
@@ -525,7 +524,7 @@ impl App {
         image: String,
         at: &Addresses,
         files: &ProxyFiles,
-        t: &Tokens,
+        c: &Credentials,
     ) -> Result<Spec> {
         let mut binds = vec![ca::proxy_bind()];
         binds.extend(files.binds(&self.root, ""));
@@ -544,8 +543,8 @@ impl App {
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
-            volume: (!t.is_empty()).then(|| (self.token_volume(), tokens::TARGET)),
-            tokens: t.label(PROXY),
+            volume: (!c.is_empty()).then(|| (self.credential_volume(), credentials::TARGET)),
+            credentials: c.label(),
             contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
@@ -569,9 +568,9 @@ impl App {
 
     /// The containers of the project by role. One with another name, such as that of
     /// a `create` that did not end, does not count
-    fn containers(&self) -> Result<BTreeMap<String, Found>> {
+    pub fn containers(&self) -> Result<BTreeMap<String, Found>> {
         let form = format!(
-            "--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}|{{{{.Label \"{TOKENS}\"}}}}"
+            "--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}|{{{{.Label \"{CREDENTIALS}\"}}}}"
         );
         let out = podman_out(
             ["ps", "-a", &self.filter(), &form],
@@ -579,7 +578,7 @@ impl App {
         )?;
         let mut all = BTreeMap::new();
         for l in out.lines() {
-            if let [name, state, config, tokens] = l.split('|').collect::<Vec<_>>()[..]
+            if let [name, state, config, credentials] = l.split('|').collect::<Vec<_>>()[..]
                 && let Some(role) = [AGENT, PROXY]
                     .into_iter()
                     .find(|r| self.container(r) == name)
@@ -587,7 +586,7 @@ impl App {
                 let f = Found {
                     running: state == "running",
                     config: config.into(),
-                    tokens: tokens.into(),
+                    credentials: credentials.into(),
                 };
                 all.insert(role.into(), f);
             }
@@ -668,7 +667,7 @@ impl App {
             (CONFIG, &spec.hash()),
             ("sbxctr.image", &spec.reference),
             (CA, &ca::dir()),
-            (TOKENS, &spec.tokens),
+            (CREDENTIALS, &spec.credentials),
         ] {
             args.push(format!("--label={label}={value}"));
         }
@@ -790,22 +789,27 @@ impl App {
     }
 
     /// What follows each start of the proxy, before the agent is used
-    fn proxy_started(&mut self, t: &Tokens, prepared: Prepared) -> Result<()> {
+    fn proxy_started(&mut self, c: &Credentials, prepared: Prepared) -> Result<()> {
         self.wait_proxy()?;
-        self.send_tokens(t, prepared)
+        self.send_credentials(c, prepared)
     }
 
     // --- commands ---
 
-    pub fn containers_up(&mut self, build: bool, files: &ProxyFiles, t: &Tokens) -> Result<()> {
+    pub fn containers_up(
+        &mut self,
+        build: bool,
+        files: &ProxyFiles,
+        c: &Credentials,
+    ) -> Result<()> {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
         let at = self.networks()?;
-        let proxy = self.proxy_spec(proxy, &at, files, t)?;
-        let agent = self.agent_spec(agent, &at, t)?;
-        if !t.is_empty() {
-            self.ready_token_volume()?;
+        let proxy = self.proxy_spec(proxy, &at, files, c)?;
+        let agent = self.agent_spec(agent, &at)?;
+        if !c.is_empty() {
+            self.ready_credential_volume()?;
         }
         let found = self.containers()?;
         // the mounted files are read at each start of the container, so other files
@@ -813,31 +817,31 @@ impl App {
         let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
             && files.in_place(&self.root);
         let stays = same && found.get(PROXY).is_some_and(|f| f.running);
-        let prepared = self.prepare_tokens(t, stays)?;
+        let prepared = self.prepare_credentials(c, stays)?;
         if !same {
             self.ready_proxy_files(files, &proxy)?;
         }
         self.ensure(&proxy, found.get(PROXY), !same)?;
-        self.proxy_started(t, prepared)?;
+        self.proxy_started(c, prepared)?;
         self.ensure(&agent, found.get(AGENT), false)
     }
 
-    pub fn containers_start(&mut self, t: &Tokens) -> Result<()> {
+    pub fn containers_start(&mut self, c: &Credentials) -> Result<()> {
         let found = self.containers()?;
         for role in [PROXY, AGENT] {
             let problem = match found.get(role) {
                 None => format!("container {} does not exist", self.container(role)),
-                Some(f) if f.tokens != t.label(role) => format!(
-                    "container {} was made for other services of [tokens]",
+                Some(f) if role == PROXY && f.credentials != c.label() => format!(
+                    "container {} was made for other enabled credentials",
                     self.container(role)
                 ),
                 Some(_) => continue,
             };
             return Err(fail_hint(problem, format!("run '{} up'", prog())));
         }
-        let prepared = self.prepare_tokens(t, found[PROXY].running)?;
+        let prepared = self.prepare_credentials(c, found[PROXY].running)?;
         self.start_one(PROXY)?;
-        self.proxy_started(t, prepared)?;
+        self.proxy_started(c, prepared)?;
         self.start_one(AGENT)
     }
 
@@ -864,7 +868,7 @@ impl App {
             }
             self.remove_unchecked(role)?;
         }
-        self.remove_token_volume()?;
+        self.remove_credential_volume()?;
         self.remove_networks()
     }
 
@@ -874,7 +878,7 @@ impl App {
     }
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
-    pub fn proxy_restart(&mut self, files: &ProxyFiles, t: &Tokens) -> Result<()> {
+    pub fn proxy_restart(&mut self, files: &ProxyFiles, c: &Credentials) -> Result<()> {
         let found = self.containers()?;
         if found.is_empty() {
             return Err(fail_hint(
@@ -883,14 +887,14 @@ impl App {
             ));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
-        let spec = self.proxy_spec(image, &self.networks()?, files, t)?;
-        if !t.is_empty() {
-            self.ready_token_volume()?;
+        let spec = self.proxy_spec(image, &self.networks()?, files, c)?;
+        if !c.is_empty() {
+            self.ready_credential_volume()?;
         }
-        let prepared = self.prepare_tokens(t, false)?;
+        let prepared = self.prepare_credentials(c, false)?;
         self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.proxy_started(t, prepared)
+        self.proxy_started(c, prepared)
     }
 
     /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and
@@ -958,7 +962,7 @@ mod tests {
             env: vec![("A".into(), "b c".into())],
             binds: Vec::new(),
             volume: None,
-            tokens: String::new(),
+            credentials: String::new(),
             contents: String::new(),
             workdir: String::new(),
             stop_timeout: 10,

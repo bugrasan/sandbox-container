@@ -4,10 +4,10 @@
 use crate::app::{App, agent_folder, file_value, prog};
 use crate::config::{find_key, user_config_path};
 use crate::container::{Bind, Spec};
+use crate::credentials::Credentials;
 use crate::error::{IoContext, Result, fail_hint};
 use crate::hosts;
 use crate::sys::{self, real, within};
-use crate::tokens::Tokens;
 use crate::ui::{Message, errln};
 
 /// Where the file of the image reads the allowed hosts
@@ -16,9 +16,9 @@ const HOSTS_TARGET: &str = "/config/allowed-hosts";
 /// a copy of squid_file: a restart of the proxy reads the mounted files again, and
 /// must not find an edit that nobody checked
 const HOSTS_FILE: &str = "sbx-local/allowed-hosts";
-/// The hosts that need a token (AD-102)
-const TOKEN_HOSTS_TARGET: &str = "/config/token-hosts";
-const TOKEN_HOSTS_FILE: &str = "sbx-local/token-hosts";
+/// The hosts that need a credential (AD-102)
+const CREDENTIAL_HOSTS_TARGET: &str = "/config/credential-hosts";
+const CREDENTIAL_HOSTS_FILE: &str = "sbx-local/credential-hosts";
 const SQUID_FILE: &str = "sbx-local/squid-in-use.conf";
 
 /// What replaces the files of the proxy image
@@ -26,8 +26,8 @@ const SQUID_FILE: &str = "sbx-local/squid-in-use.conf";
 pub struct ProxyFiles {
     /// The allowed hosts; an empty list allows none
     pub hosts: Option<Vec<String>>,
-    /// The hosts that need a token
-    pub token_hosts: Option<Vec<String>>,
+    /// The hosts that need a credential
+    pub credential_hosts: Option<Vec<String>>,
     /// The path of the user's own squid.conf, and its text
     pub squid: Option<(String, String)>,
 }
@@ -37,11 +37,11 @@ impl ProxyFiles {
     /// in the proxy, and their text
     fn made(&self) -> Vec<(&'static str, &'static str, String)> {
         let hosts = self.hosts.as_deref().map(hosts::file_text);
-        let token_hosts = self.token_hosts.as_deref().map(hosts::file_text);
+        let credential_hosts = self.credential_hosts.as_deref().map(hosts::file_text);
         let squid = self.squid.as_ref().map(|(_, text)| text.clone());
         let all = [
             hosts.map(|t| (HOSTS_FILE, HOSTS_TARGET, t)),
-            token_hosts.map(|t| (TOKEN_HOSTS_FILE, TOKEN_HOSTS_TARGET, t)),
+            credential_hosts.map(|t| (CREDENTIAL_HOSTS_FILE, CREDENTIAL_HOSTS_TARGET, t)),
             squid.map(|t| (SQUID_FILE, "/config/squid.conf", t)),
         ];
         all.into_iter().flatten().collect()
@@ -140,12 +140,12 @@ fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
 }
 
 impl App {
-    /// The files of the proxy and its tokens, both checked before any change
-    pub fn check_proxy_settings(&mut self) -> Result<(ProxyFiles, Tokens)> {
+    /// The files of the proxy and its credentials, both checked before any change
+    pub fn check_proxy_settings(&mut self) -> Result<(ProxyFiles, Credentials)> {
         let mut files = self.check_proxy_files()?;
-        let tokens = self.check_tokens()?;
-        files.token_hosts = tokens.hosts();
-        Ok((files, tokens))
+        let credentials = self.check_credentials()?;
+        files.credential_hosts = credentials.hosts();
+        Ok((files, credentials))
     }
 
     /// The project file wins over the user file, whichever of the two keys it has
@@ -173,7 +173,10 @@ impl App {
     fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
         // config validate has a line for each of them already
         if !self.ui.report {
-            let broken = self.broken.iter().find(|(_, id)| id.starts_with("proxy."));
+            let broken = self
+                .broken
+                .iter()
+                .find(|(_, id)| id.starts_with("proxy.") && !id.starts_with("proxy.credentials."));
             if let Some((file, id)) = broken {
                 let key = id.trim_start_matches("proxy.");
                 let msg = format!("{key} for [proxy] in {file} cannot be used");
@@ -210,8 +213,8 @@ impl App {
 
     /// A setting must not name a file that sbxctr overwrites
     fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
-        let made =
-            [HOSTS_FILE, TOKEN_HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.root)));
+        let made = [HOSTS_FILE, CREDENTIAL_HOSTS_FILE, SQUID_FILE]
+            .map(|f| real(&format!("{}/{f}", self.root)));
         made.contains(&real(path)).then(|| {
             (
                 format!("{key} {path} is a file that sbxctr writes for Squid"),
@@ -279,8 +282,8 @@ impl App {
         }
         let (ok, why) = self.squid_check(spec, &files.binds(&self.root, ".new"))?;
         // Squid names each rule that it reads. Rules of an older image or of
-        // squid_file would let requests pass without a token
-        let unused = files.token_hosts.is_some() && !why.contains(TOKEN_HOSTS_TARGET);
+        // squid_file would let requests pass without a credential
+        let unused = files.credential_hosts.is_some() && !why.contains(CREDENTIAL_HOSTS_TARGET);
         if !ok || unused {
             for (file, _) in &paths {
                 let _ = std::fs::remove_file(format!("{file}.new"));
@@ -290,12 +293,12 @@ impl App {
             return Err(match &files.squid {
                 Some((path, _)) => fail_hint(
                     format!(
-                        "squid_file {path} does not read {TOKEN_HOSTS_TARGET}, so the services of [tokens] would get no token"
+                        "squid_file {path} does not read {CREDENTIAL_HOSTS_TARGET}, so the enabled credentials would have no effect"
                     ),
-                    "add the token rules of the squid.conf in the proxy image, or empty [tokens] use",
+                    "start again from the squid.conf of the proxy image, or disable the credentials",
                 ),
                 None => fail_hint(
-                    "the proxy image has no rules for tokens; the proxy is not changed",
+                    "the proxy image has no rules for credentials; the proxy is not changed",
                     format!(
                         "run '{} update --images' to get version 2.3.0 or later",
                         prog()

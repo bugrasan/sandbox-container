@@ -281,7 +281,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
 - `ca.bats` (AD-98) checks the CA of `config ca` with the published agent image and a build of the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
-- `tokens.bats` (AD-102) runs `up` with `[tokens]`, `age` with a throwaway key, and `claude` of the published agent image against a stub that plays `api.anthropic.com`; it needs `age`, `jq`, and `openssl`
+- `credentials.bats` (AD-102) runs `up` with the files of `credentials-config/`, `age` with a throwaway key, and `claude` of the published agent image against a stub that plays `api.anthropic.com`; it needs `age`, `jq`, and `openssl`
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason

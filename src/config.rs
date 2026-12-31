@@ -11,7 +11,7 @@ use crate::sys::{self, VERSION, env, home};
 
 pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
 /// S13.1: [user] only in the user file, the others in both files
-pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "tokens"];
+pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "proxy.credentials"];
 
 /// The default column of a key without a default that must be set
 const REQUIRED: &str = "none, required";
@@ -249,25 +249,25 @@ pub const KEYS: &[Key] = {
             "own squid.conf that replaces the one of the proxy image; you are responsible for its rules",
         ),
         key(
-            "use",
+            "folder",
             Both,
-            "tokens",
-            "",
-            "services that get a login of yours from the proxy, as a list: \"claude\", or a file services/<name>.toml next to the user config",
+            "proxy.credentials",
+            "~/.config/sbxctr/credentials.enabled",
+            "folder with the enabled credential files; 'cred enable' puts links there",
         ),
         key(
-            "file",
+            "age_file",
             Both,
-            "tokens",
-            "~/.config/sbxctr/tokens.age",
-            "age file with the tokens; 'config tokens <service>' writes it",
+            "proxy.credentials",
+            "~/.config/sbxctr/credentials.age",
+            "age file with the credentials; 'cred set' writes it",
         ),
         key(
-            "identity",
+            "age_identity",
             Both,
-            "tokens",
+            "proxy.credentials",
             "",
-            "file with your age key for the token file (empty: a passphrase)",
+            "file with your age key for age_file (empty: a passphrase)",
         ),
     ]
 };
@@ -287,8 +287,9 @@ impl Key {
         match self.default_text() {
             d if d == REQUIRED || d == OF_IMAGE => String::new(),
             // next to the config file, also with XDG_CONFIG_HOME
-            _ if self.section == "tokens" && self.name == "file" => {
-                format!("{}/tokens.age", sys::parent(&user_config_path()))
+            d if self.section == "proxy.credentials" && !d.is_empty() => {
+                let name = sys::basename(&d);
+                format!("{}/{name}", sys::parent(&user_config_path()))
             }
             d if self.is_path() => sys::expand_home(&d),
             d => d,
@@ -300,10 +301,17 @@ impl Key {
         ["code_dir", "install_dir"].contains(&self.name) || self.is_file()
     }
 
-    /// Keys that name a file; a relative path starts at the folder of the config
+    /// Keys that name a file or a folder; a relative path starts at the folder of the config
     /// file
     fn is_file(&self) -> bool {
-        ["allowed_hosts_file", "squid_file", "file", "identity"].contains(&self.name)
+        [
+            "allowed_hosts_file",
+            "squid_file",
+            "folder",
+            "age_file",
+            "age_identity",
+        ]
+        .contains(&self.name)
     }
 
     /// Keys for which a wrong value ends the command, as their default can open
@@ -314,7 +322,7 @@ impl Key {
 
     /// Keys that hold a list; its value is one item per line
     pub fn is_list(&self) -> bool {
-        ["mounts", "allowed_hosts", "use"].contains(&self.name)
+        ["mounts", "allowed_hosts"].contains(&self.name)
     }
 
     /// The env name (S13.3); none for a key that belongs to one project. It
@@ -322,11 +330,10 @@ impl Key {
     pub fn env_name(&self) -> Option<String> {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
-            "name" | "mounts" | "allowed_hosts" | "use" => None,
+            "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" | "file" | "identity" => {
-                Some(format!("SBXCTR_{sec}_{name}"))
-            }
+            "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
+            "folder" | "age_file" | "age_identity" => Some(format!("SBXCTR_CREDENTIALS_{name}")),
             _ => Some(format!("SBXCTR_{name}")),
         }
     }
@@ -423,7 +430,9 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
     let run = crate::app::prog();
     for (name, item) in doc.iter() {
         let n = r.line_of(doc.as_table(), name);
-        let known = SECTIONS.into_iter().find(|s| *s == name);
+        let known = SECTIONS
+            .into_iter()
+            .find(|s| *s == name && !s.contains('.'));
         match (item.as_table_like(), known) {
             (Some(_), Some("user")) if scope == Scope::Project => r.warn(
                 n,
@@ -432,6 +441,16 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
             ),
             (Some(keys), Some(section)) => {
                 for (name, item) in keys.iter() {
+                    // a section of a section, such as [proxy.credentials]
+                    let sub = format!("{section}.{name}");
+                    if let Some(sub) = SECTIONS.into_iter().find(|s| *s == sub)
+                        && let Some(keys) = item.as_table_like()
+                    {
+                        for (name, item) in keys.iter() {
+                            r.key(r.line_of(keys, name), sub, name, item, &mut bad_keys);
+                        }
+                        continue;
+                    }
                     r.key(r.line_of(keys, name), section, name, item, &mut bad_keys);
                 }
             }
@@ -683,10 +702,6 @@ fn body(scope: Scope, values: &Values) -> String {
                         "name" => String::new(),
                         "mounts" => {
                             out += "#mounts = [\".claude:/home/vscode/.claude\"]\n";
-                            continue;
-                        }
-                        "use" => {
-                            out += "#use = [\"claude\"]\n";
                             continue;
                         }
                         "allowed_hosts" => {

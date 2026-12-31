@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of the rules of the proxy image (images/proxy/squid.conf and
 # allowed-hosts, AD-99) with a real Podman. The servers are stubs with a
-# throwaway CA; no real token, no internet except for the images. Not part of
+# throwaway CA; no real credential, no internet except for the images. Not part of
 # `bats tests`; run:
 #   bats tests/live/squid-conf.bats
 # SBX_PROXY_IMAGE: test the files of this checkout in this image; default a
@@ -114,10 +114,10 @@ start_proxy() {
   if [ -n "${SBX_PROXY_IMAGE:-}" ]; then
     [ -e "$conf" ] || conf=$SRC/images/proxy/squid.conf
     [ -e "$hosts" ] || hosts=$SRC/images/proxy/allowed-hosts
-    mounts+=(-v "$SRC/images/proxy/ERR_SBX_NO_TOKEN:/usr/share/squid/errors/templates/ERR_SBX_NO_TOKEN:ro")
-    # a test with tokens mounts its own list
-    [[ $* == */config/token-hosts* ]] ||
-      mounts+=(-v "$SRC/images/proxy/token-hosts:/config/token-hosts:ro")
+    mounts+=(-v "$SRC/images/proxy/ERR_SBX_NO_CREDENTIAL:/usr/share/squid/errors/templates/ERR_SBX_NO_CREDENTIAL:ro")
+    # a test with credentials mounts its own list
+    [[ $* == */config/credential-hosts* ]] ||
+      mounts+=(-v "$SRC/images/proxy/credential-hosts:/config/credential-hosts:ro")
   fi
   [ ! -e "$conf" ] || mounts+=(-v "$conf:/config/squid.conf:ro")
   [ ! -e "$hosts" ] || mounts+=(-v "$hosts:/config/allowed-hosts:ro")
@@ -328,45 +328,45 @@ websocket() {
   [ "$(podman inspect -f '{{.State.Running}} {{.RestartCount}}' "$PROXY")" = 'true 0' ]
 }
 
-# use_tokens <host>...: the hosts that need a token. No token is there yet; the
-# tokens of this file are dummies
-use_tokens() {
-  TOKENS=$BATS_TEST_TMPDIR/tokens
-  mkdir "$TOKENS"
-  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/token-hosts"
-  start_proxy -v "$TOKENS:/run/tokens:ro" \
-    -v "$BATS_TEST_TMPDIR/token-hosts:/config/token-hosts:ro"
+# use_credentials <host>...: the hosts that need a credential. No credential is there yet; the
+# credentials of this file are dummies
+use_credentials() {
+  CREDENTIALS=$BATS_TEST_TMPDIR/credentials
+  mkdir "$CREDENTIALS"
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/credential-hosts"
+  start_proxy -v "$CREDENTIALS:/run/credentials:ro" \
+    -v "$BATS_TEST_TMPDIR/credential-hosts:/config/credential-hosts:ro"
 }
 
-# give_tokens <line>...: in the format of proxy-token
-give_tokens() {
-  printf '%s\n' "$@" end >"$TOKENS/tokens"
+# give_credentials <line>...: in the format of proxy-credential
+give_credentials() {
+  printf '%s\n' "$@" end >"$CREDENTIALS/credentials"
   # older than the ttl of the last answer
   sleep 4.5
 }
 
 LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
 
-@test "AD-102 without a token, the request ends in the proxy, with a clear message" {
-  use_tokens ok.test
+@test "AD-102 without a credential, the request ends in the proxy, with a clear message" {
+  use_credentials ok.test
   refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
-  [[ $output == *'has no token for ok.test, '*'run "sbxctr up" '* ]]
+  [[ $output == *'has no credential for ok.test, '*'run "sbxctr up" '* ]]
   # a file that is not complete, and one for another host
-  printf 'ok.test Authorization: Bearer dummy\n' >"$TOKENS/tokens"
+  printf 'ok.test Authorization: Bearer dummy\n' >"$CREDENTIALS/credentials"
   sleep 1.5
   refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
-  give_tokens 'wide.test Authorization: Bearer dummy'
+  give_credentials 'wide.test Authorization: Bearer dummy'
   refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
   [ -z "$(got ok "/$PROXY/none")" ]
 }
 
-@test "AD-102 a token host gets the login of the user, and no host that of the agent" {
-  use_tokens ok.test wide.test
-  give_tokens 'ok.test Authorization: Bearer dummy' 'wide.test X-Api-Key: dummy-key' \
+@test "AD-102 a credential host gets the login of the user, and no host that of the agent" {
+  use_credentials ok.test wide.test
+  give_credentials 'ok.test Authorization: Bearer dummy' 'wide.test X-Api-Key: dummy-key' \
     'sub.wide.test Authorization: Bearer dummy-unused'
-  run -0 get "https://ok.test/$PROXY/token" "${LOGINS[@]}"
+  run -0 get "https://ok.test/$PROXY/credential" "${LOGINS[@]}"
   [[ $output == *'stub answer'* ]]
-  run got ok "/$PROXY/token"
+  run got ok "/$PROXY/credential"
   [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* && $output != *X-Api-Key* ]]
   run -0 get "https://wide.test/$PROXY/key" "${LOGINS[@]}"
   run got ok "/$PROXY/key"
@@ -374,7 +374,7 @@ LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
   # the case of the name does not matter
   run -0 get "https://OK.test/$PROXY/capitals"
   [[ $(got ok "/$PROXY/capitals") == *'"Bearer dummy"'* ]]
-  # not in the list of the hosts with a token, although the file has one
+  # not in the list of the hosts with a credential, although the file has one
   run -0 get "https://sub.wide.test/$PROXY/other" "${LOGINS[@]}"
   run got ok "/$PROXY/other"
   [[ -n $output && $output != *Authorization* && $output != *X-Api-Key* && $output != *dummy* ]]
@@ -392,30 +392,30 @@ LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
   run ! grep -E 'dummy|client' <<<"$(podman logs "$PROXY" 2>&1; podman exec "$PROXY" cat /tmp/log/access.log)"
 }
 
-@test "AD-102 no name in CONNECT, TLS, Host, or the URL sends the token to another allowed host" {
+@test "AD-102 no name in CONNECT, TLS, Host, or the URL sends the credential to another allowed host" {
   # denied.test is another server here, which is allowed. The certificates of the
   # stubs have all names, so that only the rules of the proxy can help
   echo denied.test >>"$HOSTS"
-  use_tokens ok.test
-  give_tokens 'ok.test Authorization: Bearer dummy'
+  use_credentials ok.test
+  give_credentials 'ok.test Authorization: Bearer dummy'
   reached denied.test
-  local other=https://denied.test/$PROXY token=https://ok.test/$PROXY
-  local to_other=(--connect-to ok.test:443:denied.test:443) to_token=(--connect-to denied.test:443:ok.test:443)
+  local other=https://denied.test/$PROXY credential=https://ok.test/$PROXY
+  local to_other=(--connect-to ok.test:443:denied.test:443) to_credential=(--connect-to denied.test:443:ok.test:443)
   # the tunnel leads to the other server
   get "$other/host" -k -H 'Host: ok.test' || true
-  get "$token/connect" -k "${to_other[@]}" || true
-  get "$token/connect-host" -k "${to_other[@]}" -H 'Host: denied.test' || true
-  get "$other/url" -k --request-target "$token/url" || true
-  get "$other/url-host" -k --request-target "$token/url-host" -H 'Host: ok.test' || true
-  # the tunnel leads to the server of the token
-  get "$token/host" -k -H 'Host: denied.test' || true
-  get "$other/connect" -k "${to_token[@]}" || true
-  get "$other/connect-host" -k "${to_token[@]}" -H 'Host: ok.test' || true
-  get "$token/url" -k --request-target "$other/url" || true
-  # two requests in one tunnel, first to the host with the token
-  get "$token/first" -k "$other/second" || true
+  get "$credential/connect" -k "${to_other[@]}" || true
+  get "$credential/connect-host" -k "${to_other[@]}" -H 'Host: denied.test' || true
+  get "$other/url" -k --request-target "$credential/url" || true
+  get "$other/url-host" -k --request-target "$credential/url-host" -H 'Host: ok.test' || true
+  # the tunnel leads to the server of the credential
+  get "$credential/host" -k -H 'Host: denied.test' || true
+  get "$other/connect" -k "${to_credential[@]}" || true
+  get "$other/connect-host" -k "${to_credential[@]}" -H 'Host: ok.test' || true
+  get "$credential/url" -k --request-target "$other/url" || true
+  # two requests in one tunnel, first to the host with the credential
+  get "$credential/first" -k "$other/second" || true
   curl -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" \
-    "$token/one" --next -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" -H 'Host: denied.test' "$token/two" || true
+    "$credential/one" --next -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" -H 'Host: denied.test' "$credential/two" || true
   [[ $(got ok "/$PROXY/one") == *'Bearer dummy'* ]]
   run ! grep -F dummy <<<"$(podman logs "$ID.other" 2>&1)"
 }

@@ -66,7 +66,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Removed: `COMPOSE_FILE` (AD-97)
-- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with `[tokens] use`, it writes the hosts of the services to `sbx-local/token-hosts` and mounts that at `/config/token-hosts` (AD-102); all read-only. Files on the disk that differ from the settings make the proxy new
+- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Files on the disk that differ from the settings make the proxy new
 - RS-06 Removed: relative paths in compose files (AD-97)
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
@@ -244,8 +244,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
 - CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08)
-- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), `sbxctr.tokens` (a hash of the services, TK-07 of `docs/spec-cli.md`), and `sbxctr.ca` (the folder of the CA, CF-78 there); a command finds the containers of a project by `sbxctr.project`
-- CT-04 `up`: checks, then the CA (CF-80 of `docs/spec-cli.md`), then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), its tokens (TK-04 of `docs/spec-cli.md`), and the agent
+- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), `sbxctr.credentials` (a hash of the hosts with a credential, TK-07 of `docs/spec-cli.md`), and `sbxctr.ca` (the folder of the CA, CF-78 there); a command finds the containers of a project by `sbxctr.project`
+- CT-04 `up`: checks, then the CA (CF-80 of `docs/spec-cli.md`), then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), its credentials (TK-04 of `docs/spec-cli.md`), and the agent with its variables (TK-11)
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
 - CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the networks and the volume that have the label of the project
@@ -267,7 +267,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
   | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy` |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
-  | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the files of RS-05, `ca-key.pem`, and the volume `<name>.tokens` with `[tokens] use`, all read-only |
+  | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the files of RS-05, `ca-key.pem`, and the volume `<name>.proxy.credentials` with an enabled credential, all read-only |
   | certificates | trusts the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it

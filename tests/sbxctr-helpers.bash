@@ -760,7 +760,7 @@ case $sub in
       import)
         [ -d "$v" ] || fail "no such volume $2"
         # Podman says nothing when the volume is not mounted
-        [ -e "$ctr/c/${2%.tokens}.proxy/running" ] || { cat >/dev/null; exit 0; }
+        [ -e "$ctr/c/${2%.credentials}/running" ] || { cat >/dev/null; exit 0; }
         tar -xf - -C "$v/files" ;;
       export)
         [ -d "$v" ] || fail "no such volume $last"
@@ -785,8 +785,24 @@ case $sub in
       esac
     done
     image_id "$image" >"$ctr/c/$name/image" ;;
+  update)
+    known
+    shift $(($# > 1 ? 0 : 1))
+    env=$ctr/c/$last/env
+    touch "$env"
+    for a in "$@"; do
+      case $a in
+        --env=*) a=${a#--env=}; sed -i.bak "/^${a%%=*}=/d" "$env"; printf '%s\n' "$a" >>"$env" ;;
+        --unsetenv=*) sed -i.bak "/^${a#--unsetenv=}=/d" "$env" ;;
+      esac
+    done ;;
   inspect)
     known
+    # the variables of the agent, as one list
+    if [[ $* == *.Config.Env* ]]; then
+      { echo PATH=/bin; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
+      exit 0
+    fi
     f=$ctr/c/$last/args
     opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
     has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
@@ -835,7 +851,7 @@ case $sub in
       case $form in
         table) basename "$d" ;;
         *root*) cat "$d/label.sbxctr.root"; echo ;;
-        *) printf '%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.tokens")" ;;
+        *) printf '%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.credentials")" ;;
       esac
     done ;;
   start)
@@ -846,7 +862,7 @@ case $sub in
   stop)
     known
     stub_hold stop
-    [[ $last != *.proxy ]] || rm -f "$ctr/vol.${last%.proxy}.tokens/files/"*
+    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials/files/"*
     rm -f "$ctr/c/$last/running" ;;
   rm)
     [[ " $* " != *" --ignore "* ]] || [ -d "$ctr/c/$last" ] || exit 0
@@ -865,13 +881,13 @@ case $sub in
   run)
     # Squid names each rule that it reads
     [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
-      echo 'Processing: acl token_host dstdomain -n "/config/token-hosts"' >&2
+      echo 'Processing: acl credential_host dstdomain -n "/config/credential-hosts"' >&2
     exit "${STUB_PARSE_RC:-0}" ;;
   exec)
-    # a tool of a service comes through a pipe
+    # a script of a credential comes through a pipe
     if [ "$1" = -i ]; then
-      cat >"$STUB_LOG.tool"
-      [ -z "${STUB_TOOL_ERR-}" ] || { printf '%s\n' "$STUB_TOOL_ERR" >&2; exit 1; }
+      cat >"$STUB_LOG.script"
+      [ -z "${STUB_SCRIPT_ERR-}" ] || { printf '%s\n' "$STUB_SCRIPT_ERR" >&2; exit 1; }
       exit 0
     fi
     printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
