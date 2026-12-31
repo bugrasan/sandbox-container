@@ -1689,3 +1689,45 @@ Consequences:
 - A comment `/gh-test` still runs the scripts of `main` (GitHub rule)
 - The weekly rebuild runs only on the default branch (GitHub rule), so the images of `feat/rust-port` get fixes of their base images only by a dispatch: `gh workflow run images.yaml --ref feat/rust-port`
 - Amends G7 of AD-26
+
+## AD-98 – one CA per host user, in plain files
+
+Context:
+- In the coming isolation design (11.0.0), the proxy decrypts HTTPS, so it signs certificates with a CA that the agent trusts
+- Squid runs as user 13 without `keep-id`, so on the host it is another user and cannot read a file of yours with mode `0600`
+- The traffic between agent and proxy holds only dummy tokens, and nothing but the agents trusts this CA
+- Since December 2026, P-256 is no longer recommended for a CA: [Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/) drops public CAs with it on 2027-03-15, and [Go](https://go.dev/blog/go-256ecc-pqc), so also `gh`, can refuse it and may do so by default later
+
+Decision:
+- `sbxctr config ca` makes one CA per host user, for all proxies, in `~/.config/sbxctr/ca/`; `--replace` makes a new one
+- `ca-key.pem` has key and certificate and is for the proxy; `ca.pem` has only the certificate and is for the agent; both are mounted read-only
+- The files have mode `0644`, and the folder has `0700`: no other user of the host gets through the folder, and user 13 reads the mounted file, because a mount starts below the folder
+- Both files are overwritten, never renamed: a mounted file stays the old one after a rename
+- The key is ECDSA P-384, made with the crates `p384` and `x509-cert`; the CA can sign hosts, but no other CA
+- It is valid for 100 days; from 30 days left on, `sbxctr` asks for a new one
+- The certificate names only `sbxctr CA`, because the agent sees it
+- In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the agent trusts only the proxy; four variables name this file, each for a tool that needs it:
+
+  | Variable | Needed by |
+  |---|---|
+  | `NODE_EXTRA_CA_CERTS` | Node |
+  | `REQUESTS_CA_BUNDLE` | Python `requests`, which has a list of its own |
+  | `SSL_CERT_FILE` | `curl` and Python in images with other paths, such as Red Hat |
+  | `GIT_SSL_CAINFO` | `git` in such images |
+
+Rejected:
+- The key in a volume in memory, as the tokens (AD-95), or in `podman secret`: more parts, for a key that protects no secret
+- `keep-id` for the proxy: a way out of the container would then have your rights
+- RSA: 1.1 ms (2048 bits) and 2.7 ms (3072 bits) for a signature on the development host, against 0.4 ms with P-384
+- The program `openssl` on the host: one more program to install, and macOS has another one
+- A crate with C code, such as `ring`: the static builds would need a C compiler for their target
+
+Consequences:
+- The backlog asked for mode `0600` of the key; `0644` in a folder with `0700` protects it the same way, as long as the folder keeps its mode, so `sbxctr` refuses an open folder
+- Squid reads the key only at its start, so a new CA needs a restart of the proxy, but no new container; in the agent, programs that already run must start again
+- `squid.conf` needs `sslproxy_cert_sign_hash sha384`: with the default SHA-256, `gh` fails with the strict setting of Go (`GODEBUG=tlsauth=no256ecc`)
+- Squid copies the key identifier of the server into its certificate, and Python 3.13 refuses one without it; only test servers lack it
+- A crash or a full disk while a file is written can damage it; `--replace` repairs that
+- Nobody should add this CA to the trust store of a host or a browser: there, its key would be worth stealing
+- `tests/live/ca.bats` checks `curl`, `git`, `gh`, `claude`, Node, and Python of the unchanged agent image, and an image of Red Hat
+- Proxy and agent get the files with a later change

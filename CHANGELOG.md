@@ -8,6 +8,11 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+### Added
+
+- `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
+  - Nothing uses it yet: proxy and agent get it with a later change
+
 ### Changed
 
 - Proxy image 2.0.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
