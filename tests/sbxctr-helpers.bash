@@ -140,7 +140,8 @@ setup_fixture() {
   base_lock
   export SCRIPT DEMO BASE LOCAL WS
 
-  export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$TMP/xdg
+  # short, as macOS allows only 104 bytes for the path of a socket
+  export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$BATS_RUN_TMPDIR/$BATS_SUITE_TEST_NUMBER.r
   : >"$STUB_LOG"
   mkdir -p "$XDG_RUNTIME_DIR" "$TMP/stubs"
   cp -a "$FIXTURE/stubs/." "$TMP/stubs/"
@@ -815,9 +816,11 @@ import sys
 
 path, salt, error = sys.argv[1:]
 s = socket.socket(socket.AF_UNIX)
-s.bind(path + ".new")
+# a shorter name than the socket itself, which must fit as well
+new = os.path.dirname(path) + "/new"
+s.bind(new)
 s.listen(8)
-os.rename(path + ".new", path)
+os.rename(new, path)
 s.settimeout(20)
 try:
     while True:
@@ -846,13 +849,14 @@ mkdir -p "${sock%/*}"
 [ ! -f "$STUB_LOG.server" ] || kill "$(<"$STUB_LOG.server")" 2>/dev/null
 rm -f "$sock"
 python3 "${BASH_SOURCE[0]%/*}/podman-api.py" "$sock" "${STUB_DIGEST_SALT-}" "${STUB_RESOLVE_ERR-}" \
-  </dev/null >/dev/null 2>&1 3>&- 4>&- &
+  </dev/null >/dev/null 2>"$STUB_LOG.server-error" 3>&- 4>&- &
 echo $! >"$STUB_LOG.server"
 for ((i = 0; i < 500; i++)); do
   [ ! -S "$sock" ] || exit 0
+  kill -0 $! 2>/dev/null || break
   command -p sleep 0.02
 done
-echo 'stub: no podman socket' >&2
+echo "stub: no podman socket: $(tail -n 1 "$STUB_LOG.server-error")" >&2
 exit 1
 STUB
   cat >"$1/uname" <<'STUB'
