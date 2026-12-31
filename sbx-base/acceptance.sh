@@ -24,7 +24,7 @@ check() { # name, expected, actual
 # the CONNECT to a refused host with 200, and then gives its 403 as the server
 c() { agent curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-timeout 6 --max-time 15 "$@"; }
 
-refused() { case $(c "$1") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
+refused() { case $(c "$@") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
 
 at01=$(c https://api.github.com | cut -d/ -f1)
 check AT-01 200 "$at01"
@@ -39,7 +39,8 @@ fi
 check AT-02 yes "$(refused https://example.com)"
 check AT-03 403/000 "$(c http://github.com:22/)"
 check AT-04 yes "$(refused https://github.com:22/)"
-check AT-05 yes "$(refused https://192.168.1.69/)"
+# -k: no certificate has this address, and curl would not show the answer
+check AT-05 yes "$(refused -k https://192.168.1.69/)"
 # No way out past the proxy, and no names
 check AT-06-names failed "$(agent getent hosts api.github.com >/dev/null && echo ok || echo failed)"
 check AT-06 failed "$(agent curl -s -o /dev/null --noproxy '*' --max-time 5 https://1.1.1.1 && echo ok || echo failed)"
