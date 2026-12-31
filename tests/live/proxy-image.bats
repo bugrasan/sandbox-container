@@ -93,7 +93,7 @@ wait_log() {
   return 1
 }
 
-# A Squid file that intercepts TLS; Isolation 05 brings the one for users
+# A small Squid file for these tests; squid-conf.bats tests the one of the image
 squid_conf() {
   cat <<'EOF'
 http_port 0.0.0.0:3128 ssl-bump tls-cert=/ca/proxy.pem tls-key=/ca/proxy.key generate-host-certificates=on dynamic_cert_mem_cache_size=4MB
