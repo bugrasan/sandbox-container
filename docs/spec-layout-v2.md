@@ -491,10 +491,11 @@ The minimum version of Podman:
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
 - RL-06 Triggers (O15, O36, D22):
-  - `pull_request` and `push` to `main` with changes under `images/**`, `sbx-base/compose.yaml`, `sbx-base/compose.broker.yaml`, or the workflow: checks (RL-07), then build; push only on `push`
+  - `pull_request` and `push` to `main` or `feat/rust-port` with changes under `images/**`, `sbx-base/compose.yaml`, `sbx-base/compose.broker.yaml`, or the workflow: checks (RL-07), then build; push only on `push`
   - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: checks (RL-07), then build every image with `--no-cache` and push
-  - every run except `pull_request` checks the range from the head of the last successful run of the workflow on `main` (not a `pull_request` run) to its own head; without such a run, or when its commit is gone, from the parent of head
+  - every run except `pull_request` checks the range from the head of the last successful run of the workflow on its branch (not a `pull_request` run), or for the first run of a branch from the commit where it left `main`, to its own head; without such a run, or when its commit is gone, from the parent of head
     - so a failed run, a pending run that GitHub replaced in the concurrency group, or a scheduled rebuild never publishes an image change that the checks did not pass, and a push builds every image that changed since the last successful run
+  - `feat/rust-port` publishes an image only when its major differs from that on `main` (AD-96)
   - no build runs unless the checks succeed
 - RL-07 `.github/scripts/image-checks.sh <base sha> <head sha>` fails (exit 1, one `error:` line per problem) when (D24, O36, AC8):
   - the files of an image changed but its `VERSION` did not

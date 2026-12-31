@@ -1,6 +1,8 @@
 name: gh-test
 
 # Manual PR test matrix; the spec is docs/spec-gh-test.md
+# github.ref is the branch of this file: the default branch for a comment, the
+# chosen branch for a dispatch, such as feat/rust-port (AD-96)
 on:
   workflow_dispatch:
     inputs:
@@ -61,10 +63,10 @@ jobs:
       REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - name: Check out the default branch (scripts only)
+      - name: Check out the branch of this workflow (scripts only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Select cells
@@ -189,10 +191,10 @@ jobs:
           path: src
           persist-credentials: false
 
-      - name: Check out the default branch (scripts)
+      - name: Check out the branch of this workflow (scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.ref }}
           path: ci
           persist-credentials: false
 
@@ -271,10 +273,10 @@ jobs:
       CELLS: ${{ needs.setup.outputs.cells }}
       TRIGGER: ${{ needs.setup.outputs.trigger }}
     steps:
-      - name: Check out the default branch (scripts only)
+      - name: Check out the branch of this workflow (scripts only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Download the cell results

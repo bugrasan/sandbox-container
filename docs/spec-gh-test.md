@@ -19,7 +19,7 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 - All scripts are bash, start with `#!/usr/bin/env bash` and `set -euo pipefail`, and pass `shellcheck`
 - `gh-test-cells.sh` and `gh-test-report.sh` run on Linux only (setup and report jobs) and need no tool beyond bash and coreutils; no `jq`
 - `gh-test-install.sh`, `gh-test-deps.sh`, and `gh-test-run.sh` run on Linux and macOS; on macOS they run with the Homebrew bash after install
-- The setup and report jobs and the install step run the scripts from the default branch (trusted); only `gh-test-run.sh` executes code from the PR head, and it is also taken from the default branch
+- The setup and report jobs and the install step run the scripts from the branch of the workflow (trusted): the default branch for a comment, the chosen branch for a dispatch (AD-96); only `gh-test-run.sh` executes code from the PR head, and it comes from the same branch
 
 ## G2 – triggers
 
@@ -32,7 +32,9 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
   - only when `github.event.comment.author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR`, and the actor's repository permission (`gh api repos/<repo>/collaborators/<actor>/permission --jq .permission`) is `admin`, `maintain`, or `write`; otherwise `run=false` with a note in the job summary
   - any other comment starts no test job
 - There is no label trigger and no `pull_request` trigger
-- Both triggers require the workflow file on the default branch (GitHub rule)
+- Both triggers require the workflow file on the default branch (GitHub rule); a comment runs that file, a dispatch runs the file of the chosen branch
+- A PR against `feat/rust-port` needs a dispatch on that branch, because the scripts of `main` do not build the Rust binary (AD-96):
+  `gh workflow run gh-test.yaml --ref feat/rust-port -f pr=<n> -f cells=default`
 
 ## G3 – cells and selection
 
@@ -119,7 +121,7 @@ macOS (`none`):
 
 Dependency manifest (all cells):
 - a PR declares extra test tools in `tests/deps.tsv`, so a PR whose new tests need a new tool can be tested before it merges
-- the workflow passes the PR's file as `GH_TEST_DEPS_FILE=src/tests/deps.tsv`; the install script on the default branch reads it with `gh-test-deps.sh <file> <apt|brew>`, as data only: never sourced or run
+- the workflow passes the PR's file as `GH_TEST_DEPS_FILE=src/tests/deps.tsv`; the install script of the workflow branch reads it with `gh-test-deps.sh <file> <apt|brew>`, as data only: never sourced or run
 - format: one tool per line, `name<TAB>apt<TAB>brew`; `-` means no package on that platform; blank lines and lines that start with `#` are ignored
 - each field must match `^[a-z0-9]([a-z0-9+.@-]{0,62}[a-z0-9+])?$`, a line needs exactly three fields, and at most 100 entries are allowed; the last character is never `-`, which apt reads as remove; there is no allowlist (`docs/arch-decisions.md`, AD-47)
 - an invalid file prints one `<file>:<line>: <reason>` line per error to stderr and exits 1; nothing is printed for a file with any error, so nothing is installed and the install fails before it installs any package
@@ -189,7 +191,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - `permissions: {}` at the top; each job sets its own
 - `concurrency`: group `gh-test-<pr>` with `cancel-in-progress: true` for dispatch and matching `/gh-test` comments; every other event gets a unique group (`gh-test-ignore-<run id>`) so an unrelated comment never cancels a run
 - Job `setup` (`ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
-  - checks out the default branch (scripts only)
+  - checks out the branch of the workflow (scripts only)
   - for comments: runs `gh-test-cells.sh --comment` with the body passed through an env variable, never inlined into the script; a non-matching comment or a non-allowed author ends with `run=false`
   - resolves the PR with `gh api`: refuses when the PR is not open or its head repo is not this repo (fork), with a clear message in the job summary
   - outputs `run`, `pr`, `sha`, `cells`, `matrix`, `trigger`
@@ -197,8 +199,8 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - this step has `continue-on-error: true`, so a reporting failure never blocks the tests
 - Job `test` (`needs: setup`, `if: run == 'true'`, matrix from setup, `fail-fast: false`, `runs-on: ${{ matrix.runner }}`, 30 min; `contents: read`)
   - checks out the PR head SHA into `src` with `persist-credentials: false`
-  - checks out the default branch into `ci` for the scripts
-  - runs `ci/sbxctr.sh doctor` (the default-branch copy) into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49); no PR code runs before the install step, which holds the token
+  - checks out the branch of the workflow into `ci` for the scripts
+  - runs `ci/sbxctr.sh doctor` (the copy of that branch) into `$RUNNER_TEMP/gh-test-out/doctor-before.txt` (`continue-on-error`; a diagnostic, never a gate; `docs/arch-decisions.md`, AD-49); no PR code runs before the install step, which holds the token
   - runs `ci/.github/scripts/gh-test-install.sh <runtime>` with `GH_TEST_DEPS_FILE=src/tests/deps.tsv` (`continue-on-error` so the run step still writes a result; the run step learns the failure through an env flag)
   - builds the PR head with `cargo` (`continue-on-error`): the release build, and on unit cells also the build of the bats suite; the runner images bring `rustup`, which installs the toolchain of `rust-toolchain.toml`; a PR without `Cargo.toml` skips this
   - runs `doctor` of that build into `doctor-after.txt` (`continue-on-error`)
