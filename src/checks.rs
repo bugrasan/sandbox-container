@@ -387,9 +387,11 @@ impl App {
                 self.ui.failed = true;
             }
         }
-        // without the values of sbxctr.toml the checks would report wrong problems
-        let usable = |f: &str| config::parse(f, Scope::Project).is_ok();
-        if !a.user && !self.root.is_empty() && usable(&self.project_file()) {
+        // without the values of the files the checks would report wrong problems
+        let usable = config::parse(&self.project_file(), Scope::Project).is_ok()
+            && (a.project
+                || config::syntax_error(&config::user_config_path(), Scope::User).is_none());
+        if !a.user && !self.root.is_empty() && usable {
             self.enter_project()?;
             self.need_base()?;
             self.validate_project()?;

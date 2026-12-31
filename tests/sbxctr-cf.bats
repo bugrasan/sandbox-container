@@ -986,7 +986,7 @@ hint: put the value in double quotes" ]
   mv "$DEMO" "$TMP/My.App"
   cd "$TMP/My.App"
   local toml
-  for toml in '# none' '[project]\nname = ""' '[project]\nname = "Bad Name"' '[project]\nname = Bad'; do
+  for toml in '# none' '[project]\nname = ""' '[project]\nname = "Bad Name"' '[project]\nname = 1.5'; do
     printf "$toml\n" >sbxctr.toml
     run --separate-stderr "$SCRIPT" config gen --project --dry-run
     [ "$status" -eq 0 ]
@@ -1285,6 +1285,26 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error "mnt-workspaces/nowhere missing" \
     "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "S4 validate: a user file that is not valid TOML is the only error, and no default is checked" {
+  mkdir -p "${USER_CFG%/*}"
+  printf '[user]\ncode_dir = ~/code\n' >"$USER_CFG"
+  set_mounts .nope
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$USER_CFG:2 Error invalid TOML: "* ]]
+  [ "$(error_count)" -eq 1 ]
+}
+
+@test "S4 S13.5 gen --project --force keeps a file that is not valid TOML, as its name is unknown" {
+  write_proj '[project]' 'name = "other"' 'runtime = podman'
+  local before
+  before=$(cat "$PROJ_CFG")
+  run --separate-stderr "$SCRIPT" config gen --project --force
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "sbxctr.sh: error: $PROJ_CFG:3: invalid TOML: "* ]]
+  [ "$(cat "$PROJ_CFG")" = "$before" ]
 }
 
 @test "CF-51 validate runs every check: a user file error, then the rest" {

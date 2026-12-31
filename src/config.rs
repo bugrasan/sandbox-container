@@ -396,6 +396,15 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
     Ok(r.out)
 }
 
+/// The syntax error of a file (S4), for a command that reads the values quietly:
+/// it would go on with the defaults
+pub fn syntax_error(file: &str, scope: Scope) -> Option<Warning> {
+    match parse(file, scope) {
+        Err(Problem::Syntax(w)) => Some(w),
+        _ => None,
+    }
+}
+
 /// The unknown sections or keys of a file with their lines
 #[derive(Default)]
 struct Unknown {

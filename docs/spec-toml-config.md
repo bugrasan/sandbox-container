@@ -109,7 +109,8 @@ The crate `toml_edit` reads the whole file (AD-101), so everything that TOML all
 A file that is not valid TOML gives no value at all, for example with `runtime = podman`, a string without its end, or a section or key that appears twice:
 
 - a command that needs its values stops with `<file>:<n>: invalid TOML: <reason of the crate>`, because it would run with wrong settings; this holds for `down` too
-- `config validate` reports it as an `Error` line, and skips the project checks when it is `sbxctr.toml`
+- `config validate` reports it as an `Error` line, and skips the project checks; with `--project`, only `sbxctr.toml` counts
+- `doctor` reports it as an `Error` line, and `config gen --project` stops, as the name in the file is unknown
 - the hint says to correct the line
 
 Valid TOML with a wrong meaning gives a warning `<file>:<n>: <reason>` with a hint; the key is skipped, and the others stay (AD-08):

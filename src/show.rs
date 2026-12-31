@@ -200,9 +200,14 @@ impl App {
     }
 
     /// S13.5: the name that config gen --project writes: the current valid one,
-    /// else the suggestion of WS-07, which can be empty
+    /// else the suggestion of WS-07, which can be empty. A file that is not valid
+    /// TOML can hold a name, and another one would leave its containers behind
     fn gen_name(&mut self) -> Result<String> {
-        self.load_file(&self.project_file(), Scope::Project, Report::Quiet)?;
+        let file = self.project_file();
+        if let Some(w) = config::syntax_error(&file, Scope::Project) {
+            return Err(fail_hint(format!("{}: {}", w.place, w.text), w.hint));
+        }
+        self.load_file(&file, Scope::Project, Report::Quiet)?;
         Ok(self
             .read_name()
             .unwrap_or_else(|_| suggest_name(sys::basename(&self.root))))
