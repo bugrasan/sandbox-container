@@ -204,7 +204,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - builds the PR head with `cargo` (`continue-on-error`): the release build, and on unit cells also the build of the bats suite; the runner images bring `rustup`, which installs the toolchain of `rust-toolchain.toml`; a PR without `Cargo.toml` skips this
   - runs `doctor` of that build into `doctor-after.txt` (`continue-on-error`)
   - runs `ci/.github/scripts/gh-test-run.sh`
-  - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`
+  - uploads `<out>` as artifact `gh-test-<slug>` with `if: always()`; a repeated job (`gh run rerun <run id> --failed`) replaces it
 - Job `report` (`needs: [setup, test]`, `if: !cancelled() && run == 'true'`, `ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
   - downloads all `gh-test-*` artifacts; `gh-test-collect.sh <artifacts dir> <results dir> "<ids>"` moves each into its own folder named after the slug
     - `actions/download-artifact` extracts a single artifact directly into the target folder, so its slug comes from the `cell` line of its `meta`; a cell that is not part of the run is left out

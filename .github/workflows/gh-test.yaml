@@ -253,6 +253,9 @@ jobs:
           name: gh-test-${{ matrix.slug }}
           path: ${{ runner.temp }}/gh-test-out
           if-no-files-found: ignore
+          # A repeated job replaces the result of the first try, else the
+          # report still shows the failure
+          overwrite: true
 
   report:
     needs: [setup, test]
