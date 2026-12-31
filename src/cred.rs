@@ -20,6 +20,11 @@ use crate::ui::Kind;
 /// secret
 fn one_name(args: &[String]) -> Result<&str> {
     match args {
+        // a path would lead out of the folders
+        [name] if name.contains('/') => Err(usage_hint(
+            "a credential is a name, not a path",
+            format!("run '{} cred list' to see the names", prog()),
+        )),
         [name] => Ok(name),
         [] => Err(usage("credential required")),
         _ => Err(usage_hint(
@@ -198,8 +203,8 @@ impl App {
                 .problems(&definitions::conflicts(&all, &reserved()))?;
             sys::mkdir(&place.enabled)?;
             let link = format!("{}/{name}.toml", place.enabled);
-            // short between neighbours, so that both folders can move together
-            // but one of them can be a link to another place
+            // short between neighbours, so that both folders can move together; one of
+            // them can be a link to another place
             let near = |p: &str| sys::parent(&sys::real(p));
             let target = match near(&available) == near(&place.enabled) {
                 true => format!("../{}/{name}.toml", sys::basename(&sys::real(&available))),

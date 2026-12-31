@@ -426,7 +426,11 @@ refused() {
   [ ! -e "$ENABLED/other.toml" ]
   run -1 --separate-stderr "$SCRIPT" cred enable nobody
   [[ $stderr == *"error: there is no credential file $AVAILABLE/nobody.toml"*"run 'sbxctr.sh cred list'"* ]]
-  run -1 "$SCRIPT" cred enable ../x
+  # a path does not lead out of the folder
+  ln -s nowhere "$USERDIR/x.toml"
+  run -2 --separate-stderr "$SCRIPT" cred disable ../x
+  [[ $stderr == *'error: a credential is a name, not a path'* ]]
+  [ -L "$USERDIR/x.toml" ]
   own mine a.example.org
   cp "$AVAILABLE/mine.toml" "$ENABLED/"
   run -1 --separate-stderr "$SCRIPT" cred disable mine
