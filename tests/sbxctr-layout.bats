@@ -1847,6 +1847,9 @@ Sandbox (see 'sbxctr help pm'):
 Config (see 'sbxctr help config'):
   config         show, generate, and validate config and policy files
 
+Credentials (see 'sbxctr help cred'):
+  cred           give the agent logins without their secrets
+
 Other:
   completion     print or install shell completion for bash or zsh
   install        install sbxctr.sh, the sbxctr link, aliases, and completion
@@ -1856,7 +1859,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), pm (alias podman)
+Groups: config (alias cf), cred (alias credential), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run 'sbxctr help <group>' for the commands of a group.
 EOF

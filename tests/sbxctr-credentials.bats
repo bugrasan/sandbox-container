@@ -531,59 +531,70 @@ refused() {
 # answer the question for the secret, or that of an age that hangs. Prints what the
 # terminal shows, the exit status, and whether the terminal shows input after it
 on_terminal() {
+  # the shell keeps the terminal, as macOS closes it with its first program; a
+  # trap, so that Ctrl-C ends only the command
+  cat >"$TMP/term.sh" <<'SH'
+trap : INT
+[ "$1" != hang ] || export STUB_AGE_HANG=1
+"$SCRIPT" cred set claude
+echo "exit $?"
+case " $(stty -a | tr '\n;' '  ') " in
+  *' -echo '*) echo 'echo off' ;;
+  *) echo 'echo on' ;;
+esac
+SH
   cat >"$TMP/term.py" <<'PY'
-import fcntl, os, pty, select, signal, subprocess, sys, termios, time
-hang, keys = sys.argv[1], sys.argv[2].encode().decode("unicode_escape").encode()
-main, term = pty.openpty()
-def own_terminal():
-    os.setsid()
+import os, pty, select, signal, sys, time
+script, mode = sys.argv[1], sys.argv[2]
+keys = sys.argv[3].encode().decode("unicode_escape").encode()
+pid, fd = pty.fork()
+if pid == 0:
     # a job in the background, as in CI, ignores INT, and its children too
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-env = dict(os.environ, **({"STUB_AGE_HANG": "1"} if hang == "hang" else {}))
-p = subprocess.Popen([os.environ["SCRIPT"], "cred", "set", "claude"],
-                     stdin=term, stdout=term, stderr=term, env=env, preexec_fn=own_terminal)
-out, want, end = b"", b"passphrase:" if hang == "hang" else b"not shown", time.time() + 15
-while p.poll() is None and time.time() < end:
-    if select.select([main], [], [], 0.1)[0]:
-        out += os.read(main, 4096)
+    os.execvp("bash", ["bash", script, mode])
+want = b"passphrase:" if mode == "hang" else b"not shown"
+out, end = b"", time.time() + 20
+while time.time() < end and b"echo o" not in out:
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            got = os.read(fd, 4096)
+        except OSError:
+            break
+        if not got:
+            break
+        out += got
     if want and want in out:
         time.sleep(0.3)
-        os.write(main, keys)
+        os.write(fd, keys)
         want = b""
-while select.select([main], [], [], 0.2)[0]:
-    out += os.read(main, 4096)
-echo = bool(termios.tcgetattr(term)[3] & termios.ECHO)
+os.kill(pid, signal.SIGKILL)
 print(out.decode(errors="replace").replace("\r", ""))
-print("exit", p.poll(), "echo", echo)
-if p.poll() is None:
-    p.kill()
 PY
-  run -0 python3 -I "$TMP/term.py" "$@"
+  run -0 timeout 30 python3 -I "$TMP/term.py" "$TMP/term.sh" "$@"
 }
 
 @test "TK-14 on a terminal, the secret is not shown, and several lines are refused" {
   on_terminal go "$SECRET\\n"
-  [[ $output == *'Updated'*'exit 0 echo True' && $output != *SECRET* ]]
+  [[ $output == *'Updated'*$'exit 0\necho on'* && $output != *SECRET* ]]
   grep -q "$SECRET" "$AGE"
   on_terminal go "SECRET\\nSECOND\\n"
-  [[ $output == *'the input has more than one line'*'exit 1 echo True' && $output != *SECOND* ]]
+  [[ $output == *'the input has more than one line'*$'exit 1\necho on'* && $output != *SECOND* ]]
 }
 
 @test "TK-14 a secret longer than a line of the terminal is not cut, and can be corrected" {
   local long
   long=$(printf 'a%.0s' {1..6000})
   on_terminal go "${long}x\\x7f\\n"
-  [[ $output == *'exit 0 echo True' ]]
+  [[ $output == *$'exit 0\necho on'* ]]
   grep -qx "secret = \"$long\"" "$AGE"
 }
 
 @test "TK-14 Ctrl-C at the question for the secret ends the command" {
   on_terminal go '\x03'
-  [[ $output == *'exit 130 echo True' ]]
+  [[ $output == *$'exit 130\necho on'* ]]
 }
 
 @test "TK-14 Ctrl-C while age asks ends both, and the terminal shows input again" {
   on_terminal hang '\x03'
-  [[ $output == *'exit 130 echo True' ]]
+  [[ $output == *$'exit 130\necho on'* ]]
 }
