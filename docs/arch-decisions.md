@@ -1704,6 +1704,7 @@ Decision:
 - Another path or format of these files needs a new major version of the image: a mount that misses its place would leave the default hosts in use without a message
 - `squid.conf` ends the TLS connection of the agent and opens a new one that is checked with the public CAs. It refuses, in this order: ports other than 443, requests without TLS, hosts that are not in the list, and private addresses, also for an allowed name. A comment marks the place for the token rules
 - `sbxctr` checks each host and always writes the file for Squid itself: Squid accepts a URL without a message and never matches it, and it stops on a host that another entry covers (`.a.org` and `a.org`)
+- WebSocket connections to allowed hosts work (`http_upgrade_request_protocols`); by default, Squid drops their `Upgrade` header. The rules apply to the request that opens one; the log has this request, not what follows. An allowed host can get any data over HTTPS anyway, so blocking them would protect little
 - The log has time, client, status, size, method, and URL without the query string; no headers. Connections without a request, such as the health check, are left out
 - The log folder `/tmp/log` gets a file system of its own in memory, with 16 MB. When it is full, Squid drops new lines there, the lines on stdout go on, and `/tmp` keeps its space for certificates
 
@@ -1714,7 +1715,7 @@ Rejected:
 Consequences:
 - `update` shows a new version of the image, not the changed rules; `CHANGELOG.md` names a change of the rules or of the default hosts
 - A project without its own list gets the default hosts of its image, so a new image can change them
-- Tools that accept only the certificate of their vendor, or that need HTTP/2, fail, as the proxy decrypts every connection; so do WebSocket connections, because Squid drops the `Upgrade` header
+- Tools that accept only the certificate of their vendor, or that need HTTP/2, fail, as the proxy decrypts every connection
 - A host in the LAN needs an own `squid.conf`
 - `tests/live/squid-conf.bats` checks the rules with stub servers
 - `sbxctr` does not use the files of the image yet: it still mounts `sbx-base/squid.conf` over them until it brings the CA and the network

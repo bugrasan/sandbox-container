@@ -159,6 +159,19 @@ refused() {
   }
 }
 
+# websocket <host> <path> [header]: asks for a WebSocket through the proxy, then
+# sends a line; prints everything that comes back
+websocket() {
+  {
+    printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' "$2" "$1"
+    printf 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eA==\r\n%s\r\n' "${3:+$3$'\r\n'}"
+    sleep 1
+    echo secret-frame
+    sleep 1
+  } | timeout 20 openssl s_client -quiet -verify_quiet -verify_return_error \
+    -CAfile "$CERTS/proxy.pem" -proxy "$ADDRESS" -connect "$1:443" -servername "$1" 2>&1
+}
+
 @test "the image works without a mount except the CA, and Squid gives no warning" {
   rm "$HOSTS"
   start_proxy
@@ -227,6 +240,19 @@ refused() {
   for s in ok other; do
     for p in sni host connect; do [ -z "$(got "$s" "/$PROXY/$p")" ]; done
   done
+}
+
+@test "a WebSocket works to an allowed host only, and the log has its start" {
+  start_proxy
+  run websocket ok.test "/$PROXY/ws?key=secret-query"
+  [[ $output == *'HTTP/1.1 101 '*'echo secret-frame'* ]]
+  run websocket denied.test "/$PROXY/ws"
+  [[ $output == *' 403 '* && $output != *' 101 '* && $output != *echo* ]]
+  run websocket lan.test "/$PROXY/ws"
+  [[ $output == *' 403 '* && $output != *' 101 '* && $output != *echo* ]]
+  [ -z "$(got other "/$PROXY/ws")$(got lan "/$PROXY/ws")" ]
+  wait_log "$PROXY" "/101 [0-9]+ GET https://ok.test/$PROXY/ws"
+  run ! grep secret <<<"$(podman logs "$PROXY" 2>&1)"
 }
 
 @test "a server with a certificate of an unknown CA is refused" {
@@ -308,6 +334,11 @@ EOT
   run -0 get "https://wide.test/$PROXY/other" -H 'Authorization: Bearer client'
   run got ok "/$PROXY/other"
   [[ -n $output && $output != *Authorization* ]]
+  # a WebSocket gets the same treatment
+  run websocket ok.test "/$PROXY/ws" 'Authorization: Bearer client'
+  [[ $output == *'echo secret-frame'* ]]
+  run got ok "/$PROXY/ws"
+  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
   refused "http://ok.test/$PROXY/plain"
   [ -z "$(got ok "/$PROXY/none")$(got ok "/$PROXY/plain")" ]
 }
