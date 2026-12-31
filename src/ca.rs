@@ -198,6 +198,14 @@ fn put(file: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Removes a file or a link; a missing one is fine
+fn remove(file: &str) -> Result<()> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        r => r.or_fail(format!("cannot remove {file}")),
+    }
+}
+
 fn mode(path: &str) -> Result<u32> {
     let m = std::fs::metadata(path).or_fail(format!("cannot read {path}"))?;
     Ok(m.permissions().mode() & 0o777)
@@ -226,18 +234,26 @@ fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
     lock.lock().or_fail(format!("cannot lock {dir}"))?;
 
     let (key_file, cert_file) = (format!("{dir}/{KEY_FILE}"), format!("{dir}/{CERT_FILE}"));
-    if mode(dir)? & 0o077 != 0 {
-        if !replace {
-            return Err(fail_hint(
-                format!("other users can open {dir}, so they can know the key of the CA"),
-                replace_hint(),
-            ));
-        }
+    let files = [&key_file, &cert_file];
+    let old_mode = mode(dir)?;
+    let open = old_mode & 0o077 != 0;
+    if replace {
         sys::chmod(dir, DIR_MODE).or_fail(format!("cannot change the mode of {dir}"))?;
-        // they can still have the old files open, or have put links there
-        for f in [&key_file, &cert_file] {
-            sys::remove_tree(f);
+        // others can still have the old files open; a link leads out of the folder
+        for f in files.into_iter().filter(|f| open || sys::is_link(f)) {
+            if let Err(e) = remove(f) {
+                // the mode is the only sign that others could know the key
+                let _ = sys::chmod(dir, old_mode);
+                return Err(e);
+            }
         }
+    } else if open {
+        return Err(fail_hint(
+            format!("other users can open {dir}, so they can know the key of the CA"),
+            replace_hint(),
+        ));
+    } else if let Some(f) = files.into_iter().find(|f| sys::is_link(f)) {
+        return Err(fail_hint(format!("{f} is a symlink"), replace_hint()));
     }
     let new = replace || !sys::exists(&key_file);
     let ca = if new {
@@ -426,6 +442,43 @@ mod tests {
             let e = load(&dir, replace).err().unwrap().to_string();
             assert!(e.ends_with("/ca is a symlink"), "{e}");
         }
+    }
+
+    #[test]
+    fn no_file_is_a_link() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        for f in [KEY_FILE, CERT_FILE] {
+            let (file, elsewhere) = (format!("{dir}/{f}"), format!("{dir}/../{f}"));
+            fs::rename(&file, &elsewhere).unwrap();
+            let old = fs::read_to_string(&elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+            let e = load(&dir, false).err().unwrap().to_string();
+            assert!(e.ends_with(&format!("{f} is a symlink")), "{e}");
+            load(&dir, true).unwrap();
+            assert!(!sys::is_link(&file));
+            assert_eq!(fs::read_to_string(&elsewhere).unwrap(), old);
+        }
+    }
+
+    #[test]
+    fn a_failed_replace_keeps_the_sign_of_an_open_folder() {
+        let (_d, dir) = folder();
+        // a folder in place of the file cannot be removed as a file
+        fs::create_dir_all(format!("{dir}/{KEY_FILE}")).unwrap();
+        sys::chmod(&dir, 0o755).unwrap();
+        let e = load(&dir, true).err().unwrap().to_string();
+        assert!(e.contains("cannot remove "), "{e}");
+        assert_eq!(mode(&dir).unwrap(), 0o755);
+    }
+
+    #[test]
+    fn replace_repairs_a_folder_that_you_cannot_enter() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        sys::chmod(&dir, 0o600).unwrap();
+        load(&dir, true).unwrap();
+        assert_eq!(mode(&dir).unwrap(), 0o700);
     }
 
     #[test]
