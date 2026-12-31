@@ -60,7 +60,7 @@ teardown() {
   fi
   local c
   # one by one: a missing container must not keep the others
-  for c in agent proxy broker other; do
+  for c in agent proxy other; do
     podman rm -f -t 0 -v "$NAME.$c" >/dev/null 2>&1 || true
   done
   podman volume rm -f "$NAME-vol" >/dev/null 2>&1 || true
@@ -69,8 +69,8 @@ teardown() {
 
 # --- helpers ---
 
-# Starts a new agent container with the user, home folder, and ID mapping of
-# compose.yaml and compose.podman.yaml, without a service; $@ are more options
+# Starts a new agent container with the user, home folder, and ID mapping
+# that sbxctr gives it; $@ are more options
 agent_with() {
   podman rm -f -t 0 "$NAME.agent" >/dev/null 2>&1 || true
   podman run -d --name "$NAME.agent" --network none --cap-drop ALL \
@@ -85,7 +85,7 @@ start_agent() {
   agent_with -v "$DIR/mnt-home/.claude:/home/vscode/.claude" -v "$NAME-vol:/run/vol"
 }
 
-# Starts container $1 as compose does for proxy and broker: read-only, with
+# Starts container $1 as sbxctr does for the proxy: read-only, with
 # /tmp in memory
 service() {
   podman run -d --name "$NAME.$1" --network none --cap-drop ALL --read-only \
@@ -93,11 +93,6 @@ service() {
 }
 
 stop() { podman stop -t 0 "$NAME.$1" >/dev/null; }
-
-broker_on() {
-  sed -i.bak 's/^\[broker\]$/&\
-enabled = "on"/' sbxctr.toml
-}
 
 # The mode of file $1; GNU stat on Linux, BSD stat on macOS
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -290,16 +285,6 @@ big_file() { in_agent 'head -c 1500000000 /dev/zero >~/big'; }
   refused 'its files in /tmp are gone'
 }
 
-@test "KP-12 the broker is copied with the warning about a live token" {
-  broker_on
-  service broker
-  podman exec "$NAME.broker" sh -c 'mkdir -m 700 /tmp/broker; echo token >/tmp/broker/token'
-  keep --service broker /tmp/broker
-  kept
-  [ "$(cat "$COPY/tmp/broker/token")" = token ]
-  [[ $stderr == *'live GitHub token'* ]]
-}
-
 @test "KP-07 a removed container is an error" {
   start_agent
   podman rm -f -t 0 "$NAME.agent" >/dev/null
@@ -312,14 +297,14 @@ big_file() { in_agent 'head -c 1500000000 /dev/zero >~/big'; }
 @test "KP-01 keep without a path prints its help, also outside a project" {
   local want words
   want=$("$SBXCTR" help keep)
-  [ "$want" = 'Usage: sbxctr.sh keep [--service agent|proxy|broker] [--force] <path>...
+  [ "$want" = 'Usage: sbxctr.sh keep [--service agent|proxy] [--force] <path>...
 
 Copy files and folders of a container to a new folder in sbx-keep/.
 A path is absolute, or relative to the home folder of the agent.
 A copy can hold credentials.
 
 Options:
-  --service <name>          service: agent (default), proxy, or broker
+  --service <name>          service: agent (default) or proxy
   --force                   allow folders that also hold files of the image
   --console <form>          output form: auto, tty, or plain
   -h, --help                show this help
@@ -361,13 +346,9 @@ runtime = "docker"/' sbxctr.toml
   refused 'dk (Docker) is not implemented yet'
 }
 
-@test "KP-02 the broker is refused while it is off, as in exec" {
-  local want
-  run --separate-stderr "$SBXCTR" exec --service broker true
-  want=$stderr
+@test "KP-02 an unknown service is refused, as in exec" {
   keep --service broker /tmp/broker
-  [ "$stderr" = "$want" ]
-  refused broker
+  usage "unknown service 'broker'"
 }
 
 @test "KP-03 keep needs no sbx-base/" {
@@ -412,7 +393,7 @@ runtime = "docker"/' sbxctr.toml
   done
 }
 
-@test "KP-04 proxy and broker take only absolute paths" {
+@test "KP-04 the proxy takes only absolute paths" {
   local p
   for p in log '~/log' ./tmp ''; do
     keep --service proxy "$p"
@@ -510,9 +491,9 @@ runtime = "docker"/' sbxctr.toml
 }
 
 @test "KP-06 the containers of another project folder with the same name are refused" {
-  mkdir -p "$BATS_TEST_TMPDIR/other/sbx-base"
-  podman create --name "$NAME.other" --label "com.docker.compose.project=$NAME" \
-    --label "com.docker.compose.project.working_dir=$BATS_TEST_TMPDIR/other/sbx-base" \
+  mkdir -p "$BATS_TEST_TMPDIR/other"
+  podman create --name "$NAME.other" --label "sbxctr.project=$NAME" \
+    --label "sbxctr.root=$BATS_TEST_TMPDIR/other" \
     "$IMAGE" true >/dev/null
   keep .copilot
   refused "the name '$NAME' is in use by $BATS_TEST_TMPDIR/other"
@@ -673,7 +654,7 @@ CONF
 
 # --- output (KP-12) ---
 
-@test "KP-12 the messages for a running and a stopped proxy, and a stopped broker" {
+@test "KP-12 the messages for a running and a stopped proxy" {
   service proxy
   keep --service proxy /etc/apt
   kept
@@ -686,15 +667,6 @@ CONF
   keep --service proxy /etc/apt
   kept
   [ -z "$stderr" ]
-  broker_on
-  service broker
-  stop broker
-  keep --service broker /etc/apt
-  kept
-  [ "$(warnings)" -eq 1 ]
-  [[ $stderr == *'the copy can hold a live GitHub token'* ]]
-  keep --service broker /tmp
-  refused 'its files in /tmp are gone'
 }
 
 @test "KP-05 KP-13 the home folder rules of the agent do not count for the proxy" {
@@ -743,9 +715,8 @@ Next steps:
   cp -a $CHOME/d mnt-home/d
   mkdir -p mnt-home/.config
   cp -a $CHOME/.config/foo mnt-home/.config/foo
-  sbxctr.sh shadow compose.mounts.yaml
-  # add these lines to sbx-local/compose.mounts.yaml:
-  #   - "../mnt-home/.config/foo:/home/vscode/.config/foo"
+  # add these lines to mounts in [agent] of sbxctr.toml:
+  #   ".config/foo:/home/vscode/.config/foo",
   sbxctr.sh config mounts
   sbxctr.sh up
 WANT
@@ -754,16 +725,15 @@ WANT
   [ -z "$(steps)" ]
 }
 
-@test "KP-13 a cd line outside the root, no shadow with a mounts file, one mkdir per folder" {
+@test "KP-13 a cd line outside the root, no config mounts without a top entry, one mkdir per folder" {
   start_agent
   in_agent 'mkdir -p ~/.config/foo ~/.local/share/a ~/.local/share/b'
-  cp sbx-base/compose.mounts.yaml sbx-local/
   mkdir -p mnt-home/.config
   run --separate-stderr bash -c 'cd mnt-workspaces && "$SBXCTR" keep .config/foo .local/share/a .local/share/b'
   kept
   [ "$(steps | head -n 1)" = "  cd $DIR" ]
   [ "$(steps | grep mkdir)" = '  mkdir -p mnt-home/.local/share' ]
-  steps_lack 'shadow|config mounts'
+  steps_lack 'config mounts'
 }
 
 @test "KP-13 no cp for an entry that exists or has a symlink above it in mnt-home/" {
@@ -789,14 +759,14 @@ WANT
   steps | grep -q '# mnt-home is a symlink; move it away first'
 }
 
-@test "KP-13 a name that a mount line cannot hold gets a comment instead" {
+@test "KP-13 a name that a mount cannot hold gets a comment instead" {
   local n
   start_agent
-  in_agent 'mkdir -p ~/"a:b" ~/"a\"b" ~/"a\\b" ~/"a\$b" ~/".config/a:b"'
-  for n in 'a:b' 'a"b' 'a\b' 'a$b' '.config/a:b'; do
+  in_agent 'mkdir -p ~/"a:b" ~/"a\\b" ~/".config/a:b"'
+  for n in 'a:b' 'a\b' '.config/a:b'; do
     keep "$n"
     kept
-    steps | grep -q '^  # .* a mount line cannot hold' || { echo "$n: $output" >&2; return 1; }
+    steps | grep -q '^  # .* a mount cannot hold' || { echo "$n: $output" >&2; return 1; }
     steps_lack '^  [^#]'
   done
 }
@@ -820,12 +790,19 @@ WANT
   kept
   # every printed command but up; the comments are lines that the user adds
   steps >all
-  { grep -E '^  (mkdir|cp|sbxctr\.sh shadow) ' all; echo 'sed -n "s/^  #   - /      - /p" all >>sbx-local/compose.mounts.yaml'
-    grep -E '^  sbxctr\.sh config mounts$' all; } >run
-  PATH=$SRC:$PATH bash -e run
+  sed -n 's/^  #   \("\)/  \1/p' all >lines
+  sed -i.bak '/^\[agent\]$/{
+a\
+mounts = [
+r lines
+a\
+]
+}' sbxctr.toml
+  grep -E '^  (mkdir|cp|sbxctr\.sh config mounts)' all >run
+  PATH=${SBXCTR%/*}:$PATH bash -e run
   while read -r l; do
-    mounts+=(-v "$DIR/${l#../}")
-  done < <(sed -n 's/^ *- "\(\.\.\/mnt-home\/[^"]*\)".*/\1/p' sbx-local/compose.mounts.yaml)
+    mounts+=(-v "$DIR/mnt-home/$l")
+  done < <(sed -n 's/^  "\([^"]*:\/home\/vscode\/[^"]*\)",$/\1/p' sbxctr.toml)
   printf '%s\n' "${mounts[@]}" | grep -qx "$DIR/mnt-home/d:/home/vscode/d"
   printf '%s\n' "${mounts[@]}" | grep -qx "$DIR/mnt-home/.config/foo:/home/vscode/.config/foo"
   agent_with "${mounts[@]}"
@@ -836,13 +813,12 @@ WANT
 
 # --- no other effect (KP-14) ---
 
-@test "KP-14 the container, mnt-home/, and the mounts file stay the same" {
+@test "KP-14 the container, mnt-home/, and sbxctr.toml stay the same" {
   local f='{{.Id}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}' before files
   sum() { find mnt-home sbx-local sbxctr.toml -type f -exec cksum {} + | sort; }
   start_agent
   in_agent 'mkdir -p ~/d ~/.config/foo'
   mkdir mnt-home/d
-  cp sbx-base/compose.mounts.yaml sbx-local/
   before=$(podman inspect --format "$f" "$NAME.agent")
   files=$(sum)
   keep d .config/foo

@@ -51,8 +51,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart broker-restart broker-check test"
+  WORD1="init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
+  PM_WORDS="build up ps stop start down proxy-restart test"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts"
 }
@@ -593,7 +593,7 @@ bash_names() {
   gen_completion
   local c
   for c in up "pm build" "podman ps" stop start "pm down" proxy-restart \
-    broker-restart broker-check "pm test" "config show" "cf path" "cf keys"; do
+    "pm test" "config show" "cf path" "cf keys"; do
     check_line "$c --con" --console
     check_line "$c --console " auto tty plain
   done
@@ -606,22 +606,22 @@ bash_names() {
   check_line "pm --console "
 }
 
-@test "CO-07 exec offers --service and --help; --service takes agent|proxy|broker" {
+@test "CO-07 exec offers --service and --help; --service takes agent|proxy" {
   gen_completion
   check_line "exec " --service --help
   check_line "exec --s" --service
-  check_line "exec --service " agent proxy broker
-  check_line "exec --service b" broker
+  check_line "exec --service " agent proxy
+  check_line "exec --service p" proxy
   check_line "exec --service a" agent
   check_line "exec --service p" proxy
 }
 
-@test "KP-01 CO-07 keep offers its options; --service takes agent|proxy|broker" {
+@test "KP-01 CO-07 keep offers its options; --service takes agent|proxy" {
   gen_completion
   check_line "k" keep
   check_line "keep " --service --force --console --help
-  check_line "keep --service " agent proxy broker
-  check_line "keep --service b" broker
+  check_line "keep --service " agent proxy
+  check_line "keep --service p" proxy
   check_line "keep --console " auto tty plain
   check_line "keep --service proxy --force " --console --help
   check_line "pm k"
@@ -664,31 +664,10 @@ bash_names() {
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --unsafe --max-runtime --revoke-grace --console --help
-    check_line "$g up --build " --unsafe --max-runtime --revoke-grace --console --help
+    check_line "$g up " --build --console --help
+    check_line "$g up --build " --console --help
     check_line "$g ps " --console --help
     check_line "$g p" ps proxy-restart
-    check_line "$g broker-c" broker-check
-    check_line "$g broker-check " --console --help
-  done
-}
-
-@test "CO-07 the run options of up, start, and broker-restart (CMD-32)" {
-  gen_completion
-  local g c
-  # pm and podman share one completion branch; the test above covers podman
-  for g in "" "pm "; do
-    check_line "${g}up " --build --unsafe --max-runtime --revoke-grace --console --help
-    check_line "${g}up --max-runtime 2h " --build --unsafe --revoke-grace --console --help
-    check_line "${g}up --build --revoke-grace 600 " --unsafe --max-runtime --console --help
-    check_line "${g}up --max-runtime=2h --revoke-grace=600 --unsafe " --build --console --help
-    for c in start broker-restart; do
-      check_line "${g}$c " --max-runtime --revoke-grace --console --help
-      check_line "${g}$c --max-runtime 2h " --revoke-grace --console --help
-      check_line "${g}$c --revoke-grace=600 " --max-runtime --console --help
-      check_line "${g}$c --max" --max-runtime
-      check_line "${g}$c --rev" --revoke-grace
-    done
   done
 }
 
@@ -702,21 +681,6 @@ bash_names() {
   done
 }
 
-@test "CO-07 the run options complete no values and stay off other commands" {
-  gen_completion
-  local c
-  check_line "up --max-runtime "
-  check_line "start --revoke-grace "
-  check_line "broker-restart --max-runtime "
-  check_line "pm up --revoke-grace "
-  for c in ps stop proxy-restart broker-check test; do
-    check_line "$c " --console --help
-    check_line "pm $c " --console --help
-  done
-  check_line "build --pull " --console --help
-  check_line "pm build --pull " --console --help
-}
-
 @test "V7-21 build and pm build offer --pull and --help" {
   gen_completion
   local g
@@ -726,14 +690,11 @@ bash_names() {
   done
 }
 
-@test "CO-07 V7-15 top-level up offers --build and --unsafe, other commands --help" {
+@test "CO-07 V7-15 top-level up offers --build, other commands --help" {
   gen_completion
-  check_line "up " --build --unsafe --max-runtime --revoke-grace --console --help
-  check_line "up --build " --unsafe --max-runtime --revoke-grace --console --help
-  check_line "up --unsafe " --build --max-runtime --revoke-grace --console --help
-  check_line "start " --max-runtime --revoke-grace --console --help
-  check_line "broker-restart " --max-runtime --revoke-grace --console --help
-  check_line "broker-check " --console --help
+  check_line "up " --build --console --help
+  check_line "up --build " --console --help
+  check_line "start " --console --help
   check_line "ps " --console --help
   check_line "test " --console --help
 }
@@ -862,7 +823,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SCRIPT check_line "pm up " --build --unsafe --max-runtime --revoke-grace --console --help
+  CMD=$SCRIPT check_line "pm up " --build --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -890,7 +851,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--build\n--console\n--help\n--max-runtime\n--revoke-grace\n--unsafe' ]
+  [ "$output" = $'--build\n--console\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--console\n--diff\n--help' ]
 }

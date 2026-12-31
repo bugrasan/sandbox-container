@@ -1,0 +1,941 @@
+//! The containers of a project, made with the Podman CLI (AD-97): their settings,
+//! the check of these settings, and the steps from none to running
+
+use std::collections::BTreeMap;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::app::{App, prog};
+use crate::error::{Result, fail, fail_hint};
+use crate::images::{Image, Step};
+use crate::sys::{self, env, re, real};
+
+/// The labels of a container; the first three also of a network
+const PROJECT: &str = "sbxctr.project";
+const ROLE: &str = "sbxctr.role";
+const ROOT: &str = "sbxctr.root";
+/// The hash of the settings and the image: another one makes a new container
+const CONFIG: &str = "sbxctr.config";
+
+pub const AGENT: &str = "agent";
+pub const PROXY: &str = "proxy";
+
+/// The table of ps: a locked image shows its whole digest, so the default table
+/// is too wide; without "sha256:", 36 characters keep our image names and 7 of
+/// the digest
+const PS_TABLE: &str = r#"table {{.Names}}\t{{printf "%.36s" (join (split .Image "sha256:") "")}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}"#;
+
+/// A bind mount of a container
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bind {
+    pub source: String,
+    pub target: String,
+    /// ro, rw, z, and Z, comma-separated
+    pub mode: String,
+}
+
+impl Bind {
+    /// The value of --mount. Unlike --volume it creates no missing source, and a
+    /// path can hold a colon. The value is one CSV record
+    fn option(&self) -> String {
+        let mut fields = vec![
+            "type=bind".to_string(),
+            format!("source={}", self.source),
+            format!("target={}", self.target),
+        ];
+        for m in self.mode.split(',') {
+            match m {
+                "ro" => fields.push("ro".into()),
+                "z" => fields.push("relabel=shared".into()),
+                "Z" => fields.push("relabel=private".into()),
+                _ => {}
+            }
+        }
+        let quote = |f: String| match f.contains([',', '"', '\n']) {
+            true => format!("\"{}\"", f.replace('"', "\"\"")),
+            false => f,
+        };
+        fields.into_iter().map(quote).collect::<Vec<_>>().join(",")
+    }
+}
+
+/// The settings of a container
+pub struct Spec {
+    role: &'static str,
+    /// The ID of the image that is on this machine
+    image: String,
+    /// What the user set, for ps
+    reference: String,
+    uid: u32,
+    /// Whether this user is you on the host, for files that both sides edit. Else
+    /// it is an unprivileged user there, so a way out of the container gives nothing
+    keep_id: bool,
+    /// The network; "none" for no network at all
+    network: String,
+    /// A read-only root file system with these folders in memory
+    memory: &'static [&'static str],
+    env: Vec<(&'static str, &'static str)>,
+    binds: Vec<Bind>,
+    /// Empty: that of the image
+    workdir: String,
+    stop_timeout: u32,
+    health: Option<&'static str>,
+    /// Empty: that of the image
+    command: &'static [&'static str],
+}
+
+impl Spec {
+    /// The options of podman create that decide about the hash
+    fn options(&self) -> Vec<String> {
+        let id = self.uid;
+        let mut o: Vec<String> = [
+            "--init",
+            "--pull=never",
+            "--http-proxy=false",
+            "--cap-drop=all",
+            "--security-opt=no-new-privileges",
+            "--restart=unless-stopped",
+        ]
+        .map(String::from)
+        .to_vec();
+        o.push(format!("--user={id}:{id}"));
+        o.push(match self.keep_id {
+            true => format!("--userns=keep-id:uid={id},gid={id}"),
+            false => "--userns=host".into(),
+        });
+        o.push(format!("--network={}", self.network));
+        o.push(format!("--stop-timeout={}", self.stop_timeout));
+        if !self.memory.is_empty() {
+            o.push("--read-only".into());
+            o.push("--read-only-tmpfs=false".into());
+            o.extend(self.memory.iter().map(|m| format!("--tmpfs={m}")));
+        }
+        o.extend(self.env.iter().map(|(k, v)| format!("--env={k}={v}")));
+        o.extend(self.binds.iter().map(|b| format!("--mount={}", b.option())));
+        if !self.workdir.is_empty() {
+            o.push(format!("--workdir={}", self.workdir));
+        }
+        if let Some(h) = self.health {
+            o.push(format!("--health-cmd={h}"));
+            o.push("--health-interval=2s".into());
+            o.push("--health-timeout=5s".into());
+            o.push("--health-start-period=30s".into());
+            o.push("--health-retries=15".into());
+        }
+        o
+    }
+
+    fn hash(&self) -> String {
+        let mut parts = self.options();
+        parts.push(self.image.clone());
+        parts.extend(self.command.iter().map(|c| c.to_string()));
+        sys::sha256_text(&parts.join("\0"))
+    }
+}
+
+/// A container that Podman lists for the project
+pub struct Found {
+    running: bool,
+    config: String,
+}
+
+/// What podman inspect says about the walls of a container
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Inspect {
+    /// The ID of the image
+    image: String,
+    effective_caps: Option<Vec<String>>,
+    bounding_caps: Option<Vec<String>>,
+    config: InspectConfig,
+    host_config: HostConfig,
+    mounts: Option<Vec<InspectMount>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectMount {
+    r#type: String,
+    #[serde(default)]
+    name: String,
+    source: String,
+    destination: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectConfig {
+    user: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HostConfig {
+    network_mode: String,
+    pid_mode: String,
+    ipc_mode: String,
+    /// "private" with keep-id, else empty
+    userns_mode: String,
+    devices: Option<Vec<serde_json::Value>>,
+    privileged: bool,
+    readonly_rootfs: bool,
+    security_opt: Option<Vec<String>>,
+}
+
+/// IV-01: what differs from the settings that `spec` asked for
+fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
+    let all: Vec<Inspect> = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => return vec![format!("podman inspect cannot be read: {e}")],
+    };
+    let [i] = all.as_slice() else {
+        return vec!["podman inspect does not show one container".into()];
+    };
+    let mut out = Vec::new();
+    if i.image != spec.image {
+        out.push("it has another image".into());
+    }
+    let caps = i.effective_caps.iter().chain(&i.bounding_caps).flatten();
+    let caps: std::collections::BTreeSet<&String> = caps.collect();
+    if !caps.is_empty() {
+        let list: Vec<&str> = caps.iter().map(|c| c.as_str()).collect();
+        out.push(format!("it has the capabilities {}", list.join(", ")));
+    }
+    let h = &i.host_config;
+    if h.privileged {
+        out.push("it is privileged".into());
+    }
+    let opts = h.security_opt.iter().flatten();
+    if !opts.into_iter().any(|o| o == "no-new-privileges") {
+        out.push("it can gain privileges".into());
+    }
+    if spec.network == "none" && h.network_mode != "none" {
+        out.push(format!("its network is '{}', not none", h.network_mode));
+    }
+    if h.pid_mode == "host" || h.ipc_mode == "host" {
+        out.push("it shares the processes or the memory of the host".into());
+    }
+    if h.devices.iter().flatten().next().is_some() {
+        out.push("it has devices of the host".into());
+    }
+    if (h.userns_mode == "private") != spec.keep_id {
+        out.push("its users are mapped in another way".into());
+    }
+    for m in i.mounts.iter().flatten() {
+        // a volume that the image asks for has a random name and is empty
+        let own = m.r#type == "volume" && re!("^[0-9a-f]{64}$").is_match(&m.name);
+        let asked = m.r#type == "bind"
+            && spec
+                .binds
+                .iter()
+                .any(|b| b.target == m.destination && real(&b.source) == real(&m.source));
+        if !own && !asked {
+            out.push(format!("it mounts {} at {}", m.source, m.destination));
+        }
+    }
+    if !spec.memory.is_empty() && !h.readonly_rootfs {
+        out.push("its root file system is writable".into());
+    }
+    let user = format!("{0}:{0}", spec.uid);
+    if i.config.user != user {
+        out.push(format!("its user is '{}', not {user}", i.config.user));
+    }
+    out
+}
+
+/// podman with these arguments and without input
+fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Command {
+    let mut c = Command::new("podman");
+    c.args(args).stdin(Stdio::null());
+    c
+}
+
+/// Runs podman and returns its output; its errors become the error `what`
+fn podman_out<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(
+    args: I,
+    what: &str,
+) -> Result<String> {
+    let o = sys::capture(podman(args))?;
+    if o.code != 0 {
+        let err = o.err.trim_end();
+        let last = err.lines().last().unwrap_or("no message");
+        return Err(fail(format!(
+            "{what}: {}",
+            last.trim_start_matches("Error: ")
+        )));
+    }
+    Ok(o.out)
+}
+
+/// The path of the socket of the running Podman machine (macOS); untested on
+/// macOS (MAC-06)
+pub fn machine_socket() -> Result<String> {
+    if !sys::has("podman") {
+        return Err(fail("podman not found"));
+    }
+    static SOCKET: OnceLock<String> = OnceLock::new();
+    if let Some(s) = SOCKET.get() {
+        return Ok(s.clone());
+    }
+    let inspect = |form: &str| -> Result<String> {
+        let o = sys::capture(podman(["machine", "inspect", "--format", form]))?;
+        Ok(if o.code == 0 {
+            o.out.trim().to_string()
+        } else {
+            String::new()
+        })
+    };
+    let state = inspect("{{.State}}")?;
+    let sock = inspect("{{.ConnectionInfo.PodmanSocket.Path}}")?;
+    if state != "running" || sock.is_empty() {
+        return Err(fail_hint(
+            "podman machine is not running",
+            "run 'podman machine start'",
+        ));
+    }
+    Ok(SOCKET.get_or_init(|| sock).clone())
+}
+
+/// The path of Podman's API socket, which answers the lookup of a digest (RD-01).
+/// On Linux, systemd starts the service behind it
+pub fn api_socket() -> Result<String> {
+    if sys::is_mac() {
+        return machine_socket();
+    }
+    let run = env("XDG_RUNTIME_DIR").ok_or_else(|| fail("XDG_RUNTIME_DIR is not set"))?;
+    let mut c = Command::new("systemctl");
+    c.args(["--user", "start", "podman.socket"]);
+    sys::must(c)?;
+    Ok(format!("{run}/podman/podman.sock"))
+}
+
+/// The seconds of a pull policy that depends on the time; None for the others
+pub fn pull_age(policy: &str) -> Option<i64> {
+    let text = match policy {
+        "daily" => "1d",
+        "weekly" => "1w",
+        p => p.strip_prefix("every_")?,
+    };
+    let mut secs = 0f64;
+    for c in re!("([0-9]+)(ns|us|ms|s|m|h|d|w)").captures_iter(text) {
+        let unit = match &c[2] {
+            "ns" => 1e-9,
+            "us" => 1e-6,
+            "ms" => 1e-3,
+            "s" => 1.0,
+            "m" => 60.0,
+            "h" => 3600.0,
+            "d" => 86400.0,
+            _ => 604_800.0,
+        };
+        secs += c[1].parse::<f64>().unwrap_or(f64::MAX) * unit;
+    }
+    Some(secs.min(1e12) as i64)
+}
+
+/// Whether Podman pulled `reference` in the last `age` seconds; unknown is no
+fn pulled_since(reference: &str, age: i64) -> Result<bool> {
+    let since = (sys::now() - age).to_string();
+    let o = sys::capture(podman([
+        "events",
+        "--stream=false",
+        "--since",
+        &since,
+        "--filter=event=pull",
+        "--format={{.Name}}",
+    ]))?;
+    Ok(o.code == 0 && o.out.lines().any(|l| l == reference))
+}
+
+/// The ID of an image on this machine
+fn image_id(reference: &str) -> Result<Option<String>> {
+    let o = sys::capture(podman(["image", "inspect", "--format={{.Id}}", reference]))?;
+    Ok((o.code == 0).then(|| o.out.trim().to_string()))
+}
+
+impl App {
+    pub fn container(&self, role: &str) -> String {
+        format!("{}.{role}", self.name)
+    }
+
+    fn network(&self) -> String {
+        self.container(PROXY)
+    }
+
+    // --- images ---
+
+    pub fn build_image(&self, i: &Image, pull: bool) -> Result<()> {
+        let mut c = podman(["build", "--tag", &i.image, "--file", &i.dockerfile]);
+        if pull {
+            c.arg("--pull=always");
+        }
+        if i.name == AGENT {
+            c.args(["--build-arg=AGENT_UID=1000", "--build-arg=AGENT_GID=1000"]);
+            // O33: BASE_IMAGE only when set
+            if let Some(b) = self.get(AGENT, "base_image") {
+                c.arg(format!("--build-arg=BASE_IMAGE={b}"));
+            }
+        }
+        c.arg(&i.context);
+        sys::must(c)
+    }
+
+    pub fn pull_image(&self, i: &Image) -> Result<()> {
+        sys::must(podman(["pull", "--", &i.image]))
+    }
+
+    /// Builds or pulls an image as its pull policy says (IM-03), and returns its ID
+    fn ready_image(&self, i: &Image, build: bool) -> Result<String> {
+        let here = image_id(&i.image)?;
+        if i.step == Step::Build {
+            if build || i.pull == "build" || here.is_none() {
+                self.build_image(i, false)?;
+            }
+        } else {
+            let old = match pull_age(&i.pull) {
+                Some(age) => !pulled_since(&i.image, age)?,
+                None => i.pull == "always",
+            };
+            if (here.is_none() && i.pull != "never") || old {
+                self.pull_image(i)?;
+            }
+        }
+        image_id(&i.image)?.ok_or_else(|| {
+            fail_hint(
+                format!("the image {} is not on this machine", i.image),
+                format!("pull it, or change pull_policy in [{}]", i.name),
+            )
+        })
+    }
+
+    // --- the settings of the containers ---
+
+    fn image_of(&self, role: &str) -> &Image {
+        let mut images = self.rt.images.iter();
+        images.find(|i| i.name == role).expect("resolved images")
+    }
+
+    fn agent_spec(&self, build: bool) -> Result<Spec> {
+        let i = self.image_of(AGENT);
+        let mut binds = vec![Bind {
+            source: self.ws_dir(),
+            target: "/workspaces".into(),
+            mode: String::new(),
+        }];
+        binds.extend(self.mounts()?.binds(&self.mounts_dir()));
+        Ok(Spec {
+            role: AGENT,
+            image: self.ready_image(i, build)?,
+            reference: i.image.clone(),
+            uid: 1000,
+            keep_id: true,
+            // no way out until the proxy has a network for each agent (Isolation 03)
+            network: "none".into(),
+            memory: &[],
+            env: vec![
+                ("HOME", crate::mounts::AGENT_HOME),
+                ("NODE_USE_ENV_PROXY", "1"),
+                ("DISABLE_TELEMETRY", "1"),
+                ("DISABLE_ERROR_REPORTING", "1"),
+            ],
+            binds,
+            workdir: self.rt.working_dir.clone(),
+            stop_timeout: 10,
+            health: None,
+            command: &["sleep", "infinity"],
+        })
+    }
+
+    fn proxy_spec(&self, build: bool) -> Result<Spec> {
+        let i = self.image_of(PROXY);
+        Ok(Spec {
+            role: PROXY,
+            image: self.ready_image(i, build)?,
+            reference: i.image.clone(),
+            uid: 13,
+            keep_id: false,
+            network: self.network(),
+            // Squid does not start without a writable /dev/shm (AD-95)
+            memory: &["/tmp", "/dev/shm:size=64m"],
+            env: Vec::new(),
+            binds: vec![Bind {
+                source: format!("{}/{}", self.root, self.resolve("squid.conf")?),
+                target: "/config/squid.conf".into(),
+                mode: "ro".into(),
+            }],
+            workdir: String::new(),
+            // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
+            // Squid first
+            stop_timeout: 45,
+            health: Some(r#"["bash","-c",": </dev/tcp/127.0.0.1/3128"]"#),
+            command: &[],
+        })
+    }
+
+    // --- the state of the containers ---
+
+    fn filter(&self) -> String {
+        format!("--filter=label={PROJECT}={}", self.name)
+    }
+
+    /// The containers of the project by role. One with another name, such as that of
+    /// a `create` that did not end, does not count
+    fn containers(&self) -> Result<BTreeMap<String, Found>> {
+        let form = format!("--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}");
+        let out = podman_out(
+            ["ps", "-a", &self.filter(), &form],
+            &format!("cannot list the containers of '{}'", self.name),
+        )?;
+        let mut all = BTreeMap::new();
+        for l in out.lines() {
+            if let [name, state, config] = l.split('|').collect::<Vec<_>>()[..]
+                && let Some(role) = [AGENT, PROXY]
+                    .into_iter()
+                    .find(|r| self.container(r) == name)
+            {
+                let f = Found {
+                    running: state == "running",
+                    config: config.into(),
+                };
+                all.insert(role.into(), f);
+            }
+        }
+        Ok(all)
+    }
+
+    /// CM-11: a copied project folder has the same project name, so its commands
+    /// would hit the containers of the original. Each container remembers the
+    /// folder it was started from: if that is another folder that still exists,
+    /// stop. If it is gone, the project was moved, and the containers are its own
+    pub fn check_container_folder(&mut self) -> Result<()> {
+        if !sys::has("podman") {
+            return Err(fail("podman not found"));
+        }
+        // a stopped Podman machine gets its own message, not a failed lookup
+        if sys::is_mac() {
+            machine_socket()?;
+        }
+        let form = format!("--format={{{{.Label \"{ROOT}\"}}}}");
+        let out = podman_out(
+            ["ps", "-a", &self.filter(), &form],
+            &format!("cannot list the containers of '{}'", self.name),
+        )?;
+        for dir in out.lines().filter(|l| l.starts_with('/')) {
+            if sys::is_dir(dir) && !sys::same_file(dir, &self.root) {
+                return Err(fail_hint(
+                    format!("the name '{}' is in use by {dir}", self.name),
+                    format!("set another [project] name in {}", self.project_file()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // --- steps ---
+
+    /// The name of a container that is not checked yet
+    fn unchecked(&self, role: &str) -> String {
+        format!("{}.new", self.container(role))
+    }
+
+    /// Removes what a `create` left that a signal or a crash ended
+    fn remove_unchecked(&self, role: &str) -> Result<()> {
+        let new = self.unchecked(role);
+        let what = format!("cannot remove {new}");
+        podman_out(["rm", "--force", "--volumes", "--ignore", &new], &what).map(|_| ())
+    }
+
+    /// Creates a container and checks it. It gets its name only after the check
+    /// (IV-02), so that no other command can start one that was not checked
+    fn create(&mut self, spec: &Spec) -> Result<()> {
+        self.remove_unchecked(spec.role)?;
+        let made = self.create_checked(spec);
+        if made.is_err() {
+            // the error of the creation says more than one of this
+            let _ = self.remove_unchecked(spec.role);
+        }
+        made?;
+        self.ui.ok(&self.container(spec.role), "Created", "");
+        Ok(())
+    }
+
+    fn create_checked(&self, spec: &Spec) -> Result<()> {
+        let (name, new) = (self.container(spec.role), self.unchecked(spec.role));
+        let mut args: Vec<String> = vec!["create".into(), format!("--name={new}")];
+        for (label, value) in [
+            (PROJECT, self.name.as_str()),
+            (ROLE, spec.role),
+            (ROOT, &self.root),
+            (CONFIG, &spec.hash()),
+            ("sbxctr.image", &spec.reference),
+        ] {
+            args.push(format!("--label={label}={value}"));
+        }
+        args.extend(spec.options());
+        // the reference keeps the name of the image in ps; the check compares its ID
+        args.push("--".into());
+        args.push(spec.reference.clone());
+        args.extend(spec.command.iter().map(|c| c.to_string()));
+        podman_out(&args, &format!("cannot create {name}"))?;
+        let text = podman_out(
+            ["inspect", "--type=container", &new],
+            &format!("cannot read the settings of {name}"),
+        )?;
+        let broken = broken_walls(spec, &text);
+        if !broken.is_empty() {
+            return Err(fail_hint(
+                format!(
+                    "podman made {name} without the settings of the sandbox: {}; it is removed",
+                    broken.join(", ")
+                ),
+                "check containers.conf and the version of podman",
+            ));
+        }
+        podman_out(["rename", &new, &name], &format!("cannot create {name}")).map(|_| ())
+    }
+
+    fn remove(&mut self, role: &str, timeout: Option<u64>) -> Result<()> {
+        let name = self.container(role);
+        self.stop_one(role, timeout)?;
+        podman_out(
+            ["rm", "--force", "--volumes", &name],
+            &format!("cannot remove {name}"),
+        )?;
+        self.ui.ok(&name, "Removed", "");
+        Ok(())
+    }
+
+    fn stop_one(&mut self, role: &str, timeout: Option<u64>) -> Result<()> {
+        let name = self.container(role);
+        self.ui.working(&name, "Stopping", "");
+        let mut args = vec!["stop".to_string()];
+        args.extend(timeout.map(|t| format!("--time={t}")));
+        args.push(name.clone());
+        podman_out(&args, &format!("cannot stop {name}")).map(|_| ())
+    }
+
+    fn start_one(&mut self, role: &str) -> Result<()> {
+        let name = self.container(role);
+        podman_out(["start", &name], &format!("cannot start {name}"))?;
+        self.ui.ok(&name, "Started", "");
+        Ok(())
+    }
+
+    /// Makes the container of `spec` run; one with the same settings stays
+    fn ensure(&mut self, spec: &Spec, found: Option<&Found>, force: bool) -> Result<()> {
+        match found {
+            Some(f) if f.config == spec.hash() && !force => {
+                if f.running {
+                    self.ui.ok(&self.container(spec.role), "Running", "");
+                    return Ok(());
+                }
+            }
+            Some(_) => {
+                self.remove(spec.role, None)?;
+                self.create(spec)?;
+            }
+            None => self.create(spec)?,
+        }
+        self.start_one(spec.role)
+    }
+
+    /// Polls the health of the proxy before the agent is used, for at most
+    /// proxy_timeout seconds
+    fn wait_proxy(&mut self) -> Result<()> {
+        let limit = self.rt.proxy_timeout;
+        let deadline = sys::now() + limit as i64;
+        let name = self.container(PROXY);
+        self.ui.working(&name, "Waiting", "until it is healthy");
+        loop {
+            if sys::capture(podman(["healthcheck", "run", &name]))?.code == 0 {
+                self.ui.ok(&name, "Healthy", "");
+                return Ok(());
+            }
+            if sys::now() >= deadline {
+                return Err(fail_hint(
+                    format!("the proxy is not healthy within {limit}s"),
+                    format!("see 'podman logs {name}', or raise proxy_timeout"),
+                ));
+            }
+            sys::sleep(1)?;
+        }
+    }
+
+    // --- commands ---
+
+    pub fn containers_up(&mut self, build: bool) -> Result<()> {
+        // both images first, so that a failed build or pull changes nothing
+        let (proxy, agent) = (self.proxy_spec(build)?, self.agent_spec(build)?);
+        let found = self.containers()?;
+        let network = self.network();
+        let label = format!("--label={PROJECT}={}", self.name);
+        podman_out(
+            ["network", "create", "--ignore", &label, &network],
+            &format!("cannot create the network {network}"),
+        )?;
+        self.ensure(&proxy, found.get(PROXY), false)?;
+        self.wait_proxy()?;
+        self.ensure(&agent, found.get(AGENT), false)
+    }
+
+    pub fn containers_start(&mut self) -> Result<()> {
+        let found = self.containers()?;
+        for role in [PROXY, AGENT] {
+            if !found.contains_key(role) {
+                return Err(fail_hint(
+                    format!("container {} does not exist", self.container(role)),
+                    format!("run '{} up'", prog()),
+                ));
+            }
+        }
+        self.start_one(PROXY)?;
+        self.wait_proxy()?;
+        self.start_one(AGENT)
+    }
+
+    /// The agent ends first, so that its last requests still reach the proxy
+    pub fn containers_stop(&mut self) -> Result<()> {
+        let found = self.containers()?;
+        for role in [AGENT, PROXY] {
+            if found.get(role).is_some_and(|f| f.running) {
+                self.stop_one(role, None)?;
+                self.ui.ok(&self.container(role), "Stopped", "");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn containers_down(&mut self, timeout: Option<u64>) -> Result<()> {
+        let found = self.containers()?;
+        for role in [AGENT, PROXY] {
+            if found.contains_key(role) {
+                self.remove(role, timeout)?;
+            }
+            self.remove_unchecked(role)?;
+        }
+        let network = self.network();
+        let o = sys::capture(podman(["network", "exists", &network]))?;
+        if o.code == 0 {
+            podman_out(
+                ["network", "rm", &network],
+                &format!("cannot remove the network {network}"),
+            )?;
+            self.ui.ok(&network, "Removed", "network");
+        }
+        Ok(())
+    }
+
+    pub fn containers_ps(&self) -> Result<()> {
+        let form = format!("--format={PS_TABLE}");
+        sys::must(podman(["ps", "-a", &self.filter(), &form]))
+    }
+
+    /// Checks the effective squid.conf with squid in the proxy image, then makes
+    /// the proxy new: a restart would keep the old file (a new or removed shadow)
+    pub fn proxy_restart(&mut self) -> Result<()> {
+        let spec = self.proxy_spec(false)?;
+        let file = self.resolve("squid.conf")?;
+        let mount = Bind {
+            source: format!("{}/{file}", self.root),
+            target: "/c.conf".into(),
+            mode: "ro".into(),
+        };
+        let mut c = podman(["run", "--rm", "--user=13:13", "--cap-drop=all"]);
+        c.args([
+            "--security-opt=no-new-privileges",
+            "--network=none",
+            "--http-proxy=false",
+            "--pull=never",
+        ])
+        .arg(format!("--mount={}", mount.option()))
+        .args([&spec.image, "squid", "-k", "parse", "-f", "/c.conf"]);
+        if sys::run(c)? != 0 {
+            return Err(fail(format!("{file} check failed; proxy not restarted")));
+        }
+        let found = self.containers()?;
+        if found.is_empty() {
+            return Err(fail_hint(
+                format!("container {} does not exist", self.container(PROXY)),
+                format!("run '{} up'", prog()),
+            ));
+        }
+        self.ensure(&spec, found.get(PROXY), true)?;
+        self.wait_proxy()
+    }
+
+    /// podman exec in the agent, without input
+    pub fn agent_exec(&self, args: &[&str]) -> Command {
+        let mut c = podman(["exec", &self.container(AGENT)]);
+        c.args(args);
+        c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> Spec {
+        Spec {
+            role: AGENT,
+            image: "id".into(),
+            reference: "r:1".into(),
+            uid: 1000,
+            keep_id: true,
+            network: "none".into(),
+            memory: &[],
+            env: vec![("A", "b c")],
+            binds: Vec::new(),
+            workdir: String::new(),
+            stop_timeout: 10,
+            health: None,
+            command: &["sleep", "infinity"],
+        }
+    }
+
+    const GOOD: &str = r#"[{"Image":"id","EffectiveCaps":null,"BoundingCaps":[],"Config":{"User":"1000:1000"},"Mounts":[],
+        "HostConfig":{"NetworkMode":"none","Privileged":false,"PidMode":"private","IpcMode":"shareable","UsernsMode":"private","Devices":[],"ReadonlyRootfs":false,
+        "SecurityOpt":["no-new-privileges"]}}]"#;
+
+    #[test]
+    fn a_mount_is_one_csv_record() {
+        let b = |source: &str, mode: &str| {
+            Bind {
+                source: source.into(),
+                target: "/t".into(),
+                mode: mode.into(),
+            }
+            .option()
+        };
+        assert_eq!(b("/a:b", ""), "type=bind,source=/a:b,target=/t");
+        assert_eq!(
+            b("/a", "ro,Z"),
+            "type=bind,source=/a,target=/t,ro,relabel=private"
+        );
+        assert_eq!(
+            b("/a,ro\"x", ""),
+            "type=bind,\"source=/a,ro\"\"x\",target=/t"
+        );
+    }
+
+    #[test]
+    fn every_setting_changes_the_hash() {
+        let first = spec().hash();
+        assert_eq!(first, spec().hash());
+        let changes: [fn(&mut Spec); 6] = [
+            |s| s.keep_id = false,
+            |s| s.image = "other".into(),
+            |s| s.workdir = "/workspaces/a".into(),
+            |s| s.command = &["sleep"],
+            |s| s.memory = &["/tmp"],
+            |s| {
+                s.binds.push(Bind {
+                    source: "/a".into(),
+                    target: "/b".into(),
+                    mode: String::new(),
+                })
+            },
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            let mut s = spec();
+            change(&mut s);
+            assert_ne!(first, s.hash(), "change {n}");
+        }
+        // the name of the image alone starts no new container
+        let mut s = spec();
+        s.reference = "r:2".into();
+        assert_eq!(first, s.hash());
+    }
+
+    #[test]
+    fn every_missing_wall_is_found() {
+        assert!(broken_walls(&spec(), GOOD).is_empty());
+        for (from, to, want) in [
+            (r#""id""#, r#""x""#, "it has another image"),
+            (
+                "null",
+                r#"["CAP_KILL"]"#,
+                "it has the capabilities CAP_KILL",
+            ),
+            (
+                r#""PidMode":"private""#,
+                r#""PidMode":"host""#,
+                "it shares the processes or the memory of the host",
+            ),
+            (
+                r#""UsernsMode":"private""#,
+                r#""UsernsMode":"""#,
+                "its users are mapped in another way",
+            ),
+            (
+                r#""Devices":[]"#,
+                r#""Devices":[{"PathOnHost":"/dev/kvm"}]"#,
+                "it has devices of the host",
+            ),
+            (
+                r#""Mounts":[]"#,
+                r#""Mounts":[{"Type":"bind","Source":"/etc","Destination":"/x"}]"#,
+                "it mounts /etc at /x",
+            ),
+            (
+                r#""BoundingCaps":[]"#,
+                r#""BoundingCaps":["CAP_CHOWN"]"#,
+                "it has the capabilities CAP_CHOWN",
+            ),
+            (
+                r#""none""#,
+                r#""bridge""#,
+                "its network is 'bridge', not none",
+            ),
+            (
+                r#""Privileged":false"#,
+                r#""Privileged":true"#,
+                "it is privileged",
+            ),
+            (
+                "no-new-privileges",
+                "label=disable",
+                "it can gain privileges",
+            ),
+            ("1000:1000", "0:0", "its user is '0:0', not 1000:1000"),
+        ] {
+            assert_eq!(broken_walls(&spec(), &GOOD.replace(from, to)), [want]);
+        }
+        let mut s = spec();
+        s.memory = &["/tmp"];
+        assert_eq!(broken_walls(&s, GOOD), ["its root file system is writable"]);
+        // the mounts that were asked for, and an empty volume of the image
+        s = spec();
+        s.binds.push(Bind {
+            source: "/etc".into(),
+            target: "/x".into(),
+            mode: String::new(),
+        });
+        let volume = "a".repeat(64);
+        let mounts = format!(
+            r#""Mounts":[{{"Type":"bind","Source":"/etc","Destination":"/x"}},
+            {{"Type":"volume","Name":"{volume}","Source":"/s","Destination":"/v"}}]"#
+        );
+        let text = GOOD.replace(r#""Mounts":[]"#, &mounts);
+        assert!(broken_walls(&s, &text).is_empty());
+        assert_eq!(broken_walls(&spec(), &text), ["it mounts /etc at /x"]);
+        let named = text.replace(&volume, "secrets");
+        assert_eq!(broken_walls(&s, &named), ["it mounts /s at /v"]);
+        for bad in ["", "[]", "{}"] {
+            assert_eq!(broken_walls(&spec(), bad).len(), 1, "{bad}");
+        }
+    }
+
+    #[test]
+    fn pull_policies_have_an_age() {
+        assert_eq!(pull_age("daily"), Some(86_400));
+        assert_eq!(pull_age("weekly"), Some(604_800));
+        assert_eq!(pull_age("every_1d2h30m"), Some(95_400));
+        assert_eq!(pull_age("every_500ms"), Some(0));
+        for p in ["always", "missing", "never", "build"] {
+            assert_eq!(pull_age(p), None, "{p}");
+        }
+    }
+}
