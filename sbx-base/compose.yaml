@@ -53,7 +53,7 @@ services:
     <<: *hardening
     init: true
     container_name: ${SBXI_NAME}.proxy
-    image: ${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}
+    image: ${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}
     user: "13:13"
     read_only: true
     tmpfs: [/tmp]

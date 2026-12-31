@@ -23,7 +23,7 @@ teardown() {
 }
 
 AGENT_REF=ghcr.io/bugrasan/sbx-agent:1
-PROXY_REF=ghcr.io/bugrasan/sbx-proxy:1
+PROXY_REF=ghcr.io/bugrasan/sbx-proxy:2
 BROKER_REF=ghcr.io/bugrasan/sbx-broker:1
 # The references of a lock: the versions of sbx-base/images/ of the fixture
 AGENT_VREF=ghcr.io/bugrasan/sbx-agent:$(head -n 1 "$BATS_TEST_DIRNAME/../images/agent/VERSION")
@@ -865,7 +865,7 @@ no_lookup() { log_lacks '--resolve-image-digests'; }
 
 @test "IM-02 the base compose files reference the floating majors" {
   grep -qF 'image: ${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}' "$BASE/compose.yaml"
-  grep -qF 'image: ${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}' "$BASE/compose.yaml"
+  grep -qF 'image: ${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}' "$BASE/compose.yaml"
   grep -qF 'image: ${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}' "$BASE/compose.broker.yaml"
   grep -qF 'image: docker.io/library/debian:trixie-slim' "$BASE/compose.yaml"
 }
@@ -886,4 +886,6 @@ no_lookup() { log_lacks '--resolve-image-digests'; }
   grep -qxF 'FROM docker.io/library/debian:trixie-slim' "$f"
   grep -qF '[ "$(id -u proxy)" = 13 ] && [ "$(id -g proxy)" = 13 ]' "$f"
   grep -qxF 'USER 13:13' "$f"
+  # AD-95: the package squid accepts forged server certificates
+  grep -qE 'apt-get install .* squid-openssl( |$)' "$f"
 }
