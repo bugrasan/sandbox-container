@@ -1414,7 +1414,7 @@ mount_errors() {
 
 @test "WS-06 validate: a mount with source, target, and mode is counted" {
   mkdir -p mnt-home/.claude mnt-home/.config/gh
-  set_mounts .claude .config/gh:/home/vscode/.config/gh:ro,z
+  set_mounts .claude .config//gh/:/home/vscode/.config//gh/:ro,z
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   output_has_status 'local files OK 2 mounts, 0 shadows'

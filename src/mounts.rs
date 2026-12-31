@@ -36,8 +36,8 @@ pub struct Mounts {
 fn entry(text: &str) -> Option<Entry> {
     let c = re!("^([^:]+):/home/vscode/([^:]+)(?::([a-zA-Z,]+))?$").captures(text)?;
     Some(Entry {
-        source: c[1].trim_end_matches('/').into(),
-        target: c[2].trim_end_matches('/').into(),
+        source: sys::clean_slashes(&c[1]),
+        target: sys::clean_slashes(&c[2]).trim_start_matches('/').into(),
         mode: c.get(3).map_or("", |m| m.as_str()).into(),
     })
 }
@@ -384,7 +384,7 @@ mod tests {
             texts(&["a:/home/vscode/a:rx"]),
             ["invalid mode ':rx' of target 'a'"]
         );
-        let binds = Mounts::parse(["a/:/home/vscode/b:ro"]).binds("/p/mnt-home");
+        let binds = Mounts::parse(["a/:/home/vscode//b/:ro"]).binds("/p/mnt-home");
         assert_eq!(binds[0].source, "/p/mnt-home/a");
         assert_eq!(binds[0].target, "/home/vscode/b");
         assert_eq!(binds[0].mode, "ro");

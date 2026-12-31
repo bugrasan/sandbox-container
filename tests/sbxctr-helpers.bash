@@ -741,8 +741,8 @@ case $sub in
     opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
     has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
     # the mounts as inspect shows them
-    mounts=$(sed -n 's/^--mount=type=bind,source=\([^,]*\),target=\([^,]*\).*/\1\t\2/p' "$f" |
-      jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1]}]')
+    mounts=$(sed -n 's/^--mount=type=bind,source=\([^,]*\),target=\([^,]*\)\(.*\)/\1\t\2\t\3/p' "$f" |
+      jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
       --arg net "$(opt network)" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \

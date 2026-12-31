@@ -418,10 +418,10 @@ up_with_policy() {
   [ "$(build_args agent | cut -d= -f1 | tr '\n' ' ')" = "AGENT_GID AGENT_UID " ]
   build_args agent | grep -qx "AGENT_UID=1000"
   build_args agent | grep -qx "AGENT_GID=1000"
-  set_key agent base_image ghcr.io/me/base:2
+  set_key agent base_image me/base:2
   sbx up --build
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  build_args agent | grep -qx 'BASE_IMAGE=ghcr.io/me/base:2'
+  build_args agent | grep -qx 'BASE_IMAGE=docker.io/me/base:2'
   [[ $(build_args proxy) != *BASE_IMAGE* ]]
 }
 

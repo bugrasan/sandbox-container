@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::app::{App, prog};
 use crate::error::{Result, fail, fail_hint};
-use crate::images::{Image, Step};
+use crate::images::{Image, Step, full_name};
 use crate::sys::{self, env, re, real};
 
 /// The labels of a container; the first three also of a network
@@ -162,6 +162,8 @@ struct InspectMount {
     name: String,
     source: String,
     destination: String,
+    #[serde(rename = "RW")]
+    writable: bool,
 }
 
 #[derive(Deserialize)]
@@ -226,13 +228,16 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     for m in i.mounts.iter().flatten() {
         // a volume that the image asks for has a random name and is empty
         let own = m.r#type == "volume" && re!("^[0-9a-f]{64}$").is_match(&m.name);
-        let asked = m.r#type == "bind"
-            && spec
-                .binds
-                .iter()
-                .any(|b| b.target == m.destination && real(&b.source) == real(&m.source));
-        if !own && !asked {
-            out.push(format!("it mounts {} at {}", m.source, m.destination));
+        let asked = spec.binds.iter().find(|b| {
+            m.r#type == "bind" && b.target == m.destination && real(&b.source) == real(&m.source)
+        });
+        match asked {
+            None if own => {}
+            None => out.push(format!("it mounts {} at {}", m.source, m.destination)),
+            Some(b) if m.writable && b.mode.split(',').any(|o| o == "ro") => {
+                out.push(format!("it can write {}", m.destination));
+            }
+            Some(_) => {}
         }
     }
     if !spec.memory.is_empty() && !h.readonly_rootfs {
@@ -375,7 +380,7 @@ impl App {
             c.args(["--build-arg=AGENT_UID=1000", "--build-arg=AGENT_GID=1000"]);
             // O33: BASE_IMAGE only when set
             if let Some(b) = self.get(AGENT, "base_image") {
-                c.arg(format!("--build-arg=BASE_IMAGE={b}"));
+                c.arg(format!("--build-arg=BASE_IMAGE={}", full_name(&b)));
             }
         }
         c.arg(&i.context);
@@ -548,8 +553,10 @@ impl App {
     }
 
     /// Creates a container and checks it. It gets its name only after the check
-    /// (IV-02), so that no other command can start one that was not checked
-    fn create(&mut self, spec: &Spec) -> Result<()> {
+    /// (IV-02), so that no other command can start one that was not checked; and
+    /// `old`, the container with that name, stays until then, so that a failure
+    /// costs nothing
+    fn create(&mut self, spec: &Spec, old: bool) -> Result<()> {
         self.remove_unchecked(spec.role)?;
         let made = self.create_checked(spec);
         if made.is_err() {
@@ -557,7 +564,12 @@ impl App {
             let _ = self.remove_unchecked(spec.role);
         }
         made?;
-        self.ui.ok(&self.container(spec.role), "Created", "");
+        if old {
+            self.remove(spec.role, None)?;
+        }
+        let (name, new) = (self.container(spec.role), self.unchecked(spec.role));
+        podman_out(["rename", &new, &name], &format!("cannot create {name}"))?;
+        self.ui.ok(&name, "Created", "");
         Ok(())
     }
 
@@ -593,7 +605,7 @@ impl App {
                 "check containers.conf and the version of podman",
             ));
         }
-        podman_out(["rename", &new, &name], &format!("cannot create {name}")).map(|_| ())
+        Ok(())
     }
 
     fn remove(&mut self, role: &str, timeout: Option<u64>) -> Result<()> {
@@ -632,11 +644,7 @@ impl App {
                     return Ok(());
                 }
             }
-            Some(_) => {
-                self.remove(spec.role, None)?;
-                self.create(spec)?;
-            }
-            None => self.create(spec)?,
+            _ => self.create(spec, found.is_some())?,
         }
         self.start_one(spec.role)
     }
@@ -699,9 +707,12 @@ impl App {
     pub fn containers_stop(&mut self) -> Result<()> {
         let found = self.containers()?;
         for role in [AGENT, PROXY] {
-            if found.get(role).is_some_and(|f| f.running) {
+            // also one that Podman lists as exited: it can be between two restarts
+            if let Some(f) = found.get(role) {
                 self.stop_one(role, None)?;
-                self.ui.ok(&self.container(role), "Stopped", "");
+                if f.running {
+                    self.ui.ok(&self.container(role), "Stopped", "");
+                }
             }
         }
         Ok(())
@@ -876,7 +887,7 @@ mod tests {
             ),
             (
                 r#""Mounts":[]"#,
-                r#""Mounts":[{"Type":"bind","Source":"/etc","Destination":"/x"}]"#,
+                r#""Mounts":[{"Type":"bind","Source":"/etc","Destination":"/x","RW":true}]"#,
                 "it mounts /etc at /x",
             ),
             (
@@ -915,12 +926,15 @@ mod tests {
         });
         let volume = "a".repeat(64);
         let mounts = format!(
-            r#""Mounts":[{{"Type":"bind","Source":"/etc","Destination":"/x"}},
-            {{"Type":"volume","Name":"{volume}","Source":"/s","Destination":"/v"}}]"#
+            r#""Mounts":[{{"Type":"bind","Source":"/etc","Destination":"/x","RW":true}},
+            {{"Type":"volume","Name":"{volume}","Source":"/s","Destination":"/v","RW":true}}]"#
         );
         let text = GOOD.replace(r#""Mounts":[]"#, &mounts);
         assert!(broken_walls(&s, &text).is_empty());
         assert_eq!(broken_walls(&spec(), &text), ["it mounts /etc at /x"]);
+        s.binds[0].mode = "ro,Z".into();
+        assert_eq!(broken_walls(&s, &text), ["it can write /x"]);
+        s.binds[0].mode = String::new();
         let named = text.replace(&volume, "secrets");
         assert_eq!(broken_walls(&s, &named), ["it mounts /s at /v"]);
         for bad in ["", "[]", "{}"] {

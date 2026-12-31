@@ -248,7 +248,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), and `sbxctr.image` (the reference); a command finds the containers of a project by `sbxctr.project`
 - CT-04 `up`: checks, then both images (IM-03), then the network, the proxy, its health (at most `proxy_timeout` seconds), and the agent
   - a failed check, build, or pull changes no container
-  - a container with the same hash stays, and starts when it is stopped; one with another hash is stopped, removed, and made new
+  - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
 - CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the network
 - CT-06 `proxy-restart` checks the effective `squid.conf` with `squid -k parse` in the proxy image, then makes the proxy new, never the agent
 - CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
@@ -267,7 +267,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | mounts | `mnt-workspaces/` and WS-06 | the effective `squid.conf`, read-only |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
-  - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, network of the agent, PID and IPC namespaces, devices, mounts, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
+  - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, network of the agent, PID and IPC namespaces, devices, mounts and which of them are read-only, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
   - a difference, for example through `containers.conf`: the container is removed, `podman made <container> without the settings of the sandbox: <list>; it is removed`, exit 1
 - IV-03 `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that, after `realpath`, contains, equals, or is inside `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `<folder> is <path>, which contains or is inside the config of the sandbox`
 - IV-04 to IV-06 Removed: `--unsafe`, `docker-compose config`, and the broker placeholders

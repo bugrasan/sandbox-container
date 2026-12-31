@@ -398,12 +398,12 @@ calls() {
   : >"$STUB_LOG"
   run "$SCRIPT" up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ "$(calls)" = 'stop agent,rm agent,create,start agent' ] || { calls >&2; return 1; }
+  [ "$(calls)" = 'create,stop agent,rm agent,start agent' ] || { calls >&2; return 1; }
   created_opt agent mount | grep -q "source=$DEMO/mnt-home/.claude,"
   make_shadow squid.conf
   : >"$STUB_LOG"
   run "$SCRIPT" up
-  [ "$(calls)" = 'stop proxy,rm proxy,create,start proxy' ] || { calls >&2; return 1; }
+  [ "$(calls)" = 'create,stop proxy,rm proxy,start proxy' ] || { calls >&2; return 1; }
 }
 
 @test "pm: up waits for the proxy, and stops before the agent when it stays unhealthy" {
@@ -417,6 +417,21 @@ calls() {
   STUB_PROXY_HEALTH=unhealthy run --separate-stderr "$SCRIPT" up
   assert_error_hint 'the proxy is not healthy within 12s' "see 'podman logs demo.proxy', or raise proxy_timeout"
   log_lacks 'podman create --name=demo.agent.new'
+}
+
+@test "pm: a container that cannot be made new leaves the old one running" {
+  local how
+  "$SCRIPT" up
+  mkdir mnt-home/.claude
+  set_mounts .claude
+  for how in STUB_FAIL=create STUB_FAIL=inspect 'STUB_WALLS=.[0].HostConfig.Privileged = true'; do
+    : >"$STUB_LOG"
+    run --separate-stderr env "$how" "$SCRIPT" up
+    [ "$status" -eq 1 ] || { echo "$how: status $status" >&2; return 1; }
+    log_lacks 'podman stop'
+    [ "$(ls "$STUB_LOG.ctr/c")" = $'demo.agent\ndemo.proxy' ] || { ls "$STUB_LOG.ctr/c" >&2; return 1; }
+    [ -e "$STUB_LOG.ctr/c/demo.agent/running" ]
+  done
 }
 
 @test "pm: a failing podman call ends up with its last error line" {
@@ -434,11 +449,12 @@ calls() {
   run "$SCRIPT" pm stop
   [ "$status" -eq 0 ]
   [ "$(calls)" = 'stop agent,stop proxy' ]
-  # nothing runs any more
-  : >"$STUB_LOG"
+  # a container that Podman lists as exited can be between two restarts, so it
+  # is stopped as well, without a line for it
   run "$SCRIPT" pm stop
   [ "$status" -eq 0 ]
-  no_change
+  [[ $output != *Stopped* ]]
+  [ "$(grep -c '^podman stop ' "$STUB_LOG")" -eq 4 ]
   run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   assert_order '^podman rm --force --volumes demo.agent$' '^podman rm --force --volumes demo.proxy$' \
@@ -543,7 +559,7 @@ calls() {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   assert_order "^podman run .*--network=none .*--mount=type=bind,source=$BASE/squid.conf,target=/c.conf,ro .* squid -k parse -f /c.conf\$" \
-    '^podman stop demo.proxy$' '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$'
+    '^podman create --name=demo.proxy.new ' '^podman stop demo.proxy$' '^podman start demo.proxy$'
   log_lacks 'demo.agent'
   # a new shadow changes the mount source: restart would keep the old one
   make_shadow squid.conf

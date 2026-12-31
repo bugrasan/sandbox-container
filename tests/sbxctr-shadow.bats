@@ -597,7 +597,8 @@ type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,rel
     'agent|.[0].HostConfig.PidMode = "host"|it shares the processes or the memory of the host' \
     'agent|.[0].HostConfig.Devices = [{}]|it has devices of the host' \
     'proxy|.[0].HostConfig.UsernsMode = "private"|its users are mapped in another way' \
-    'agent|.[0].Mounts += [{Type: "bind", Name: "", Source: "/etc", Destination: "/x"}]|it mounts /etc at /x' \
+    'agent|.[0].Mounts += [{Type: "bind", Name: "", Source: "/etc", Destination: "/x", RW: false}]|it mounts /etc at /x' \
+    'proxy|.[0].Mounts[0].RW = true|it can write /config/squid.conf' \
     'proxy|.[0].HostConfig.ReadonlyRootfs = false|its root file system is writable'; do
     IFS='|' read -r role filter want <<<"$row"
     sbx down
