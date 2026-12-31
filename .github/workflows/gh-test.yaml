@@ -15,6 +15,11 @@ on:
         required: false
         default: default
         type: string
+      credential:
+        description: Also test a real login, with the secret of the environment credential-test
+        required: false
+        default: false
+        type: boolean
   issue_comment:
     types: [created]
 
@@ -256,6 +261,73 @@ jobs:
           # A repeated job replaces the result of the first try, else the
           # report still shows the failure
           overwrite: true
+
+  # A real login: git with a private repository that exists only for this. The
+  # environment gives its secret to branches rust-* only. setup refuses forks, and
+  # only somebody with write access can start this workflow by hand
+  credential:
+    needs: setup
+    if: github.event_name == 'workflow_dispatch' && inputs.credential && needs.setup.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    environment: credential-test
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.setup.outputs.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Check out the branch of this workflow (scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          path: ci
+          persist-credentials: false
+
+      - name: Install tools
+        env:
+          GH_TEST_DEPS_FILE: src/tests/deps.tsv
+        run: ci/.github/scripts/gh-test-install.sh podman
+
+      - name: Build sbxctr
+        run: cd src && cargo build --release --locked
+
+      # The only step with the secret. It goes through a pipe into the age file
+      - name: Store the credential
+        env:
+          TOKEN: ${{ secrets.SBX_TEST_GIT_TOKEN }}
+        run: |
+          [[ -n $TOKEN ]] || { echo "the secret SBX_TEST_GIT_TOKEN is missing in credential-test" >&2; exit 1; }
+          # GitHub hides only the secret itself, and git sends it as Base64
+          echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          config=$RUNNER_TEMP/credential
+          mkdir -p "$config/sbxctr/credentials.available"
+          [[ ! -e ~/.config/containers ]] || ln -s ~/.config/containers "$config/containers"
+          printf '%s\n' 'format = 1' 'user = "x-access-token"' '[inject]' 'hosts = ["github.com"]' \
+            'header = "Authorization"' 'format = "Basic {basic}"' \
+            >"$config/sbxctr/credentials.available/github-git.toml"
+          age-keygen -o "$RUNNER_TEMP/credential.key" 2>/dev/null
+          {
+            echo "SBX_REMOTE_CONFIG=$config"
+            echo "SBXCTR_CREDENTIALS_AGE_IDENTITY=$RUNNER_TEMP/credential.key"
+          } >>"$GITHUB_ENV"
+          # an empty line for the user, which the credential file has
+          printf '\n%s\n' "$TOKEN" | XDG_CONFIG_HOME=$config \
+            SBXCTR_CREDENTIALS_AGE_IDENTITY=$RUNNER_TEMP/credential.key \
+            src/target/release/sbxctr cred set github-git
+
+      - name: Test
+        env:
+          SBX_TEST_GIT_REPO: ${{ vars.SBX_TEST_GIT_REPO }}
+        run: bats --print-output-on-failure src/tests/remote/github-git.bats
+
+      - name: Remove the credential
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/credential" "$RUNNER_TEMP/credential.key"
 
   report:
     needs: [setup, test]

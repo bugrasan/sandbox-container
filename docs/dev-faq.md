@@ -282,6 +282,7 @@ Statements marked "unverified" or "untested" have not been run.
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
 - `ca.bats` (AD-98) checks the CA of `config ca` with the published agent image and a build of the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
 - `credentials.bats` (AD-102) runs `up` with the files of `credentials-config/`, `age` with a throwaway key, and `claude` of the published agent image against a stub that plays `api.anthropic.com`; it needs `age`, `jq`, and `openssl`
+- `tests/remote/` has the tests with a real login, which nothing runs by itself: `gh workflow run gh-test.yaml --ref <branch> -f pr=<n> -f cells=unit -f credential=true` (`docs/spec-gh-test.md`, G7)
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
