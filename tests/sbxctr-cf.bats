@@ -158,11 +158,11 @@ opt_line() {
 expected_gen() {
   if [ "$1" = user ]; then
     printf '%s\n' \
-      '# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
+      '# sbxctr config file (user); parsed, never sourced; TOML (see INSTRUCTIONS.md)' \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default'
   else
     printf '%s\n' \
-      '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
+      '# sbxctr project root marker and project config; parsed, never sourced; TOML (see INSTRUCTIONS.md)' \
       "# The folder that holds this file is the project root; the key name in [project] is the project name" \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
@@ -703,10 +703,10 @@ hint: put it in the sbxctr.toml of the project" ]
 }
 
 @test "CF-07 show prints a TOML warning once, before the output" {
-  write_proj '[project]' 'runtime = podman'
+  write_proj '[project]' 'runtime = 1.5'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted
+  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be text, a whole number, true, or false
 hint: put the value in double quotes" ]
 }
 
@@ -986,7 +986,7 @@ hint: put the value in double quotes" ]
   mv "$DEMO" "$TMP/My.App"
   cd "$TMP/My.App"
   local toml
-  for toml in '# none' '[project]\nname = ""' '[project]\nname = "Bad Name"' '[project]\nname = Bad'; do
+  for toml in '# none' '[project]\nname = ""' '[project]\nname = "Bad Name"' '[project]\nname = 1.5'; do
     printf "$toml\n" >sbxctr.toml
     run --separate-stderr "$SCRIPT" config gen --project --dry-run
     [ "$status" -eq 0 ]
@@ -1243,11 +1243,12 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$stderr" = "$(no_project_msg "$TMP")" ]
 }
 
-@test "CF-52 validate reports a parser problem once as an error, exit 1" {
+@test "CF-52 S4 validate reports invalid TOML once as an error, and skips the project checks" {
   write_proj '[project]' 'runtime = podman'
+  set_key agent git_author nope
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: value must be quoted"
+  [[ "$output" == *"$PROJ_CFG:2 Error invalid TOML: "* ]]
   [ "$(error_count)" -eq 1 ]
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   no_hint
@@ -1286,12 +1287,32 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$(error_count)" -eq 2 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "CF-51 validate runs every check: a user file error, then the rest" {
+@test "S4 validate: a user file that is not valid TOML is the only error, and no default is checked" {
   mkdir -p "${USER_CFG%/*}"
-  printf '[project]\nruntime = podman\n[user]\ncode_dir = [1]\n' >"$USER_CFG"
+  printf '[user]\ncode_dir = ~/code\n' >"$USER_CFG"
+  set_mounts .nope
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "$USER_CFG:2: value must be quoted"
+  [[ "$output" == *"$USER_CFG:2 Error invalid TOML: "* ]]
+  [ "$(error_count)" -eq 1 ]
+}
+
+@test "S4 S13.5 gen --project --force keeps a file that is not valid TOML, as its name is unknown" {
+  write_proj '[project]' 'name = "other"' 'runtime = podman'
+  local before
+  before=$(cat "$PROJ_CFG")
+  run --separate-stderr "$SCRIPT" config gen --project --force
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "sbxctr.sh: error: $PROJ_CFG:3: invalid TOML: "* ]]
+  [ "$(cat "$PROJ_CFG")" = "$before" ]
+}
+
+@test "CF-51 validate runs every check: a user file error, then the rest" {
+  mkdir -p "${USER_CFG%/*}"
+  printf '[project]\nruntime = 1.5\n[user]\ncode_dir = [1]\n' >"$USER_CFG"
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ]
+  output_has_error "$USER_CFG:2: value must be text, a whole number, true, or false"
   output_has_error "$USER_CFG:4: value must not be a list"
   [[ "$stderr" != *warning* ]]
   output_has_status "$PROJ_CFG OK"
@@ -1319,15 +1340,15 @@ proj_line_error() {
 }
 
 @test "CM-09 O99 validate names the fix of an unknown or duplicate section or key" {
-  local see="see '$RUN_HINT config keys' for the valid keys, or remove the" one='remove one of them'
+  local see="see '$RUN_HINT config keys' for the valid keys, or remove the"
+  local once='correct this line; text is in double quotes, and a file has each section and each key once'
   proj_line_error "unknown key 'bogus'" "$see unknown key" '[project]' '# x' 'bogus = "1"'
-  proj_line_error "invalid key 'Bad'" "$see line" '[project]' '# x' 'Bad = "1"'
+  proj_line_error "unknown key 'Bad'" "$see unknown key" '[project]' '# x' 'Bad = "1"'
   proj_line_error "unknown section [nope]; skipping its keys" \
     "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" \
     '[project]' 'name = "demo"' '[nope]'
-  proj_line_error "duplicate key 'base_ref' in [project]; the first value stays" "$one" \
-    '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
-  proj_line_error "section [agent] appears twice" "$one" '[agent]' '# x' '[agent]'
+  proj_line_error 'invalid TOML: duplicate key' "$once" '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
+  proj_line_error 'invalid TOML: duplicate key' "$once" '[agent]' '# x' '[agent]'
 }
 
 @test "CM-09 HN-01 other commands print the same texts as warnings with hints" {
@@ -1360,12 +1381,12 @@ proj_line_error() {
   [ -z "$stderr" ]
 }
 
-@test "CF-53 a TOML error does not stop the mount validation errors" {
-  write_proj '[project]' 'runtime = podman'
+@test "CF-53 a wrong value does not stop the mount validation errors" {
+  write_proj '[project]' 'runtime = 1.5'
   set_mounts .nope
   run "$SCRIPT" config validate
   [ "$status" -eq 1 ]
-  output_has_error "$PROJ_CFG:2: value must be quoted"
+  output_has_error "$PROJ_CFG:2: value must be text, a whole number, true, or false"
   [[ "$output" == *"source missing"*".nope"* ]]
 }
 
@@ -1465,7 +1486,7 @@ mount_errors() {
   local v
   write_proj '[agent]' 'mounts = "a"' 'git_author = "none"'
   mount_errors "$PROJ_CFG:3: value must be a list" || mount_errors "$PROJ_CFG:2: value must be a list"
-  for v in '[1]' '["a"'; do
+  for v in '[1]' '["a", 2]'; do
     write_proj '[agent]' "mounts = $v" 'git_author = "nope"'
     run --separate-stderr "$SCRIPT" config validate
     [ "$status" -eq 1 ]
@@ -1594,7 +1615,7 @@ mount_errors() {
   before=$(checksum "$PROJ_CFG")
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 1 ]
-  [[ $stderr == *"cannot change $PROJ_CFG: "* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"error: $PROJ_CFG:2: invalid TOML: "* ]] || { echo "$stderr" >&2; return 1; }
   [ "$(checksum "$PROJ_CFG")" = "$before" ]
 }
 

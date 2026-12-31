@@ -1726,7 +1726,7 @@ Context:
 - An earlier plan fetched only `squid.conf` from raw GitHub, with a format number in the file; it needed an HTTP client with TLS in the binary
 
 Decision:
-- `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.0 on; without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
+- `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.1 on (2.2.0 cannot start: its folder `/config` is not readable for Squid); without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
 - `sbxctr` fetches neither; it mounts a file over them, read-only, only when the user changes something. The keys of `[proxy]` for that come with the next change
 - A file to mount over holds only names, never Squid rules: a rule at the wrong place can open the sandbox. Who needs other rules replaces the whole `squid.conf`
 - Another path or format of these files needs a new major version of the image: a mount that misses its place would leave the default hosts in use without a message
@@ -1747,3 +1747,20 @@ Consequences:
 - A host in the LAN needs an own `squid.conf`
 - `tests/live/squid-conf.bats` checks the rules with stub servers
 - `sbxctr` does not use the files of the image yet: it still mounts `sbx-base/squid.conf` over them until it brings the CA and the network
+
+## AD-101 – the TOML library reads the whole config file
+
+Context:
+- `sbxctr` gave `toml_edit` one line at a time and refused a part of TOML: dotted and quoted keys, inline tables, and strings of several lines. That was the subset that the Bash script could read (AD-20)
+- One wrong line was a warning, and the command went on with the default of its key. For a key such as `allowed_hosts`, the default can be wider than what the user wrote
+
+Decision:
+- `toml_edit` reads the file as a whole, and everything that TOML allows is accepted
+- A file that is not valid TOML stops each command that reads it, with file, line, and the reason of the library
+- An unknown section or key, and a value of a wrong type, stay a warning, and the other settings stay (AD-08)
+
+Consequences:
+- `down`, `stop`, and `ps` also need a valid file, as the project name comes from it
+- A section or key that appears twice is an error, no longer a warning
+- `config validate` reports only the first syntax error of a file, and skips the project checks for a broken `sbxctr.toml`
+- Replaces the subset of AD-20, and amends AD-08 for malformed lines

@@ -492,11 +492,19 @@ calls() {
   set_mounts .claude
   "$SCRIPT" up
   : >"$STUB_LOG"
-  for v in '".claude:/home/vscode/.claude"' '["a:/home/vscode/a" "b:/home/vscode/b"]' ''; do
+  for v in '".claude:/home/vscode/.claude"' '[1]'; do
     write_proj '[agent]' "mounts = $v"
     run --separate-stderr "$SCRIPT" pm up
     [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
     stderr_has_line "sbxctr.sh: error: mounts in [agent] of $PROJFILE is not a valid list"
+    no_change
+  done
+  # S4: not valid TOML
+  for v in '["a:/home/vscode/a" "b:/home/vscode/b"]' ''; do
+    write_proj '[agent]' "mounts = $v"
+    run --separate-stderr "$SCRIPT" pm up
+    [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
+    [[ $stderr == "sbxctr.sh: error: $PROJFILE:2: invalid TOML: "* ]] || { echo "$stderr" >&2; return 1; }
     no_change
   done
 }
@@ -914,50 +922,45 @@ tag_version() {
   [[ "$stderr" == *"$PROJFILE:2: unknown key"*bogus* ]]
 }
 
-@test "S4 config: syntax outside the TOML subset warns and the line is skipped" {
-  local line reason i=0
-  local -a lines=(
-    'runtime = docker'
-    'runtime = ["docker"]'
-    'runtime = { a = 1 }'
-    'runtime = """docker"""'
-    "runtime = '''docker'''"
-    'project.runtime = "docker"'
-    '"runtime" = "docker"'
-    'runtime = "docker'
-    "runtime = 'docker"
-    'runtime "docker"'
+@test "S4 config: every way of TOML to write a key is read" {
+  local text
+  local -a texts=(
+    $'[project]\nruntime = """docker"""\n'
+    $'[project]\nruntime = \'\'\'\ndocker\'\'\'\n'
+    $'[project]\n"runtime" = "docker"\n'
+    $'project.runtime = "docker"\n'
+    $'project = { runtime = "docker" }\n'
+    $'[project]\r\nruntime = "docker"\r\n'
   )
-  local -a reasons=(
-    'value must be quoted' 'value must not be a list' '' '' '' '' '' '' '' ''
-  )
-  for line in "${lines[@]}"; do
-    reason=${reasons[$i]}
-    i=$((i + 1))
-    write_proj '[project]' "$line"
+  for text in "${texts[@]}"; do
+    printf '%s' "$text" >"$PROJFILE"
     run_load
-    [ "$status" -eq 0 ]
-    [[ "$stderr" == *"$PROJFILE:2: "*"$reason"* ]] ||
-      { echo "no warning for: $line: $stderr" >&2; return 1; }
-    runtime_is_podman || { echo "line was read: $line" >&2; return 1; }
+    [[ "$status" -eq 0 && -z "$stderr" ]] || { echo "$text: $stderr" >&2; return 1; }
+    runtime_is_docker || { echo "not read: $text" >&2; return 1; }
   done
 }
 
-@test "S4 config: a duplicate key in one section keeps the first value and warns" {
-  write_proj '[project]' 'runtime = "docker"' 'runtime = "podman"'
-  run_load
-  [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$PROJFILE:3: "* ]]
-  [[ "$stderr" != *"sbxctr.toml:2:"* ]]
-  runtime_is_docker
+@test "S4 config: a file that is not valid TOML stops the command, with its line" {
+  local line
+  for line in 'runtime = docker' 'runtime = "docker' "runtime = 'docker" 'runtime "docker"' \
+    'runtime =' 'runtime = "a\q"' 'runtime = "a" b' 'base_ref = "again"' '[agent]'; do
+    printf '%s\n' '[agent]' '[project]' 'base_ref = "x"' "$line" >"$PROJFILE"
+    run --separate-stderr "$SCRIPT" config show
+    [[ "$status" -eq 1 && -z "$output" &&
+      "$stderr" == "sbxctr.sh: error: $PROJFILE:4: invalid TOML: "*$'\nhint: correct this line; '* ]] ||
+      { echo "$line: $status $stderr" >&2; return 1; }
+  done
 }
 
-@test "S4 config: a repeated section warns and its keys are still read" {
-  write_proj '[project]' '[agent]' '[project]' 'runtime = "docker"'
-  run_load
-  [ "$status" -eq 0 ]
-  [[ "$stderr" == *"$PROJFILE:3: "* ]]
-  runtime_is_docker
+@test "S4 config: a value of a wrong type warns and is skipped" {
+  local line
+  for line in 'runtime = ["docker"]' 'runtime = { a = 1 }' 'runtime = 1.5' 'runtime = 2026-12-31'; do
+    write_proj '[project]' "$line" 'base_ref = "x"'
+    run_load
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"$PROJFILE:2: value must "* ]] || { echo "$line: $stderr" >&2; return 1; }
+    runtime_is_podman
+  done
 }
 
 @test "config: trailing comments, both string kinds, and escapes are read" {

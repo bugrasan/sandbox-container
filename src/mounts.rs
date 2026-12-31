@@ -167,7 +167,7 @@ fn unique(out: &mut Vec<Message>, kind: &str, paths: &[&str]) {
 fn list(doc: &mut DocumentMut) -> Option<&mut Array> {
     let agent = doc.entry("agent").or_insert(toml_edit::table());
     let item = agent
-        .as_table_mut()?
+        .as_table_like_mut()?
         .entry("mounts")
         .or_insert(Item::Value(Value::Array(Array::new())));
     item.as_array_mut()
@@ -414,6 +414,14 @@ mod tests {
         let want =
             "[agent]\nmounts = [\n  # why\n  \"a:/home/vscode/a\",\n  \"b:/home/vscode/b\",\n]\n";
         assert_eq!(doc.to_string(), want);
+        for (text, want) in [
+            ("agent.image = \"i\"\n", "agent.mounts = [\"a\"]\n"),
+            ("agent = { image = \"i\" }\n", ", mounts = [\"a\"] }\n"),
+        ] {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            list(&mut doc).unwrap().push("a");
+            assert!(doc.to_string().ends_with(want), "{doc}");
+        }
         let mut doc: DocumentMut = "[agent]\nmounts = \"a\"\n".parse().unwrap();
         assert!(list(&mut doc).is_none());
     }

@@ -124,6 +124,15 @@ dm_entry() {
   output_has_status 'podman Skipped optional, not found'
 }
 
+@test "S4 doctor: a config file that is not valid TOML is an error, as its runtime is unknown" {
+  mkdir -p "$TMP/proj"
+  printf '[project]\nname = "demo"\nruntime = docker\n' >"$TMP/proj/sbxctr.toml"
+  cd "$TMP/proj"
+  run --separate-stderr "$SCRIPT" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"/proj/sbxctr.toml:3 Error invalid TOML: "* ]]
+}
+
 @test "CM-10 AD-67 doctor: curl and tar are no longer required" {
   local t
   for t in curl tar; do

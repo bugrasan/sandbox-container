@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use crate::app::{App, Report};
+use crate::config::{self, Scope};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
 use crate::sys::{self, env, install_fix, known, version_ge};
@@ -199,7 +200,8 @@ impl App {
     }
 
     /// The config decides only whether Podman is needed (PV-05); its problems
-    /// belong to config validate, so it is read quietly
+    /// belong to config validate, so it is read quietly. Only a file that is not
+    /// valid TOML is reported, as its runtime is unknown then
     pub fn doctor(&mut self) -> Result<()> {
         self.load_config_as(Report::Quiet)?;
         let runtime = self.setting("project", "runtime");
@@ -207,6 +209,15 @@ impl App {
         // one column layout for the status lines of all sections (OUT-01)
         self.ui.hold();
         self.ui.text("required");
+        let mut files = vec![(config::user_config_path(), Scope::User)];
+        if self.find_root_quiet() {
+            files.push((self.project_file(), Scope::Project));
+        }
+        for (f, scope) in files {
+            if let Some(w) = config::syntax_error(&f, scope) {
+                self.check_failed(&w.place, "Error", &w.text, &w.hint);
+            }
+        }
         if runtime == "docker" {
             self.check_optional("podman")?;
         } else {
