@@ -579,17 +579,17 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - `user` and `tool` are optional, `[env]` holds variables with dummy values, and each `[[inject]]` has `host`, `header`, and `format`; any other key is an error with file and line
   - `host` is one exact name; `header` is `Authorization` or `X-Api-Key`; `format` contains `{token}` or `{basic}`, and no `"` or `\`
   - two services with the same host or variable, and a variable that `sbxctr` sets itself, are errors
-- TK-04 After each start of the proxy, and before the agent starts, `sbxctr` prints `Decrypting <file>`, runs `age -d`, and sends the archive through a pipe to `podman volume import`; the line is `<name>.tokens  Loaded  <services>`
+- TK-04 `sbxctr` prints `Decrypting <file>` and runs `age -d` before it changes a container; after each start of the proxy, and before the agent starts, it sends the archive through a pipe to `podman volume import`; the line is `<name>.tokens  Loaded  <services>`
 - TK-05 The volume `<name>.tokens` is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it
 - TK-06 `age` runs only when the proxy does not have the tokens of this file and these definitions: the volume holds a hash of both, which goes with the tokens
 - TK-07 A restart of the proxy keeps the tokens; after `stop`, a reboot, or `proxy-restart` they are sent again. `start` ends with an error when a container was made for other services, with the hint to run `up`; the label `sbxctr.tokens` has a hash of them
-- TK-08 A failure of `age`, or tokens that do not arrive, ends the command with exit 1 before the agent starts; the proxy stays and refuses the hosts of the services
+- TK-08 A failure of `age`, or a missing or invalid token, ends the command with exit 1 before any container changes, so a running agent keeps its tokens. Tokens that do not arrive end it before the agent starts; the proxy then refuses the hosts of the services
 - TK-09 A missing or invalid token, or an invalid file, is an error that names the service or the line, never the content
 - TK-10 `up` and `proxy-restart` refuse a proxy image or a `squid_file` that does not read `/config/token-hosts`, before any container changes
 - TK-11 `tool = true`: the file `<name>` next to the definition goes through a pipe into the agent and runs there as its user, after each `up`; a failure is a warning with the last line of its messages. The file must not be executable on the host
 - TK-12 `config tokens <service>` sets one login in `file` and keeps the others. It decrypts an existing file, asks for the token without showing it, or reads the first line of stdin without a terminal, and encrypts with a new passphrase, or for `identity`; an old file with a passphrase is decrypted with it, also when `identity` is set. It replaces the file by a rename, with mode `0600`; a failure keeps the old one
 - TK-13 For a service with `{basic}` it also asks for the user; an empty answer takes the one of the definition
-- TK-14 An input of several lines is refused; INT and TERM end `age` at once, and the terminal shows input again
+- TK-14 An input of several lines is refused, a long line is not cut, and a further argument is an error that does not quote it; INT and TERM end `age` at once, and the terminal shows input again
 
 ## IN – `init`
 

@@ -15,7 +15,7 @@ use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
 use crate::proxy::ProxyFiles;
 use crate::sys::{self, env, re, real};
-use crate::tokens::{self, Tokens};
+use crate::tokens::{self, Prepared, Tokens};
 use crate::ui::Kind;
 
 /// The labels of a container; the first one also of a network
@@ -790,9 +790,9 @@ impl App {
     }
 
     /// What follows each start of the proxy, before the agent is used
-    fn proxy_started(&mut self, t: &Tokens) -> Result<()> {
+    fn proxy_started(&mut self, t: &Tokens, prepared: Prepared) -> Result<()> {
         self.wait_proxy()?;
-        self.load_tokens(t)
+        self.send_tokens(t, prepared)
     }
 
     // --- commands ---
@@ -812,11 +812,13 @@ impl App {
         // on the disk can be in use although the settings are the same
         let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
             && files.in_place(&self.root);
+        let stays = same && found.get(PROXY).is_some_and(|f| f.running);
+        let prepared = self.prepare_tokens(t, stays)?;
         if !same {
             self.ready_proxy_files(files, &proxy)?;
         }
         self.ensure(&proxy, found.get(PROXY), !same)?;
-        self.proxy_started(t)?;
+        self.proxy_started(t, prepared)?;
         self.ensure(&agent, found.get(AGENT), false)
     }
 
@@ -833,8 +835,9 @@ impl App {
             };
             return Err(fail_hint(problem, format!("run '{} up'", prog())));
         }
+        let prepared = self.prepare_tokens(t, found[PROXY].running)?;
         self.start_one(PROXY)?;
-        self.proxy_started(t)?;
+        self.proxy_started(t, prepared)?;
         self.start_one(AGENT)
     }
 
@@ -884,9 +887,10 @@ impl App {
         if !t.is_empty() {
             self.ready_token_volume()?;
         }
+        let prepared = self.prepare_tokens(t, false)?;
         self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.proxy_started(t)
+        self.proxy_started(t, prepared)
     }
 
     /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and

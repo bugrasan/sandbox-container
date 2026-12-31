@@ -1856,6 +1856,8 @@ Decision:
 - The volume has the options `uid=13,gid=13`: without them, the proxy cannot read a token that is sent after a stop and a start (tested)
 - The helper compares three names: the host of the request, that of `CONNECT`, and that in TLS. Squid sends a request to the server of its tunnel, also when `Host` names another host, so the token reached another allowed host with `CONNECT` for that one (found and tested 2026-12-31)
 - Squid refuses a second `CONNECT` inside a tunnel: it passed on what followed without a look, also a login of the agent (found and tested 2026-12-31)
+- Squid refuses `TRACE`: a server can answer it with all headers of the request, also the login
+- `age` asks before a container changes: a wrong passphrase must not take the tokens from a running agent
 - Without a token, Squid answers 403 with a page that names `sbxctr up`
 
 Rejected:

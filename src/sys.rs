@@ -375,13 +375,13 @@ pub fn read_line() -> Result<String> {
         .to_string())
 }
 
-/// Whether more input waits on stdin
+/// Whether more input comes to stdin in the next moment, as from a paste
 pub fn stdin_has_input() -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let stdin = rustix::stdio::stdin();
     let now = Timespec {
         tv_sec: 0,
-        tv_nsec: 0,
+        tv_nsec: 100_000_000,
     };
     poll(&mut [PollFd::new(&stdin, PollFlags::IN)], Some(&now)).is_ok_and(|n| n > 0)
 }

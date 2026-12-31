@@ -13,7 +13,7 @@ use crate::age;
 use crate::app::{App, prog};
 use crate::cli::TokensArgs;
 use crate::container::{PROJECT, PROXY, agent_env, podman, podman_out};
-use crate::error::{IoContext, Result, fail, fail_hint, usage};
+use crate::error::{IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::proxy::agent_can_write;
 use crate::services::{self, Service, is_user, is_value};
 use crate::sys;
@@ -36,6 +36,9 @@ pub struct Tokens {
     file: String,
     identity: Option<String>,
 }
+
+/// The archive for the proxy and its source; none when the proxy has the tokens
+pub type Prepared = Option<(Vec<u8>, String)>;
 
 /// What the age file says about a service
 #[derive(Clone, Deserialize)]
@@ -370,36 +373,41 @@ impl App {
         Ok(o.code == 0 && source_in(o.out.as_bytes()).is_some_and(|s| s == source))
     }
 
-    fn send_tokens(&self, archive: Vec<u8>, source: &str) -> Result<()> {
-        let name = self.token_volume();
-        let o = sys::feed(podman(["volume", "import", &name, "-"]), archive)?;
-        // Podman reports no error when the proxy does not run, and the tokens are lost
-        if o.code != 0 || !self.has_tokens(source)? {
-            return Err(fail_hint(
-                "the proxy did not get the tokens",
-                format!(
-                    "see 'podman logs {}', then run '{} up'",
-                    self.container(PROXY),
-                    prog()
-                ),
-            ));
+    /// Asks for the tokens, unless the proxy has them and `stays`. This comes before
+    /// any change: a wrong passphrase must not cost a running agent its tokens
+    pub fn prepare_tokens(&mut self, t: &Tokens, stays: bool) -> Result<Prepared> {
+        if t.is_empty() {
+            return Ok(None);
         }
-        Ok(())
+        let source = t.source()?;
+        if stays && self.has_tokens(&source)? {
+            return Ok(None);
+        }
+        self.ui.close_work();
+        Ok(Some((t.ask(&source)?, source)))
     }
 
-    /// Gives a proxy that runs its tokens, unless it has them. This is the one step
-    /// after each start of the proxy
-    pub fn load_tokens(&mut self, t: &Tokens) -> Result<()> {
+    /// Gives a proxy that runs its tokens
+    pub fn send_tokens(&mut self, t: &Tokens, prepared: Prepared) -> Result<()> {
         if t.is_empty() {
             return Ok(());
         }
-        let source = t.source()?;
-        if !self.has_tokens(&source)? {
-            self.ui.close_work();
-            let archive = t.ask(&source)?;
-            self.send_tokens(archive, &source)?;
+        let name = self.token_volume();
+        if let Some((archive, source)) = prepared {
+            let o = sys::feed(podman(["volume", "import", &name, "-"]), archive)?;
+            // Podman reports no error when the proxy does not run, and the tokens are lost
+            if o.code != 0 || !self.has_tokens(&source)? {
+                return Err(fail_hint(
+                    "the proxy did not get the tokens",
+                    format!(
+                        "see 'podman logs {}', then run '{} up'",
+                        self.container(PROXY),
+                        prog()
+                    ),
+                ));
+            }
         }
-        self.ui.ok(&self.token_volume(), "Loaded", &t.names());
+        self.ui.ok(&name, "Loaded", &t.names());
         Ok(())
     }
 
@@ -443,7 +451,13 @@ impl App {
         let name = match a.args.as_slice() {
             [name] => name,
             [] => return Err(usage("service required")),
-            [_, extra, ..] => return Err(usage(format!("unexpected argument '{extra}'"))),
+            // not quoted, as it can be the token
+            _ => {
+                return Err(usage_hint(
+                    "unexpected argument after the service",
+                    "give no token as an argument: the command asks for it, or reads it from stdin",
+                ));
+            }
         };
         let s = services::find(&self.root, name)?;
         let (file, identity) = self.token_files()?;

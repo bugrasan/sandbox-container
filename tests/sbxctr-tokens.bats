@@ -70,11 +70,11 @@ refused() {
   run ! grep TOKEN <<<"$(created_opt agent env)"
 }
 
-@test "TK-04 up sends the header to the proxy after it runs, and before the agent starts" {
+@test "TK-04 age asks before any change, and the proxy gets the header after it runs, before the agent starts" {
   run -0 --separate-stderr "$SCRIPT" up
   [ "$(cat "$VOLUME/files/tokens")" = "api.anthropic.com Authorization: Bearer $SECRET"$'\nend' ]
-  assert_order '^podman volume create ' '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$' \
-    '^proxy-health: healthy' "^age -d $AGE\$" '^podman volume import demo.tokens -$' '^podman start demo.agent$'
+  assert_order '^podman volume create ' "^age -d $AGE\$" '^podman create --name=demo.proxy.new ' \
+    '^podman start demo.proxy$' '^proxy-health: healthy' '^podman volume import demo.tokens -$' '^podman start demo.agent$'
   output_has_line 'demo.tokens Loaded claude'
   [[ $(cat "$STUB_LOG") != *"$SECRET"* && $output$stderr != *"$SECRET"* ]]
 }
@@ -126,9 +126,21 @@ refused() {
   STUB_AGE_FAIL=1 run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 1 ]
   [[ $stderr == *'incorrect passphrase'*"error: cannot decrypt $AGE"*'hint: '* ]]
-  log_lacks 'podman start demo.agent'
-  log_lacks 'podman volume import'
+  no_change
   run -0 "$SCRIPT" up
+  # a running agent keeps its tokens, also when the proxy would become new
+  local before cmd
+  before=$(cat "$VOLUME/files/tokens")
+  own mine a.example.org
+  write_proj '[tokens]' 'use = ["claude", "mine"]'
+  for cmd in up proxy-restart; do
+    : >"$STUB_LOG"
+    run -1 --separate-stderr "$SCRIPT" "$cmd"
+    [[ $stderr == *"error: there is no token for mine in $AGE"* ]]
+    STUB_AGE_FAIL=1 run -1 "$SCRIPT" "$cmd"
+    no_change
+    [ "$(cat "$VOLUME/files/tokens")" = "$before" ]
+  done
 }
 
 @test "TK-08 tokens that do not arrive are an error, as Podman reports none" {
@@ -386,7 +398,8 @@ refused() {
   run -1 "$SCRIPT" config tokens nobody <<<new
   [ "$(cat "$AGE")" = "$before" ]
   run -2 "$SCRIPT" config tokens
-  run -2 "$SCRIPT" config tokens claude more
+  run -2 "$SCRIPT" config tokens claude "$SECRET"
+  [[ $output == *'unexpected argument after the service'* && $output != *SECRET* ]]
 }
 
 @test "TK-14 on a terminal, the token is not shown, and Ctrl-C leaves a usable terminal" {
@@ -420,6 +433,12 @@ PY
   grep -q "$SECRET" "$AGE"
   run -0 python3 -I "$py" go "SECRET\\nSECOND\\n"
   [[ $output == *'the input has more than one line'*'exit 1 echo True' && $output != *SECOND* ]]
+  # longer than a line of the terminal can be, with a correction
+  local long
+  long=$(printf 'a%.0s' {1..6000})
+  run -0 python3 -I "$py" go "${long}x\\x7f\\n"
+  [[ $output == *'exit 0 echo True' ]]
+  grep -qx "token = \"$long\"" "$AGE"
   run -0 python3 -I "$py" go '\x03'
   [[ $output == *'exit 130 echo True' ]]
   run -0 python3 -I "$py" hang '\x03'

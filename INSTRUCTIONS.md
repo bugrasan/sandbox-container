@@ -1099,7 +1099,7 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
    use = ["claude"]
    ```
 
-4. Start the sandbox. `age` asks for the passphrase, and `sbxctr` sends the token to the proxy:
+4. Start the sandbox. `age` asks for the passphrase first, then `sbxctr` starts the proxy and sends it the token:
 
    ```bash
    sbxctr up

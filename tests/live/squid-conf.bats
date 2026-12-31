@@ -383,6 +383,8 @@ LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
   [[ $output == *'echo secret-frame'* ]]
   run got ok "/$PROXY/ws"
   [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
+  # a server could send the headers back
+  refused "https://ok.test/$PROXY/trace" -X TRACE
   # never without TLS
   refused "http://ok.test/$PROXY/plain" "${LOGINS[@]}"
   refused "http://ok.test:443/$PROXY/plain" "${LOGINS[@]}"

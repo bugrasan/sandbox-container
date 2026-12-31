@@ -145,7 +145,10 @@ pub fn ask_secret(question: &str) -> Result<String> {
     let stdin = rustix::stdio::stdin();
     let modes = Modes::save();
     let mut quiet = tcgetattr(stdin).map_err(|_| fail("cannot read the modes of the terminal"))?;
-    quiet.local_modes.remove(LocalModes::ECHO);
+    // ICANON: the terminal cuts a line at 4095 characters, without a word
+    quiet
+        .local_modes
+        .remove(LocalModes::ECHO | LocalModes::ICANON);
     tcsetattr(stdin, OptionalActions::Now, &quiet)
         .map_err(|_| fail("cannot hide the input of the terminal"))?;
     err(question);
@@ -162,5 +165,32 @@ pub fn ask_secret(question: &str) -> Result<String> {
             "copy the token as one line; a narrow terminal breaks it into several",
         ));
     }
-    Ok(secret)
+    Ok(edited(&secret))
+}
+
+/// What is left of typed text after Backspace and Ctrl-U, which the terminal does not
+/// apply here
+fn edited(typed: &str) -> String {
+    let mut out = String::new();
+    for c in typed.chars() {
+        match c {
+            '\x7f' | '\x08' => {
+                out.pop();
+            }
+            '\x15' => out.clear(),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_can_be_corrected() {
+        assert_eq!(edited("ab\x7fc"), "ac");
+        assert_eq!(edited("\x7fab\x15cd\x08"), "c");
+    }
 }
