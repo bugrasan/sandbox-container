@@ -545,6 +545,17 @@ Version `10.0.0` is a Rust binary (AD-88): "the script" means the program, and r
 - CF-74 `--diff` prints the unified diff of the file against the result and writes nothing (unchanged), also with `--update`
 - CF-75 Needs a project (CF-06)
 
+### `config ca [--replace]`
+
+The CA of the proxy (AD-98); it belongs to the host user, so the command needs no project.
+
+- CF-76 Without an option it makes a missing CA, and prints one status line: `<folder>/ca.pem  Created` or `OK`, with the details `until <local date>, <n> days left`; a day that has begun counts
+- CF-77 The folder is `ca/` next to the user config file, with mode `0700`; in it are `ca-key.pem`, with key and certificate, and `ca.pem`, with the certificate only, both with mode `0644`
+  - `ca-key.pem` is the original: a missing or changed `ca.pem` is written again from it
+  - a folder that the group or others can open is refused, `other users can open <folder>, so they can know the key of the CA`, and so is a file without a key and its certificate, `<folder>/ca-key.pem is damaged`; both exit 1, with the hint `run '<PROG> config ca --replace'`
+- CF-78 `--replace` always makes a new CA, valid for 100 days, and prints `Updated`; it overwrites both files and never deletes or renames them, so a container that mounts one sees the new content at once
+- CF-79 With 30 days or less left, the line is a warning with the hint of CF-77; an expired CA is an error, `the CA expired on <local date>`, exit 1, with the same hint
+
 ## IN – `init`
 
 Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--sandbox-url`, `--no-relative-worktrees`, `--interactive`.

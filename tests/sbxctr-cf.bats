@@ -294,7 +294,7 @@ expected_gen() {
 
 @test "OP-10 a verb without operands fails on the first one" {
   local v
-  for v in show path keys validate mounts; do
+  for v in show path keys validate mounts ca; do
     run --separate-stderr "$SCRIPT" config "$v" extra
     usage_err_is "config $v: unexpected argument 'extra'" config
   done
@@ -306,7 +306,7 @@ expected_gen() {
   write_proj '[project]' 'runtime = podman'
   cd "$TMP"
   local v
-  for v in show path gen keys validate mounts; do
+  for v in show path gen keys validate mounts ca; do
     run --separate-stderr "$SCRIPT" config "$v" --bogus -h
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
@@ -329,6 +329,7 @@ expected_gen() {
     'keys|config keys|List every key with sections, default, and explanation.'
     'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
     'mounts|config mounts [--update|--force] [--diff]|Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
+    'ca|config ca [--replace]|Show the CA of the proxy, and create a missing one.'
   )
   for row in "${rows[@]}"; do
     # the usage text of gen holds '|', so split off verb and description
@@ -367,7 +368,7 @@ expected_gen() {
 
 @test "OUT-04 H-10 every config command lists --console" {
   local v
-  for v in show path gen keys validate mounts; do
+  for v in show path gen keys validate mounts ca; do
     run "$SCRIPT" config "$v" -h
     output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')" ||
       { echo "config $v: $output" >&2; return 1; }
@@ -475,7 +476,7 @@ multiline_detail() {
 
 @test "H-03 config help lines have at most 80 columns" {
   local v line
-  for v in "" show path gen keys validate mounts; do
+  for v in "" show path gen keys validate mounts ca; do
     run "$SCRIPT" config $v -h
     while IFS= read -r line; do
       # the two path lines of the group help may be longer

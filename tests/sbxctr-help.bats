@@ -509,7 +509,7 @@ plain_installed() {
   before=$(tree_sum "$TMP")
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
-    "config validate -h" "config mounts -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
+    "config validate -h" "config mounts -h" "config ca -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
     "dk -h" "docker -h" "shadow -h" "diff -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
@@ -578,7 +578,7 @@ plain_installed() {
 @test "OP-10 a command without operands fails on the first one" {
   local args
   for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" "pm broker-check" doctor \
-    "config keys" "config show" "config path" "config validate" "config mounts" \
+    "config keys" "config show" "config path" "config validate" "config mounts" "config ca" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
@@ -671,6 +671,7 @@ Commands:
   keys      list every key with sections, default, and explanation
   validate  check the config, base, shadows, mounts, and broker settings
   mounts    generate or merge sbx-local/compose.mounts.yaml
+  ca        show the CA of the proxy, and create a missing one
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -679,6 +680,7 @@ Options:
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
   --update     mounts: merge new mount folders into the file (default)
+  --replace    ca: make a new CA
   -h, --help   show this help
 
 Read commands (show, path, validate) default to both scopes.
@@ -886,12 +888,15 @@ EOF
     '--update|merge new mount folders into the file (default)' \
     '--force|overwrite an existing target; keep a backup' \
     '--diff|print a diff; write nothing' "$CONSOLE_OPT"
+  check_cmd_help 'config ca' 'config ca [--replace]' \
+    'Show the CA of the proxy, and create a missing one.' \
+    '--replace|make a new CA, valid for 100 days' "$CONSOLE_OPT"
 }
 
 @test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow keep "config mounts" "config gen" "config validate" \
+  for words in init update shadow keep "config mounts" "config ca" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
     broker-restart broker-check "pm test" "pm up"; do
@@ -912,7 +917,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow keep "config mounts" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update shadow keep "config mounts" "config ca" "config validate" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart broker-restart broker-check test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
     "pm broker-restart" "pm broker-check" "pm test"; do
@@ -1051,7 +1056,7 @@ all_help_calls() {
   for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
-  for c in show path gen keys validate mounts; do
+  for c in show path gen keys validate mounts ca; do
     printf '%s\n' "config $c -h" "cf $c --help" "help config $c" "help cf $c"
   done
 }

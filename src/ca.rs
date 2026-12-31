@@ -1,0 +1,377 @@
+//! The CA of this host user (AD-98): the proxy decrypts HTTPS with it, and the
+//! agent trusts it. One CA serves all proxies
+
+use std::fs::{DirBuilder, File};
+use std::io::ErrorKind;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::str::FromStr;
+use std::time::Duration;
+
+use p384::SecretKey;
+use p384::ecdsa::{DerSignature, SigningKey};
+use p384::elliptic_curve::Generate;
+use p384::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
+use x509_cert::builder::profile::BuilderProfile;
+use x509_cert::builder::{self, Builder, CertificateBuilder};
+use x509_cert::certificate::{Certificate, TbsCertificate};
+use x509_cert::der::asn1::UtcTime;
+use x509_cert::der::{DecodePem, EncodePem};
+use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, KeyUsages, SubjectKeyIdentifier};
+use x509_cert::ext::{Extension, ToExtension};
+use x509_cert::name::Name;
+use x509_cert::serial_number::SerialNumber;
+use x509_cert::spki::{SubjectPublicKeyInfo, SubjectPublicKeyInfoRef};
+use x509_cert::time::{Time, Validity};
+
+use crate::app::{App, prog};
+use crate::cli::CaArgs;
+use crate::error::{Error, IoContext, Result, fail, fail_hint};
+use crate::sys;
+use crate::ui::Kind;
+
+/// How long a CA is valid
+const DAYS: i64 = 100;
+/// From this number of days left on, sbxctr asks for a new CA
+const WARN_DAYS: i64 = 30;
+const DAY: i64 = 86_400;
+
+/// Key and certificate in one file for Squid (tls-cert=), so that they always
+/// belong together
+const KEY_FILE: &str = "ca-key.pem";
+/// The certificate alone, for the agent
+const CERT_FILE: &str = "ca.pem";
+
+/// The mode of both files, also of the key: Squid runs as user 13, another user
+/// on the host, and has to read it. No other user gets to the file, as only you
+/// can enter its folder (DIR_MODE); the proxy gets the file by a mount, which
+/// starts below the folder
+const FILE_MODE: u32 = 0o644;
+const DIR_MODE: u32 = 0o700;
+
+const CERT_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+
+/// The certificate of a CA that signs hosts and no other CA
+struct Root;
+
+impl BuilderProfile for Root {
+    fn get_issuer(&self, subject: &Name) -> Name {
+        subject.clone()
+    }
+
+    /// The agent sees this name, so it names neither you nor the host
+    fn get_subject(&self) -> Name {
+        Name::from_str("CN=sbxctr CA").expect("valid name")
+    }
+
+    fn build_extensions(
+        &self,
+        key: SubjectPublicKeyInfoRef<'_>,
+        _issuer: SubjectPublicKeyInfoRef<'_>,
+        tbs: &TbsCertificate,
+    ) -> builder::Result<Vec<Extension>> {
+        let usage = KeyUsages::KeyCertSign | KeyUsages::CRLSign;
+        let limits = BasicConstraints {
+            ca: true,
+            path_len_constraint: Some(0),
+        };
+        Ok(vec![
+            limits.to_extension(tbs.subject(), &[])?,
+            KeyUsage(usage).to_extension(tbs.subject(), &[])?,
+            SubjectKeyIdentifier::try_from(key)?.to_extension(tbs.subject(), &[])?,
+        ])
+    }
+}
+
+/// A CA as in its files
+struct Ca {
+    key: String,
+    cert: String,
+    /// The Unix time of its end
+    end: i64,
+}
+
+impl Ca {
+    /// Makes a new CA. P-384: the proxy signs with it faster than with RSA, and
+    /// P-256 is no longer recommended for a CA (AD-98)
+    fn new(now: i64) -> builder::Result<Ca> {
+        let time = |t: i64| {
+            let t = Duration::from_secs(t.max(0) as u64);
+            UtcTime::from_unix_duration(t).map(Time::UtcTime)
+        };
+        let end = now + DAYS * DAY;
+        // an hour earlier, for a virtual machine whose clock is behind
+        let validity = Validity::new(time(now - 3600)?, time(end)?);
+        let key = SecretKey::generate();
+        let signer = SigningKey::from(&key);
+        // the first bit is 0, as the number must be positive
+        let mut serial = <[u8; 16]>::generate();
+        serial[0] = serial[0] & 0x7f | 0x40;
+        let cert = CertificateBuilder::new(
+            Root,
+            SerialNumber::new(&serial)?,
+            validity,
+            SubjectPublicKeyInfo::from_key(signer.verifying_key())?,
+        )?
+        .build::<_, DerSignature>(&signer)?;
+        Ok(Ca {
+            key: key
+                .to_pkcs8_pem(LineEnding::LF)
+                .map_err(|_| x509_cert::spki::Error::KeyMalformed)?
+                .to_string(),
+            cert: cert.to_pem(LineEnding::LF)?,
+            end,
+        })
+    }
+
+    /// Reads the text of KEY_FILE; none when it is not a key with its certificate
+    fn parse(text: &str) -> Option<Ca> {
+        let (key, cert) = text.split_at(text.find(CERT_BEGIN)?);
+        let public = SecretKey::from_pkcs8_pem(key).ok()?.public_key();
+        let parsed = Certificate::from_pem(cert).ok()?;
+        let tbs = parsed.tbs_certificate();
+        if *tbs.subject_public_key_info() != SubjectPublicKeyInfo::from_key(&public).ok()? {
+            return None;
+        }
+        Some(Ca {
+            key: key.into(),
+            cert: cert.into(),
+            end: tbs.validity().not_after.to_unix_duration().as_secs() as i64,
+        })
+    }
+
+    /// The days left, where a day that has begun counts; 0 when it has expired
+    fn days_left(&self) -> i64 {
+        let secs = (self.end - sys::now()).max(0);
+        (secs + DAY - 1) / DAY
+    }
+
+    /// The local date of its end
+    fn end_date(&self) -> String {
+        let end = jiff::Timestamp::from_second(self.end).unwrap_or_default();
+        jiff::ZonedDateTime::new(end, jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%d")
+            .to_string()
+    }
+}
+
+/// The folder of the CA. No agent can mount it: up refuses mounts that contain
+/// the folder of the user config, or are inside it (LY-05)
+fn dir() -> String {
+    format!("{}/ca", sys::parent(&crate::config::user_config_path()))
+}
+
+fn replace_hint() -> String {
+    format!("run '{} config ca --replace'", prog())
+}
+
+/// Overwrites `file` when its text or mode differs. A running container still
+/// shows the old file after a rename, so the file always stays the same one
+fn put(file: &str, text: &str) -> Result<()> {
+    if sys::read(file).is_ok_and(|old| old == text) && mode(file)? == FILE_MODE {
+        return Ok(());
+    }
+    sys::write(file, text)?;
+    sys::chmod(file, FILE_MODE).or_fail(format!("cannot change the mode of {file}"))
+}
+
+fn mode(path: &str) -> Result<u32> {
+    let m = std::fs::metadata(path).or_fail(format!("cannot read {path}"))?;
+    Ok(m.permissions().mode() & 0o777)
+}
+
+/// The CA in folder `dir`, and whether it is new: one is made when there is none,
+/// or with `replace`
+fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
+    if !sys::exists(dir) {
+        sys::mkdir(&sys::parent(dir))?;
+        match DirBuilder::new().mode(DIR_MODE).create(dir) {
+            // another command was faster
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            r => r.or_fail(format!("cannot create {dir}"))?,
+        }
+    }
+    // one command at a time; the lock ends with `lock`
+    let lock = File::open(dir).or_fail(format!("cannot open {dir}"))?;
+    lock.lock().or_fail(format!("cannot lock {dir}"))?;
+
+    if replace {
+        sys::chmod(dir, DIR_MODE).or_fail(format!("cannot change the mode of {dir}"))?;
+    } else if mode(dir)? & 0o077 != 0 {
+        return Err(fail_hint(
+            format!("other users can open {dir}, so they can know the key of the CA"),
+            replace_hint(),
+        ));
+    }
+    let (key_file, cert_file) = (format!("{dir}/{KEY_FILE}"), format!("{dir}/{CERT_FILE}"));
+    let new = replace || !sys::exists(&key_file);
+    let ca = if new {
+        Ca::new(sys::now()).map_err(|e| fail(format!("cannot make a CA: {e}")))?
+    } else {
+        Ca::parse(&sys::read(&key_file)?)
+            .ok_or_else(|| fail_hint(format!("{key_file} is damaged"), replace_hint()))?
+    };
+    put(&key_file, &format!("{}{}", ca.key, ca.cert))?;
+    put(&cert_file, &ca.cert)?;
+    Ok((ca, new))
+}
+
+fn expired(ca: &Ca) -> Error {
+    fail_hint(
+        format!("the CA expired on {}", ca.end_date()),
+        replace_hint(),
+    )
+}
+
+impl App {
+    /// CF-76: makes a missing CA and shows it; with --replace, makes a new one
+    pub fn config_ca(&mut self, a: &CaArgs) -> Result<()> {
+        self.load_config()?;
+        let dir = dir();
+        let (ca, new) = load(&dir, a.replace)?;
+        let days = ca.days_left();
+        if days == 0 {
+            return Err(expired(&ca));
+        }
+        let word = match (a.replace, new) {
+            (true, _) => "Updated",
+            (_, true) => "Created",
+            _ => "OK",
+        };
+        let left = if days == 1 { "day" } else { "days" };
+        let details = format!("until {}, {days} {left} left", ca.end_date());
+        let (kind, hint) = match days <= WARN_DAYS {
+            true => (Kind::Warn, replace_hint()),
+            false => (Kind::Ok, String::new()),
+        };
+        self.ui
+            .line(kind, &format!("{dir}/{CERT_FILE}"), word, &details, &hint);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    use super::*;
+
+    const KEY: &str = "PRIVATE KEY";
+
+    fn folder() -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        // also the parent of the folder is missing
+        let ca = format!("{}/sbxctr/ca", d.path().to_str().unwrap());
+        (d, ca)
+    }
+
+    fn text(dir: &str, name: &str) -> String {
+        fs::read_to_string(format!("{dir}/{name}")).unwrap()
+    }
+
+    #[test]
+    fn a_new_ca_is_read_back() {
+        let ca = Ca::new(1_800_000_000).unwrap();
+        let read = Ca::parse(&format!("{}{}", ca.key, ca.cert)).unwrap();
+        assert_eq!(read.end, 1_800_000_000 + 100 * 86_400);
+        assert_eq!((read.key, read.cert), (ca.key, ca.cert.clone()));
+
+        let cert = Certificate::from_pem(&ca.cert).unwrap();
+        let tbs = cert.tbs_certificate();
+        assert_eq!(tbs.subject().to_string(), "CN=sbxctr CA");
+        assert_eq!(tbs.issuer(), tbs.subject());
+        let (critical, limits) = tbs.get_extension::<BasicConstraints>().unwrap().unwrap();
+        assert!(critical && limits.ca && limits.path_len_constraint == Some(0));
+        let (critical, usage) = tbs.get_extension::<KeyUsage>().unwrap().unwrap();
+        assert!(critical && usage.key_cert_sign() && usage.crl_sign());
+        assert!(
+            tbs.get_extension::<SubjectKeyIdentifier>()
+                .unwrap()
+                .is_some()
+        );
+        // two CAs have the same name, so their numbers must differ
+        let other = Certificate::from_pem(Ca::new(1_800_000_000).unwrap().cert).unwrap();
+        assert_ne!(other.tbs_certificate().serial_number(), tbs.serial_number());
+    }
+
+    #[test]
+    fn a_damaged_file_is_no_ca() {
+        let (a, b) = (Ca::new(0).unwrap(), Ca::new(0).unwrap());
+        for bad in [
+            String::new(),
+            a.key.clone(),
+            a.cert.clone(),
+            format!("{}{}", a.key, b.cert),
+            format!("{}{}", a.key, &a.cert[..200]),
+        ] {
+            assert!(Ca::parse(&bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_you_enter_the_folder_and_only_the_proxy_file_has_the_key() {
+        let (_d, dir) = folder();
+        assert!(load(&dir, false).unwrap().1);
+        assert_eq!(mode(&dir).unwrap(), 0o700);
+        for f in [KEY_FILE, CERT_FILE] {
+            assert_eq!(mode(&format!("{dir}/{f}")).unwrap(), 0o644);
+        }
+        assert!(text(&dir, KEY_FILE).contains(KEY));
+        assert!(!text(&dir, CERT_FILE).contains(KEY));
+        assert!(text(&dir, KEY_FILE).ends_with(&text(&dir, CERT_FILE)));
+    }
+
+    #[test]
+    fn a_ca_stays_until_it_is_replaced_in_the_same_files() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        let state = |f: &str| {
+            let inode = fs::metadata(format!("{dir}/{f}")).unwrap().ino();
+            (inode, text(&dir, f))
+        };
+        let (key, cert) = (state(KEY_FILE), state(CERT_FILE));
+        // a lost or changed certificate comes back from the file with the key
+        fs::write(format!("{dir}/{CERT_FILE}"), "").unwrap();
+        assert!(!load(&dir, false).unwrap().1);
+        assert_eq!(
+            (state(KEY_FILE), state(CERT_FILE)),
+            (key.clone(), cert.clone())
+        );
+
+        assert!(load(&dir, true).unwrap().1);
+        assert_eq!(state(KEY_FILE).0, key.0);
+        assert_eq!(state(CERT_FILE).0, cert.0);
+        assert_ne!(state(CERT_FILE).1, cert.1);
+    }
+
+    #[test]
+    fn an_open_folder_and_a_damaged_file_need_a_new_ca() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        sys::chmod(&dir, 0o750).unwrap();
+        let e = load(&dir, false).err().unwrap().to_string();
+        assert!(e.starts_with("other users can open "), "{e}");
+        load(&dir, true).unwrap();
+        assert_eq!(mode(&dir).unwrap(), 0o700);
+
+        fs::write(format!("{dir}/{KEY_FILE}"), "x").unwrap();
+        let e = load(&dir, false).err().unwrap().to_string();
+        assert!(e.ends_with("ca-key.pem is damaged"), "{e}");
+        load(&dir, true).unwrap();
+        load(&dir, false).unwrap();
+    }
+
+    #[test]
+    fn commands_at_the_same_time_make_one_ca() {
+        let (_d, dir) = folder();
+        let new = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8).map(|_| s.spawn(|| load(&dir, false))).collect();
+            all.into_iter()
+                .map(|t| t.join().unwrap().unwrap().1)
+                .filter(|new| *new)
+                .count()
+        });
+        assert_eq!(new, 1);
+        assert!(text(&dir, KEY_FILE).ends_with(&text(&dir, CERT_FILE)));
+    }
+}
