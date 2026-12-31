@@ -1735,7 +1735,7 @@ Decision:
 - It is valid for 100 days; from 30 days left on, `up` and `start` ask for a new one and `exec` warns; an expired one stops `up` and `start`
 - `--replace` restarts the running proxies that use this CA; a label names its folder
 - The certificate names only `sbxctr CA`, because the agent sees it
-- In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the agent trusts only the proxy; four variables name this file, each for a tool that needs it:
+- In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the tools of the agent accept the certificates of the proxy; the single files of the public CAs in `/etc/ssl/certs/` stay; four variables name this file, each for a tool that needs it:
 
   | Variable | Needed by |
   |---|---|
@@ -1760,7 +1760,7 @@ Consequences:
 - Nobody should add this CA to the trust store of a host or a browser: there, its key would be worth stealing
 - `tests/live/ca.bats` checks `curl`, `git`, `gh`, `claude`, Node, and Python of the unchanged agent image, and an image of Red Hat
 - `sbxctr` has no service in the background: a sandbox that runs until the CA expires loses HTTPS until `config ca --replace`
-- Until Isolation 05 is complete, `sbxctr` mounts a `squid.conf` that does not decrypt: the agent reaches the allowed hosts, but does not trust their certificates
+- Until Isolation 05 is complete, `sbxctr` mounts a `squid.conf` that does not decrypt, so the agent sees the certificates of the real servers. The usual tools accept them, as they also read the single files in `/etc/ssl/certs/` or a list of their own (checked with `curl`, `git`, `node`, `python3`, `gh`, and `claude`)
 
 ## AD-99 – the proxy image holds the Squid rules and the default hosts
 

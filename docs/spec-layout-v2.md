@@ -269,7 +269,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy` |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
   | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the effective `squid.conf` and `ca-key.pem`, both read-only |
-  | certificates | trusts only the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
+  | certificates | trusts the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
   - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, networks, PID and IPC namespaces, devices, mounts and which of them are read-only, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
