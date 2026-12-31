@@ -8,25 +8,31 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-Version 11.0.0 is in work: **the token broker is gone, and the proxy does not add tokens yet.** There is no migration from version 10.
+Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no token for GitHub yet.** There is no migration from version 10.
 
 ### Added
 
 - `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
 - `[proxy] allowed_hosts` sets the hosts that the agent may reach, as a list that replaces the default one; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
+- The proxy adds the token of your Claude subscription to the requests of the agent, which has only a dummy (AD-102)
+  - `[tokens] use = ["claude"]` switches it on; `config tokens claude` writes the token into a file that `age` encrypts, with a passphrase or your key
+  - `up`, `start`, and `proxy-restart` ask for the passphrase and send the token to the proxy, where it is only in memory
+  - Own services are files in `~/.config/sbxctr/services/`, with hosts, header, dummy variables, and optionally a tool that runs in the agent
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
   - `up` makes it and mounts the key into the proxy and the certificate into the agent; from 30 days left on, `up` and `start` ask for a new one
 
 ### Changed
 
-- `sbxctr` makes the containers itself with Podman; `docker-compose` and `age` are no longer needed (AD-97)
+- `sbxctr` makes the containers itself with Podman; `docker-compose` is no longer needed, and `age` only for `[tokens]` (AD-97)
   - The networks are `<name>.agent` and `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
   - `up` makes a container new only when its settings or its image changed
 - The agent reaches the proxy over an internal network of its own instead of a Unix socket and `socat`; the variables such as `HTTPS_PROXY` name the address of the proxy (AD-100)
   - An own `squid.conf` that listens only on `127.0.0.1` makes `up` fail
   - No other container of the host reaches the proxy
   - Known limit of Podman: after a change of the host's network, stop and start all containers (INSTRUCTIONS.md, section 11)
+- Proxy image 2.3.0 removes the headers `Authorization` and `X-Api-Key` of the agent for all hosts, so a login inside the agent has no effect
+  - It gives a token only when `CONNECT`, the name in TLS, and the request agree on the host, and refuses a second `CONNECT` inside a tunnel
 - The image digests for `IMAGES.lock` come from Podman directly
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)

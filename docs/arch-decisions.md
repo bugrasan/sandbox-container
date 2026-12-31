@@ -1837,3 +1837,39 @@ Consequences:
 - A section or key that appears twice is an error, no longer a warning
 - `config validate` reports only the first syntax error of a file, and skips the project checks for a broken `sbxctr.toml`
 - Replaces the subset of AD-20, and amends AD-08 for malformed lines
+
+## AD-102 – logins of the user come from an age file, and definitions say where they go
+
+Context:
+- The proxy image can add a token to a request (AD-95), but nothing gave it one
+- Which host needs which header differs per tool, also with one token: GitHub takes `Basic` for `git` and `Bearer` for its API
+- Some tools need more than a token in the proxy: a dummy in a variable, often with the right prefix, or a setting. Claude Code asks for a login at its first start, although `CLAUDE_CODE_OAUTH_TOKEN` is set, until `~/.claude.json` has `hasCompletedOnboarding`
+- Docker Sandboxes and nono solve this with one definition per service, with a header and a format per host; the kits of Docker also run scripts in the sandbox
+
+Decision:
+- Three files, one purpose each: `[tokens] use` in the config switches a service on, a definition says what it is, and the `age` file holds its token
+- Definitions are TOML files in `~/.config/sbxctr/services/`; the one for `claude` is in the binary, in the same format. They hold no secret and can be shared
+- A definition has a format string per host, no Squid rule: a shared file could open the sandbox with one (AD-99). It never allows a host
+- What a variable cannot do, a tool does: a file next to the definition that runs only in the agent. It comes through the pipe of `podman exec`, as `podman cp` cannot write to a folder in memory in gVisor
+- `config tokens` writes the `age` file; `age` asks for the passphrase or key itself, on the terminal
+- The volume of the proxy gets a second file, `source`, with a hash of the `age` file and the definitions. `sbxctr` reads it back with `podman volume export`: so a second `up` asks nothing, and tokens that did not arrive are found. It disappears with the tokens
+- The volume has the options `uid=13,gid=13`: without them, the proxy cannot read a token that is sent after a stop and a start (tested)
+- The helper compares three names: the host of the request, that of `CONNECT`, and that in TLS. Squid sends a request to the server of its tunnel, also when `Host` names another host, so the token reached another allowed host with `CONNECT` for that one (found and tested 2026-12-31)
+- Squid refuses a second `CONNECT` inside a tunnel: it passed on what followed without a look, also a login of the agent (found and tested 2026-12-31)
+- Without a token, Squid answers 403 with a page that names `sbxctr up`
+
+Rejected:
+- `podman secret`: not encrypted on the disk. `podman exec` for the tokens: not possible with krun
+- The hosts of a service in `sbxctr.toml`: they belong to the form of the login, which few users know
+- One dummy value for all: tools check the prefix of a token
+- A question at each `up`, and a file on the host that remembers what was sent: the first is tiresome, the second can be wrong
+
+Consequences:
+- `age` is needed again on the host, but only with `[tokens] use`
+- A login inside the agent never works, for no host and no tool, also without `[tokens]`; an own service can bring it back for a tool with a fixed token
+- The agent can use the token for all that it allows
+- An own `squid_file` needs the token rules of the image; `up` checks only that it reads `/config/token-hosts`
+- A tool needs `podman exec`, so krun does not support tools
+- The key `hasCompletedOnboarding` is not documented by Anthropic; a new version of Claude Code can need another tool
+- Without a token for a service, the whole host is refused, also requests that need no login
+- `tests/live/tokens.bats` and `tests/live/squid-conf.bats` check the way of the token with real programs

@@ -864,7 +864,7 @@ case $sub in
   container) [ -d "$ctr/c/$last" ] || exit 1 ;;
   run)
     # Squid names each rule that it reads
-    [ -n "${STUB_OLD_IMAGE-}" ] ||
+    [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
       echo 'Processing: acl token_host dstdomain -n "/config/token-hosts"' >&2
     exit "${STUB_PARSE_RC:-0}" ;;
   exec)

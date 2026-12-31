@@ -2,7 +2,7 @@
 # Tests of the tokens (AD-102; TK in docs/spec-cli.md): [tokens], the definitions
 # of the services, config tokens, and the way into the proxy, with stubbed podman
 # and age. tests/live/tokens.bats has the real ones
-# shellcheck disable=SC2030,SC2031,SC2154
+# shellcheck disable=SC2016,SC2030,SC2031,SC2154
 
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
@@ -67,7 +67,7 @@ refused() {
   [ "$(asked)" = 0 ]
   [ ! -e "$VOLUME" ]
   run ! grep -E 'token|volume create|exec -i' "$STUB_LOG"
-  [ -z "$(created_opt agent env | grep TOKEN)" ]
+  run ! grep TOKEN <<<"$(created_opt agent env)"
 }
 
 @test "TK-04 up sends the header to the proxy after it runs, and before the agent starts" {
@@ -195,7 +195,7 @@ refused() {
   local tool=$BATS_TEST_DIRNAME/../src/services/claude file=$HOME/.claude.json
   sh "$tool"
   [ "$(jq -c . "$file")" = '{"hasCompletedOnboarding":true}' ]
-  echo '{"a": {"b": "\\n"}, "hasCompletedOnboarding": false}' >"$file"
+  printf '%s\n' '{"a": {"b": "\\n"}, "hasCompletedOnboarding": false}' >"$file"
   sh "$tool"
   [ "$(jq -c . "$file")" = '{"a":{"b":"\\n"},"hasCompletedOnboarding":true}' ]
   # a file that is not JSON stays

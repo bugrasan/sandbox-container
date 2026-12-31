@@ -569,6 +569,28 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
   - 30 days or less left: on a terminal the question `The CA expires in <n> days. Replace it now? [y/N] `, and `y` does the same as `config ca --replace`; without one, the warning `the CA expires in <n> days` with the hint of CF-77; both go on
 - CF-81 `exec` warns in the same way, never asks, and still runs the command; for an expired CA it says `the CA has expired, so HTTPS fails in the agent`; it makes no CA
 
+### `config tokens <service>`, and the tokens of `up`
+
+The logins of the user for the proxy (AD-102). No message, argument, variable, or plain file ever holds a token.
+
+- TK-01 `[tokens] use` lists the services, once each; without one there is no question, no volume, and no variable. The list of the project replaces the one of the user file, also when it is empty
+- TK-02 `up`, `start`, `proxy-restart`, `update`, and `config validate` check before any change: the value of `use`, each definition (TK-03), `age`, `age-plugin-yubikey` when `identity` needs it, and that `file` and `identity` exist. A file in a folder of the agent is refused, also behind a symlink. `doctor` lists `age` as required when `use` has a service
+- TK-03 A definition is `services/<name>.toml` next to the user config, else one of `sbxctr`; `<name>` has the characters of a project name
+  - `user` and `tool` are optional, `[env]` holds variables with dummy values, and each `[[inject]]` has `host`, `header`, and `format`; any other key is an error with file and line
+  - `host` is one exact name; `header` is `Authorization` or `X-Api-Key`; `format` contains `{token}` or `{basic}`, and no `"` or `\`
+  - two services with the same host or variable, and a variable that `sbxctr` sets itself, are errors
+- TK-04 After each start of the proxy, and before the agent starts, `sbxctr` prints `Decrypting <file>`, runs `age -d`, and sends the archive through a pipe to `podman volume import`; the line is `<name>.tokens  Loaded  <services>`
+- TK-05 The volume `<name>.tokens` is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it
+- TK-06 `age` runs only when the proxy does not have the tokens of this file and these definitions: the volume holds a hash of both, which goes with the tokens
+- TK-07 A restart of the proxy keeps the tokens; after `stop`, a reboot, or `proxy-restart` they are sent again
+- TK-08 A failure of `age`, or tokens that do not arrive, ends the command with exit 1 before the agent starts; the proxy stays and refuses the hosts of the services
+- TK-09 A missing or invalid token, or an invalid file, is an error that names the service or the line, never the content
+- TK-10 `up` and `proxy-restart` refuse a proxy image or a `squid_file` that does not read `/config/token-hosts`, before any container changes
+- TK-11 `tool = true`: the file `<name>` next to the definition goes through a pipe into the agent and runs there as its user, after each `up`; a failure is a warning with the last line of its messages. The file must not be executable on the host
+- TK-12 `config tokens <service>` sets one login in `file` and keeps the others. It decrypts an existing file, asks for the token without showing it, or reads the first line of stdin without a terminal, and encrypts with a new passphrase, or for `identity`. It replaces the file by a rename, with mode `0600`; a failure keeps the old one
+- TK-13 For a service with `{basic}` it also asks for the user; an empty answer takes the one of the definition
+- TK-14 An input of several lines is refused; INT and TERM end `age` at once, and the terminal shows input again
+
 ## IN – `init`
 
 Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--sandbox-url`, `--no-relative-worktrees`, `--interactive`.
