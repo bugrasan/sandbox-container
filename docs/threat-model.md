@@ -15,7 +15,7 @@ Components:
 
 Trust boundaries:
 - B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
-- B2 agent ↔ network: the agent has no network at all, only the loopback device; the way to the proxy comes with Isolation 03
+- B2 agent ↔ network: the agent and its proxy share an internal network per project, without a way out and without name resolution; only the proxy also has a network with internet access (AD-100)
 - B3 agent ↔ credentials: `sbxctr` gives the agent none; the tokens of AD-95 will stay in the proxy
 - B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, and the base fetch from `base_repo`
 
@@ -34,7 +34,7 @@ A prompt injection, for example in a README, an issue, or a web page it reads, c
 It can:
 - read and write everything below its mounts, including the Git data of the repos in `mnt-workspaces/`
 - run any code in the container as its user
-- send requests through the proxy, once the two are connected
+- send requests through the proxy
 - wait until you run `sbxctr` later, for example `update`, `build`, or `up`
 
 ## TM-04 – Threats and responses (what can go wrong, and what we do about it)
@@ -45,7 +45,9 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 |---|---|---|---|
 | B1 | Tampering: the agent writes files that define the sandbox | Mitigate: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config are never mounted into the agent; the settings of the containers come from no file; `up` refuses a mount folder that leads to them | LY-05, IV-01, IV-03 |
 | B1 | Tampering: the agent prepares files, names, or symlinks that `keep` copies to the host | Mitigate: only paths you name, into a new folder that is never mounted; `sbxctr` follows no symlink of a copy; the printed steps never copy into an existing entry of `mnt-home/`, where a symlink of the agent could lead `cp` outside the project. Accept: symlinks, setuid files, and size inside a copy, because the agent can create the same in `mnt-workspaces/` | KP-08 to KP-13 |
-| B2 | Information disclosure: the agent sends data to any host | Mitigate: the agent has no network; Squid allows only the hosts in `squid.conf` | IV-01, `sbx-base/squid.conf` |
+| B2 | Information disclosure: the agent sends data to any host | Mitigate: the network of the agent has no way out; Squid allows only the hosts in `squid.conf` | IV-01, IV-07, CT-08, `sbx-base/squid.conf` |
+| B2 | Information disclosure, elevation of privilege: the agent reaches the host, the LAN, or another agent | Mitigate: one internal network per project; Squid denies private, loopback, and link-local addresses. A LAN host is reachable only when you allow it with `acl lan` | CT-08, `sbx-base/squid.conf` |
+| B2 | Spoofing: another container of the host uses the proxy, and later its tokens | Mitigate: the way out of the proxy has `isolate=strict`, and only the agent is in its internal network. Programs of the host user stay trusted (TM-05) | CT-08, IV-07 |
 | B1 | Information disclosure: the agent learns your Git name and email | Mitigate: they are shared only with `[agent] git_author = "host"`, which you choose; the default is `none` | WS-08 |
 | B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config; `sbxctr test` runs `acceptance.sh` with bash on the host, so a tampered base can run code as you | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir the agent can write is refused; a project that the agent writes in `mnt-workspaces/` or `mnt-home/` is refused | SH-01 to SH-07, MF-01, CM-01, CM-09, SY-02, IV-01, AD-93 |
 | B2 | Spoofing: a forged server gets a token, or answers the agent, once the proxy opens the TLS connection itself | Mitigate: the image has `squid-openssl`, which refuses a certificate of an unknown CA or for another host name; a live test checks both | AD-95, `tests/live/proxy-image.bats` |

@@ -244,15 +244,19 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ## CT – containers (AD-97)
 
 - CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
-- CT-02 The containers are `<name>.proxy` and `<name>.agent`, and the network of the proxy is `<name>.proxy`
+- CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08)
 - CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), and `sbxctr.image` (the reference); a command finds the containers of a project by `sbxctr.project`
-- CT-04 `up`: checks, then both images (IM-03), then the network, the proxy, its health (at most `proxy_timeout` seconds), and the agent
+- CT-04 `up`: checks, then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), and the agent
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
-- CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the network
+- CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the networks that have the label of the project
 - CT-06 `proxy-restart` checks the effective `squid.conf` with `squid -k parse` in the proxy image, then makes the proxy new, never the agent
 - CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
-- CT-08 The agent has no network until Isolation 03
+- CT-08 Networks (AD-100), with the label `sbxctr.project`; Podman chooses the subnets
+  - `<name>.agent`: `--internal --disable-dns`; the proxy has its second address (`.2` in a `/24`), the agent the third, both fixed, so a restart does not change them
+  - `<name>.proxy`: the way out of the proxy, with `isolate=strict`, so that no other container of the host reaches the proxy
+- CT-09 The agent gets `HTTPS_PROXY`, `HTTP_PROXY`, and their lower-case forms with `http://<address of the proxy>:3128`, `NO_PROXY=localhost,127.0.0.1,::1`, and empty `ALL_PROXY` and `FTP_PROXY`
+- CT-10 The health check of the proxy connects to its address in `<name>.agent`, so a `squid.conf` that listens only on the loopback address is not healthy
 
 ## IV – walls (D20, AD-97)
 
@@ -262,15 +266,16 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   |---|---|---|
   | rights | `--cap-drop=all`, `no-new-privileges` | the same |
   | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
-  | network | `none` | `<name>.proxy` |
+  | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy` |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
   | mounts | `mnt-workspaces/` and WS-06 | the effective `squid.conf`, read-only |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
-  - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, network of the agent, PID and IPC namespaces, devices, mounts and which of them are read-only, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
+  - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, networks, PID and IPC namespaces, devices, mounts and which of them are read-only, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
   - a difference, for example through `containers.conf`: the container is removed, `podman made <container> without the settings of the sandbox: <list>; it is removed`, exit 1
 - IV-03 `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that, after `realpath`, contains, equals, or is inside `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `<folder> is <path>, which contains or is inside the config of the sandbox`
 - IV-04 to IV-06 Removed: `--unsafe`, `docker-compose config`, and the broker placeholders
+- IV-07 `up` and `proxy-restart` compare `podman network inspect` with CT-08 before a container uses a network: label, driver, `internal`, name resolution, `isolate`, and one IPv4 subnet; a difference: `the network <network> is not one of the sandbox: <list>`, exit 1, and no container changes
 
 ## IM – images
 

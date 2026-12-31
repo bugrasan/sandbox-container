@@ -1717,3 +1717,27 @@ Consequences:
 - A container of another tool with the name `<name>.agent` or `<name>.proxy` makes `podman create` fail; `sbxctr` does not touch it
 - `socat` leaves the proxy image (2.1.0); the agent image keeps it and the client of the broker until its next version, because `main` owns the tags of its major version 1 (AD-96)
 - Replaces AD-02, AD-17, AD-21, AD-33 to AD-39, AD-56, and AD-72 as far as they concern compose and the broker
+
+## AD-100 – an internal network connects each agent to its proxy
+
+Context:
+- A Unix socket on a volume, as until version 10, does not work with a microVM; a network works with a container, gVisor, and krun
+- Agents on one network reach each other
+- Without a fixed address, a restarted container can get another one
+- **Any container of the host reaches the proxy over a normal network** (tested 2026-12-31), and would later use its tokens
+
+Decision:
+- `src/network.rs` makes two networks per project: `<name>.agent` with `--internal --disable-dns`, and `<name>.proxy` with `isolate=strict` as the way out of the proxy
+- Both containers have a fixed address in `<name>.agent`, the second and the third of the subnet, so none takes that of the other
+- Podman chooses the subnets; `sbxctr` reads them back, and has no setting for them
+- `podman network inspect` must show these settings before a container uses a network, as with the containers (IV-07)
+- The health check asks the address that the agent uses
+
+Rejected:
+- `isolate=true`: a network without this option still reaches the proxy (tested)
+- Squid listens only on the internal address: its file would need the address of each project
+
+Consequences:
+- Podman avoids its own networks and the interfaces of the host, but not a network behind a route, such as a VPN. Squid denies private addresses, so this matters only for a host in `acl lan`
+- When the host changes its network, all containers must be stopped and started: [TD-26](tech-debt.md#td-26--containers-can-lose-the-internet-when-the-host-changes-its-network)
+- The listener of the broker on port 3129 stays in `squid.conf` until the new file of AD-99
