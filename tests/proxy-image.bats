@@ -14,10 +14,17 @@ setup() {
     'key.test X-Api-Key: tok-C' end >"$DIR/tokens"
 }
 
-# ask <host>...: the answers of one helper process, messages in $stderr
-ask() {
+# ask_lines <line>...: the answers of one helper process, messages in $stderr
+ask_lines() {
   run --separate-stderr sh -c 'd=$1; shift; printf "%s\n" "$@" | "$0" "$d"' "$HELPER" "$DIR" "$@"
   [ "$status" -eq 0 ]
+}
+
+# ask <host>...: the same for requests whose three names agree
+ask() {
+  local h names=()
+  for h in "$@"; do names+=("$h $h $h"); done
+  ask_lines "${names[@]}"
 }
 
 # refused <text of the message>: no host gets a token, and the message does
@@ -37,9 +44,17 @@ refused() {
   [ -z "$stderr" ]
 }
 
-@test "a second word of Squid is ignored" {
-  ask 'github.com -'
-  [ "$output" = 'OK sbxauth_="Basic eDp0b2stQg=="' ]
+@test "a further word of Squid is ignored, and TLS without a name is fine" {
+  ask_lines 'github.com github.com - -' 'github.com github.com github.com x'
+  [ "$output" = $'OK sbxauth_="Basic eDp0b2stQg=="\nOK sbxauth_="Basic eDp0b2stQg=="' ]
+}
+
+@test "AD-102 names that differ get no token" {
+  ask_lines 'github.com evil.test evil.test' 'github.com evil.test github.com' \
+    'github.com github.com evil.test' 'github.com - github.com' 'github.com' \
+    'evil.test github.com github.com' 'github.com  github.com'
+  [ "$output" = $'ERR\nERR\nERR\nERR\nERR\nERR\nERR' ]
+  [ -z "$stderr" ]
 }
 
 @test "only the exact host name gets a token" {
@@ -56,10 +71,10 @@ refused() {
   mkfifo "$BATS_TEST_TMPDIR/in"
   "$HELPER" "$DIR" <"$BATS_TEST_TMPDIR/in" >"$BATS_TEST_TMPDIR/out" 3>&- &
   exec 4>"$BATS_TEST_TMPDIR/in"
-  echo github.com >&4
+  echo github.com github.com github.com >&4
   until [ -s "$BATS_TEST_TMPDIR/out" ]; do sleep 0.05; done
   mv "$BATS_TEST_TMPDIR/later" "$DIR/tokens"
-  echo github.com >&4
+  echo github.com github.com github.com >&4
   exec 4>&-
   wait $!
   [ "$(cat "$BATS_TEST_TMPDIR/out")" = $'ERR\nOK sbxauth_="Basic eDp0b2stQg=="' ]

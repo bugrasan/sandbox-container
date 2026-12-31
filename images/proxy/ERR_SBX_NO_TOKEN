@@ -1,0 +1,3 @@
+The proxy of the sandbox has no token for %H, so it did not send the request.
+On the host, run "sbxctr up" in the project folder; it loads the tokens again.
+A login inside the sandbox has no effect.

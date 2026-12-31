@@ -1,11 +1,15 @@
 #!/bin/sh
 # proxy-token [<folder>] – gives Squid the login header of a host (AD-95).
-# Helper for external_acl_type with the format %DST. It knows only the host:
-# squid.conf must refuse requests without TLS before it asks for a token.
-# Reads one host name per line, and answers
+# Helper for external_acl_type with the format %DST %note{connect_} %ssl::>sni:
+# the hosts of the request, of the CONNECT before it, and of the TLS connection
+# (- without a name there). It knows nothing else: squid.conf must refuse
+# requests without TLS before it asks for a token.
+# Reads these three words per line, and answers
 #   OK sbxauth_="<value>"   for an Authorization header
 #   OK sbxkey_="<value>"    for an X-Api-Key header
-#   ERR                     without a token, so that Squid refuses the request
+#   ERR                     without a token, so that Squid refuses the request,
+#                           and for names that differ: Squid sends the request to
+#                           the server of CONNECT, whatever host it names
 # <folder>: default /run/tokens, a volume in memory that sbxctr fills through
 # a pipe. Its file `tokens` holds one line per host, and `end` as last line:
 #   <host> Authorization: <value>
@@ -52,7 +56,12 @@ bad() {
   echo ERR
 }
 
-# Squid appends a second word when the ACL has arguments
-while read -r name _; do
-  if [ -r "$file" ]; then answer "$name"; else echo ERR; fi
+# Squid appends another word when the ACL has arguments
+while read -r name connect sni _; do
+  if [ -r "$file" ] && [ "$connect" = "$name" ] &&
+    { [ "$sni" = "$name" ] || [ "$sni" = - ]; }; then
+    answer "$name"
+  else
+    echo ERR
+  fi
 done

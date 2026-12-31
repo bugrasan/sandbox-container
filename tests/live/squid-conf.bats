@@ -114,6 +114,10 @@ start_proxy() {
   if [ -n "${SBX_PROXY_IMAGE:-}" ]; then
     [ -e "$conf" ] || conf=$SRC/images/proxy/squid.conf
     [ -e "$hosts" ] || hosts=$SRC/images/proxy/allowed-hosts
+    mounts+=(-v "$SRC/images/proxy/ERR_SBX_NO_TOKEN:/usr/share/squid/errors/templates/ERR_SBX_NO_TOKEN:ro")
+    # a test with tokens mounts its own list
+    [[ $* == */config/token-hosts* ]] ||
+      mounts+=(-v "$SRC/images/proxy/token-hosts:/config/token-hosts:ro")
   fi
   [ ! -e "$conf" ] || mounts+=(-v "$conf:/config/squid.conf:ro")
   [ ! -e "$hosts" ] || mounts+=(-v "$hosts:/config/allowed-hosts:ro")
@@ -257,6 +261,20 @@ websocket() {
   run ! grep secret <<<"$(podman logs "$PROXY" 2>&1)"
 }
 
+@test "AD-102 a second CONNECT inside a tunnel is refused, as it would hide what follows" {
+  start_proxy
+  {
+    printf 'CONNECT ok.test:443 HTTP/1.1\r\nHost: ok.test:443\r\n\r\n'
+    sleep 1
+    printf 'GET /%s/hidden HTTP/1.1\r\nHost: ok.test\r\nAuthorization: Bearer client\r\n\r\n' "$PROXY"
+    sleep 1
+  } | timeout 20 openssl s_client -quiet -verify_quiet -CAfile "$CERTS/proxy.pem" \
+    -proxy "$ADDRESS" -connect wide.test:443 -servername wide.test >"$BATS_TEST_TMPDIR/answer" 2>&1 || true
+  grep -q ' 403 ' "$BATS_TEST_TMPDIR/answer"
+  run ! grep 'stub answer' "$BATS_TEST_TMPDIR/answer"
+  [ -z "$(got ok "/$PROXY/hidden")" ]
+}
+
 @test "a server with a certificate of an unknown CA is refused" {
   start_proxy
   # -k: the client accepts everything, so only the proxy can refuse
@@ -310,37 +328,92 @@ websocket() {
   [ "$(podman inspect -f '{{.State.Running}} {{.RestartCount}}' "$PROXY")" = 'true 0' ]
 }
 
-@test "the marked place takes the token rules: a token only with TLS, only for its host" {
-  # Isolation 06 brings the rules for users; the tokens here are dummies
-  cat >"$BATS_TEST_TMPDIR/rules" <<'EOT'
-acl token_host dstdomain -n ok.test
-external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST /usr/local/bin/proxy-token
-acl has_token external token
-acl has_auth note sbxauth_
-http_access deny token_host !CONNECT !has_token
-request_header_access Authorization deny all
-request_header_add Authorization "%'{sbxauth_}note" has_auth
-EOT
-  [ "$(grep -c '^# <token rules>' "$SRC/images/proxy/squid.conf")" -eq 1 ]
-  sed "/^# <token rules>/r $BATS_TEST_TMPDIR/rules" "$SRC/images/proxy/squid.conf" >"$CONF"
-  mkdir "$BATS_TEST_TMPDIR/tokens"
-  start_proxy -v "$BATS_TEST_TMPDIR/tokens:/run/tokens:ro"
-  # without a token, the request does not leave the proxy
-  refused "https://ok.test/$PROXY/none" -H 'Authorization: Bearer client'
-  printf '%s\n' 'ok.test Authorization: Bearer dummy' end >"$BATS_TEST_TMPDIR/tokens/tokens"
-  sleep 2.5
-  run -0 get "https://ok.test/$PROXY/token" -H 'Authorization: Bearer client'
+# use_tokens <host>...: the hosts that need a token. No token is there yet; the
+# tokens of this file are dummies
+use_tokens() {
+  TOKENS=$BATS_TEST_TMPDIR/tokens
+  mkdir "$TOKENS"
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/token-hosts"
+  start_proxy -v "$TOKENS:/run/tokens:ro" \
+    -v "$BATS_TEST_TMPDIR/token-hosts:/config/token-hosts:ro"
+}
+
+# give_tokens <line>...: in the format of proxy-token
+give_tokens() {
+  printf '%s\n' "$@" end >"$TOKENS/tokens"
+  # older than the ttl of the last answer
+  sleep 4.5
+}
+
+LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
+
+@test "AD-102 without a token, the request ends in the proxy, with a clear message" {
+  use_tokens ok.test
+  refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
+  [[ $output == *'has no token for ok.test, '*'run "sbxctr up" '* ]]
+  # a file that is not complete, and one for another host
+  printf 'ok.test Authorization: Bearer dummy\n' >"$TOKENS/tokens"
+  sleep 1.5
+  refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
+  give_tokens 'wide.test Authorization: Bearer dummy'
+  refused "https://ok.test/$PROXY/none" "${LOGINS[@]}"
+  [ -z "$(got ok "/$PROXY/none")" ]
+}
+
+@test "AD-102 a token host gets the login of the user, and no host that of the agent" {
+  use_tokens ok.test wide.test
+  give_tokens 'ok.test Authorization: Bearer dummy' 'wide.test X-Api-Key: dummy-key' \
+    'sub.wide.test Authorization: Bearer dummy-unused'
+  run -0 get "https://ok.test/$PROXY/token" "${LOGINS[@]}"
   [[ $output == *'stub answer'* ]]
   run got ok "/$PROXY/token"
-  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
-  run -0 get "https://wide.test/$PROXY/other" -H 'Authorization: Bearer client'
+  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* && $output != *X-Api-Key* ]]
+  run -0 get "https://wide.test/$PROXY/key" "${LOGINS[@]}"
+  run got ok "/$PROXY/key"
+  [[ $output == *'["X-Api-Key", "dummy-key"]'* && $output != *client* && $output != *Authorization* ]]
+  # the case of the name does not matter
+  run -0 get "https://OK.test/$PROXY/capitals"
+  [[ $(got ok "/$PROXY/capitals") == *'"Bearer dummy"'* ]]
+  # not in the list of the hosts with a token, although the file has one
+  run -0 get "https://sub.wide.test/$PROXY/other" "${LOGINS[@]}"
   run got ok "/$PROXY/other"
-  [[ -n $output && $output != *Authorization* ]]
+  [[ -n $output && $output != *Authorization* && $output != *X-Api-Key* && $output != *dummy* ]]
   # a WebSocket gets the same treatment
   run websocket ok.test "/$PROXY/ws" 'Authorization: Bearer client'
   [[ $output == *'echo secret-frame'* ]]
   run got ok "/$PROXY/ws"
   [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
-  refused "http://ok.test/$PROXY/plain"
-  [ -z "$(got ok "/$PROXY/none")$(got ok "/$PROXY/plain")" ]
+  # never without TLS
+  refused "http://ok.test/$PROXY/plain" "${LOGINS[@]}"
+  refused "http://ok.test:443/$PROXY/plain" "${LOGINS[@]}"
+  [ -z "$(got ok "/$PROXY/plain")" ]
+  run ! grep -E 'dummy|client' <<<"$(podman logs "$PROXY" 2>&1; podman exec "$PROXY" cat /tmp/log/access.log)"
+}
+
+@test "AD-102 no name in CONNECT, TLS, Host, or the URL sends the token to another allowed host" {
+  # denied.test is another server here, which is allowed. The certificates of the
+  # stubs have all names, so that only the rules of the proxy can help
+  echo denied.test >>"$HOSTS"
+  use_tokens ok.test
+  give_tokens 'ok.test Authorization: Bearer dummy'
+  reached denied.test
+  local other=https://denied.test/$PROXY token=https://ok.test/$PROXY
+  local to_other=(--connect-to ok.test:443:denied.test:443) to_token=(--connect-to denied.test:443:ok.test:443)
+  # the tunnel leads to the other server
+  get "$other/host" -k -H 'Host: ok.test' || true
+  get "$token/connect" -k "${to_other[@]}" || true
+  get "$token/connect-host" -k "${to_other[@]}" -H 'Host: denied.test' || true
+  get "$other/url" -k --request-target "$token/url" || true
+  get "$other/url-host" -k --request-target "$token/url-host" -H 'Host: ok.test' || true
+  # the tunnel leads to the server of the token
+  get "$token/host" -k -H 'Host: denied.test' || true
+  get "$other/connect" -k "${to_token[@]}" || true
+  get "$other/connect-host" -k "${to_token[@]}" -H 'Host: ok.test' || true
+  get "$token/url" -k --request-target "$other/url" || true
+  # two requests in one tunnel, first to the host with the token
+  get "$token/first" -k "$other/second" || true
+  curl -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" \
+    "$token/one" --next -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" -H 'Host: denied.test' "$token/two" || true
+  [[ $(got ok "/$PROXY/one") == *'Bearer dummy'* ]]
+  run ! grep -F dummy <<<"$(podman logs "$ID.other" 2>&1)"
 }

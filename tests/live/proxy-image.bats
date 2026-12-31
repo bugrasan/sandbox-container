@@ -138,7 +138,9 @@ start_proxy() {
 # the file must refuse requests without TLS before it asks for a token
 use_tokens() {
   cat >"$CONF.tokens" <<'EOF'
-external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST /usr/local/bin/proxy-token
+external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST %note{connect_} %ssl::>sni /usr/local/bin/proxy-token
+acl remember_host annotate_client connect_="%>rd"
+http_access allow CONNECT allow remember_host
 acl has_token external token
 acl has_auth note sbxauth_
 acl has_key note sbxkey_
