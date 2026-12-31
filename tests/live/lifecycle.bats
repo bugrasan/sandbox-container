@@ -70,7 +70,7 @@ address() { field "$1" "{{(index .NetworkSettings.Networks \"$P.$2\").IPAddress}
 # The IDs of both containers
 ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 
-@test "up, ps, stop, start, exec, and down work without docker-compose" {
+@test "up, ps, exec, and down work without docker-compose" {
   run -0 "$SBXCTR" up
   [ "$(state proxy) $(state agent)" = 'running running' ]
   run -0 "$SBXCTR" ps
@@ -79,10 +79,6 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$output" = '/home/vscode mounted' ]
   # the file of the agent belongs to you
   [ -O mnt-workspaces/new ]
-  run -0 "$SBXCTR" stop
-  [ "$(state proxy) $(state agent)" = 'exited exited' ]
-  run -0 "$SBXCTR" start
-  [ "$(state proxy) $(state agent)" = 'running running' ]
   run -0 "$SBXCTR" down
   [ -z "$(state proxy)$(state agent)" ]
   run -1 podman network exists "$P.proxy"
@@ -118,8 +114,8 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(field agent "$nets")" = "$P.agent " ]
   [ "$(field proxy "$nets")" = "$P.agent $P.proxy " ]
   local mounts='{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}'
-  [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/home/vscode/.claude false\n/workspaces true' ]
-  [ "$(field proxy "$mounts" | grep .)" = '/config/squid.conf false' ]
+  [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/etc/ssl/certs/ca-certificates.crt false\n/home/vscode/.claude false\n/workspaces true' ]
+  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = $'/ca/ca-key.pem false\n/config/squid.conf false' ]
 }
 
 @test "the walls hold inside the containers" {
@@ -258,12 +254,14 @@ reach() {
   [ "$(field agent '{{.Id}}')" = "$agent" ]
 }
 
-@test "AD-100 the proxy keeps its address over stop and start" {
+@test "AD-100 stop and start work, and the proxy keeps its address" {
   "$SBXCTR" up
   local ip agent
   ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
-  "$SBXCTR" stop
-  "$SBXCTR" start
+  run -0 "$SBXCTR" stop
+  [ "$(state proxy) $(state agent)" = 'exited exited' ]
+  run -0 "$SBXCTR" start
+  [ "$(state proxy) $(state agent)" = 'running running' ]
   [ "$(address proxy agent)" = "$ip" ]
   [ "$(ask github.com:443)" = 200 ]
   [ "$(field agent '{{.Id}}')" = "$agent" ]

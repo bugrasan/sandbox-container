@@ -54,7 +54,7 @@ setup() {
   WORD1="init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
   PM_WORDS="build up ps stop start down proxy-restart test"
   # V7-15: the config verbs have no policy
-  CONFIG_WORDS="show path gen keys validate mounts"
+  CONFIG_WORDS="show path gen keys validate mounts ca"
 }
 
 teardown() {
@@ -754,6 +754,13 @@ bash_names() {
   check_line "config mounts --diff " --update --force --console --help
   check_line "cf mounts --update --diff " --console --help
   check_line "config mounts --console " auto tty plain
+}
+
+@test "CO-07 config ca offers --replace" {
+  gen_completion
+  check_line "config ca " --replace --console --help
+  check_line "cf ca --replace " --console --help
+  check_line "config ca --console " auto tty plain
 }
 
 @test "CO-12 install offers its options once; --completion and --no-completion hide each other" {

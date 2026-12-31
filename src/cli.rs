@@ -134,6 +134,11 @@ pub enum ConfigCmd {
         override_usage = "[--update|--force] [--diff]"
     )]
     Mounts(MountsArgs),
+    #[command(
+        about = "Show the CA of the proxy, and create a missing one.",
+        override_usage = "[--replace]"
+    )]
+    Ca(CaArgs),
 }
 
 #[derive(Subcommand)]
@@ -375,6 +380,14 @@ pub struct MountsArgs {
     pub force: bool,
     #[arg(long, help = "print a diff; write nothing")]
     pub diff: bool,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(Args)]
+pub struct CaArgs {
+    #[arg(long, help = "make a new CA, valid for 100 days")]
+    pub replace: bool,
     #[command(flatten)]
     common: Common,
 }

@@ -773,16 +773,26 @@ case $sub in
           UsernsMode: (if $userns == "host" then "" else "private" end)}}]' |
       jq "${STUB_WALLS:-.}" ;;
   ps)
-    want=''
+    want='' role='' ca=''
     for a in "$@"; do
       case $a in
         --filter=label=sbxctr.project=*) want=${a##*=} ;;
+        --filter=label=sbxctr.role=*) role=${a##*=} ;;
+        --filter=label=sbxctr.ca=*) ca=${a##*=} ;;
         --format=*) form=${a#*=} ;;
       esac
     done
     [[ $form != table* ]] || { echo 'NAMES  IMAGE'; form=table; }
     if [[ $form == *root* ]] && [ -n "${STUB_PS_DIRS-}" ]; then
       printf '%s\n' "$STUB_PS_DIRS"
+      exit 0
+    fi
+    # the running containers with a role and a CA, of all projects
+    if [ -n "$role" ]; then
+      for d in "$ctr"/c/*/; do
+        [ -e "$d/running" ] || continue
+        [ "$(cat "$d/label.sbxctr.role") $(cat "$d/label.sbxctr.ca")" != "$role $ca" ] || basename "$d"
+      done
       exit 0
     fi
     for d in "$ctr"/c/*/; do
@@ -799,6 +809,7 @@ case $sub in
     known
     stub_hold start
     : >"$ctr/c/$last/running" ;;
+  restart) known ;;
   stop)
     known
     stub_hold stop

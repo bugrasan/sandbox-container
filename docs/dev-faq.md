@@ -154,6 +154,9 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Operations
 
+**What do I do after I deleted the folder of the CA (`~/.config/sbxctr/ca/`)?**
+- Run `sbxctr down` and `sbxctr up` in each project: the next `up` makes a new CA, but a running container still has the deleted files (AD-98)
+
 **Why are the placeholder ACLs in `sbx-base/squid.conf` commented out together with their references?**
 - `acl project` and `acl lan` are examples; the base file must parse as is, and with all examples enabled
 - Squid 6.13 stops when a line names an ACL that has no active `acl` line: `squid -k parse` prints `ERROR: ACL not found: project` and `FATAL: Bungled ... line <n>` (checked locally with Squid 6.13)
@@ -292,6 +295,7 @@ Statements marked "unverified" or "untested" have not been run.
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
+- `ca.bats` (AD-98) checks the CA of `config ca` with the published agent image and a build of the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason

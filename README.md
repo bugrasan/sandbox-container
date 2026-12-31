@@ -188,7 +188,7 @@ The section of a key says its scope:
 `sbxctr config gen --project` does the same for `sbxctr.toml`.
 `sbxctr config keys` lists each key with its env name, files, section, default, and explanation.
 `sbxctr config show` prints the effective value of every key as `<section>.<key>` and where it comes from; `config path` prints the file paths; `config validate` checks the files.
-Sections, keys, and the TOML subset: `INSTRUCTIONS.md`, section 1.
+Sections, keys, and the TOML syntax: `INSTRUCTIONS.md`, section 1.
 
 Change a base file with a shadow:
 - `sbx-base/` is a read-only snapshot; never edit it

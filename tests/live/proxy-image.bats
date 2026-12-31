@@ -32,7 +32,9 @@ setup_file() {
     export IMAGE=localhost/$ID:test
     podman build -q -t "$IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   fi
-  podman image exists "$STUB_IMAGE" || podman pull -q "$STUB_IMAGE"
+  # another test file can pull the same image, which makes one of the two fail
+  podman image exists "$STUB_IMAGE" || podman pull -q "$STUB_IMAGE" ||
+    { sleep 10; podman pull -q "$STUB_IMAGE"; }
 
   # proxy: the CA of Squid; known, unknown: CAs of servers
   mkdir "$CERTS"
@@ -47,6 +49,8 @@ setup_file() {
   certificate good known good.test
   certificate forged unknown good.test
   certificate wrongname known other.test
+  # the proxy is another user on the host
+  chmod 644 "$CERTS/proxy.key"
 
   podman network create "$ID" >/dev/null
   podman run -d --name "$ID.stub" --network "$ID" -v "$CERTS:/certs:ro" \
@@ -120,7 +124,7 @@ EOF
 # with the rights of the sandbox: none, and only /tmp and /dev/shm writable
 start_proxy() {
   podman run -d --name "$PROXY" --network "$ID" --add-host "good.test:$STUB_IP" \
-    --userns keep-id:uid=13,gid=13 --user 13:13 -p 127.0.0.1::3128 \
+    --user 13:13 -p 127.0.0.1::3128 \
     --read-only --read-only-tmpfs=false --tmpfs /tmp --tmpfs /dev/shm \
     --cap-drop=all --security-opt=no-new-privileges \
     -v "$CONF:/config/squid.conf:ro" \
@@ -152,14 +156,14 @@ EOF
 }
 
 # send_tokens <line>...: through a pipe into the volume of the proxy, as a tar
-# archive; 0 is the user 13 of the proxy, because of keep-id
+# archive for user 13. With keep-id, as in krun, it would be user 0
 send_tokens() {
   printf '%s\n' "$@" end | python3 -c '
 import io, sys, tarfile
 data = sys.stdin.buffer.read()
 with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
     info = tarfile.TarInfo("tokens")
-    info.size, info.mode = len(data), 0o600
+    info.size, info.mode, info.uid, info.gid = len(data), 0o600, 13, 13
     tar.addfile(info, io.BytesIO(data))' | podman volume import "$PROXY" -
 }
 

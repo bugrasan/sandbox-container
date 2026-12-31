@@ -14,6 +14,8 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
 
 - `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
+- `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
+  - `up` makes it and mounts the key into the proxy and the certificate into the agent; from 30 days left on, `up` and `start` ask for a new one
 
 ### Changed
 
@@ -26,10 +28,11 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
   - Known limit of Podman: after a change of the host's network, stop and start all containers (INSTRUCTIONS.md, section 11)
 - The image digests for `IMAGES.lock` come from Podman directly
 - Config files can hold a list of strings, for the key `mounts`
+- Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)
 - Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
   - A project keeps its image until `sbxctr update`; the proxy still passes TLS through without decryption
   - The image also brings a start script and a token helper for the coming isolation design, and no `socat`
-- Proxy image 2.2.0 brings its own `squid.conf`, which decrypts TLS, and the default hosts in `/config/allowed-hosts`, the same hosts as in `sbx-base/squid.conf` (AD-99); `sbxctr` does not use them yet
+- Proxy image 2.2.1 brings its own `squid.conf`, which decrypts TLS, and the default hosts in `/config/allowed-hosts`, the same hosts as in `sbx-base/squid.conf` (AD-99); `sbxctr` does not use them yet
 
 ### Removed
 

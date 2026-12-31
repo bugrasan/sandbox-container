@@ -1634,7 +1634,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 @test "WS-01 AC2 mnt-workspaces is one bind mount at /workspaces; a new repo needs no change" {
   sbx up
   [ "$status" -eq 0 ]
-  [ "$(created_opt agent mount)" = "type=bind,source=$WS,target=/workspaces" ]
+  [ "$(created_opt agent mount | grep -F "$WS")" = "type=bind,source=$WS,target=/workspaces" ]
   make_workspace_repo "$WS/newrepo" https://example.com/new.git t t@t
   : >"$STUB_LOG"
   sbx up
@@ -2004,7 +2004,7 @@ EOF
 
 @test "V7-15 completion: config verbs have no policy" {
   gen_completion
-  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts --help)" ]
+  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts ca --help)" ]
 }
 
 @test "V7-18 -v prints the repository version, and the binary its commit" {
@@ -2097,7 +2097,8 @@ EOF
   sbx config show
   [ "$status" -eq 0 ]
   local sec err=$stderr
-  for sec in general container container.agent container.proxy container.broker; do
+  # the others are part of [container]
+  for sec in general container; do
     run grep -c "\[$sec\]" <<<"$err"
     [ "$output" = 1 ] || { echo "[$sec]: $err" >&2; return 1; }
   done
@@ -2307,15 +2308,15 @@ hint: move the keys you need to a section listed by '$RUN_HINT config keys', the
 }
 
 @test "HN-02 hints = off holds for the warnings of the same file, also above the key" {
-  write_conf '[nope]' '[proxy]' 'proxy_timeout = on' '[user]' 'hints = "off"'
+  write_conf '[nope]' '[proxy]' 'proxy_timeout = 1.5' '[user]' 'hints = "off"'
   sbx config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
-sbxctr.sh: warning: $CONF:3: value must be quoted" ] || { echo "$stderr" >&2; return 1; }
+sbxctr.sh: warning: $CONF:3: value must be text, a whole number, true, or false" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "HN-08 several unknown sections and keys of a file are one warning each" {
-  write_proj '[one]' 'a = "1"' '[two] # old' '[project]' 'x = "1"' 'runtime = podman' 'y = "1"'
+  write_proj '[one]' 'a = "1"' '[two] # old' '[project]' 'x = "1"' 'runtime = 1.5' 'y = "1"'
   local secs="unknown sections [one] (line 1), [two] (line 3); skipping their keys"
   local keys="unknown keys 'x' (line 5), 'y' (line 7)"
   local secfix="move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown sections"
@@ -2323,7 +2324,7 @@ sbxctr.sh: warning: $CONF:3: value must be quoted" ] || { echo "$stderr" >&2; re
   sbx config show
   warned "$PROJFILE: $secs" "$secfix"
   warned "$PROJFILE: $keys" "$keyfix"
-  warned "$PROJFILE:6: value must be quoted" 'put the value in double quotes'
+  warned "$PROJFILE:6: value must be text, a whole number, true, or false" 'put the value in double quotes'
   [ "$(grep -c ' warning: ' <<<"$stderr")" -eq 3 ]
   sbx config validate
   [ "$status" -eq 1 ]
@@ -2332,26 +2333,24 @@ sbxctr.sh: warning: $CONF:3: value must be quoted" ] || { echo "$stderr" >&2; re
 }
 
 @test "HN-07 collected messages in a row share an equal hint, others keep their own" {
-  write_proj '[project]' 'runtime = podman' 'base_ref = v8' '[agent]' 'code_dir = "x"' '[agent]' \
+  write_proj '[project]' 'runtime = 1.5' 'base_ref = 2.5' '[agent]' 'code_dir = "x"' \
     'working_dir = [1]'
   sbx config show
-  [ "$stderr" = "sbxctr.sh: warning: $PROJFILE:2: value must be quoted
-sbxctr.sh: warning: $PROJFILE:3: value must be quoted
+  [ "$stderr" = "sbxctr.sh: warning: $PROJFILE:2: value must be text, a whole number, true, or false
+sbxctr.sh: warning: $PROJFILE:3: value must be text, a whole number, true, or false
 hint: put the value in double quotes
 sbxctr.sh: warning: $PROJFILE:6: 'code_dir' is a user setting
 hint: put it in $CONF
-sbxctr.sh: warning: $PROJFILE:7: section [agent] appears twice
-hint: remove one of them
-sbxctr.sh: warning: $PROJFILE:8: value must not be a list
+sbxctr.sh: warning: $PROJFILE:7: value must not be a list
 hint: write one value in double quotes" ] || { echo "$stderr" >&2; return 1; }
   sbx config validate
-  [ "$(head -n 8 <<<"$output" | tail -n 7)" = "$PROJFILE:2 Error value must be quoted
-$PROJFILE:3 Error value must be quoted
+  [ "$(head -n 8 <<<"$output" | tail -n 7)" = "$PROJFILE:2 Error value must be text, a whole number, true, or false
+$PROJFILE:3 Error value must be text, a whole number, true, or false
 hint: put the value in double quotes
 $PROJFILE:6 Error 'code_dir' is a user setting
 hint: put it in $CONF
-$PROJFILE:7 Error section [agent] appears twice
-hint: remove one of them" ] || { echo "$output" >&2; return 1; }
+$PROJFILE:7 Error value must not be a list
+hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
 }
 
 @test "HN-02 OUT-08 config validate and doctor: hints off drops the hint lines and nothing else" {

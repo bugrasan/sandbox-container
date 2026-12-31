@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use crate::config::{self, Scope, Unreadable, Values, find_key};
+use crate::config::{self, Problem, Scope, Values, find_key};
 use crate::error::{Result, fail, fail_hint};
 use crate::lock::Lock;
 use crate::pm::Runtime;
@@ -131,16 +131,23 @@ impl App {
                 warnings = p.warnings;
                 p.values
             }
-            Err(Unreadable(hint)) => {
+            Err(problem) => {
+                let (msg, w) = match problem {
+                    Problem::Unreadable(hint) => (
+                        format!("cannot read {file}"),
+                        config::Warning {
+                            place: file.into(),
+                            text: "cannot read the file".into(),
+                            hint,
+                        },
+                    ),
+                    Problem::Syntax(w) => (format!("{}: {}", w.place, w.text), w),
+                };
                 match report {
                     Report::Quiet => {}
                     // any other command would run with wrong settings
-                    Report::Warn => return Err(fail_hint(format!("cannot read {file}"), hint)),
-                    Report::Status => warnings.push(config::Warning {
-                        place: file.into(),
-                        text: "cannot read the file".into(),
-                        hint,
-                    }),
+                    Report::Warn => return Err(fail_hint(msg, w.hint)),
+                    Report::Status => warnings.push(w),
                 }
                 Values::new()
             }

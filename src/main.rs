@@ -3,6 +3,7 @@
 
 mod app;
 mod base;
+mod ca;
 mod checks;
 mod cli;
 mod config;
@@ -71,6 +72,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
             ConfigCmd::Keys(_) => app.config_keys(),
             ConfigCmd::Validate(a) => app.config_validate(a),
             ConfigCmd::Mounts(a) => app.config_mounts(a),
+            ConfigCmd::Ca(a) => app.config_ca(a),
         },
         Cmd::Pm { cmd } => app.podman(cmd),
         Cmd::Run(cmd) => app.run_runtime(cmd),

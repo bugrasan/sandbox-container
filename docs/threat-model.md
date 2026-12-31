@@ -14,15 +14,16 @@ Components:
 - `proxy`: Squid with an allowlist, the only way out to the network; its image can also intercept TLS and add tokens (AD-95), but no `squid.conf` of the sandbox uses that yet, and nothing sends it a token
 
 Trust boundaries:
-- B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
+- B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), the certificate of the CA, read-only (AD-98), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
 - B2 agent ↔ network: the agent and its proxy share an internal network per project, without a way out and without name resolution; only the proxy also has a network with internet access (AD-100)
-- B3 agent ↔ credentials: `sbxctr` gives the agent none; the tokens of AD-95 will stay in the proxy
+- B3 agent ↔ credentials: `sbxctr` gives the agent none; the tokens of AD-95 will stay in the proxy, as the key of the CA does (AD-98)
 - B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, and the base fetch from `base_repo`
 
 ## TM-02 – Assets
 
 - host files outside the mounts, and the rights of the host user
 - credentials: SSH keys, and those in the copies in `sbx-keep/`
+- the key of the CA in `~/.config/sbxctr/ca/` (AD-98). Its worth is low: only the agents trust this CA, and their traffic to the proxy holds no real token. It would be high if you added the CA to the trust store of the host or of a browser, so do not
 - your Git identity on the host (name and email)
 - the network policy: only allowlisted hosts are reachable
 - the sandbox config, because it defines the walls of TM-04
@@ -55,6 +56,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B2 | Information disclosure: the log of the proxy, which decrypts the traffic, holds logins | Mitigate: no headers and no query string in the log; the file is in memory | AD-99 |
 | B4 | Tampering: the proxy uses other hosts than the user set, because a file is not mounted at the place that Squid reads | Mitigate: another path or format needs a new major version of the image; `sbxctr` checks each entry, as Squid ignores a wrong one | AD-99 |
 | B3 | Information disclosure: the agent gets a token that the proxy holds, or gets it sent to another host, once tokens are in use | Mitigate: the tokens reach the proxy through a pipe into a volume in memory, which only the proxy mounts, read-only; the helper gives a token only for the exact host name, refuses a file with a bad line, and never prints a value; a `squid.conf` with tokens refuses requests without TLS first | AD-95 |
+| B4 | Information disclosure: the agent, or another user of the host, gets the key of the CA | Mitigate: the agent cannot mount the folder of the user config, which holds the CA; only you can enter `ca/` (mode `0700`), and `sbxctr` refuses it when others can. The file with the key has mode `0644`, which is no leak behind this folder: the proxy, another user on the host, must read it through its mount. The agent mounts only the file with the certificate, and `up` checks the mounts of each new container. With a stolen key, somebody could read the traffic between an agent and its proxy, which has no real token; `config ca --replace` ends that | LY-05, IV-02, CF-77, AD-98, `tests/live/ca.bats` |
 | B4 | Tampering: a tag in the registry moves, so a container starts another image without notice | Mitigate: `IMAGES.lock` pins each published image to a digest, except a service whose `pull_policy` asks for a moving tag (IL-03); `update` reports a new one and asks before it writes it; the registry itself stays trusted (TM-05) | IM-05, CM-05, AD-85 |
 | B4 | Tampering: names, paths, and TOML values that the agent wrote become part of a command on the host | Mitigate: `sbxctr` runs every program with an argument list, never through a shell, and puts `--` or a fixed prefix before names (AD-88); a printed command to paste quotes them; `unsafe` Rust is forbidden | AD-88, AD-70 |
 | B4 | Tampering: names that the agent chose send escape sequences to the host terminal | Mitigate: messages and status lines print `?` for a control character | WS-04 |

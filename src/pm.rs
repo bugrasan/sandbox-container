@@ -80,6 +80,7 @@ impl App {
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
                 self.check_proxy_timeout()?;
+                self.ready_ca()?;
                 self.containers_start()
             }
             RunCmd::Build(a) => {
@@ -117,6 +118,7 @@ impl App {
                 if a.build {
                     self.build_services()?;
                 }
+                self.ready_ca()?;
                 self.containers_up(a.build)?;
                 self.check_agent_git()?;
                 self.set_relative_worktrees()?;

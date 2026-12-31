@@ -15,6 +15,7 @@ Commands:
   keys      list every key with sections, default, and explanation
   validate  check the config, base, shadows, and mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
+  ca        show the CA of the proxy, and create a missing one
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -23,6 +24,7 @@ Options:
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
   --update     mounts: add new sources, and remove missing ones (default)
+  --replace    ca: make a new CA
   -h, --help   show this help
 
 Read commands (show, path, validate) default to both scopes.

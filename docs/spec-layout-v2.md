@@ -245,8 +245,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
 - CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08)
-- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), and `sbxctr.image` (the reference); a command finds the containers of a project by `sbxctr.project`
-- CT-04 `up`: checks, then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), and the agent
+- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), and `sbxctr.ca` (the folder of the CA, CF-78 of `docs/spec-cli.md`); a command finds the containers of a project by `sbxctr.project`
+- CT-04 `up`: checks, then the CA (CF-80 of `docs/spec-cli.md`), then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), and the agent
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
 - CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the networks that have the label of the project
@@ -268,7 +268,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
   | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy` |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
-  | mounts | `mnt-workspaces/` and WS-06 | the effective `squid.conf`, read-only |
+  | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the effective `squid.conf` and `ca-key.pem`, both read-only |
+  | certificates | trusts only the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
   - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, networks, PID and IPC namespaces, devices, mounts and which of them are read-only, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
@@ -455,14 +456,14 @@ The minimum version of Podman:
     | step 5: duplicate or nested entries | `remove one of them` |
     | step 6: a permission is listed twice | `remove one of them` |
     | the config file: an unknown section or key | HN-08 |
-    | the config file: a duplicate section or key | `remove one of them` |
+    | the config file: not valid TOML | `correct this line; text is in double quotes, and a file has each section and each key once` |
     | the config file: `[user]` in the project file, or a key of the other file | `move it to <user file>`; `put it in <user file>`, `put it in the sbxctr.toml of the project` |
     | the config file: a key in a wrong section | `move it to [<section>]` |
     | step 5: a source or target that is no plain relative path | `correct the <source or target> path of this entry` |
     | step 5: a line that is not checked | `write it as '- "../mnt-home/<path>:/home/vscode/<path>"', or check it by hand` |
     | step 6: IV-03 | `make it a folder of its own` |
 
-  - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`
+  - an error text that only states the rule it breaks, such as `value must not be a list`, has a hint too, such as `write one value in double quotes`
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:
