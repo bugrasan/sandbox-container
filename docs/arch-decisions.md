@@ -1632,3 +1632,21 @@ Decision:
 Consequences:
 - The tags `v4` to `v8` stay, and MF-06 compares `v<n>` as `<n>.0.0`
 - The commit of a build with uncommitted changes is the last one, without a mark
+
+## AD-96 – images and PR tests from `feat/rust-port`
+
+Context:
+- The Rust work stays on `feat/rust-port` and is not merged into `main`, the default branch; its releases are tagged there
+- `images.yaml` published only from `main`, so a new image of the Rust work would never be published
+- `gh-test` took its scripts from the default branch, and those do not build the Rust binary
+
+Decision:
+- `images.yaml` publishes from `main` and from `feat/rust-port`; the first run of a branch checks the changes since it left `main`
+- `main` owns the tags of its major versions: `feat/rust-port` publishes an image only when its major differs from that on `main`, so an image that changes there gets a new major version
+- `gh-test` takes its scripts from the branch of the workflow; for a PR against `feat/rust-port`, start it by `workflow_dispatch` on that branch
+- Trust is unchanged: a dispatch needs write access, and the scripts come from a branch of the repo, never from the PR head
+
+Consequences:
+- A comment `/gh-test` still runs the scripts of `main` (GitHub rule)
+- The weekly rebuild runs only on the default branch (GitHub rule), so the images of `feat/rust-port` get fixes of their base images only by a dispatch: `gh workflow run images.yaml --ref feat/rust-port`
+- Amends G7 of AD-26
