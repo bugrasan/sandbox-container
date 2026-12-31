@@ -1663,6 +1663,7 @@ Rejected:
 Consequences:
 - No token is on disk, and a program of the host user gets `Permission denied` for the volume; `podman unshare` still reaches it, as the host user is trusted (TM-05)
 - The tokens survive a restart of the proxy; after a stop they are gone. An import while the proxy is stopped has no effect and reports no error, so the proxy must run first
+- The helper knows only the host, so a `squid.conf` with tokens must first refuse requests without TLS (`http_access deny !CONNECT !https`); else `http://<host>/` would send the token unencrypted
 - Besides `/tmp`, `/dev/shm` must be writable: without it, Squid does not start
 - With `--userns keep-id:uid=13,gid=13`, the file in the archive belongs to user 0 of Podman's namespace, which is user 13 in the proxy
 - While a new file arrives, a request can be refused for a moment

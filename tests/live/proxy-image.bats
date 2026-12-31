@@ -101,6 +101,7 @@ ssl_bump peek step1
 ssl_bump stare step2
 ssl_bump bump all
 acl CONNECT method CONNECT
+acl https proto HTTPS
 acl allow dstdomain -n good.test
 http_access deny !allow
 http_access allow allow
@@ -129,20 +130,23 @@ start_proxy() {
 }
 
 # Adds the token helper to the Squid file: good.test needs a token, and the
-# login headers of the client never pass
+# login headers of the client never pass. The helper knows only the host, so
+# the file must refuse requests without TLS before it asks for a token
 use_tokens() {
-  cat - "$CONF" >"$CONF.new" <<'EOF'
+  cat >"$CONF.tokens" <<'EOF'
 external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST /usr/local/bin/proxy-token
 acl has_token external token
 acl has_auth note sbxauth_
 acl has_key note sbxkey_
+http_access deny !CONNECT !https
 http_access deny !has_token
 request_header_access Authorization deny all
 request_header_access X-Api-Key deny all
 request_header_add Authorization "%'{sbxauth_}note" has_auth
 request_header_add X-Api-Key "%'{sbxkey_}note" has_key
 EOF
-  mv "$CONF.new" "$CONF"
+  # after the names and before the first http_access
+  sed -i.bak "/^acl allow /r $CONF.tokens" "$CONF"
   podman volume create --opt type=tmpfs --opt device=tmpfs \
     --opt o=size=1m,mode=0700 "$PROXY" >/dev/null
 }
@@ -280,6 +284,11 @@ stub_got() {
   run -0 request 8441 "/$PROXY/3" -H 'Authorization: Bearer client'
   got=$(stub_got "/$PROXY/3")
   [[ $got == *'["X-Api-Key", "dummy-3"]'* && $got != *Authorization* ]]
+
+  # no token for a request without TLS; 403 is the proxy, not the stub
+  run -0 curl -sS -i --max-time 20 --noproxy '' \
+    -x "http://$(podman port "$PROXY" 3128/tcp)" "http://good.test:8441/$PROXY/http"
+  [[ $output == *' 403 '* ]]
 
   # no token in a log
   run ! grep -E 'dummy|Bearer' <<<"$(podman logs "$PROXY" 2>&1)"

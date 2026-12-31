@@ -1,7 +1,8 @@
 #!/bin/sh
 # proxy-token [<folder>] – gives Squid the login header of a host (AD-95).
-# Helper for external_acl_type with the format %DST: reads one host name per
-# line, and answers
+# Helper for external_acl_type with the format %DST. It knows only the host:
+# squid.conf must refuse requests without TLS before it asks for a token.
+# Reads one host name per line, and answers
 #   OK sbxauth_="<value>"   for an Authorization header
 #   OK sbxkey_="<value>"    for an X-Api-Key header
 #   ERR                     without a token, so that Squid refuses the request
