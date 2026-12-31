@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::app::{App, default_image, prog};
-use crate::container::api_socket;
+use crate::container::{PROXY, api_socket};
 use crate::error::{IoContext, Result, fail, fail_hint, reason, usage_hint};
 use crate::sys::{self, re, real, within};
 use crate::ui::Message;
@@ -241,6 +241,7 @@ impl App {
 
     /// IM-03, IM-04: finds the image of every service
     pub fn resolve_images(&mut self, mode: Mode) -> Result<()> {
+        self.check_mode()?;
         let lock = ImageLock::read(&self.root)?;
         if mode == Mode::Check {
             for n in &lock.bad {
@@ -320,6 +321,10 @@ impl App {
         let var = i.var();
         let reference = key.clone().unwrap_or_else(|| default_image(name));
         i.image = reference.clone();
+        if name == PROXY && self.is_shared() {
+            // the lock belongs to one project; the image on this machine applies
+            return Ok(i);
+        }
         let Some((locked, pin)) = lock.records.get(&var) else {
             return Ok(i);
         };
@@ -614,6 +619,7 @@ impl App {
     /// folder `base` (sbx-base/ or a fetched snapshot). Downloads and changes nothing. A failed lookup is in the
     /// result; a wrong setup is an error
     pub fn check_images(&mut self, base: &str, alt: &str) -> Result<ImageCheck> {
+        self.check_mode()?;
         // the check repairs a malformed lock, so a bad record is no error here
         let lock = ImageLock::read(&self.root)?;
         let mut images = Vec::new();

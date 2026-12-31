@@ -92,8 +92,8 @@ impl App {
             }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
-                let files = self.check_proxy_files()?;
                 self.resolve_images(Mode::Lax)?;
+                let files = self.check_proxy_files()?;
                 self.proxy_restart(&files)
             }
             RunCmd::Test(_) => {

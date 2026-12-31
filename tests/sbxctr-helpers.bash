@@ -127,6 +127,9 @@ setup_fixture() {
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
   export SBXCTR_BASE_REPO=$BASE_REPO
+  # most tests look at the proxy of one project; those of sbxctr-shared.bats
+  # unset this for the default, the shared proxy (AD-103)
+  export SBXCTR_PROXY_MODE=dedicated
   mkdir -p "$TMP/bin"
   cp "$SBXCTR_BIN" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh

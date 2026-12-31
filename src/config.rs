@@ -210,6 +210,13 @@ pub const KEYS: &[Key] = {
             IMAGE,
         ),
         key(
+            "mode",
+            Both,
+            "proxy",
+            "shared",
+            "shared: one proxy for all projects, with the settings of the user file; dedicated: one for this project",
+        ),
+        key(
             "image",
             Both,
             "proxy",
@@ -299,7 +306,9 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
+            "build" | "pull_policy" | "working_dir" | "mode" => {
+                Some(format!("SBXCTR_{sec}_{name}"))
+            }
             _ => Some(format!("SBXCTR_{name}")),
         }
     }
