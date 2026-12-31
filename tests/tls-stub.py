@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""TLS server for tests/live/proxy-image.bats.
+"""TLS server for tests/live/proxy-image.bats and squid-conf.bats.
 
 Usage: tls-stub.py <port>:<certificate>:<key>...
 Prints one JSON line per request that it gets: port, path, and headers.
+A request for a WebSocket gets the answer 101, then each line comes back with
+"echo " before it, without the frames of the protocol.
 """
 
 import json
@@ -20,6 +22,15 @@ class Handler(BaseHTTPRequestHandler):
             "headers": self.headers.items(),
         }
         print(json.dumps(record), flush=True)
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self.wfile.write(
+                b"HTTP/1.1 101 Switching Protocols\r\n"
+                b"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+            )
+            for line in self.rfile:
+                self.wfile.write(b"echo " + line)
+            self.close_connection = True
+            return
         body = b"stub answer\n"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))

@@ -10,6 +10,8 @@ on:
       - "deny.toml"
       - "rust-toolchain.toml"
       - "src/**"
+      # compiled in (src/hosts.rs)
+      - "images/proxy/allowed-hosts"
       - ".github/workflows/rust.yaml"
   push:
     branches: [main]

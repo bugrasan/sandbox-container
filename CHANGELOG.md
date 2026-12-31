@@ -29,6 +29,7 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
 - Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
   - A project keeps its image until `sbxctr update`; the proxy still passes TLS through without decryption
   - The image also brings a start script and a token helper for the coming isolation design, and no `socat`
+- Proxy image 2.2.0 brings its own `squid.conf`, which decrypts TLS, and the default hosts in `/config/allowed-hosts`, the same hosts as in `sbx-base/squid.conf` (AD-99); `sbxctr` does not use them yet
 
 ### Removed
 

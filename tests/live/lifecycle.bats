@@ -248,8 +248,10 @@ reach() {
   "$SBXCTR" up
   local ip agent
   ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
-  podman restart "$P.proxy" >/dev/null
-  podman wait --condition=healthy "$P.proxy" >/dev/null
+  podman restart --time 1 "$P.proxy" >/dev/null
+  # as sbxctr does it: podman wait needs the timers of systemd, which a CI
+  # runner does not run
+  timeout 20 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$P.proxy"
   [ "$(address proxy agent)" = "$ip" ]
   [ "$(ask github.com:443)" = 200 ]
   "$SBXCTR" proxy-restart
