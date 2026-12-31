@@ -411,6 +411,12 @@ refused() {
   run -0 "$SCRIPT" cred disable mine
   [[ $output == *'it was not enabled'* ]]
   [ ! -s "$STUB_LOG" ]
+  # one of the folders is a link, as with a folder of dotfiles
+  mkdir "$TMP/dotfiles"
+  mv "$AVAILABLE" "$TMP/dotfiles/files"
+  ln -s "$TMP/dotfiles/files" "$AVAILABLE"
+  run -0 "$SCRIPT" cred enable mine
+  [ -e "$ENABLED/mine.toml" ]
 }
 
 @test "TK-15 cred enable refuses a file that does not fit, and disable a file that is no link" {

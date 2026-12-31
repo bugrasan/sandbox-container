@@ -199,8 +199,10 @@ impl App {
             sys::mkdir(&place.enabled)?;
             let link = format!("{}/{name}.toml", place.enabled);
             // short between neighbours, so that both folders can move together
-            let target = match sys::parent(&available) == sys::parent(&place.enabled) {
-                true => format!("../{}/{name}.toml", sys::basename(&available)),
+            // but one of them can be a link to another place
+            let near = |p: &str| sys::parent(&sys::real(p));
+            let target = match near(&available) == near(&place.enabled) {
+                true => format!("../{}/{name}.toml", sys::basename(&sys::real(&available))),
                 false => format!("{available}/{name}.toml"),
             };
             std::os::unix::fs::symlink(&target, &link).or_fail(format!("cannot create {link}"))?;
