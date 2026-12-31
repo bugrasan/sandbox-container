@@ -214,6 +214,16 @@ e2e_keep() {
   fi
 }
 
+# True when init failed only because the registry does not have an image
+# version yet that this PR adds: it is published after the merge, and the cell
+# builds agent and proxy itself. The lock is the last step of init
+unpublished_image() {
+  [[ -z $timed_out ]] || return 1
+  grep -qE '^sbx-local/IMAGES\.lock Error .*manifest unknown' "$out/e2e.log" || return 1
+  echo "gh-test: an image version is not published yet; the cell builds it" \
+    >>"$out/e2e.log"
+}
+
 # Step 2: end-to-end test in a throwaway project whose base snapshot and
 # local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
@@ -246,7 +256,7 @@ run_e2e() {
   # SY-02: the checkout is a local base_repo; the fetch reads its commits
   e2e_step "$sbxctr" init --name demo --repo "$repo" \
     --code-dir "$e2e/code" --base-repo "$src" \
-    --base-ref "$(git -C "$src" rev-parse HEAD)" || {
+    --base-ref "$(git -C "$src" rev-parse HEAD)" || unpublished_image || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }

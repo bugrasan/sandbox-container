@@ -767,6 +767,27 @@ build = "elsewhere"
   grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
 }
 
+@test "run: an init that finds an image version unpublished goes on, another init error does not" {
+  e2e_stub "$TOML_SECTIONS"
+  # init does its work, prints $STUB_INIT, and fails
+  sed -i.bak -e 's/^case /cmd=$1; case /' \
+    -e 's/^exit 0$/[ "$cmd" != init ] || { echo "$STUB_INIT"; exit 1; }/' \
+    "$BATS_TEST_TMPDIR/src/sbxctr.sh"
+  STUB_INIT=$'sbx-local/IMAGES.lock Error \t* ghcr.io/bugrasan/sbx-proxy:2.0.0: manifest unknown' run_cell podman 'exit 0'
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
+  [ "$(meta_val e2e)" = pass ]
+  grep -q '|pm test$' "$BATS_TEST_TMPDIR/calls"
+  grep -q '^gh-test: an image version is not published yet' "$BATS_TEST_TMPDIR/out/e2e.log"
+  : >"$BATS_TEST_TMPDIR/calls"
+  local e
+  for e in 'sbx-local/IMAGES.lock Error connection refused' 'sbx-base/ Error manifest unknown'; do
+    STUB_INIT=$e run_cell podman 'exit 0'
+    [ "$status" -eq 1 ]
+    [ "$(meta_val e2e)" = error ]
+    ! grep -q '|pm ' "$BATS_TEST_TMPDIR/calls" || { echo "went on after: $e" >&2; return 1; }
+  done
+}
+
 @test "run: a missing project folder after init is an e2e error" {
   local src=$BATS_TEST_TMPDIR/src
   mkdir -p "$src"

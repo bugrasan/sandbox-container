@@ -149,6 +149,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
      - `<sbxctr>` is `<src>/target/release/sbxctr`, which the workflow built (G7), or `<src>/sbxctr.sh` when the PR has no `Cargo.toml`; a missing program is an e2e `error`
      - `<sbxctr> init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-repo "$src" --base-ref "$(git -C "$src" rev-parse HEAD)"`: the PR checkout is a local `base_repo`, so the base snapshot and its `images/` come from the PR head commit (`docs/spec-layout-v2.md`, SY-02, SY-03)
+       - an `init` that ends with `sbx-local/IMAGES.lock Error ... manifest unknown` does not fail the cell: a PR that raises an image version names an image that is published only after the merge
      - set `build = "sbx-base/images/agent"` under `[agent]` and `build = "sbx-base/images/proxy"` under `[proxy]` in `$RUNNER_TEMP/e2e/code/demo/sbxctr.toml` (an active `build` line of those sections is replaced; a missing section is appended), so `build` and `up` use the images built from the fetched snapshot (BI-01)
      - in the project root `$RUNNER_TEMP/e2e/code/demo` (the project holds no `sbxctr` and no `sandbox/` folder): `<sbxctr> <group> build`, `up`, `test`, the `keep` check, the live tests, then always `down`
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
