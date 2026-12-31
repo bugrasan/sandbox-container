@@ -1,0 +1,346 @@
+#!/usr/bin/env bats
+# Tests of the rules of the proxy image (images/proxy/squid.conf and
+# allowed-hosts, AD-99) with a real Podman. The servers are stubs with a
+# throwaway CA; no real token, no internet except for the images. Not part of
+# `bats tests`; run:
+#   bats tests/live/squid-conf.bats
+# SBX_PROXY_IMAGE: test the files of this checkout in this image; default a
+# build of images/proxy/Dockerfile
+# shellcheck disable=SC2030,SC2031
+
+bats_require_minimum_version 1.5.0
+
+STUB_IMAGE=docker.io/library/python:3-alpine
+NAMES=(ok.test sub.ok.test wide.test sub.wide.test notwide.test denied.test forged.test lan.test)
+
+# certificate <name> <CA>: a server certificate for all names of the stubs
+certificate() {
+  local names
+  names=$(printf ',DNS:%s' "${NAMES[@]}")
+  printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' \
+    "${names#,}" >"$CERTS/$1.ext"
+  openssl req -new -newkey rsa:2048 -nodes -keyout "$CERTS/$1.key" \
+    -out "$CERTS/$1.csr" -subj "/CN=stub" -config "$CERTS/ca.cnf" 2>/dev/null
+  openssl x509 -req -in "$CERTS/$1.csr" -CA "$CERTS/$2.pem" -CAkey "$CERTS/$2.key" \
+    -CAcreateserial -out "$CERTS/$1.pem" -days 2 -extfile "$CERTS/$1.ext" 2>/dev/null
+}
+
+# stub <name> <network> <certificate> <host name>...: a server on the ports 443
+# and 8443; Podman's DNS gives its address for the host names
+stub() {
+  local name=$1 net=$2 cert=$3 aliases=() h
+  shift 3
+  for h in "$@"; do aliases+=(--network-alias "$h"); done
+  podman run -d --name "$ID.$name" --network "$net" "${aliases[@]}" -v "$CERTS:/certs:ro" \
+    -v "$SRC/tests/tls-stub.py:/stub.py:ro" "$STUB_IMAGE" python3 /stub.py \
+    "443:/certs/$cert.pem:/certs/$cert.key" "8443:/certs/$cert.pem:/certs/$cert.key" >/dev/null
+  wait_log "$ID.$name" '^ready$'
+}
+
+setup_file() {
+  SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
+  export SRC ID=sbxsquid$$ CERTS=$BATS_FILE_TMPDIR/certs
+  # root in the container is root on the host then, which proves nothing
+  [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
+  if [ -n "${SBX_PROXY_IMAGE:-}" ]; then
+    export IMAGE=$SBX_PROXY_IMAGE
+  else
+    export IMAGE=localhost/$ID:test
+    podman build -q -t "$IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
+  fi
+  podman image exists "$STUB_IMAGE" || podman pull -q "$STUB_IMAGE"
+
+  # proxy: the CA of Squid; known, unknown: CAs of servers
+  mkdir "$CERTS"
+  printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=test\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' \
+    >"$CERTS/ca.cnf"
+  local ca
+  for ca in proxy known unknown; do
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CERTS/$ca.key" \
+      -out "$CERTS/$ca.pem" -days 2 -subj "/CN=sbxctr test $ca" \
+      -config "$CERTS/ca.cnf" -extensions ca 2>/dev/null
+  done
+  cat "$CERTS/proxy.key" "$CERTS/proxy.pem" >"$CERTS/ca-key.pem"
+  chmod 0644 "$CERTS"/*
+  certificate good known
+  certificate forged unknown
+  chmod 0644 "$CERTS"/*
+
+  # A range for documentation: the rule against private addresses has no reason
+  # to name it, so these stubs count as servers on the internet
+  podman network create --subnet 203.0.113.0/24 "$ID" >/dev/null
+  podman network create "$ID.lan" >/dev/null
+  stub ok "$ID" good ok.test wide.test sub.wide.test
+  stub other "$ID" good denied.test sub.ok.test notwide.test
+  stub forged "$ID" forged forged.test
+  stub lan "$ID.lan" good lan.test
+}
+
+teardown_file() {
+  podman rm -f -t 0 "$ID.ok" "$ID.other" "$ID.forged" "$ID.lan" >/dev/null || true
+  podman network rm "$ID" "$ID.lan" >/dev/null || true
+  [ -n "${SBX_PROXY_IMAGE:-}" ] || podman rmi "$IMAGE" >/dev/null || true
+}
+
+setup() {
+  PROXY=$ID.$BATS_TEST_NUMBER
+  CONF=$BATS_TEST_TMPDIR/squid.conf
+  HOSTS=$BATS_TEST_TMPDIR/allowed-hosts
+  printf '%s\n' ok.test .wide.test forged.test lan.test >"$HOSTS"
+}
+
+teardown() {
+  # shown only when the test failed
+  podman logs "$PROXY" 2>&1 | tail -n 40 || true
+  podman rm -f -t 0 "$PROXY" >/dev/null || true
+  podman volume rm -f "$PROXY" >/dev/null || true
+}
+
+# wait_log <container> <pattern>: waits up to 20 s for a line in its log
+wait_log() {
+  local i
+  for ((i = 0; i < 200; i++)); do
+    ! podman logs "$1" 2>&1 | grep -qE "$2" || return 0
+    sleep 0.1
+  done
+  echo "no line '$2' in the log of $1" >&2
+  return 1
+}
+
+# start_proxy [podman option]...: with the rights and the user mapping of the
+# sandbox. It mounts $CONF and $HOSTS when they exist, as sbxctr does
+start_proxy() {
+  local mounts=() conf=$CONF hosts=$HOSTS
+  if [ -n "${SBX_PROXY_IMAGE:-}" ]; then
+    [ -e "$conf" ] || conf=$SRC/images/proxy/squid.conf
+    [ -e "$hosts" ] || hosts=$SRC/images/proxy/allowed-hosts
+  fi
+  [ ! -e "$conf" ] || mounts+=(-v "$conf:/config/squid.conf:ro")
+  [ ! -e "$hosts" ] || mounts+=(-v "$hosts:/config/allowed-hosts:ro")
+  # the CA of the stubs joins the public CAs, by the name that OpenSSL looks up
+  local hash
+  hash=$(openssl x509 -noout -hash -in "$CERTS/known.pem")
+  podman run -d --name "$PROXY" --network "$ID" --network "$ID.lan" \
+    --user 13:13 -p 127.0.0.1::3128 \
+    --read-only --read-only-tmpfs=false --tmpfs /tmp --tmpfs /tmp/log:size=1m \
+    --tmpfs /dev/shm:size=64m --cap-drop=all --security-opt=no-new-privileges \
+    -v "$CERTS/ca-key.pem:/ca/ca-key.pem:ro" \
+    -v "$CERTS/known.pem:/etc/ssl/certs/$hash.0:ro" \
+    "${mounts[@]}" "$@" "$IMAGE" >/dev/null
+  wait_log "$PROXY" 'Accepting .*bumped HTTP Socket connections'
+  ADDRESS=$(podman port "$PROXY" 3128/tcp)
+}
+
+# get <url> [curl option]...: through the proxy; prints headers and body. The
+# answer to a CONNECT is not shown
+get() {
+  local url=$1
+  shift
+  curl -sS -i --suppress-connect-headers --max-time 20 --noproxy '' \
+    --cacert "$CERTS/proxy.pem" -x "http://$ADDRESS" "$@" "$url"
+}
+
+# got <stub> <path>: the requests with this path that reached the stub
+got() {
+  podman logs "$ID.$1" 2>/dev/null | grep -F "\"path\": \"$2\"" || true
+}
+
+reached() {
+  run -0 get "https://$1/$PROXY"
+  [[ $output == *' 200 '*'stub answer'* ]]
+}
+
+# refused <url> [curl option]...: by the rules of Squid, with 403
+refused() {
+  run get "$@"
+  [[ $output == *' 403'* && $output != *'stub answer'* ]] || {
+    echo "not refused: $*" >&2
+    return 1
+  }
+}
+
+# websocket <host> <path> [header] [name of the protocol]: asks for a WebSocket
+# through the proxy, then sends a line; prints everything that comes back
+websocket() {
+  {
+    printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n' "$2" "$1" "${4:-websocket}"
+    printf 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eA==\r\n%s\r\n' "${3:+$3$'\r\n'}"
+    sleep 1
+    echo secret-frame
+    sleep 1
+  } | timeout 20 openssl s_client -quiet -verify_quiet -verify_return_error \
+    -CAfile "$CERTS/proxy.pem" -proxy "$ADDRESS" -connect "$1:443" -servername "$1" 2>&1
+}
+
+@test "the image works without a mount except the CA, and Squid gives no warning" {
+  rm "$HOSTS"
+  start_proxy
+  refused "https://ok.test/$PROXY"
+  # no_suid: Squid tries to change its user, which it may not do in the sandbox
+  run ! grep -E 'WARNING|ERROR|FATAL' <<<"$(podman logs "$PROXY" 2>&1 | grep -v 'WARNING: no_suid: ')"
+  run -0 podman exec "$PROXY" squid -k parse -f /config/squid.conf
+  run ! grep -E 'WARNING|ERROR|FATAL' <<<"$output"
+}
+
+@test "a listed host is reached, and with a leading dot also its subdomains" {
+  start_proxy
+  reached ok.test
+  reached OK.test
+  reached wide.test
+  reached sub.wide.test
+}
+
+@test "a host that is not listed is refused, also one with a similar name" {
+  start_proxy
+  local h
+  for h in denied.test sub.ok.test notwide.test ok.test.denied.test; do
+    refused "https://$h/$PROXY"
+  done
+  [ -z "$(got other "/$PROXY")" ]
+}
+
+@test "an empty list refuses every host" {
+  : >"$HOSTS"
+  start_proxy
+  refused "https://ok.test/$PROXY"
+  refused "https://github.com/$PROXY"
+}
+
+@test "other ports, requests without TLS, and IP addresses are refused" {
+  start_proxy
+  refused "https://ok.test:8443/$PROXY"
+  refused "http://ok.test/$PROXY"
+  refused "http://ok.test:443/$PROXY"
+  refused "https://$(podman inspect -f "{{(index .NetworkSettings.Networks \"$ID\").IPAddress}}" "$ID.ok")/$PROXY" -k
+  [ -z "$(got ok "/$PROXY")" ]
+}
+
+@test "an allowed name with a private address is refused" {
+  start_proxy
+  refused "https://lan.test/$PROXY"
+  [ -z "$(got lan "/$PROXY")" ]
+  # the address is the only reason: without the rule, the proxy gets there
+  podman rm -f -t 0 "$PROXY" >/dev/null
+  sed '/^http_access deny private$/d' "$SRC/images/proxy/squid.conf" >"$CONF"
+  start_proxy
+  reached lan.test
+}
+
+@test "another name in the TLS connection or in Host does not open a host" {
+  start_proxy
+  # CONNECT ok.test, then the TLS name and the header denied.test
+  run get "https://denied.test/$PROXY/sni" --connect-to denied.test:443:ok.test:443 -k
+  [[ $output != *'stub answer'* ]]
+  run get "https://ok.test/$PROXY/host" -H 'Host: denied.test'
+  [[ $output != *'stub answer'* ]]
+  # CONNECT denied.test, then the name of an allowed host
+  run get "https://ok.test/$PROXY/connect" --connect-to ok.test:443:denied.test:443 -k
+  [[ $output != *'stub answer'* ]]
+  local s p
+  for s in ok other; do
+    for p in sni host connect; do [ -z "$(got "$s" "/$PROXY/$p")" ]; done
+  done
+}
+
+@test "a WebSocket works to an allowed host only, and the log has its start" {
+  start_proxy
+  run websocket ok.test "/$PROXY/ws?key=secret-query"
+  [[ $output == *'HTTP/1.1 101 '*'echo secret-frame'* ]]
+  run websocket ok.test "/$PROXY/capitals" '' WebSocket
+  [[ $output == *'HTTP/1.1 101 '*'echo secret-frame'* ]]
+  run websocket denied.test "/$PROXY/ws"
+  [[ $output == *' 403 '* && $output != *' 101 '* && $output != *echo* ]]
+  run websocket lan.test "/$PROXY/ws"
+  [[ $output == *' 403 '* && $output != *' 101 '* && $output != *echo* ]]
+  [ -z "$(got other "/$PROXY/ws")$(got lan "/$PROXY/ws")" ]
+  wait_log "$PROXY" "/101 [0-9]+ GET https://ok.test/$PROXY/ws"
+  run ! grep secret <<<"$(podman logs "$PROXY" 2>&1)"
+}
+
+@test "a server with a certificate of an unknown CA is refused" {
+  start_proxy
+  # -k: the client accepts everything, so only the proxy can refuse
+  run -0 get "https://forged.test/$PROXY" -k
+  [[ $output == *' 503 '*ERR_SECURE_CONNECT_FAIL* ]]
+  [ -z "$(got forged "/$PROXY")" ]
+}
+
+@test "the certificates for the agent are signed with SHA-384" {
+  start_proxy
+  run -0 openssl s_client -proxy "$ADDRESS" -connect ok.test:443 -servername ok.test </dev/null
+  run -0 openssl x509 -noout -text <<<"$output"
+  [[ $output == *'Signature Algorithm: sha384WithRSAEncryption'* ]]
+}
+
+@test "the server sees no address of the agent and no proxy" {
+  start_proxy
+  reached ok.test
+  run got ok "/$PROXY"
+  [ -n "$output" ]
+  run ! grep -iE '"(via|x-forwarded-for|forwarded)"' <<<"$output"
+}
+
+@test "both logs have the request, without its headers and query string" {
+  start_proxy
+  run -0 get "https://ok.test/$PROXY?key=secret-query" -H 'Authorization: Bearer secret-header' \
+    -H 'User-Agent: secret-agent' -H 'Referer: https://ok.test/secret-referer'
+  refused 'http://secret-user:secret-password@ok.test/x?y=secret-plain'
+  # as the health check does
+  podman exec "$PROXY" bash -c ': </dev/tcp/127.0.0.1/3128'
+  wait_log "$PROXY" "TCP_MISS/200 [0-9]+ GET https://ok.test/$PROXY"
+  local file logs
+  file=$(podman exec "$PROXY" cat /tmp/log/access.log)
+  logs=$(podman logs "$PROXY" 2>&1)
+  [[ $file == *"GET https://ok.test/$PROXY?"* && $file == *'TCP_DENIED/403 '*' GET http://ok.test/x?'* ]]
+  run ! grep -E 'secret|127\.0\.0\.1' <<<"$file$logs"
+  run ! podman exec "$PROXY" grep -r secret /tmp/log
+}
+
+@test "a full log folder does not stop the proxy, and stdout goes on" {
+  start_proxy
+  reached ok.test
+  run podman exec "$PROXY" dd if=/dev/zero of=/tmp/log/fill bs=1k
+  [[ $output == *'No space left'* ]]
+  local i
+  # more than one buffer of Squid (4 KB) of lines
+  for ((i = 0; i < 80; i++)); do get "https://ok.test/$PROXY/full/$i" >/dev/null; done
+  # a host without a certificate in the store yet
+  reached sub.wide.test
+  wait_log "$PROXY" "GET https://ok.test/$PROXY/full/79"
+  [ "$(podman inspect -f '{{.State.Running}} {{.RestartCount}}' "$PROXY")" = 'true 0' ]
+}
+
+@test "the marked place takes the token rules: a token only with TLS, only for its host" {
+  # Isolation 06 brings the rules for users; the tokens here are dummies
+  cat >"$BATS_TEST_TMPDIR/rules" <<'EOT'
+acl token_host dstdomain -n ok.test
+external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST /usr/local/bin/proxy-token
+acl has_token external token
+acl has_auth note sbxauth_
+http_access deny token_host !CONNECT !has_token
+request_header_access Authorization deny all
+request_header_add Authorization "%'{sbxauth_}note" has_auth
+EOT
+  [ "$(grep -c '^# <token rules>' "$SRC/images/proxy/squid.conf")" -eq 1 ]
+  sed "/^# <token rules>/r $BATS_TEST_TMPDIR/rules" "$SRC/images/proxy/squid.conf" >"$CONF"
+  mkdir "$BATS_TEST_TMPDIR/tokens"
+  start_proxy -v "$BATS_TEST_TMPDIR/tokens:/run/tokens:ro"
+  # without a token, the request does not leave the proxy
+  refused "https://ok.test/$PROXY/none" -H 'Authorization: Bearer client'
+  printf '%s\n' 'ok.test Authorization: Bearer dummy' end >"$BATS_TEST_TMPDIR/tokens/tokens"
+  sleep 2.5
+  run -0 get "https://ok.test/$PROXY/token" -H 'Authorization: Bearer client'
+  [[ $output == *'stub answer'* ]]
+  run got ok "/$PROXY/token"
+  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
+  run -0 get "https://wide.test/$PROXY/other" -H 'Authorization: Bearer client'
+  run got ok "/$PROXY/other"
+  [[ -n $output && $output != *Authorization* ]]
+  # a WebSocket gets the same treatment
+  run websocket ok.test "/$PROXY/ws" 'Authorization: Bearer client'
+  [[ $output == *'echo secret-frame'* ]]
+  run got ok "/$PROXY/ws"
+  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
+  refused "http://ok.test/$PROXY/plain"
+  [ -z "$(got ok "/$PROXY/none")$(got ok "/$PROXY/plain")" ]
+}

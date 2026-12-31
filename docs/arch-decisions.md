@@ -1717,3 +1717,33 @@ Consequences:
 - A container of another tool with the name `<name>.agent` or `<name>.proxy` makes `podman create` fail; `sbxctr` does not touch it
 - `socat` leaves the proxy image (2.1.0); the agent image keeps it and the client of the broker until its next version, because `main` owns the tags of its major version 1 (AD-96)
 - Replaces AD-02, AD-17, AD-21, AD-33 to AD-39, AD-56, and AD-72 as far as they concern compose and the broker
+
+## AD-99 – the proxy image holds the Squid rules and the default hosts
+
+Context:
+- To allow one more host, a user had to copy `sbx-base/squid.conf` and edit Squid rules
+- The new `squid.conf` depends on the scripts of the image (AD-95), and a file that is fetched on its own can be of another version
+- An earlier plan fetched only `squid.conf` from raw GitHub, with a format number in the file; it needed an HTTP client with TLS in the binary
+
+Decision:
+- `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.0 on; without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
+- `sbxctr` fetches neither; it mounts a file over them, read-only, only when the user changes something. The keys of `[proxy]` for that come with the next change
+- A file to mount over holds only names, never Squid rules: a rule at the wrong place can open the sandbox. Who needs other rules replaces the whole `squid.conf`
+- Another path or format of these files needs a new major version of the image: a mount that misses its place would leave the default hosts in use without a message
+- `squid.conf` ends the TLS connection of the agent and opens a new one that is checked with the public CAs. It refuses, in this order: ports other than 443, requests without TLS, hosts that are not in the list, and private addresses, also for an allowed name. A comment marks the place for the token rules
+- `sbxctr` checks each host and always writes the file for Squid itself: Squid accepts a URL without a message and never matches it, and it stops on a host that another entry covers (`.a.org` and `a.org`)
+- WebSocket connections to allowed hosts work (`http_upgrade_request_protocols`); by default, Squid drops their `Upgrade` header. The rules apply to the request that opens one; the log has this request, not what follows. An allowed host can get any data over HTTPS anyway, so blocking them would protect little
+- The log has time, client, status, size, method, and URL without the query string; no headers. Connections without a request, such as the health check, are left out
+- The log folder `/tmp/log` gets a file system of its own in memory, with 16 MB. When it is full, Squid drops new lines there, the lines on stdout go on, and `/tmp` keeps its space for certificates
+
+Rejected:
+- The fetch from raw GitHub: another trust path, and an HTTP client with TLS in the binary, for a file that must fit the version of the image
+- An include for own Squid rules: their effect depends on the place, and `squid.conf` as a whole can be replaced
+
+Consequences:
+- `update` shows a new version of the image, not the changed rules; `CHANGELOG.md` names a change of the rules or of the default hosts
+- A project without its own list gets the default hosts of its image, so a new image can change them
+- Tools that accept only the certificate of their vendor, or that need HTTP/2, fail, as the proxy decrypts every connection
+- A host in the LAN needs an own `squid.conf`
+- `tests/live/squid-conf.bats` checks the rules with stub servers
+- `sbxctr` does not use the files of the image yet: it still mounts `sbx-base/squid.conf` over them until it brings the CA and the network

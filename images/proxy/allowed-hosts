@@ -1,0 +1,26 @@
+# The hosts that the agent may reach without allowed_hosts in [proxy] (AD-99).
+# One host per line; a leading dot means the domain and all its subdomains.
+# sbxctr shows this list in the files of 'config gen'.
+# VS Code extensions
+marketplace.visualstudio.com
+.gallery.vsassets.io
+.gallerycdn.vsassets.io
+.vscode-cdn.net
+# Claude
+api.anthropic.com
+claude.ai
+claude.com
+platform.claude.com
+downloads.claude.ai
+# GitHub and Copilot
+github.com
+api.github.com
+codeload.github.com
+github.githubassets.com
+avatars.githubusercontent.com
+release-assets.githubusercontent.com
+.githubcopilot.com
+copilot-proxy.githubusercontent.com
+origin-tracker.githubusercontent.com
+# npm
+registry.npmjs.org

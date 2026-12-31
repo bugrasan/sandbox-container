@@ -9,6 +9,9 @@ mod config;
 mod container;
 mod doctor;
 mod error;
+// Isolation 05: used once the proxy gets the list from sbxctr
+#[cfg(test)]
+mod hosts;
 mod images;
 mod init;
 mod install;
