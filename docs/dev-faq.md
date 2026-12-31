@@ -357,7 +357,8 @@ Statements marked "unverified" or "untested" have not been run.
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
-- All tests of `keep` are there
+- All tests of `keep` are there, and those of the proxy image (`proxy-image.bats`, AD-95): it builds the image, or tests the one that `SBX_PROXY_IMAGE` names, and needs `curl`, `openssl`, `python3`, and network for the images
+- Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
 

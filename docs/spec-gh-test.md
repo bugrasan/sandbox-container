@@ -230,7 +230,7 @@ These tests need containers, so they are exempt on the `macos` cell:
 
 | exempt on `macos` | what stays unverified on macOS |
 |---|---|
-| `tests/live` | `keep` with real containers |
+| `tests/live` | `keep` with real containers, and the proxy image: certificate checks, rights, tokens, logs |
 | the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
 
 - Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))

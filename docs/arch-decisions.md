@@ -1632,3 +1632,41 @@ Decision:
 Consequences:
 - The tags `v4` to `v8` stay, and MF-06 compares `v<n>` as `<n>.0.0`
 - The commit of a build with uncommitted changes is the last one, without a mark
+
+## AD-95 – the proxy image can intercept TLS and add tokens
+
+Context:
+- In the coming isolation design (11.0.0), the proxy decrypts the traffic, checks the allowed hosts, and adds the real tokens, so that the agent holds none
+- Debian's package `squid` uses GnuTLS: it cannot intercept TLS, and it accepted a forged server certificate and one for another host name
+- `podman exec` does not work in a microVM (krun), and Squid cannot open `/dev/stdout` there
+
+Decision:
+- The image has `squid-openssl`, which refuses both certificates; its major version is 2
+- `proxy-start` is the `CMD`, not the `ENTRYPOINT`: it creates the certificate database in `/tmp` and becomes Squid; `compose.yaml` and `proxy-restart` run their own command, as before
+- Tokens reach the proxy with `podman volume import <volume> -`, through a pipe into a volume of type `tmpfs`, which the proxy mounts read-only at `/run/tokens`
+- The volume holds one file `tokens`, with the full header per host and `end` as last line; `proxy-token` passes the header on, so a new kind of login needs no new image:
+
+  ```text
+  api.anthropic.com Authorization: Bearer <token>
+  github.com Authorization: Basic <base64>
+  end
+  ```
+
+- Only the headers `Authorization` and `X-Api-Key` are possible, and only exact host names; a bad line or a missing `end` means no token for any host, and Squid refuses the request
+- Squid writes its access log to a file in `/tmp/log` and to stdout, each with `on-error=drop`; Squid takes only one `cache_log`, so that is a file, and `-d 1` prints the same messages to stderr
+
+Rejected:
+- Tokens through the standard input of the proxy: Podman closes it when the first sender ends, so a second token needs a restart
+- `podman cp`: it cannot write to a folder in memory of a gVisor container
+- A folder below `$XDG_RUNTIME_DIR`: every program of the host user can read it
+
+Consequences:
+- No token is on disk, and a program of the host user gets `Permission denied` for the volume; `podman unshare` still reaches it, as the host user is trusted (TM-05)
+- The tokens survive a restart of the proxy; after a stop they are gone. An import while the proxy is stopped has no effect and reports no error, so the proxy must run first
+- Besides `/tmp`, `/dev/shm` must be writable: without it, Squid does not start
+- With `--userns keep-id:uid=13,gid=13`, the file in the archive belongs to user 0 of Podman's namespace, which is user 13 in the proxy
+- While a new file arrives, a request can be refused for a moment
+- In krun, the token helper needs `--annotation krun.use_passt=1` and `passt` on the host: Squid connects to such a helper over TCP on the loopback address, which fails with the default network of krun. A new token is seen there after up to 5 seconds
+- The three runtimes container, gVisor, and krun were checked by hand with this image; `tests/live/proxy-image.bats` covers the normal container
+- The log file is in memory and has no size limit yet
+- The new `squid.conf` comes with a later change; until then only `tests/live/proxy-image.bats` uses interception and tokens

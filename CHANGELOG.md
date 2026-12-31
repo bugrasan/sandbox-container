@@ -8,6 +8,12 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+### Changed
+
+- Proxy image 2.0.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
+  - A project keeps its image until `sbxctr update`; nothing else changes: the proxy still passes TLS through without decryption
+  - The image also brings a start script and a token helper for the coming isolation design; compose uses neither
+
 ## [10.0.0] - 2026-12-30
 
 Version 10.0.0: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-94 in `docs/arch-decisions.md`.
