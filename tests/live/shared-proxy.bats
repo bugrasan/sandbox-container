@@ -1,0 +1,230 @@
+#!/usr/bin/env bats
+# Tests of the proxy that several projects share (AD-103), with a real Podman and
+# real containers; they need the internet. Not part of `bats tests`; run:
+# bats tests/live/shared-proxy.bats
+# Each test has a config folder and a shared proxy of its own (SBX_TEST_SHARED,
+# only in a build with test-hooks), so yours stays as it is.
+# SBX_LIVE_PROXY: proxy image to use, default a build of images/proxy/Dockerfile
+# shellcheck disable=SC2016
+
+bats_require_minimum_version 1.5.0
+
+AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:1
+URL=https://api.github.com/zen
+
+setup_file() {
+  SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
+  export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxshare$$
+  export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test}
+  [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
+  [ -n "${SBX_LIVE_PROXY:-}" ] ||
+    podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
+  podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
+  mkdir "$BATS_FILE_TMPDIR/project"
+  cd "$BATS_FILE_TMPDIR/project" || return
+  # init also locks the images, which these tests do not use: only that may fail
+  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" --base-repo "$SRC" \
+    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+    grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
+}
+
+teardown_file() {
+  [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
+  # sbx-base/ is read-only, which would keep bats from removing it
+  chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
+}
+
+setup() {
+  T=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
+  # Podman reads its own settings there, too
+  mkdir -p "$T/xdg/sbxctr"
+  ln -s "${XDG_CONFIG_HOME:-$HOME/.config}/containers" "$T/xdg/containers"
+  export XDG_CONFIG_HOME=$T/xdg SBX_TEST_SHARED=$ID.$BATS_TEST_NUMBER
+  SHARED=$SBX_TEST_SHARED.proxy
+  settings
+  A=${ID}x${BATS_TEST_NUMBER}a B=${ID}x${BATS_TEST_NUMBER}b
+  project "$A"
+  project "$B"
+}
+
+teardown() {
+  # shown only when the test failed
+  podman ps -a --filter "name=$ID" --format '{{.Names}} {{.State}} {{.Networks}}' || true
+  podman logs "$SHARED" 2>&1 | tail -n 20 || true
+  podman rm -f -t 0 "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
+  podman network rm "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" >/dev/null 2>&1 || true
+  chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
+}
+
+# Writes the user file with more lines for [proxy]
+settings() {
+  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n' "$AGENT_IMAGE" "$PROXY_IMAGE" >"$T/xdg/sbxctr/config.toml"
+  [ $# -eq 0 ] || printf '%s\n' "$@" >>"$T/xdg/sbxctr/config.toml"
+}
+
+project() {
+  cp -R "$BATS_FILE_TMPDIR/project" "$T/$1"
+  printf '[project]\nname = "%s"\n' "$1" >"$T/$1/sbxctr.toml"
+}
+
+# sbxctr in project $1
+sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
+
+state() { podman ps -a --filter "name=^$1\$" --format '{{.State}}'; }
+
+# The ID and the start time of container $1: the same when nobody touched it
+life() { podman inspect --format '{{.Id}} {{.State.StartedAt}}' "$1"; }
+
+# The address of container $1 in network $2
+address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
+
+# The status that the agent of project $1 gets for URL $2
+get() { podman exec "$1.agent" curl -sk -o /dev/null -w '%{http_code}' --max-time 20 "${@:2}"; }
+
+# open or closed: whether container $1 connects to address $2, port $3
+reach() {
+  podman exec "$1" timeout 5 bash -c ': <"/dev/tcp/$1/$2"' - "$2" "$3" 2>/dev/null && echo open || echo closed
+}
+
+@test "AD-103 a second project comes and goes, and the first one keeps its open connection" {
+  sbx "$A" up
+  local proxy agent
+  proxy=$(life "$SHARED") agent=$(life "$A.agent")
+  [ "$(get "$A" "$URL")" = 200 ]
+  # about 11 MB in 25 s
+  podman exec -d "$A.agent" sh -c 'curl -sSkL --limit-rate 450k -o /tmp/file https://github.com/git/git/archive/refs/tags/v2.47.0.tar.gz >/tmp/log 2>&1; echo "$?" >/tmp/done'
+  sbx "$B" up
+  [ "$(get "$B" "$URL")" = 200 ]
+  sbx "$B" stop
+  sbx "$B" start
+  [ "$(get "$B" "$URL")" = 200 ]
+  run -0 sbx "$B" down
+  [[ $output == *"$SHARED Kept used by $A"* ]]
+  run ! podman exec "$A.agent" test -e /tmp/done
+  [ "$(life "$SHARED")" = "$proxy" ]
+  [ "$(life "$A.agent")" = "$agent" ]
+  timeout 60 podman exec "$A.agent" sh -c 'until [ -e /tmp/done ]; do sleep 1; done'
+  [ "$(podman exec "$A.agent" cat /tmp/done /tmp/log)" = 0 ]
+  podman exec "$A.agent" gzip -t /tmp/file
+  run -1 podman network exists "$B.agent"
+}
+
+@test "AD-103 the last stop ends the proxy, and the last down removes it" {
+  sbx "$A" up
+  sbx "$B" up
+  sbx "$A" stop
+  [ "$(state "$SHARED")" = running ]
+  sbx "$B" stop
+  [ "$(state "$SHARED")" = exited ]
+  [ "$(podman inspect --format '{{.State.ExitCode}}' "$SHARED")" = 0 ]
+  # a stopped proxy can be left, too
+  sbx "$A" down
+  [ "$(state "$SHARED")" = exited ]
+  sbx "$B" start
+  [ "$(get "$B" "$URL")" = 200 ]
+  sbx "$B" down
+  [ -z "$(state "$SHARED")" ]
+  run -1 podman network exists "$SHARED"
+}
+
+@test "AD-103 two agents on one proxy do not reach each other" {
+  sbx "$A" up
+  sbx "$B" up
+  local a_proxy b_proxy b_agent out host to
+  a_proxy=$(address "$SHARED" "$A.agent") b_proxy=$(address "$SHARED" "$B.agent")
+  b_agent=$(address "$B.agent" "$B.agent") out=$(address "$SHARED" "$SHARED")
+  podman exec -d "$B.agent" node -e \
+    'require("net").createServer(s => { require("fs").appendFileSync("/tmp/seen", "x"); s.end() }).listen(7000, "0.0.0.0")'
+  sleep 1
+  local -a got=(
+    # these prove that the addresses answer to somebody
+    "$(reach "$SHARED" "$b_agent" 7000)" "$(reach "$B.agent" "$b_proxy" 3128)" "$(reach "$A.agent" "$a_proxy" 3128)"
+    "$(reach "$A.agent" "$b_agent" 7000)" "$(reach "$A.agent" "$b_proxy" 3128)" "$(reach "$A.agent" "$out" 3128)"
+  )
+  [ "${got[*]}" = 'open open open closed closed closed' ] || { echo "${got[*]}" >&2; return 1; }
+  # through Squid: the connection of the check above is the only one that B saw
+  for to in "$b_agent:7000" "$b_agent" "$b_proxy:3128"; do
+    [ "$(get "$A" "https://$to/")" = 403 ] || { echo "$to: $(get "$A" "https://$to/")" >&2; return 1; }
+  done
+  [ "$(podman exec "$B.agent" cat /tmp/seen)" = x ]
+  # with the rights that an agent does not have, the proxy still passes no packets
+  run ! podman exec "$A.agent" ip route add "$b_agent" via "$a_proxy"
+  host=$(podman run --rm --cap-add NET_ADMIN --user 0 --network "$A.agent" "$AGENT_IMAGE" bash -c \
+    'ip route add "$1" via "$2" && ip route get "$1" && { timeout 5 bash -c ": <\"/dev/tcp/$1/7000\"" 2>/dev/null && echo open || echo closed; }' - "$b_agent" "$a_proxy")
+  [[ $host == *"via $a_proxy "*$'\n'closed ]] || { echo "$host" >&2; return 1; }
+  # and the acceptance test of a project looks at the other one
+  run sbx "$A" test
+  [[ $output == *"PASS AT-21"*"PASS AT-22"*"PASS AT-23 $B.agent"* ]] || { echo "$output" >&2; return 1; }
+  [ "$(grep -c "^PASS AT-23 $B.agent" <<<"$output")" = 3 ]
+  run ! grep -E '^FAIL AT-(0|1|2)' <<<"$output"
+}
+
+@test "AD-103 new hosts wait for proxy-restart while another agent runs" {
+  sbx "$A" up
+  sbx "$B" up
+  local before a b
+  before=$(life "$SHARED") a=$(address "$SHARED" "$A.agent") b=$(address "$SHARED" "$B.agent")
+  settings 'allowed_hosts = ["example.com"]'
+  run -0 sbx "$B" up
+  [[ $output == *"agents of other projects run: $A"* ]]
+  [ "$(life "$SHARED")" = "$before" ]
+  [ "$(get "$A" https://example.com/) $(get "$B" "$URL")" = '403 200' ]
+  run -0 sbx "$B" proxy-restart
+  [ "$(address "$SHARED" "$A.agent") $(address "$SHARED" "$B.agent")" = "$a $b" ]
+  local p
+  for p in "$A" "$B"; do [ "$(get "$p" https://example.com/) $(get "$p" "$URL")" = '200 403' ]; done
+}
+
+@test "AD-103 the mode can change in both directions, and the user file can ask for own proxies" {
+  sbx "$A" up
+  sbx "$B" up
+  local agent
+  agent=$(life "$B.agent")
+  settings 'mode = "dedicated"'
+  sbx "$B" up
+  [ "$(state "$B.proxy") $(state "$SHARED")" = 'running running' ]
+  [ "$(get "$A" "$URL") $(get "$B" "$URL")" = '200 200' ]
+  [ "$(life "$B.agent")" = "$agent" ]
+  sbx "$A" up
+  [ "$(state "$A.proxy") $(state "$SHARED")" = 'running ' ]
+  settings
+  sbx "$B" up
+  [ "$(state "$B.proxy") $(state "$SHARED")" = ' running' ]
+  [ "$(get "$A" "$URL") $(get "$B" "$URL")" = '200 200' ]
+}
+
+@test "AD-103 commands at the same time leave one proxy that works" {
+  local first
+  sbx "$A" up >"$T/a" 2>&1 3>&- &
+  first=$!
+  sbx "$B" up
+  wait "$first" || { cat "$T/a" >&2; return 1; }
+  [ "$(get "$A" "$URL") $(get "$B" "$URL")" = '200 200' ]
+  local n
+  for n in 1 2; do
+    sbx "$A" down
+    sbx "$A" up >"$T/a" 2>&1 3>&- &
+    first=$!
+    sbx "$B" down
+    wait "$first" || { cat "$T/a" >&2; return 1; }
+    [ "$(get "$A" "$URL")" = 200 ]
+    sbx "$B" up
+  done
+}
+
+@test "AD-103 config ca --replace works for both agents without a new container" {
+  sbx "$A" up
+  sbx "$B" up
+  local agents p
+  agents="$(life "$A.agent") $(life "$B.agent")"
+  run -0 "$SBXCTR" config ca --replace
+  [ "$(grep -c "$SHARED Restarted" <<<"$output")" = 1 ]
+  podman exec "$A.agent" true
+  timeout 20 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$SHARED"
+  for p in "$A" "$B"; do
+    # without -k: the agent accepts the new CA
+    run -0 podman exec "$p.agent" curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$URL"
+    [ "$output" = 200 ]
+  done
+  [ "$(life "$A.agent") $(life "$B.agent")" = "$agents" ]
+}

@@ -241,7 +241,7 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   "$SBXCTR" init --here --name "$UP" --base-repo "$SRC" \
     --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\n' \
     "$UP" "$PYTHON_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
   # this agent has no Git, which is only a warning
   "$SBXCTR" up

@@ -46,7 +46,7 @@ setup() {
   cd "$DIR" || return
   mkdir mnt-home/.claude
   echo mounted >mnt-home/.claude/file
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nimage = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nmode = "dedicated"\nimage = "%s"\n' \
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
 }
 

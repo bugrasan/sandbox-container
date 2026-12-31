@@ -179,11 +179,16 @@ set_build_keys() {
   tmp=$(mktemp "$f.XXXXXX") || return 1
   awk '
     BEGIN { want["[agent]"] = "agent"; want["[proxy]"] = "proxy" }
+    # The shared proxy cannot be built (AD-103); its live tests are in tests/live
+    function print_keys(s) {
+      if (s == "[proxy]") print "mode = \"dedicated\""
+      printf "build = \"sbx-base/images/%s\"\n", want[s]
+    }
     /^[[:space:]]*\[/ {
       s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s)
       print
       if ((s in want) && !(s in done)) {
-        printf "build = \"sbx-base/images/%s\"\n", want[s]; done[s] = 1
+        print_keys(s); done[s] = 1
       }
       next
     }
@@ -191,8 +196,9 @@ set_build_keys() {
     { print }
     END {
       n = split("[agent] [proxy]", order, " ")
-      for (i = 1; i <= n; i++) if (!(order[i] in done))
-        printf "\n%s\nbuild = \"sbx-base/images/%s\"\n", order[i], want[order[i]]
+      for (i = 1; i <= n; i++) if (!(order[i] in done)) {
+        printf "\n%s\n", order[i]; print_keys(order[i])
+      }
     }
   ' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
   cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
