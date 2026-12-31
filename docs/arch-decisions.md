@@ -1726,7 +1726,7 @@ Context:
 - An earlier plan fetched only `squid.conf` from raw GitHub, with a format number in the file; it needed an HTTP client with TLS in the binary
 
 Decision:
-- `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.0 on; without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
+- `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.1 on (2.2.0 cannot start: its folder `/config` is not readable for Squid); without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
 - `sbxctr` fetches neither; it mounts a file over them, read-only, only when the user changes something. The keys of `[proxy]` for that come with the next change
 - A file to mount over holds only names, never Squid rules: a rule at the wrong place can open the sandbox. Who needs other rules replaces the whole `squid.conf`
 - Another path or format of these files needs a new major version of the image: a mount that misses its place would leave the default hosts in use without a message
