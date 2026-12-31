@@ -98,6 +98,10 @@ inode_of() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
   [ "$stderr" = "sbxctr.sh: error: the CA expired on 2027-04-11"$'\n'"hint: $hint" ]
   run -0 "$SCRIPT" config ca --replace
   run -0 "$SCRIPT" config ca
+  # the clock was ahead when the CA was made
+  at 10
+  run -1 --separate-stderr "$SCRIPT" config ca
+  [ "$stderr" = "sbxctr.sh: error: the CA is not valid before 2027-04-11"$'\n'"hint: $hint" ]
 }
 
 @test "CF-77 a folder that others can open and a damaged file are refused until --replace" {

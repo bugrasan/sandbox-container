@@ -553,8 +553,10 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
 - CF-77 The folder is `ca/` next to the user config file, with mode `0700`; in it are `ca-key.pem`, with key and certificate, and `ca.pem`, with the certificate only, both with mode `0644`
   - `ca-key.pem` is the original: a missing or changed `ca.pem` is written again from it
   - a folder that the group or others can open is refused, `other users can open <folder>, so they can know the key of the CA`, and so is a file without a key and its certificate, `<folder>/ca-key.pem is damaged`; both exit 1, with the hint `run '<PROG> config ca --replace'`
+  - a folder that is a symlink is refused, also with `--replace`: `<folder> is a symlink`, because `up` protects only the folder of the user config from a mount
 - CF-78 `--replace` always makes a new CA, valid for 100 days, and prints `Updated`; it overwrites both files and never deletes or renames them, so a container that mounts one sees the new content at once
-- CF-79 With 30 days or less left, the line is a warning with the hint of CF-77; an expired CA is an error, `the CA expired on <local date>`, exit 1, with the same hint
+  - only after others could open the folder, it deletes both files first, because somebody can still have them open; a running container then needs a restart
+- CF-79 With 30 days or less left, the line is a warning with the hint of CF-77; an expired CA is an error, `the CA expired on <local date>`, exit 1, with the same hint, and so is one from a clock that was ahead, `the CA is not valid before <local date>`
 
 ## IN – `init`
 

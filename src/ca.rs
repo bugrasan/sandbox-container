@@ -25,7 +25,7 @@ use x509_cert::time::{Time, Validity};
 
 use crate::app::{App, prog};
 use crate::cli::CaArgs;
-use crate::error::{Error, IoContext, Result, fail, fail_hint};
+use crate::error::{IoContext, Result, fail, fail_hint};
 use crate::sys;
 use crate::ui::Kind;
 
@@ -86,7 +86,8 @@ impl BuilderProfile for Root {
 struct Ca {
     key: String,
     cert: String,
-    /// The Unix time of its end
+    /// The Unix times of its start and end
+    start: i64,
     end: i64,
 }
 
@@ -98,9 +99,9 @@ impl Ca {
             let t = Duration::from_secs(t.max(0) as u64);
             UtcTime::from_unix_duration(t).map(Time::UtcTime)
         };
-        let end = now + DAYS * DAY;
         // an hour earlier, for a virtual machine whose clock is behind
-        let validity = Validity::new(time(now - 3600)?, time(end)?);
+        let (start, end) = (now - 3600, now + DAYS * DAY);
+        let validity = Validity::new(time(start)?, time(end)?);
         let key = SecretKey::generate();
         let signer = SigningKey::from(&key);
         // the first bit is 0, as the number must be positive
@@ -119,6 +120,7 @@ impl Ca {
                 .map_err(|_| x509_cert::spki::Error::KeyMalformed)?
                 .to_string(),
             cert: cert.to_pem(LineEnding::LF)?,
+            start,
             end,
         })
     }
@@ -132,10 +134,12 @@ impl Ca {
         if *tbs.subject_public_key_info() != SubjectPublicKeyInfo::from_key(&public).ok()? {
             return None;
         }
+        let unix = |t: Time| t.to_unix_duration().as_secs() as i64;
         Some(Ca {
             key: key.into(),
             cert: cert.into(),
-            end: tbs.validity().not_after.to_unix_duration().as_secs() as i64,
+            start: unix(tbs.validity().not_before),
+            end: unix(tbs.validity().not_after),
         })
     }
 
@@ -145,13 +149,26 @@ impl Ca {
         (secs + DAY - 1) / DAY
     }
 
-    /// The local date of its end
-    fn end_date(&self) -> String {
-        let end = jiff::Timestamp::from_second(self.end).unwrap_or_default();
-        jiff::ZonedDateTime::new(end, jiff::tz::TimeZone::system())
-            .strftime("%Y-%m-%d")
-            .to_string()
+    /// Fails when no program accepts the CA today
+    fn check_dates(&self) -> Result<()> {
+        let problem = if self.days_left() == 0 {
+            format!("the CA expired on {}", date(self.end))
+        } else if self.start > sys::now() {
+            // made while the clock of the host was ahead
+            format!("the CA is not valid before {}", date(self.start))
+        } else {
+            return Ok(());
+        };
+        Err(fail_hint(problem, replace_hint()))
     }
+}
+
+/// The local date of a Unix time
+fn date(secs: i64) -> String {
+    let t = jiff::Timestamp::from_second(secs).unwrap_or_default();
+    jiff::ZonedDateTime::new(t, jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d")
+        .to_string()
 }
 
 /// The folder of the CA. No agent can mount it: up refuses mounts that contain
@@ -164,14 +181,21 @@ fn replace_hint() -> String {
     format!("run '{} config ca --replace'", prog())
 }
 
-/// Overwrites `file` when its text or mode differs. A running container still
-/// shows the old file after a rename, so the file always stays the same one
+/// Gives `file` this text and FILE_MODE. A running container still shows the old
+/// file after a rename, so an existing file is overwritten
 fn put(file: &str, text: &str) -> Result<()> {
-    if sys::read(file).is_ok_and(|old| old == text) && mode(file)? == FILE_MODE {
-        return Ok(());
+    let set_mode =
+        || sys::chmod(file, FILE_MODE).or_fail(format!("cannot change the mode of {file}"));
+    // first, as the file can be read-only
+    if sys::exists(file) && mode(file)? != FILE_MODE {
+        set_mode()?;
     }
-    sys::write(file, text)?;
-    sys::chmod(file, FILE_MODE).or_fail(format!("cannot change the mode of {file}"))
+    if !sys::read(file).is_ok_and(|old| old == text) {
+        sys::write(file, text)?;
+        // a new file has the mode of the umask
+        set_mode()?;
+    }
+    Ok(())
 }
 
 fn mode(path: &str) -> Result<u32> {
@@ -182,6 +206,13 @@ fn mode(path: &str) -> Result<u32> {
 /// The CA in folder `dir`, and whether it is new: one is made when there is none,
 /// or with `replace`
 fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
+    // up knows only the folder of the user config, not where a link leads (LY-05)
+    if sys::is_link(dir) {
+        return Err(fail_hint(
+            format!("{dir} is a symlink"),
+            "remove it; the folder of the CA must be there itself",
+        ));
+    }
     if !sys::exists(dir) {
         sys::mkdir(&sys::parent(dir))?;
         match DirBuilder::new().mode(DIR_MODE).create(dir) {
@@ -194,15 +225,20 @@ fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
     let lock = File::open(dir).or_fail(format!("cannot open {dir}"))?;
     lock.lock().or_fail(format!("cannot lock {dir}"))?;
 
-    if replace {
-        sys::chmod(dir, DIR_MODE).or_fail(format!("cannot change the mode of {dir}"))?;
-    } else if mode(dir)? & 0o077 != 0 {
-        return Err(fail_hint(
-            format!("other users can open {dir}, so they can know the key of the CA"),
-            replace_hint(),
-        ));
-    }
     let (key_file, cert_file) = (format!("{dir}/{KEY_FILE}"), format!("{dir}/{CERT_FILE}"));
+    if mode(dir)? & 0o077 != 0 {
+        if !replace {
+            return Err(fail_hint(
+                format!("other users can open {dir}, so they can know the key of the CA"),
+                replace_hint(),
+            ));
+        }
+        sys::chmod(dir, DIR_MODE).or_fail(format!("cannot change the mode of {dir}"))?;
+        // they can still have the old files open, or have put links there
+        for f in [&key_file, &cert_file] {
+            sys::remove_tree(f);
+        }
+    }
     let new = replace || !sys::exists(&key_file);
     let ca = if new {
         Ca::new(sys::now()).map_err(|e| fail(format!("cannot make a CA: {e}")))?
@@ -215,30 +251,21 @@ fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
     Ok((ca, new))
 }
 
-fn expired(ca: &Ca) -> Error {
-    fail_hint(
-        format!("the CA expired on {}", ca.end_date()),
-        replace_hint(),
-    )
-}
-
 impl App {
     /// CF-76: makes a missing CA and shows it; with --replace, makes a new one
     pub fn config_ca(&mut self, a: &CaArgs) -> Result<()> {
         self.load_config()?;
         let dir = dir();
         let (ca, new) = load(&dir, a.replace)?;
+        ca.check_dates()?;
         let days = ca.days_left();
-        if days == 0 {
-            return Err(expired(&ca));
-        }
         let word = match (a.replace, new) {
             (true, _) => "Updated",
             (_, true) => "Created",
             _ => "OK",
         };
         let left = if days == 1 { "day" } else { "days" };
-        let details = format!("until {}, {days} {left} left", ca.end_date());
+        let details = format!("until {}, {days} {left} left", date(ca.end));
         let (kind, hint) = match days <= WARN_DAYS {
             true => (Kind::Warn, replace_hint()),
             false => (Kind::Ok, String::new()),
@@ -273,6 +300,7 @@ mod tests {
     fn a_new_ca_is_read_back() {
         let ca = Ca::new(1_800_000_000).unwrap();
         let read = Ca::parse(&format!("{}{}", ca.key, ca.cert)).unwrap();
+        assert_eq!(read.start, 1_800_000_000 - 3600);
         assert_eq!(read.end, 1_800_000_000 + 100 * 86_400);
         assert_eq!((read.key, read.cert), (ca.key, ca.cert.clone()));
 
@@ -348,17 +376,56 @@ mod tests {
     fn an_open_folder_and_a_damaged_file_need_a_new_ca() {
         let (_d, dir) = folder();
         load(&dir, false).unwrap();
+        let key_file = format!("{dir}/{KEY_FILE}");
+        let old = File::open(&key_file).unwrap();
         sys::chmod(&dir, 0o750).unwrap();
         let e = load(&dir, false).err().unwrap().to_string();
         assert!(e.starts_with("other users can open "), "{e}");
         load(&dir, true).unwrap();
         assert_eq!(mode(&dir).unwrap(), 0o700);
+        // who has the old file open does not get the new key
+        let seen = std::io::read_to_string(old).unwrap();
+        assert_ne!(seen, text(&dir, KEY_FILE));
 
-        fs::write(format!("{dir}/{KEY_FILE}"), "x").unwrap();
+        // a link that another user put there is not followed
+        let elsewhere = format!("{dir}/../elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        fs::remove_file(&key_file).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &key_file).unwrap();
+        sys::chmod(&dir, 0o777).unwrap();
+        load(&dir, true).unwrap();
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
+
+        fs::write(&key_file, "x").unwrap();
         let e = load(&dir, false).err().unwrap().to_string();
         assert!(e.ends_with("ca-key.pem is damaged"), "{e}");
         load(&dir, true).unwrap();
         load(&dir, false).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_file_is_no_obstacle() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        for (file_mode, replace) in [(0o400, false), (0o400, true), (0o000, true)] {
+            for f in [KEY_FILE, CERT_FILE] {
+                sys::chmod(format!("{dir}/{f}"), file_mode).unwrap();
+            }
+            load(&dir, replace).unwrap();
+            assert_eq!(mode(&format!("{dir}/{KEY_FILE}")).unwrap(), 0o644);
+        }
+    }
+
+    #[test]
+    fn the_folder_is_no_link() {
+        let (_d, dir) = folder();
+        load(&dir, false).unwrap();
+        fs::rename(&dir, format!("{dir}.real")).unwrap();
+        std::os::unix::fs::symlink(format!("{dir}.real"), &dir).unwrap();
+        for replace in [false, true] {
+            let e = load(&dir, replace).err().unwrap().to_string();
+            assert!(e.ends_with("/ca is a symlink"), "{e}");
+        }
     }
 
     #[test]
