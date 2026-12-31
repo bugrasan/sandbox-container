@@ -16,6 +16,8 @@ RUN apt-get update \
 RUN [ "$(id -u proxy)" = 13 ] && [ "$(id -g proxy)" = 13 ] && squid --version | grep -q -- --with-openssl
 
 COPY --chmod=0755 images/proxy/proxy-start images/proxy/proxy-token /usr/local/bin/
+# The whole setup (AD-99); sbxctr mounts single files over it
+COPY --chmod=0644 images/proxy/squid.conf images/proxy/allowed-hosts /config/
 
 USER 13:13
 # CMD, not ENTRYPOINT: compose.yaml and `pm proxy-restart` run their own command
