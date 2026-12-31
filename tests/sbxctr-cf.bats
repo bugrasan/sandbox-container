@@ -1615,7 +1615,7 @@ mount_errors() {
   before=$(checksum "$PROJ_CFG")
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 1 ]
-  [[ $stderr == *"cannot change $PROJ_CFG: "* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"error: $PROJ_CFG:2: invalid TOML: "* ]] || { echo "$stderr" >&2; return 1; }
   [ "$(checksum "$PROJ_CFG")" = "$before" ]
 }
 

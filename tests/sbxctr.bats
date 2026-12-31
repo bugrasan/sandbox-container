@@ -492,11 +492,19 @@ calls() {
   set_mounts .claude
   "$SCRIPT" up
   : >"$STUB_LOG"
-  for v in '".claude:/home/vscode/.claude"' '["a:/home/vscode/a" "b:/home/vscode/b"]' ''; do
+  for v in '".claude:/home/vscode/.claude"' '[1]'; do
     write_proj '[agent]' "mounts = $v"
     run --separate-stderr "$SCRIPT" pm up
     [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
     stderr_has_line "sbxctr.sh: error: mounts in [agent] of $PROJFILE is not a valid list"
+    no_change
+  done
+  # S4: not valid TOML
+  for v in '["a:/home/vscode/a" "b:/home/vscode/b"]' ''; do
+    write_proj '[agent]' "mounts = $v"
+    run --separate-stderr "$SCRIPT" pm up
+    [ "$status" -eq 1 ] || { echo "$v: status $status" >&2; return 1; }
+    [[ $stderr == "sbxctr.sh: error: $PROJFILE:2: invalid TOML: "* ]] || { echo "$stderr" >&2; return 1; }
     no_change
   done
 }
