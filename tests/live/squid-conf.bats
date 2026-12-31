@@ -159,11 +159,11 @@ refused() {
   }
 }
 
-# websocket <host> <path> [header]: asks for a WebSocket through the proxy, then
-# sends a line; prints everything that comes back
+# websocket <host> <path> [header] [name of the protocol]: asks for a WebSocket
+# through the proxy, then sends a line; prints everything that comes back
 websocket() {
   {
-    printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' "$2" "$1"
+    printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n' "$2" "$1" "${4:-websocket}"
     printf 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eA==\r\n%s\r\n' "${3:+$3$'\r\n'}"
     sleep 1
     echo secret-frame
@@ -245,6 +245,8 @@ websocket() {
 @test "a WebSocket works to an allowed host only, and the log has its start" {
   start_proxy
   run websocket ok.test "/$PROXY/ws?key=secret-query"
+  [[ $output == *'HTTP/1.1 101 '*'echo secret-frame'* ]]
+  run websocket ok.test "/$PROXY/capitals" '' WebSocket
   [[ $output == *'HTTP/1.1 101 '*'echo secret-frame'* ]]
   run websocket denied.test "/$PROXY/ws"
   [[ $output == *' 403 '* && $output != *' 101 '* && $output != *echo* ]]
