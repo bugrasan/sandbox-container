@@ -91,6 +91,9 @@ KEY_TABLE=(
   'allowed_hosts|none|user,project|proxy|the list of the proxy image|hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none'
   'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
   'squid_file|SBXCTR_SQUID_FILE|user,project|proxy||own squid.conf that replaces the one of the proxy image; you are responsible for its rules'
+  "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
+  "age_file|SBXCTR_CREDENTIALS_AGE_FILE|user,project|proxy.credentials|~/.config/sbxctr/credentials.age|age file with the credentials; 'cred set' writes it"
+  'age_identity|SBXCTR_CREDENTIALS_AGE_IDENTITY|user,project|proxy.credentials||file with your age key for age_file (empty: a passphrase)'
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table
@@ -179,7 +182,7 @@ expected_gen() {
       "# The folder that holds this file is the project root; the key name in [project] is the project name" \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
-  local sec secs=(project agent proxy)
+  local sec secs=(project agent proxy proxy.credentials)
   [ "$1" != user ] || secs=(user "${secs[@]}")
   for sec in "${secs[@]}"; do
     printf '\n[%s]\n' "$sec"

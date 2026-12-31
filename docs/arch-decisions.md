@@ -1837,3 +1837,47 @@ Consequences:
 - A section or key that appears twice is an error, no longer a warning
 - `config validate` reports only the first syntax error of a file, and skips the project checks for a broken `sbxctr.toml`
 - Replaces the subset of AD-20, and amends AD-08 for malformed lines
+
+## AD-102 – the proxy gets the credentials of the user, and files say where they go
+
+Context:
+- The proxy image can add a login to a request (AD-95), but nothing gave it one
+- Which host needs which header differs per provider and per tool: GitHub takes `Basic` for `git` and `Bearer` for its API
+- Some tools need more than a login in the proxy: a dummy in a variable, often with the right prefix, or a setting. Claude Code asks for a login at its first start, although `CLAUDE_CODE_OAUTH_TOKEN` is set, until `~/.claude.json` has `hasCompletedOnboarding`
+- There can be 20 to 30 of them, so a list in the config is hard to manage
+- Docker Sandboxes and nono have one definition per service, with a header and a format; the kits of Docker also run scripts in the sandbox
+
+Decision:
+- A credential is an optional user and a secret; the word "token" is not used, as a password is one too
+- One file per form of login says which hosts get which header; it holds no secret and can be shared. `sbxctr` knows no provider itself: the repository has the files in `credentials-config/`
+- Links in `credentials.enabled/` switch files of `credentials.available/` on, as in `sites-enabled` of Apache; the config has no list
+- The secrets are in one `age` file. `cred set` writes it; `age` asks for the passphrase or key itself, on the terminal
+- A credential file has a format string, no Squid rule: a shared file could open the sandbox with one (AD-99). It never allows a host. `format = 1` lets an older `sbxctr` refuse a newer file
+- `podman update` sets the dummy variables: new sessions see them at once, and the agent container stays (tested). They are not in `podman secret`, as they are none
+- What a variable cannot do, a script does. It comes through the pipe of one `podman exec`, which also removes it: `podman cp` leaves it behind when `sbxctr` is interrupted, and cannot write to a folder in memory in gVisor
+- The volume of the proxy gets a second file, `source`, with a hash of the `age` file and the credential files. `sbxctr` reads it back with `podman volume export`: so a second `up` asks nothing, and credentials that did not arrive are found. It disappears with them
+- The volume has the options `uid=13,gid=13`: without them, the proxy cannot read a credential that is sent after a stop and a start (tested)
+- The helper compares three names: the host of the request, that of `CONNECT`, and that in TLS. Squid sends a request to the server of its tunnel, also when `Host` names another host, so the credential reached another allowed host with `CONNECT` for that one (found and tested 2026-12-31)
+- Squid refuses a second `CONNECT` inside a tunnel: it passed on what followed without a look, also a login of the agent (found and tested 2026-12-31)
+- Squid refuses `TRACE`: a server can answer it with all headers of the request, also the login
+- `age` asks before a container changes: a wrong passphrase must not take the credentials from a running agent
+- Without a credential, Squid answers 403 with a page that names `sbxctr up`
+- Proxy image 2.3.0 renames the parts of AD-95: `proxy-credential`, `/run/credentials/credentials`
+
+Rejected:
+- `podman secret`: not encrypted on the disk. `podman exec` for the secrets: not possible with krun
+- A list of the enabled credentials in the config, and definitions inside the binary: the first plan, dropped by the user
+- One dummy value for all: tools check the prefix of a token
+- A question at each `up`, and a file on the host that remembers what was sent: the first is tiresome, the second can be wrong
+
+Consequences:
+- `age` is needed again on the host, but only with an enabled credential
+- A login inside the agent never works, for no host and no tool, also without credentials; a credential file can bring it back for a tool with a fixed login
+- The agent can use a credential for all that it allows
+- All projects share the enabled credentials, unless a project names its own `folder`; a project with its own proxy gets a default of its own with Isolation 10
+- An own `squid_file` needs the credential rules of the image; `up` checks only that it reads `/config/credential-hosts`
+- A script needs `podman exec`, so krun does not support scripts
+- The key `hasCompletedOnboarding` is not in the documentation of Claude Code that was checked; a new version can need another script
+- Without a secret for an enabled credential, `up` stops; a proxy that lost it refuses the whole host, also requests that need no login
+- Users copy the credential files by hand until `cred install` exists (issue #111)
+- `tests/live/credentials.bats` and `tests/live/squid-conf.bats` check the way of a credential with real programs

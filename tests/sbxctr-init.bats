@@ -77,10 +77,10 @@ opt_line() {
   [[ "$output" != *sandbox/* ]]
 }
 
-@test "V7-14 S13.5 the project file has the header, four sections, and loads cleanly" {
+@test "V7-14 S13.5 the project file has the header, its sections, and loads cleanly" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] " ]
+  [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] [proxy.credentials] " ]
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
   file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
@@ -957,7 +957,7 @@ active_once() {
   active_once name 'name = "demo"'
   # each active key stays in its section, below its explanation
   [ "$(grep -E '^(\[|[a-z])' "$PROJ/sbxctr.toml" | sed 's/ = .*//' | tr '\n' ' ')" = \
-    "[project] name base_repo base_ref relative_worktrees [agent] working_dir [proxy] " ]
+    "[project] name base_repo base_ref relative_worktrees [agent] working_dir [proxy] [proxy.credentials] " ]
   [ "$(grep -B1 '^base_ref = ' "$PROJ/sbxctr.toml" | head -n 1)" = '# branch, tag, or full commit hash of base_repo' ]
 }
 

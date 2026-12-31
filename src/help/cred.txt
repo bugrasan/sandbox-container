@@ -1,0 +1,26 @@
+Usage: {prog} cred <command> [options]          alias: credential
+
+Give the agent logins without their secrets: the proxy puts them into its
+requests. A credential file says which hosts get which login; the secrets are
+in an encrypted age file.
+
+Files, next to {user_config}:
+  credentials.available/  all credential files
+  credentials.enabled/    links to those in use
+  credentials.age         the secrets
+
+Commands:
+  list       list the credential files, and which are enabled
+  set        store the secret of a credential
+  unset      remove the secret of a credential
+  enable     enable a credential file
+  disable    disable a credential file
+  provision  set the variables of the agent, and run the scripts there again
+
+Options:
+  --check      list: decrypt the age file, and show what is stored
+  -h, --help   show this help
+
+After set, unset, enable, or disable, run '{prog} up' to apply the change.
+Exit codes: 0 ok, 1 error, 2 usage
+Run '{prog} cred <command> -h' for the options of one command.

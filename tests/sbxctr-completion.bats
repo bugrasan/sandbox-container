@@ -51,7 +51,7 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
+  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
   PM_WORDS="build up ps stop start down proxy-restart test"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts ca"
@@ -458,7 +458,7 @@ bash_names() {
   check_line "-" -h --help -v --version
   check_line "st" stop start
   check_line "p" pm podman ps proxy-restart
-  check_line "c" completion config cf
+  check_line "c" completion config cf cred credential
   check_line "u" update up
   check_line "d" diff doctor down dk docker
   check_line "e" exec
@@ -763,6 +763,19 @@ bash_names() {
   check_line "config ca --console " auto tty plain
 }
 
+@test "CO-07 cred offers its commands, and the names of the credential files" {
+  gen_completion
+  check_line "cred " list set unset enable disable provision --help
+  check_line "credential e" enable
+  check_line "help cred " list set unset enable disable provision
+  check_line "cred list " --check --console --help
+  check_line "cred set " --console --help
+  mkdir -p "$XDG_CONFIG_HOME/sbxctr/credentials.available"
+  touch "$XDG_CONFIG_HOME/sbxctr/credentials.available"/{claude,claude.toml,github-git.toml}
+  check_line "cred enable " claude github-git --console --help
+  check_line "cred enable claude " --console --help
+}
+
 @test "CO-12 install offers its options once; --completion and --no-completion hide each other" {
   gen_completion
   check_line "install " --install-dir --aliases --completion --no-completion \
@@ -803,8 +816,8 @@ bash_names() {
 @test "CO-07 V7-08 help offers group and command topics" {
   gen_completion
   check_line "help " init update shadow diff exec keep completion install \
-    doctor help dk docker config cf pm podman $PM_WORDS
-  check_line "help c" completion config cf
+    doctor help dk docker config cf cred credential pm podman $PM_WORDS
+  check_line "help c" completion config cf cred credential
   check_line "help config " $CONFIG_WORDS
   check_line "help cf " $CONFIG_WORDS
   check_line "help pm " $PM_WORDS

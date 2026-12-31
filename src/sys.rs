@@ -255,13 +255,33 @@ pub fn must(cmd: Command) -> Result<()> {
 }
 
 /// Runs a command and captures stdout and stderr; it gets no input
-pub fn capture(mut cmd: Command) -> Result<Output> {
+pub fn capture(cmd: Command) -> Result<Output> {
+    output(cmd, None)
+}
+
+/// The same for a command that reads `input` from a pipe
+pub fn feed(cmd: Command, input: Vec<u8>) -> Result<Output> {
+    output(cmd, Some(input))
+}
+
+fn output(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Output> {
     let _ = io::stdout().flush();
     let child = cmd
-        .stdin(Stdio::null())
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
+    let child = child.map(|mut c| {
+        // on its own, as the command can write before it has read everything; one
+        // that ends early closes the pipe
+        if let (Some(mut pipe), Some(input)) = (c.stdin.take(), input) {
+            std::thread::spawn(move || pipe.write_all(&input));
+        }
+        c
+    });
     let res = match child.and_then(Child::wait_with_output) {
         Ok(o) => Output {
             code: code(o.status),
@@ -355,6 +375,17 @@ pub fn read_line() -> Result<String> {
         .to_string())
 }
 
+/// Whether more input comes to stdin in the next moment, as from a paste
+pub fn stdin_has_input() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let stdin = rustix::stdio::stdin();
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+    };
+    poll(&mut [PollFd::new(&stdin, PollFlags::IN)], Some(&now)).is_ok_and(|n| n > 0)
+}
+
 pub fn stdin_is_tty() -> bool {
     io::stdin().is_terminal()
 }
@@ -414,6 +445,9 @@ pub fn same_file(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
         _ => false,
     }
 }
+
+/// The folder where the command was called; main reads it before any change
+pub static START_DIR: LazyLock<String> = LazyLock::new(cwd);
 
 /// The current folder without symlinks
 pub fn cwd() -> String {
@@ -541,6 +575,12 @@ fn ansi_c(s: &str) -> String {
         }
     }
     out + "'"
+}
+
+/// The number of the line that holds byte `at` of `text`
+pub fn line_at(text: &str, at: usize) -> usize {
+    let before = &text.as_bytes()[..at.min(text.len())];
+    before.iter().filter(|b| **b == b'\n').count() + 1
 }
 
 /// Text in quotes for a message, as Bash's ${name@Q} does

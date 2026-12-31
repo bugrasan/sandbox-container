@@ -1,6 +1,7 @@
 //! sbxctr manages sandbox projects: a hardened agent container with a proxy. See
 //! docs/port-map.md for the modules
 
+mod age;
 mod app;
 mod base;
 mod ca;
@@ -8,6 +9,9 @@ mod checks;
 mod cli;
 mod config;
 mod container;
+mod cred;
+mod credentials;
+mod definitions;
 mod doctor;
 mod error;
 mod hosts;
@@ -73,6 +77,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
             ConfigCmd::Mounts(a) => app.config_mounts(a),
             ConfigCmd::Ca(a) => app.config_ca(a),
         },
+        Cmd::Cred { cmd } => app.cred(cmd),
         Cmd::Pm { cmd } => app.podman(cmd),
         Cmd::Run(cmd) => app.run_runtime(cmd),
     }
@@ -80,6 +85,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
 
 fn main() -> ExitCode {
     sys::catch_signals();
+    std::sync::LazyLock::force(&sys::START_DIR);
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let argv: Vec<String> = raw
         .iter()

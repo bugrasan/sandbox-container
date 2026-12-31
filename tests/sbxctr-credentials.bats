@@ -1,0 +1,604 @@
+#!/usr/bin/env bats
+# Tests of the credentials (AD-102; TK in docs/spec-cli.md): the credential files,
+# the commands of cred, and the way into the proxy, with stubbed podman and age.
+# tests/live/credentials.bats has the real ones
+# shellcheck disable=SC2016,SC2030,SC2031,SC2153,SC2154
+
+bats_require_minimum_version 1.5.0
+load sbxctr-helpers
+
+SECRET=sk-ant-oat01-SECRET
+
+setup_file() {
+  fixture_template
+}
+
+setup() {
+  setup_fixture
+  USERDIR=$XDG_CONFIG_HOME/sbxctr
+  AGE=$USERDIR/credentials.age AVAILABLE=$USERDIR/credentials.available ENABLED=$USERDIR/credentials.enabled
+  VOLUME=$STUB_LOG.ctr/vol.demo.proxy.credentials AGENT_ENV=$STUB_LOG.ctr/c/demo.agent/env
+  mkdir -p "$AVAILABLE" "$ENABLED"
+  cp "$BATS_TEST_DIRNAME"/../credentials-config/claude* "$AVAILABLE/"
+  chmod a-x "$AVAILABLE/claude"
+  enable claude
+  seal '[claude]' "secret = \"$SECRET\""
+  cd "$DEMO" || return 1
+}
+
+teardown() {
+  teardown_fixture
+}
+
+# seal <line>...: writes the age file, as the stub of age reads it
+seal() { printf '%s\n' 'sealed for passphrase' "$@" >"$AGE"; }
+
+# own <name> <host> [line]...: a credential file; the lines come first
+own() {
+  local name=$1 host=$2
+  shift 2
+  { printf '%s\n' 'format = 1' "$@"
+    printf '[inject]\nhosts = ["%s"]\nheader = "Authorization"\nformat = "Bearer {secret}"\n' "$host"; } >"$AVAILABLE/$name.toml"
+}
+
+enable() { ln -sf "../credentials.available/$1.toml" "$ENABLED/"; }
+disable() { rm "$ENABLED/$1.toml"; }
+
+# The number of calls of age that decrypt
+asked() { grep -c '^age -d' "$STUB_LOG" || true; }
+
+# refused <text of the error>: config validate shows it, and up, start, and
+# proxy-restart end with it before any change
+refused() {
+  local cmd
+  run --separate-stderr "$SCRIPT" config validate
+  [ "$status" -eq 1 ] || { echo "validate: $status $output" >&2; return 1; }
+  [[ $output == *"Error $1"* ]] || { echo "validate: $output" >&2; return 1; }
+  for cmd in up start proxy-restart; do
+    : >"$STUB_LOG"
+    run --separate-stderr "$SCRIPT" "$cmd"
+    [ "$status" -eq 1 ] || { echo "$cmd: $status" >&2; return 1; }
+    [[ $stderr == *"error: $1"*$'\nhint: '* ]] || { echo "$cmd: $stderr" >&2; return 1; }
+    no_change
+    [ "$(asked)" = 0 ]
+  done
+}
+
+# --- up, start, and proxy-restart ---
+
+@test "TK-01 without an enabled credential, nothing asks for a secret" {
+  disable claude
+  rm "$AGE"
+  "$SCRIPT" up
+  [ "$(asked)" = 0 ]
+  [ ! -e "$VOLUME" ]
+  run ! grep -E 'credential-hosts|podman volume create|podman update|exec -i' "$STUB_LOG"
+  # also without the folder
+  rmdir "$ENABLED"
+  "$SCRIPT" up
+}
+
+@test "TK-04 age asks before any change, and the proxy gets the header after it runs, before the agent starts" {
+  run -0 --separate-stderr "$SCRIPT" up
+  [ "$(cat "$VOLUME/files/credentials")" = "api.anthropic.com Authorization: Bearer $SECRET"$'\nend' ]
+  assert_order '^podman volume create ' "^age -d $AGE\$" '^podman create --name=demo.proxy.new ' \
+    '^podman start demo.proxy$' '^proxy-health: healthy' '^podman volume import demo.proxy.credentials -$' \
+    '^podman start demo.agent$'
+  output_has_line 'demo.proxy.credentials Loaded claude'
+  [[ $(cat "$STUB_LOG") != *"$SECRET"* && $output$stderr != *"$SECRET"* ]]
+}
+
+@test "TK-05 the proxy alone mounts the volume, and the agent has only the dummy" {
+  "$SCRIPT" up
+  [ "$(created_opt proxy mount | grep volume)" = type=volume,source=demo.proxy.credentials,target=/run/credentials,ro ]
+  created_opt proxy mount | grep -qx "type=bind,source=$DEMO/sbx-local/credential-hosts,target=/config/credential-hosts,ro"
+  [ "$(grep -v '^#' sbx-local/credential-hosts)" = api.anthropic.com ]
+  [ "$(created_opt agent mount | grep -c volume)" = 0 ]
+  grep -qx CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-sbxctr-dummy "$AGENT_ENV"
+  grep -q -- '--opt=type=tmpfs --opt=device=tmpfs --opt=o=size=1m,mode=0700,uid=13,gid=13 ' "$VOLUME/args"
+}
+
+@test "TK-06 a second up asks nothing; a changed secret or header is sent without a new proxy" {
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  [ "$(asked)" = 0 ]
+  no_change
+  log_lacks 'podman update'
+  seal '[claude]' 'secret = "other"'
+  "$SCRIPT" up
+  [ "$(asked)" = 1 ]
+  no_change
+  [[ $(cat "$VOLUME/files/credentials") == *'Bearer other'* ]]
+  sed -i.bak 's/Bearer {secret}/Token {secret}/' "$AVAILABLE/claude.toml"
+  "$SCRIPT" up
+  no_change
+  [[ $(cat "$VOLUME/files/credentials") == *'Authorization: Token other'* ]]
+}
+
+@test "TK-07 start and proxy-restart send the credentials again, and down removes the volume" {
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  [ ! -e "$VOLUME/files/credentials" ]
+  "$SCRIPT" start
+  [ "$(asked)" = 2 ]
+  grep -q "$SECRET" "$VOLUME/files/credentials"
+  "$SCRIPT" proxy-restart
+  [ "$(asked)" = 3 ]
+  grep -q "$SECRET" "$VOLUME/files/credentials"
+  run -0 "$SCRIPT" down
+  output_has_line 'demo.proxy.credentials Removed volume'
+  [ ! -e "$VOLUME" ]
+}
+
+@test "TK-07 start refuses a proxy that was made for other hosts, before age asks" {
+  disable claude
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  enable claude
+  : >"$STUB_LOG"
+  run --separate-stderr "$SCRIPT" start
+  [ "$status" -eq 1 ]
+  assert_error_hint 'container demo.proxy was made for other enabled credentials' "run 'sbxctr.sh up'"
+  no_change
+  [ "$(asked)" = 0 ]
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  "$SCRIPT" start
+}
+
+@test "TK-08 a failure of age, or a missing secret, changes nothing" {
+  STUB_AGE_FAIL=1 run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'incorrect passphrase'*"error: cannot decrypt $AGE"*'hint: '* ]]
+  no_change
+  run -0 "$SCRIPT" up
+  # a running agent keeps its credentials, also when the proxy would become new
+  local before cmd
+  before=$(cat "$VOLUME/files/credentials")
+  own mine a.example.org
+  enable mine
+  for cmd in up proxy-restart; do
+    : >"$STUB_LOG"
+    run -1 --separate-stderr "$SCRIPT" "$cmd"
+    [[ $stderr == *"error: there is no credential for mine in $AGE"*"run 'sbxctr.sh cred set mine', or 'sbxctr.sh cred disable mine'"* ]]
+    STUB_AGE_FAIL=1 run -1 "$SCRIPT" "$cmd"
+    no_change
+    [ "$(cat "$VOLUME/files/credentials")" = "$before" ]
+  done
+}
+
+@test "TK-08 credentials that do not arrive are an error, as Podman reports none" {
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  # the stub loses them, as Podman does while the proxy does not run
+  sed -i.bak 's/^  start)$/  start) [[ $last != *.proxy ]] || exit 0/' "$TMP/stubs/podman"
+  run --separate-stderr "$SCRIPT" start
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'error: the proxy did not get the credentials'* ]]
+}
+
+@test "TK-09 an age file without a usable secret is an error that shows nothing of it" {
+  local row
+  for row in "[other]|secret = \"$SECRET\"|there is no credential for claude in $AGE" \
+    "[claude]|secret = \" $SECRET\"|the secret of claude is not valid in $AGE" \
+    "[claude]|secret = $SECRET|line 2 of the decrypted $AGE is not valid" \
+    "claude = \"$SECRET\"||line 1 of the decrypted $AGE is not valid"; do
+    seal "${row%%|*}" "$(cut -d'|' -f2 <<<"$row")"
+    run --separate-stderr "$SCRIPT" up
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"error: ${row##*|}"* && $output$stderr != *SECRET* ]] || { echo "$stderr" >&2; return 1; }
+  done
+  log_lacks 'podman volume import'
+}
+
+@test "TK-05 a volume of another kind is refused, as it could keep the secrets on the disk" {
+  local filter
+  for filter in '.[0].Options = {}' '.[0].Labels = {}' '.[0].Options.o = "size=1m"'; do
+    STUB_VOLUME=$filter run --separate-stderr "$SCRIPT" up
+    [ "$status" -eq 1 ]
+    [[ $stderr == *'error: the volume demo.proxy.credentials is not one of the sandbox: '* ]]
+  done
+  log_lacks 'podman create'
+}
+
+@test "TK-10 an image or a squid_file without the credential rules is refused before any change" {
+  STUB_OLD_IMAGE=1 run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'error: the proxy image has no rules for credentials; the proxy is not changed'*"update --images"* ]]
+  no_change
+  printf 'http_access deny all\n' >my.conf
+  write_proj '[proxy]' 'squid_file = "my.conf"'
+  STUB_OLD_IMAGE=1 run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"error: squid_file $DEMO/my.conf does not read /config/credential-hosts"* ]]
+  no_change
+}
+
+# --- the agent: variables and scripts ---
+
+@test "TK-11 variables come first, then the script, after each up and start" {
+  "$SCRIPT" up
+  cmp "$STUB_LOG.script" "$AVAILABLE/claude"
+  assert_order '^podman start demo.agent$' '^podman update --env=CLAUDE_CODE_OAUTH_TOKEN=' '^podman exec -i demo.agent sh -c '
+  "$SCRIPT" stop
+  rm "$STUB_LOG.script"
+  "$SCRIPT" start
+  [ -e "$STUB_LOG.script" ]
+}
+
+@test "TK-11 enable and disable change the variables, and the agent stays the same container" {
+  own mine a.example.org '[env]' 'MINE_A = "a b"' 'MINE_B = "2"'
+  seal '[claude]' 'secret = "a"' '[mine]' 'secret = "b"'
+  "$SCRIPT" up
+  enable mine
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  [ "$(grep -v ^SBXCTR "$AGENT_ENV" | sort)" = $'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-sbxctr-dummy\nMINE_A=a b\nMINE_B=2' ]
+  disable mine
+  "$SCRIPT" up
+  [ "$(grep -v ^SBXCTR "$AGENT_ENV")" = CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-sbxctr-dummy ]
+  disable claude
+  "$SCRIPT" up
+  [ ! -s "$AGENT_ENV" ]
+  log_lacks 'podman create --name=demo.agent'
+  log_lacks 'podman stop demo.agent'
+}
+
+@test "TK-11 a script that fails is only a warning, without its control characters" {
+  STUB_SCRIPT_ERR=$'first\nno \e[31mjq' run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'warning: the script of the credential claude failed in the agent: no ?[31mjq'* ]]
+}
+
+@test "TK-11 the script for claude sets one key, and keeps all others" {
+  local script=$AVAILABLE/claude file=$HOME/.claude.json
+  sh "$script"
+  [ "$(jq -c . "$file")" = '{"hasCompletedOnboarding":true}' ]
+  printf '%s\n' '{"a": {"b": "\\n"}, "hasCompletedOnboarding": false}' >"$file"
+  sh "$script"
+  [ "$(jq -c . "$file")" = '{"a":{"b":"\\n"},"hasCompletedOnboarding":true}' ]
+  # a file that is not JSON stays
+  echo '{broken' >"$file"
+  run ! sh "$script"
+  [ "$(cat "$file")" = '{broken' ]
+}
+
+@test "TK-11 a script must exist, and must not be executable on the host" {
+  disable claude
+  own mine a.example.org 'provision = true'
+  enable mine
+  refused "the script $AVAILABLE/mine is not a file"
+  echo '#!/bin/sh' >"$AVAILABLE/mine"
+  chmod +x "$AVAILABLE/mine"
+  refused "the script $AVAILABLE/mine is executable, but it must run in the agent only"
+}
+
+@test "TK-11 cred provision sets the variables and runs one script or all, in a running agent" {
+  run -1 --separate-stderr "$SCRIPT" cred provision
+  [[ $stderr == *'error: container demo.agent does not run'*"run 'sbxctr.sh up'"* ]]
+  own mine a.example.org 'provision = true'
+  echo 'echo mine' >"$AVAILABLE/mine"
+  enable mine
+  seal '[claude]' 'secret = "a"' '[mine]' 'secret = "b"'
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  rm "$AGENT_ENV"
+  run -0 "$SCRIPT" cred provision claude
+  output_has_line 'claude Provisioned'
+  cmp "$STUB_LOG.script" "$AVAILABLE/claude"
+  grep -q ^CLAUDE_CODE_OAUTH_TOKEN= "$AGENT_ENV"
+  run -0 "$SCRIPT" cred provision
+  [ "$(grep -c Provisioned <<<"$output")" = 2 ]
+  no_change
+  [ "$(asked)" = 0 ]
+  disable mine
+  run -1 --separate-stderr "$SCRIPT" cred provision mine
+  [[ $stderr == *'error: the credential mine is not enabled'* ]]
+}
+
+# --- settings and credential files ---
+
+@test "TK-02 the settings are checked before any change" {
+  write_proj '[proxy.credentials]' 'age_identity = "none.txt"'
+  refused "age_identity $DEMO/none.txt is not a file"
+  write_proj '[proxy.credentials]' 'age_file = "mnt-home/t.age"'
+  refused "age_file $DEMO/mnt-home/t.age is in a folder of the agent"
+  write_proj '[proxy.credentials]' 'folder = "none"'
+  refused "folder $DEMO/none for [proxy.credentials] is missing"
+  write_proj
+  rm "$AGE"
+  refused "there is no credential for claude: $AGE is missing"
+}
+
+@test "TK-02 a project can name its own folder and age file" {
+  mkdir own
+  cp "$AVAILABLE"/claude* own/
+  sed -i.bak 's/api.anthropic.com/a.example.org/' own/claude.toml
+  mv "$AGE" own/my.age
+  write_proj '[proxy]' 'credentials = { folder = "own", age_file = "own/my.age" }'
+  "$SCRIPT" up
+  grep -q '^a.example.org Authorization: ' "$VOLUME/files/credentials"
+  run -0 "$SCRIPT" config show
+  grep -Eq "^proxy\.credentials\.folder +$DEMO/own +project$" <<<"$output"
+}
+
+@test "TK-02 a wrong value of a key stops up" {
+  write_proj '[proxy.credentials]' 'folder = ["a"]'
+  run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"error: folder for [proxy.credentials] in $PROJFILE cannot be used"* ]]
+  write_proj '[proxy]' 'age_file = "x"'
+  run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"'age_file' is not a key of [proxy]"*'move it to [proxy.credentials]'* ]]
+  no_change
+}
+
+@test "TK-02 a relative path of a variable starts where the command was called" {
+  SBXCTR_CREDENTIALS_AGE_FILE=mnt-home/t.age run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"error: age_file $DEMO/mnt-home/t.age is in a folder of the agent"* ]]
+  mkdir sub
+  cd sub
+  SBXCTR_CREDENTIALS_AGE_FILE=t.age "$SCRIPT" cred set claude <<<new
+  [ -e "$DEMO/sub/t.age" ]
+  SBXCTR_CREDENTIALS_AGE_FILE=t.age "$SCRIPT" up
+  grep -q 'Bearer new' "$VOLUME/files/credentials"
+}
+
+@test "TK-02 without age, up stops, and doctor reports it" {
+  hide_command age
+  run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'error: age not found'* ]]
+  no_change
+  run --separate-stderr "$SCRIPT" doctor
+  [[ $output == *'age Missing'* ]]
+  disable claude
+  run --separate-stderr "$SCRIPT" doctor
+  [[ $output == *'age Skipped'* ]]
+}
+
+@test "TK-02 a credential file or a script that the agent can write is refused, also behind a link" {
+  disable claude
+  own mine a.example.org 'provision = true'
+  enable mine
+  echo '#!/bin/sh' >mnt-home/script
+  ln -s "$DEMO/mnt-home/script" "$AVAILABLE/mine"
+  refused "$AVAILABLE/mine is writable by the agent"
+  # the agent makes a link to a file of the host
+  ln -sf "$AGE" mnt-home/script
+  refused "$AVAILABLE/mine is writable by the agent"
+  mv "$AVAILABLE/mine.toml" mnt-home/
+  ln -s "$DEMO/mnt-home/mine.toml" "$AVAILABLE/mine.toml"
+  refused "$ENABLED/mine.toml is writable by the agent"
+}
+
+@test "TK-03 wrong files, a newer format, and a dead link are named" {
+  own claude .example.org
+  refused "$ENABLED/claude.toml: host '.example.org' has a leading dot"
+  printf 'format = 2\nnew = true\n' >"$AVAILABLE/claude.toml"
+  refused "$ENABLED/claude.toml: format 2 is newer than this program"
+  rm "$AVAILABLE/claude.toml"
+  refused "$ENABLED/claude.toml is a link that leads to nothing"
+  # other files do not count
+  disable claude
+  touch "$ENABLED/README" "$ENABLED/claude.toml.bak" "$ENABLED/.x.toml"
+  "$SCRIPT" up
+}
+
+@test "TK-03 two enabled files with one host, and a variable of sbxctr, are refused" {
+  own other api.anthropic.com
+  enable other
+  refused 'the credentials claude and other both name api.anthropic.com'
+  own other b.example.org '[env]' 'HTTPS_PROXY = "x"'
+  refused 'the credential other sets the variable HTTPS_PROXY of sbxctr'
+}
+
+# --- cred ---
+
+@test "TK-15 cred enable and disable change only a link" {
+  own mine a.example.org
+  run -0 --separate-stderr "$SCRIPT" cred enable mine
+  [ "$output" = 'mine Enabled' ]
+  [[ $stderr == *"hint: run 'sbxctr.sh up' to apply it"* ]]
+  [ "$(readlink "$ENABLED/mine.toml")" = ../credentials.available/mine.toml ]
+  run -0 "$SCRIPT" credential enable mine
+  run -0 --separate-stderr "$SCRIPT" cred disable mine
+  [ "$output" = 'mine Disabled' ]
+  [ ! -e "$ENABLED/mine.toml" ]
+  [ -e "$AVAILABLE/mine.toml" ]
+  run -0 "$SCRIPT" cred disable mine
+  [[ $output == *'it was not enabled'* ]]
+  [ ! -s "$STUB_LOG" ]
+  # one of the folders is a link, as with a folder of dotfiles
+  mkdir "$TMP/dotfiles"
+  mv "$AVAILABLE" "$TMP/dotfiles/files"
+  ln -s "$TMP/dotfiles/files" "$AVAILABLE"
+  run -0 "$SCRIPT" cred enable mine
+  [ -e "$ENABLED/mine.toml" ]
+}
+
+@test "TK-15 cred enable refuses a file that does not fit, and disable a file that is no link" {
+  own other api.anthropic.com
+  run -1 --separate-stderr "$SCRIPT" cred enable other
+  [[ $stderr == *'error: the credentials other and claude both name api.anthropic.com'* ]]
+  [ ! -e "$ENABLED/other.toml" ]
+  run -1 --separate-stderr "$SCRIPT" cred enable nobody
+  [[ $stderr == *"error: there is no credential file $AVAILABLE/nobody.toml"*"run 'sbxctr.sh cred list'"* ]]
+  # a path does not lead out of the folder
+  ln -s nowhere "$USERDIR/x.toml"
+  run -2 --separate-stderr "$SCRIPT" cred disable ../x
+  [[ $stderr == *'error: cred disable: a credential is a name, not a path'* ]]
+  [ -L "$USERDIR/x.toml" ]
+  own mine a.example.org
+  cp "$AVAILABLE/mine.toml" "$ENABLED/"
+  run -1 --separate-stderr "$SCRIPT" cred disable mine
+  [[ $stderr == *"error: $ENABLED/mine.toml is a file, not a link"* ]]
+  [ -e "$ENABLED/mine.toml" ]
+  # a dead link can go
+  rm "$AVAILABLE/claude.toml"
+  run -0 "$SCRIPT" cred disable claude
+}
+
+@test "TK-16 cred list shows all files, and --check what is stored" {
+  own mine a.example.org
+  own bad .example.org
+  run -0 --separate-stderr "$SCRIPT" cred list
+  output_has_line 'claude Enabled api.anthropic.com'
+  output_has_line 'mine Disabled a.example.org'
+  [[ $output$stderr == *"bad Error $AVAILABLE/bad.toml: host '.example.org' has a leading dot"* ]]
+  [ "$(asked)" = 0 ]
+  run -0 --separate-stderr "$SCRIPT" cred list --check
+  output_has_line 'claude Enabled api.anthropic.com; stored'
+  output_has_line 'mine Disabled a.example.org; not stored'
+  [[ $output$stderr != *SECRET* ]]
+  rm -r "$AVAILABLE" "$ENABLED"
+  run -0 "$SCRIPT" cred list
+  [[ $output == *"$AVAILABLE Empty no credential files"* ]]
+}
+
+@test "TK-12 cred set writes the age file, which only you can read" {
+  rm "$AGE"
+  (umask 000; "$SCRIPT" cred set claude <<<"$SECRET") >"$TMP/out" 2>&1
+  [ "$(cat "$AGE")" = $'sealed for passphrase\n[claude]\nsecret = "'"$SECRET"'"' ]
+  [ "$(stat -c %a "$AGE" 2>/dev/null || stat -f %Lp "$AGE")" = 600 ]
+  grep -qx "$AGE Created claude" "$TMP/out"
+  grep -q "hint: run 'sbxctr.sh up' to give it to the proxy" "$TMP/out"
+  run ! grep -q "$SECRET" "$TMP/out" "$STUB_LOG"
+  # no file is left behind
+  run ! compgen -G "$USERDIR/.*[a-z]*"
+  "$SCRIPT" up
+}
+
+@test "TK-12 cred set keeps the others, and unset removes one" {
+  own mine a.example.org
+  seal '# mine' '[claude]' 'secret = "a"' '' '[old]' 'user = "u"' 'secret = "b"'
+  run -0 --separate-stderr "$SCRIPT" cred set mine <<<new
+  [ "$(tail -n +2 "$AGE")" = $'# mine\n[claude]\nsecret = "a"\n\n[old]\nuser = "u"\nsecret = "b"\n\n[mine]\nsecret = "new"' ]
+  [[ $output$stderr == *"$AGE Updated mine"*"run 'sbxctr.sh cred enable mine', then 'sbxctr.sh up'"* ]]
+  run -0 "$SCRIPT" cred set claude <<<again
+  [ "$(sed -n 4p "$AGE")" = 'secret = "again"' ]
+  # also without its file
+  run -0 "$SCRIPT" cred unset old
+  run ! grep -q 'old\|"b"' "$AGE"
+  run -0 "$SCRIPT" cred unset old
+  [[ $output == *'Unchanged no credential for old'* ]]
+  run -0 "$SCRIPT" cred unset mine
+  run -0 --separate-stderr "$SCRIPT" cred unset claude
+  [[ $stderr == *"run 'sbxctr.sh cred disable claude'"* ]]
+  [ ! -e "$AGE" ]
+}
+
+@test "TK-12 cred set encrypts for the key of age_identity" {
+  echo KEY >"$TMP/key"
+  write_proj '[proxy.credentials]' "age_identity = \"$TMP/key\""
+  rm "$AGE"
+  "$SCRIPT" cred set claude <<<"$SECRET"
+  [ "$(head -n 1 "$AGE")" = 'sealed for KEY' ]
+  grep -qx "age -e -i $TMP/key" "$STUB_LOG"
+  "$SCRIPT" up
+  grep -q "$SECRET" "$VOLUME/files/credentials"
+}
+
+@test "TK-13 a credential with {basic} needs a user, which the file can give" {
+  disable claude
+  own git git.example.org
+  sed -i.bak 's/Bearer {secret}/Basic {basic}/' "$AVAILABLE/git.toml"
+  enable git
+  run -1 --separate-stderr "$SCRIPT" cred set git <<<$'\npass'
+  [[ $stderr == *'git needs a user'* ]]
+  "$SCRIPT" cred set git <<<$'me\npass word'
+  "$SCRIPT" up
+  grep -qx "git.example.org Authorization: Basic $(printf 'me:pass word' | base64)" "$VOLUME/files/credentials"
+  sed -i.bak 's/^format = 1/&\nuser = "def"/' "$AVAILABLE/git.toml"
+  "$SCRIPT" cred set git <<<$'\npass'
+  "$SCRIPT" up
+  grep -qx "git.example.org Authorization: Basic $(printf def:pass | base64)" "$VOLUME/files/credentials"
+}
+
+@test "TK-12 a failure of cred set keeps the old file" {
+  local before
+  before=$(cat "$AGE")
+  STUB_AGE_FAIL=1 run -1 "$SCRIPT" cred set claude <<<new
+  run -1 --separate-stderr "$SCRIPT" cred set claude <<<$'SECRET\tx'
+  [[ $stderr == *'error: this is not a secret'* && $stderr != *SECRET* ]]
+  run -1 "$SCRIPT" cred set claude </dev/null
+  run -1 "$SCRIPT" cred set nobody <<<new
+  [ "$(cat "$AGE")" = "$before" ]
+  run -2 "$SCRIPT" cred set
+  run -2 "$SCRIPT" cred set claude "$SECRET"
+  [[ $output == *'unexpected argument after the credential'* && $output != *SECRET* ]]
+}
+
+# on_terminal go|hang <keys>: cred set claude on a terminal of its own; the keys
+# answer the question for the secret, or that of an age that hangs. Prints what the
+# terminal shows, the exit status, and whether the terminal shows input after it
+on_terminal() {
+  # the shell keeps the terminal, as macOS closes it with its first program; a
+  # trap, so that Ctrl-C ends only the command
+  cat >"$TMP/term.sh" <<'SH'
+trap : INT
+[ "$1" != hang ] || export STUB_AGE_HANG=1
+"$SCRIPT" cred set claude
+echo "exit $?"
+case " $(stty -a | tr '\n;' '  ') " in
+  *' -echo '*) echo 'echo off' ;;
+  *) echo 'echo on' ;;
+esac
+SH
+  cat >"$TMP/term.py" <<'PY'
+import os, pty, select, signal, sys, time
+script, mode = sys.argv[1], sys.argv[2]
+keys = sys.argv[3].encode().decode("unicode_escape").encode()
+pid, fd = pty.fork()
+if pid == 0:
+    # a job in the background, as in CI, ignores INT, and its children too
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.execvp("bash", ["bash", script, mode])
+want = b"passphrase:" if mode == "hang" else b"not shown"
+out, end = b"", time.time() + 20
+while time.time() < end and b"echo o" not in out:
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            got = os.read(fd, 4096)
+        except OSError:
+            break
+        if not got:
+            break
+        out += got
+    if want and want in out:
+        time.sleep(0.3)
+        os.write(fd, keys)
+        want = b""
+os.kill(pid, signal.SIGKILL)
+print(out.decode(errors="replace").replace("\r", ""))
+PY
+  run -0 timeout 30 python3 -I "$TMP/term.py" "$TMP/term.sh" "$@"
+}
+
+@test "TK-14 on a terminal, the secret is not shown, and several lines are refused" {
+  on_terminal go "$SECRET\\n"
+  [[ $output == *'Updated'*$'exit 0\necho on'* && $output != *SECRET* ]]
+  grep -q "$SECRET" "$AGE"
+  on_terminal go "SECRET\\nSECOND\\n"
+  [[ $output == *'the input has more than one line'*$'exit 1\necho on'* && $output != *SECOND* ]]
+}
+
+@test "TK-14 a secret longer than a line of the terminal is not cut, and can be corrected" {
+  local long
+  long=$(printf 'a%.0s' {1..6000})
+  on_terminal go "${long}x\\x7f\\n"
+  [[ $output == *$'exit 0\necho on'* ]]
+  grep -qx "secret = \"$long\"" "$AGE"
+}
+
+@test "TK-14 Ctrl-C at the question for the secret ends the command" {
+  on_terminal go '\x03'
+  [[ $output == *$'exit 130\necho on'* ]]
+}
+
+@test "TK-14 Ctrl-C while age asks ends both, and the terminal shows input again" {
+  on_terminal hang '\x03'
+  [[ $output == *$'exit 130\necho on'* ]]
+}

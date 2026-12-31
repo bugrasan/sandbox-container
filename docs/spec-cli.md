@@ -569,6 +569,33 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
   - 30 days or less left: on a terminal the question `The CA expires in <n> days. Replace it now? [y/N] `, and `y` does the same as `config ca --replace`; without one, the warning `the CA expires in <n> days` with the hint of CF-77; both go on
 - CF-81 `exec` warns in the same way, never asks, and still runs the command; for an expired CA it says `the CA has expired, so HTTPS fails in the agent`; it makes no CA
 
+## CR – `cred`, and the credentials of `up`
+
+The logins of the user for the proxy (AD-102). No message, argument, variable, or plain file ever holds a secret. The group has the alias `credential`.
+
+- TK-01 The enabled credentials are the files `*.toml` in `folder` of `[proxy.credentials]`, by default `credentials.enabled/` next to the user config; other files do not count. Without one there is no question, no volume, and no variable
+- TK-02 `up`, `start`, `proxy-restart`, `update`, and `config validate` check before any change: the keys, each enabled file (TK-03), `age`, `age-plugin-yubikey` when `age_identity` needs it, and that `age_file` and `age_identity` exist. A path in a folder of the agent is refused before it is read, also a credential file or its script, and also behind a symlink. A relative path in a variable starts at the folder where the command was called. `doctor` lists `age` as required when a credential is enabled
+- TK-03 A credential file is `<name>.toml`; `<name>` has the characters of a project name
+  - `format = 1` is required; a higher number is an error that asks for a newer `sbxctr`, before any other part is read
+  - `[inject]` has `hosts`, `header`, and `format`; `user`, `provision`, and `[env]` are optional; any other key is an error with file and line
+  - `hosts` is a list of exact names; `header` is `Authorization` or `X-Api-Key`; `format` contains `{secret}` or `{basic}`, and no `"` or `\`
+  - two enabled files with the same host or variable, and a variable that `sbxctr` sets itself, are errors
+- TK-04 `sbxctr` prints `Decrypting <file>` and runs `age -d` before it changes a container; after each start of the proxy, and before the agent starts, it sends the archive through a pipe to `podman volume import`; the line is `<volume>  Loaded  <credentials>`
+- TK-05 The volume `<name>.proxy.credentials` is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it
+- TK-06 `age` runs only when the proxy does not have the credentials of this age file and these files: the volume holds a hash of both, which goes with the credentials
+- TK-07 A restart of the proxy keeps the credentials; after `stop`, a reboot, or `proxy-restart` they are sent again. `start` ends with an error when the proxy was made for other hosts, with the hint to run `up`; the label `sbxctr.credentials` has a hash of them
+- TK-08 A failure of `age`, or a missing or invalid secret, ends the command with exit 1 before any container changes, so a running agent keeps its credentials. Credentials that do not arrive end it before the agent starts; the proxy then refuses their hosts
+- TK-09 A missing or invalid secret, or an invalid file, is an error that names the credential or the line, never the content
+- TK-10 `up` and `proxy-restart` refuse a proxy image or a `squid_file` that does not read `/config/credential-hosts`, before any container changes
+- TK-11 After the agent starts, `up` and `start` set its variables with `podman update`, and then run the scripts; `cred provision [<credential>]` does both again, with the script of one credential or of all
+  - the variables of `[env]` reach new sessions at once, and the container stays the same; `SBXCTR_CREDENTIAL_ENV` names them, so those of a disabled credential go
+  - `provision = true`: the file `<name>` next to the credential file goes through a pipe into the agent, runs there as its user, and is removed; a failure is a warning with the last line of its messages. The file must not be executable on the host
+- TK-12 `cred set <credential>` stores one secret in `age_file` and keeps the others. It decrypts an existing file, asks for the secret without showing it, or reads one line of stdin without a terminal, and encrypts with a new passphrase, or for `age_identity`; an old file with a passphrase is decrypted with it, also when `age_identity` is set. It replaces the file by a rename, with mode `0600`; a failure keeps the old one. `cred unset <credential>` removes one; without any left, the file goes
+- TK-13 For a credential with `{basic}`, `cred set` first asks for the user; an empty answer takes the one of the credential file
+- TK-14 An input of several lines is refused, a long line is not cut, and a further argument is an error that does not quote it; INT and TERM end `age` at once, and the terminal shows input again
+- TK-15 `cred enable` and `cred disable` add and remove a link from `folder` to `credentials.available/`, and nothing else; `enable` refuses a file that TK-03 refuses, also together with the enabled ones, and `disable` refuses to remove a file that is no link
+- TK-16 `cred list` prints one line per file of both folders: `<name>  Enabled` or `Disabled`, with the hosts; a wrong file is a warning. `--check` decrypts `age_file` and adds `stored` or `not stored`
+
 ## IN – `init`
 
 Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `--sandbox-url`, `--no-relative-worktrees`, `--interactive`.

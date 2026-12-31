@@ -25,6 +25,17 @@ _sbxctr_base_files() {
   done
   return 0
 }
+# The names of the credential files
+_sbxctr_creds() {
+  local f
+  if [[ -n ${ZSH_VERSION-} ]]; then setopt localoptions nullglob; fi
+  for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/sbxctr/credentials.available/*.toml; do
+    [[ -e $f ]] || continue
+    f=${f##*/}
+    _sbxctr_R+=" ${f%.toml}"
+  done
+  return 0
+}
 _sbxctr_shadowed() {
   local n rest
   _sbxctr_root || return 0
@@ -40,7 +51,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -55,7 +66,7 @@ _sbxctr_pick() {
   # OUT-04: the value of --console; only the commands that take it offer it
   if [[ $prev == --console ]]; then
     f=$sub
-    case $sub in pm|podman|cf|config) f="group $verb" ;; esac
+    case $sub in pm|podman|cf|config|cred|credential) f="group $verb" ;; esac
     case $f in
       help|dk|docker|exec|diff|'group '|'group -'*) ;;
       *) _sbxctr_K=words; _sbxctr_R='auto tty plain'; return 0 ;;
@@ -154,13 +165,25 @@ _sbxctr_pick() {
              _sbxctr_R='show path gen keys validate mounts ca --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
+    cred|credential)
+      _sbxctr_K=words
+      case $verb in
+        list) _sbxctr_opt --check; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        set|unset|enable|disable|provision)
+          if (( n == 3 )); then _sbxctr_creds; fi
+          _sbxctr_opt --console; _sbxctr_opt --help ;;
+        *) if (( n == 2 )); then
+             _sbxctr_R='list set unset enable disable provision --help'
+           else _sbxctr_K=none; fi ;;
+      esac ;;
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart test'
+        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf cred credential pm podman build up ps stop start down proxy-restart test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
+          cred|credential) _sbxctr_R='list set unset enable disable provision' ;;
           pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
         esac
       fi ;;

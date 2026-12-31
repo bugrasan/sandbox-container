@@ -73,6 +73,9 @@ Sandbox (see '$p help pm'):
 Config (see '$p help config'):
   config         show, generate, and validate config and policy files
 
+Credentials (see '$p help cred'):
+  cred           give the agent logins without their secrets
+
 Other:
   completion     print or install shell completion for bash or zsh
   install        install sbxctr.sh, the sbxctr link, aliases, and completion
@@ -82,7 +85,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), pm (alias podman)
+Groups: config (alias cf), cred (alias credential), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run '$p help <group>' for the commands of a group.
 EOF
@@ -507,7 +510,7 @@ plain_installed() {
   before=$(tree_sum "$TMP")
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
-    "config validate -h" "config mounts -h" "config ca -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
+    "config validate -h" "config mounts -h" "config ca -h" "cred list -h" "cred set -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
     "dk -h" "docker -h" "shadow -h" "diff -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
@@ -881,6 +884,11 @@ EOF
     '--update|add new sources, and remove missing ones (default)' \
     '--force|make the list new; keep a backup' \
     '--diff|print a diff; write nothing' "$CONSOLE_OPT"
+  check_cmd_help 'cred list' 'cred list [--check]' \
+    'List the credential files, and which are enabled.' \
+    '--check|decrypt the age file, and show what is stored' "$CONSOLE_OPT"
+  check_cmd_help 'cred set' 'cred set <credential>' \
+    'Store the secret of a credential in the age file.' "$CONSOLE_OPT"
   check_cmd_help 'config ca' 'config ca [--replace]' \
     'Show the CA of the proxy, and create a missing one.' \
     '--replace|make a new CA, valid for 100 days' "$CONSOLE_OPT"
@@ -889,7 +897,7 @@ EOF
 @test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow keep "config mounts" "config ca" "config gen" "config validate" \
+  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
     "pm test" "pm up"; do
@@ -910,7 +918,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow keep "config mounts" "config ca" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
     "pm test"; do
