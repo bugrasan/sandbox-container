@@ -3,12 +3,13 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use crate::app::{App, file_value};
+use crate::app::{App, file_value, prog};
 use crate::config::{find_key, user_config_path};
-use crate::error::Result;
+use crate::container::{Bind, Spec};
+use crate::error::{IoContext, Result, fail_hint};
 use crate::hosts;
 use crate::sys::{self, real, within};
-use crate::ui::Message;
+use crate::ui::{Message, errln};
 
 /// Where the file of the image reads the allowed hosts
 const HOSTS_TARGET: &str = "/config/allowed-hosts";
@@ -22,6 +23,41 @@ pub struct ProxyFiles {
     pub hosts: Option<Vec<String>>,
     /// The path of the user's own squid.conf
     pub squid: Option<String>,
+}
+
+impl ProxyFiles {
+    /// The mounts over the files of the image, for project `root`
+    pub fn binds(&self, root: &str) -> Vec<Bind> {
+        let mut out = Vec::new();
+        let mut add = |source: String, target: &str| {
+            out.push(Bind {
+                source,
+                target: target.into(),
+                mode: "ro".into(),
+            });
+        };
+        if self.hosts.is_some() {
+            add(format!("{root}/{HOSTS_FILE}"), HOSTS_TARGET);
+        }
+        if let Some(path) = &self.squid {
+            add(path.clone(), "/config/squid.conf");
+        }
+        out
+    }
+
+    /// A hash of what the mounts hold
+    pub fn contents(&self) -> Result<String> {
+        let mut text = self
+            .hosts
+            .as_deref()
+            .map(hosts::file_text)
+            .unwrap_or_default();
+        if let Some(path) = &self.squid {
+            text += "\0";
+            text += &sys::read(path)?;
+        }
+        Ok(sys::sha256_text(&text))
+    }
 }
 
 /// The setting that decides about the hosts
@@ -175,6 +211,54 @@ impl App {
             );
         }
         Ok(Some(real(&path)))
+    }
+
+    /// Writes the hosts for the proxy of `spec`. Squid checks new files before they
+    /// take their place and before a container changes, so that a mistake leaves
+    /// the running proxy as it is; `same`: this proxy exists already
+    pub fn ready_proxy_files(&mut self, files: &ProxyFiles, spec: &Spec, same: bool) -> Result<()> {
+        let file = format!("{}/{HOSTS_FILE}", self.root);
+        let text = files.hosts.as_deref().map(hosts::file_text);
+        let current = std::fs::read_to_string(&file).ok();
+        if same && (text.is_none() || text == current) {
+            return Ok(());
+        }
+        let new = format!("{file}.new");
+        if let Some(text) = &text {
+            sys::mkdir(&sys::parent(&file))?;
+            sys::write(&new, text)?;
+            // Squid does not run as you
+            sys::chmod(&new, 0o644).or_fail(format!("cannot set the mode of {new}"))?;
+        }
+        let candidate = text.is_some().then(|| Bind {
+            source: new.clone(),
+            target: HOSTS_TARGET.into(),
+            mode: "ro".into(),
+        });
+        if let Some(why) = self.squid_problems(spec, candidate.as_ref())? {
+            let _ = std::fs::remove_file(&new);
+            let named = |l: &&str| ["ERROR", "FATAL", "Error"].iter().any(|w| l.contains(w));
+            let lines: Vec<&str> = why.lines().filter(named).collect();
+            errln(&if lines.is_empty() {
+                why
+            } else {
+                lines.join("\n")
+            });
+            return Err(match &files.squid {
+                Some(path) => fail_hint(
+                    format!("Squid cannot use squid_file {path}; the proxy is not changed"),
+                    "correct what the lines above name",
+                ),
+                None => fail_hint(
+                    "Squid cannot use the files of the proxy image; the proxy is not changed",
+                    format!("run '{} update --images' to get a newer image", prog()),
+                ),
+            });
+        }
+        if text.is_some() {
+            std::fs::rename(&new, &file).or_fail(format!("cannot write {file}"))?;
+        }
+        Ok(())
     }
 }
 

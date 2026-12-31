@@ -17,6 +17,7 @@ mod install;
 mod keep;
 mod lock;
 mod mounts;
+mod network;
 mod pm;
 mod proxy;
 mod shadow;

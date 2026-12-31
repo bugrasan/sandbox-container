@@ -198,9 +198,8 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why does `up` wait for the proxy?**
 - Without the wait, `up` returned when the containers started, and the first request of the agent could reach a proxy that does not listen yet; curl then reports `000` (issue #37)
-- The proxy healthcheck in `compose.yaml` passes when the socket file exists and port 3128 accepts a connection
-- `up` and `start` poll it for at most `proxy_timeout` seconds (default 60), with the broker on or off
-- The agent keeps `condition: service_started`, since compose waits on the health without a bound
+- The health check of the proxy passes when port 3128 accepts a connection at the address that the agent uses (CT-10)
+- `up` and `start` poll it for at most `proxy_timeout` seconds (default 60)
 - Open point: the wait uses `podman healthcheck run`; a Docker runtime needs its own variant, for example `docker inspect --format '{{.State.Health.Status}}'` (unverified)
 
 **Why `http_proxy = false` in `containers.conf`?**

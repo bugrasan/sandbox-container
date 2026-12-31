@@ -118,8 +118,7 @@ pub fn from_file(text: &str) -> Result<Vec<String>, Vec<(usize, Message)>> {
 }
 
 /// The text of the file for Squid
-#[cfg(test)] // until container.rs mounts it
-pub fn squid_file(hosts: &[String]) -> String {
+pub fn file_text(hosts: &[String]) -> String {
     let mut text = "# Made by sbxctr from [proxy]; do not edit\n".to_string();
     for h in hosts {
         text += h;
@@ -225,14 +224,14 @@ mod tests {
     fn a_file_has_comments_and_other_line_ends() {
         let hosts = from_file("# x\r\n\r\n .a.org \r\nb.org# y\r\n").unwrap();
         assert_eq!(hosts, [".a.org", "b.org"]);
-        assert_eq!(from_file(&squid_file(&hosts)).unwrap(), hosts);
+        assert_eq!(from_file(&file_text(&hosts)).unwrap(), hosts);
     }
 
     #[test]
     fn an_empty_list_stays_empty() {
         assert!(from_key("").unwrap().is_empty());
         assert!(from_file("# nothing\n").unwrap().is_empty());
-        assert!(squid_file(&[]).lines().all(|l| l.starts_with('#')));
+        assert!(file_text(&[]).lines().all(|l| l.starts_with('#')));
     }
 
     #[test]

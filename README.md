@@ -1,16 +1,16 @@
 # Agent sandbox, phase 1
 
-Runs a coding agent in a container with no network, next to a Squid proxy sidecar that allows only a reviewed list of hostnames.
+Runs a coding agent in a container whose only way out is a Squid proxy sidecar, which allows only a reviewed list of hostnames.
 `sbxctr` creates the project layout, fetches the base files, and makes the containers with rootless Podman.
 
-**This branch is on the way to version 11.0.0:** until the next step (Isolation 03) connects the two, the agent has no network at all and does not reach the proxy. Use [10.0.0](https://github.com/bugrasan/sandbox-container/releases/tag/10.0.0) to work with an agent.
+**This branch is on the way to version 11.0.0:** the token broker is gone, and the proxy does not add tokens yet. Use [10.0.0](https://github.com/bugrasan/sandbox-container/releases/tag/10.0.0) if the agent needs a GitHub token.
 
 | File | Purpose |
 |---|---|
 | `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (needs Podman 6.2 or later and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy`); `pm` (`podman`) runs the containers with rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbxctr.sh` | The Bash script that `sbxctr` was until version 8; kept as the reference of the port (AD-88) |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
-| `sbx-base/acceptance.sh` | AT-06, AT-09, AT-20, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
+| `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (unused, AD-97); `sudo` removed |
 | `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; the token helper `proxy-token` is not used yet (AD-95), with the rules of the proxy in `squid.conf` and the default hosts in `allowed-hosts` (AD-99) |
 | `images/broker/` | The GitHub token broker of version 10; `sbxctr` does not start it any more (AD-97) |
@@ -211,7 +211,7 @@ sbxctr pm up                 # pulls the published images on first use
 sbxctr pm test               # acceptance tests
 sbxctr pm stop               # stop the containers and keep them
 sbxctr pm start              # start them again
-sbxctr pm down               # stop and remove the containers and their network
+sbxctr pm down               # stop and remove the containers and their networks
 sbxctr pm down --now         # same, with a short per-container stop timeout (`down_now_timeout`, default 3 s)
 ```
 
@@ -246,7 +246,7 @@ It never looks at its own location; a project holds no copy of `sbxctr`.
 Without a marker it stops with `no project root found`; add one to an existing project folder with `sbxctr init --here`.
 `sbxctr.toml` also holds project settings and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
-The containers are named `<name>.agent` and `<name>.proxy`, and the network of the proxy `<name>.proxy`.
+The containers are named `<name>.agent` and `<name>.proxy`, and their networks `<name>.agent` (no way out) and `<name>.proxy`.
 `up` keeps a container whose settings and image did not change, and makes any other one new; files that are only inside the old agent are lost then (`sbxctr keep` copies them out).
 The first `pm up` pulls the images and can take minutes (see `INSTRUCTIONS.md`, "Troubleshooting").
 

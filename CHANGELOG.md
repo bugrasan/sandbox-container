@@ -8,7 +8,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-Version 11.0.0 is in work: **until the agent gets its network to the proxy, it has no network at all.** There is no migration from version 10.
+Version 11.0.0 is in work: **the token broker is gone, and the proxy does not add tokens yet.** There is no migration from version 10.
 
 ### Added
 
@@ -20,8 +20,12 @@ Version 11.0.0 is in work: **until the agent gets its network to the proxy, it h
 ### Changed
 
 - `sbxctr` makes the containers itself with Podman; `docker-compose` and `age` are no longer needed (AD-97)
-  - The network of the proxy is `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
+  - The networks are `<name>.agent` and `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
   - `up` makes a container new only when its settings or its image changed
+- The agent reaches the proxy over an internal network of its own instead of a Unix socket and `socat`; the variables such as `HTTPS_PROXY` name the address of the proxy (AD-100)
+  - `squid.conf` listens on all addresses of the proxy; a shadow that listens only on `127.0.0.1` makes `up` fail
+  - No other container of the host reaches the proxy
+  - Known limit of Podman: after a change of the host's network, stop and start all containers (INSTRUCTIONS.md, section 11)
 - The image digests for `IMAGES.lock` come from Podman directly
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)

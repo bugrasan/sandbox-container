@@ -175,3 +175,86 @@ shown() {
   accepted
   shown allowed_hosts 'marketplace.visualstudio.com, .*, registry.npmjs.org' project
 }
+
+# The mounts of the proxy, without that of the CA
+proxy_mounts() {
+  created_opt proxy mount | grep -v target=/ca/
+}
+
+@test "without the keys, up mounts nothing over the files of the image" {
+  run "$SCRIPT" up
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ -z "$(proxy_mounts)" ]
+  [ ! -e sbx-local/allowed-hosts ]
+  created_opt proxy tmpfs | grep -qx '/tmp/log:size=16m'
+}
+
+@test "up writes the hosts for Squid, and a changed host makes only the proxy new" {
+  local mount="type=bind,source=$DEMO/sbx-local/allowed-hosts,target=/config/allowed-hosts,ro"
+  write_proj '[proxy]' 'allowed_hosts = ["A.org", ".a.org", "b.org"]'
+  (umask 077; "$SCRIPT" up)
+  # Squid stops on a host that another entry covers
+  [ "$(grep -v '^#' sbx-local/allowed-hosts)" = $'.a.org\nb.org' ]
+  [ "$(stat -c %a sbx-local/allowed-hosts 2>/dev/null || stat -f %Lp sbx-local/allowed-hosts)" = 644 ]
+  [ "$(proxy_mounts)" = "$mount" ]
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  no_change
+  write_proj '[proxy]' 'allowed_hosts = [".a.org"]'
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  [ "$(grep -v '^#' sbx-local/allowed-hosts)" = .a.org ]
+  # Squid reads the new file first, before any container changes
+  assert_order '^podman run .*source=.*/allowed-hosts.new,target=/config/allowed-hosts,ro .* squid -k parse' \
+    '^podman create --name=demo.proxy.new '
+  log_lacks 'podman stop demo.agent'
+  # back to the hosts of the image
+  write_proj '[proxy]'
+  "$SCRIPT" up
+  [ -z "$(proxy_mounts)" ]
+}
+
+@test "an empty list gives Squid a file without a host" {
+  write_proj '[proxy]' 'allowed_hosts = []'
+  "$SCRIPT" up
+  run ! grep -v '^#' sbx-local/allowed-hosts
+  proxy_mounts | grep -q target=/config/allowed-hosts
+}
+
+@test "up mounts squid_file, and a change inside the file makes the proxy new" {
+  write_proj '[proxy]' 'squid_file = "my.conf"'
+  "$SCRIPT" up
+  [ "$(proxy_mounts)" = "type=bind,source=$DEMO/my.conf,target=/config/squid.conf,ro" ]
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  no_change
+  echo '# more' >>my.conf
+  "$SCRIPT" up
+  grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+}
+
+@test "files that Squid refuses change neither the proxy nor its hosts" {
+  local before cmd
+  write_proj '[proxy]' 'allowed_hosts = ["a.org"]' 'squid_file = "my.conf"'
+  "$SCRIPT" up
+  before=$(cat sbx-local/allowed-hosts)
+  write_proj '[proxy]' 'allowed_hosts = ["b.org"]' 'squid_file = "my.conf"'
+  for cmd in up proxy-restart; do
+    : >"$STUB_LOG"
+    STUB_PARSE_RC=1 run --separate-stderr "$SCRIPT" "$cmd"
+    [ "$status" -eq 1 ]
+    assert_error_hint "Squid cannot use squid_file $DEMO/my.conf; the proxy is not changed" \
+      'correct what the lines above name'
+    no_change
+    [ "$(cat sbx-local/allowed-hosts)" = "$before" ]
+    [ ! -e sbx-local/allowed-hosts.new ]
+  done
+}
+
+@test "proxy-restart takes new hosts too" {
+  "$SCRIPT" up
+  write_proj '[proxy]' 'allowed_hosts = ["b.org"]'
+  "$SCRIPT" proxy-restart
+  proxy_mounts | grep -q target=/config/allowed-hosts
+  grep -qx b.org sbx-local/allowed-hosts
+}

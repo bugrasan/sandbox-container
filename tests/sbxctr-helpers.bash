@@ -45,6 +45,8 @@ build_template() {
   local wip=$1 tpl=$2 sha p demo
   local -a who=(-c user.name=t -c user.email=t@t)
   rsync -a --exclude=/.git --exclude=/target "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
+  # a base file that no command uses, as an example to shadow and to change
+  printf '# base file %s\n' 1 2 3 4 5 6 7 8 9 >"$wip/checkout/sbx-base/other.conf"
   git init -q -b main "$wip/checkout"
   git -C "$wip/checkout" add -A
   GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' \
@@ -340,11 +342,11 @@ base_tag() {
   git -C "$BASE_REPO" tag "$1" "${2:-$NEW_SHA}"
 }
 
-# Tag v9 of the base repo: main plus a line '# v9' in sbx-base/squid.conf,
+# Tag v9 of the base repo: main plus a line '# v9' in sbx-base/other.conf,
 # selected with env SBXCTR_BASE_REF=v9 (the default ref is v8); NEW_SHA is
 # its commit
-release_v9_squid() {
-  base_change main 'printf "# v9\n" >>sbx-base/squid.conf'
+release_v9_base() {
+  base_change main 'printf "# v9\n" >>sbx-base/other.conf'
   base_tag v9
   export SBXCTR_BASE_REF=v9
 }
@@ -606,10 +608,12 @@ assert_tty_columns() {
 #   STUB_IMAGE_SALT     changes the ID of every image, as a rebuild does
 #   STUB_PULLED         "<image>" words that podman events shows as pulled in time
 #   STUB_FAIL           words of subcommands that fail, for example "start"; the
-#                       word "create:agent" fails only for that container
+#                       word "create:agent" fails only for that container, and
+#                       "network:agent" for the creation of that network
 #   STUB_PS_DIRS        the project folders in the labels of the containers, one
 #                       per line, in place of the real ones (CM-11)
 #   STUB_WALLS          a jq filter over the output of podman inspect
+#   STUB_NET            the same for podman network inspect
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
 #                       podman exec
 #   STUB_PARSE_RC       status of `squid -k parse`
@@ -713,8 +717,24 @@ case $sub in
     done ;;
   network)
     case $1 in
-      exists) [ -e "$ctr/net.$last" ] || exit 1 ;;
-      create) : >"$ctr/net.$last" ;;
+      create)
+        ! failing "network:${last##*.}" || fail 'stub: network create failed'
+        [ ! -e "$ctr/net.$last" ] || exit 0
+        n=$(cat "$ctr"/net.* 2>/dev/null | grep -c .)
+        printf '%s ' "10.89.$n.0/24" "$@" >"$ctr/net.$last"
+        echo >>"$ctr/net.$last" ;;
+      inspect)
+        read -ra o <"$ctr/net.$last"
+        jq -n --arg subnet "${o[0]}" --arg all " ${o[*]} " '[{driver: "bridge", subnets: [{subnet: $subnet}],
+          ipv6_enabled: false, internal: ($all | contains(" --internal ")),
+          dns_enabled: ($all | contains(" --disable-dns ") | not),
+          options: (if $all | contains(" --opt=isolate=strict ") then {isolate: "strict"} else {} end),
+          labels: {"sbxctr.project": ($all | capture("--label=sbxctr.project=(?<p>[^ ]*)").p)}}]' |
+          jq "${STUB_NET:-.}" ;;
+      ls)
+        for f in "$ctr"/net.*; do
+          [ ! -e "$f" ] || ! grep -q -- "--label=${last#--filter=label=} " "$f" || echo "${f##*/net.}"
+        done ;;
       rm) rm "$ctr/net.$last" ;;
     esac ;;
   create)
@@ -746,10 +766,11 @@ case $sub in
       jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
-      --arg net "$(opt network)" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+      --argjson nets "$(sed -n 's/^--network=\([^:]*\).*/\1/p' "$f" | jq -Rn '[inputs | {(.): {}}] | add')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
       '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
-        HostConfig: {NetworkMode: $net, Privileged: false, ReadonlyRootfs: $ro, SecurityOpt: [$sec],
+        NetworkSettings: {Networks: $nets},
+        HostConfig: {NetworkMode: "bridge", Privileged: false, ReadonlyRootfs: $ro, SecurityOpt: [$sec],
           PidMode: "private", IpcMode: "shareable", Devices: [],
           UsernsMode: (if $userns == "host" then "" else "private" end)}}]' |
       jq "${STUB_WALLS:-.}" ;;

@@ -3,7 +3,7 @@
 Run all commands as your normal user, never with `sudo`.
 `sbxctr` is one static binary; it runs Podman 6.2 or newer and Git.
 
-**This branch is on the way to version 11.0.0:** until Isolation 03 connects the two, the agent has no network at all and does not reach the proxy.
+**This branch is on the way to version 11.0.0:** the token broker is gone, and the proxy does not add tokens yet.
 
 Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
@@ -416,7 +416,7 @@ Next steps:
 ### Project name
 
 `[project] name` in `sbxctr.toml` is the project name.
-It names the containers, for example `<name>.agent`, and the network and the volume.
+It names the containers, for example `<name>.agent`, and the networks.
 
 - It has at most 31 characters: lowercase letters, digits, `-`, and `_`; the first one is a letter or a digit
 - `init` always writes it; a missing or invalid name is an error
@@ -794,9 +794,9 @@ It writes nothing.
 | `sbxctr pm up` | Run the `config validate` checks and the stale shadow check, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
 | `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
-| `sbxctr pm stop` | Stop the agent, then the proxy; keep the containers and the network |
+| `sbxctr pm stop` | Stop the agent, then the proxy; keep the containers and the networks |
 | `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
-| `sbxctr pm down` | Stop and remove the containers and their network |
+| `sbxctr pm down` | Stop and remove the containers and their networks |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
 | `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
@@ -824,12 +824,15 @@ The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 |---|---|---|
 | User | 1000, which is you on the host | 13, an unprivileged user on the host |
 | Linux capabilities, new privileges | none | none |
-| Network | none (until Isolation 03) | the network `<name>.proxy` |
+| Network | `<name>.agent`, which has no way out and resolves no names | `<name>.agent` and `<name>.proxy`, the way out; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
 | Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | your `allowed-hosts` and `squid_file`, if set, read-only |
 
 After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
+
+The agent finds the proxy through `HTTPS_PROXY` and the related variables; the proxy keeps its address in `<name>.agent` until `pm down`.
+Podman chooses free subnets for both networks. It does not know networks that the host reaches only through a route, such as a VPN; that matters only for a host that you allow with `acl lan` in `squid.conf`.
 
 The agent never sees `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
 
@@ -1268,6 +1271,22 @@ swap: no swap
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and Podman 6.2 are verified minimums; other tools show their version with no minimum
 
+### Change of the network (laptops)
+
+**Known upstream limit:** when a Linux host changes its network, for example from cable to Wi-Fi, running containers can lose the internet until they are stopped and started again.
+The cause is not in `sbxctr`: rootless Podman connects all containers of a user through one `pasta` process, which copies the address of the host only when it starts ([report on the passt list](https://archives.passt.top/passt-dev/ama4jkMCI5z4tUNV@zatzit/)).
+
+To repair it, stop **all** running containers that use a Podman network, also those of other projects and tools, then start them again:
+
+```bash
+sbxctr pm stop     # in each running project
+podman ps          # stop what still runs here with 'podman stop'
+sbxctr pm start    # in each project
+```
+
+- `podman restart`, `pm proxy-restart`, and `pm up` do not help: `pasta` ends only when no such container runs any more
+- The containers and their files stay; nothing has to be made new
+
 ### macOS (Podman machine)
 
 Only Apple silicon (arm64) is supported.
@@ -1303,7 +1322,7 @@ Your data lives in five places of the project folder:
 - `sbx-keep/`: the copies of `keep`, which may hold credentials; it exists only after the first `keep`
 
 `sbx-base/` needs no backup: `sbxctr update` fetches it again, and `MANIFEST` records its source and commit.
-`sbxctr` never deletes these folders; `pm down` removes only the containers and their network.
+`sbxctr` never deletes these folders; `pm down` removes only the containers and their networks.
 
 ## Troubleshooting
 
@@ -1345,6 +1364,8 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
 - `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
 - `podman made <container> without the settings of the sandbox`: something on the host, such as `containers.conf`, changes the containers of Podman; fix it, then run `up` again (section 7, "Walls")
+- `the network <name>.<role> is not one of the sandbox`: a network with this name exists with other settings; `pm down` removes it when `sbxctr` made it, else use `podman network rm` or another `[project] name`
+- No container reaches the internet after the host changed its network, for example from cable to Wi-Fi: a limit of Podman's network program `pasta` (section 11, "Change of the network")
 - `invalid mount '<entry>'`: write it as `"<path in mnt-home/>:/home/vscode/<path>"` (section 5)
 - `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]` or `[proxy]` of `sbxctr.toml` (section 7, "Local builds")
 - `<build>/Dockerfile missing`: the `build` folder of a service holds no `Dockerfile`; fix the key or add the file

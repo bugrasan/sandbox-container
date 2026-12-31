@@ -154,7 +154,7 @@ gen_body() {
 # then the base version
 base_lines() {
   local f
-  for f in acceptance.sh squid.conf; do
+  for f in acceptance.sh other.conf; do
     printf '%-15s%s\n' "$f:" "sbx-base/$f"
   done
   printf '%-15s%s\n' base: "v8 ($(manifest_value source), ${FIX_COMMIT:0:7})"
@@ -553,7 +553,7 @@ multiline_detail() {
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   output_has_line "$(printf '%-13s%s' 'project:' '(none)')"
-  [[ "$output" != *"squid.conf:"* ]]
+  [[ "$output" != *"other.conf:"* ]]
 }
 
 @test "CM-08 show without sbx-base/ omits the base lines and creates nothing" {
@@ -563,7 +563,7 @@ multiline_detail() {
   before=$(tree_sum "$DEMO")
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [[ "$output" != *"squid.conf:"* && "$output" != *"base:"* ]]
+  [[ "$output" != *"other.conf:"* && "$output" != *"base:"* ]]
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
@@ -1225,7 +1225,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   [ "$output" = "$USER_CFG Skipped not found" ]
   cd "$DEMO"
-  remove_base squid.conf
+  remove_base other.conf
   set_mounts .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1414,7 +1414,7 @@ proj_line_error() {
 @test "CF-53 CM-09 validate: counts the enabled mounts and the shadows" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   set_mounts .claude .copilot
-  make_shadow squid.conf
+  make_shadow other.conf
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   output_has_status "local files OK 2 mounts, 1 shadows"

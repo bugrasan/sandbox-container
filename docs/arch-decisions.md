@@ -1735,7 +1735,7 @@ Decision:
 - It is valid for 100 days; from 30 days left on, `up` and `start` ask for a new one and `exec` warns; an expired one stops `up` and `start`
 - `--replace` restarts the running proxies that use this CA; a label names its folder
 - The certificate names only `sbxctr CA`, because the agent sees it
-- In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the agent trusts only the proxy; four variables name this file, each for a tool that needs it:
+- In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the tools of the agent accept the certificates of the proxy; the single files of the public CAs in `/etc/ssl/certs/` stay; four variables name this file, each for a tool that needs it:
 
   | Variable | Needed by |
   |---|---|
@@ -1760,7 +1760,7 @@ Consequences:
 - Nobody should add this CA to the trust store of a host or a browser: there, its key would be worth stealing
 - `tests/live/ca.bats` checks `curl`, `git`, `gh`, `claude`, Node, and Python of the unchanged agent image, and an image of Red Hat
 - `sbxctr` has no service in the background: a sandbox that runs until the CA expires loses HTTPS until `config ca --replace`
-- Until Isolation 03 and 05, the agent has no network, and `sbxctr` mounts a `squid.conf` that does not decrypt, so nothing uses the mounted files yet
+- Until Isolation 05 is complete, `sbxctr` mounts a `squid.conf` that does not decrypt, so the agent sees the certificates of the real servers. The usual tools accept them, as they also read the single files in `/etc/ssl/certs/` or a list of their own (checked with `curl`, `git`, `node`, `python3`, `gh`, and `claude`)
 
 ## AD-99 – the proxy image holds the Squid rules and the default hosts
 
@@ -1791,6 +1791,30 @@ Consequences:
 - A host in the LAN needs an own `squid.conf`
 - `tests/live/squid-conf.bats` checks the rules with stub servers
 - `sbxctr` does not use the files of the image yet: it still mounts `sbx-base/squid.conf` over them until it brings the CA and the network
+
+## AD-100 – an internal network connects each agent to its proxy
+
+Context:
+- A Unix socket on a volume, as until version 10, does not work with a microVM; a network works with a container, gVisor, and krun
+- Agents on one network reach each other
+- Without a fixed address, a restarted container can get another one
+- **Any container of the host reaches the proxy over a normal network** (tested 2026-12-31), and would later use its tokens
+
+Decision:
+- `src/network.rs` makes two networks per project: `<name>.agent` with `--internal --disable-dns`, and `<name>.proxy` with `isolate=strict` as the way out of the proxy
+- Both containers have a fixed address in `<name>.agent`, the second and the third of the subnet, so none takes that of the other
+- Podman chooses the subnets; `sbxctr` reads them back, and has no setting for them
+- `podman network inspect` must show these settings before a container uses a network, as with the containers (IV-07)
+- The health check asks the address that the agent uses
+
+Rejected:
+- `isolate=true`: a network without this option still reaches the proxy (tested)
+- Squid listens only on the internal address: its file would need the address of each project
+
+Consequences:
+- Podman avoids its own networks and the interfaces of the host, but not a network behind a route, such as a VPN. Squid denies private addresses, so this matters only for a host in `acl lan`
+- When the host changes its network, all containers must be stopped and started: [TD-26](tech-debt.md#td-26--containers-can-lose-the-internet-when-the-host-changes-its-network)
+- The listener of the broker on port 3129 stays in `squid.conf` until the new file of AD-99
 
 ## AD-101 – the TOML library reads the whole config file
 
