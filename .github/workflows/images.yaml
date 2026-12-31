@@ -41,6 +41,7 @@ jobs:
       actions: read
     outputs:
       images: ${{ steps.changed.outputs.images }}
+      publish: ${{ steps.publish.outputs.images }}
     steps:
       - name: Check out the history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +73,10 @@ jobs:
                 base=
               [[ -z $base ]] || break
             done
+            # The branch may lack newer commits of main: start where it left
+            if [[ -n $base && $GITHUB_REF_NAME != "$branch" ]]; then
+              base=$(git merge-base "$base" "$head") || base=
+            fi
           fi
           # No successful run yet, or a force push dropped its commit from
           # the history: check against the parent of head instead
@@ -100,6 +105,28 @@ jobs:
           echo "images=$images" >>"$GITHUB_OUTPUT"
           echo "changed images: ${images:-none}" >>"$GITHUB_STEP_SUMMARY"
 
+      - name: List the images that this branch may publish
+        id: publish
+        run: |
+          # AD-96: main owns the tags :X of its major versions, so
+          # feat/rust-port publishes only images with another major
+          images=
+          for image in agent proxy broker; do
+            [[ -f images/$image/VERSION ]] || continue
+            case $GITHUB_REF in
+              refs/heads/main) ;;
+              refs/heads/feat/rust-port)
+                main=$(git show "origin/main:images/$image/VERSION" 2>/dev/null) ||
+                  main=
+                [[ $(head -n 1 "images/$image/VERSION") != "${main%%.*}".* ]] ||
+                  continue
+                ;;
+              *) continue ;;
+            esac
+            images+=" $image"
+          done
+          echo "images=${images# }" >>"$GITHUB_OUTPUT"
+
   build:
     needs: checks
     runs-on: ubuntu-26.04
@@ -116,8 +143,8 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
           CHANGED: ${{ needs.checks.outputs.images }}
+          PUBLISH: ${{ needs.checks.outputs.publish }}
           IMAGE: ${{ matrix.image }}
         run: |
           # RL-05: a PR or push builds only changed images; the weekly and
@@ -126,11 +153,10 @@ jobs:
             schedule | workflow_dispatch) build=true ;;
             *) [[ " $CHANGED " == *" $IMAGE "* ]] && build=true || build=false ;;
           esac
-          # Only main and feat/rust-port publish; a PR or a dispatch on another
-          # branch builds
+          # A PR, or a dispatch on a branch that does not publish, only builds
           push=false
           if [[ $build == true && $EVENT != pull_request &&
-            ($REF == refs/heads/main || $REF == refs/heads/feat/rust-port) ]]; then
+            " $PUBLISH " == *" $IMAGE "* ]]; then
             push=true
           fi
           echo "build=$build" >>"$GITHUB_OUTPUT"

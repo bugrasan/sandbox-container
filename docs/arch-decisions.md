@@ -1641,8 +1641,8 @@ Context:
 - `gh-test` took its scripts from the default branch, and those do not build the Rust binary
 
 Decision:
-- `images.yaml` publishes from `main` and from `feat/rust-port`; the first run of a branch checks the changes since the last run on `main`
-- An image that changes on `feat/rust-port` gets a new major version, because both branches publish the tag `:X`
+- `images.yaml` publishes from `main` and from `feat/rust-port`; the first run of a branch checks the changes since it left `main`
+- `main` owns the tags of its major versions: `feat/rust-port` publishes an image only when its major differs from that on `main`, so an image that changes there gets a new major version
 - `gh-test` takes its scripts from the branch of the workflow; for a PR against `feat/rust-port`, start it by `workflow_dispatch` on that branch
 - Trust is unchanged: a dispatch needs write access, and the scripts come from a branch of the repo, never from the PR head
 

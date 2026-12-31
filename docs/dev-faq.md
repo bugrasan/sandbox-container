@@ -514,7 +514,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A patch or minor bump needs nothing else: CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and a dated tag, and projects on `:X` get it at their next pull
 - A major bump also changes the major in the default of `sbx-base/compose.yaml` or `sbx-base/compose.broker.yaml`, for example `ghcr.io/bugrasan/sbx-agent:2`; the check fails when the two differ, and projects get the new major with the next base snapshot
 - Check a range locally: `.github/scripts/image-checks.sh <base sha> <head sha>`
-- Images are published from `main` and from `feat/rust-port`; an image that changes on `feat/rust-port` gets a new major version, else the weekly rebuild of `main` moves `:X` back to its own version (AD-96)
+- Images are published from `main` and from `feat/rust-port`; an image that changes on `feat/rust-port` gets a new major version, else it is built but not published, because `main` owns the tags of its major (AD-96)
 - A newly published image stays private until the owner sets it to public in the package settings on GHCR, after its first CI run; GHCR package visibility is set by the owner, not by CI
 
 **How do I test a change of the base files locally?**
