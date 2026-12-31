@@ -15,7 +15,7 @@ Version 11.0.0 is in work: **until the agent gets its network to the proxy, it h
 - `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
-  - Nothing uses it yet: proxy and agent get it with a later change
+  - `up` makes it and mounts the key into the proxy and the certificate into the agent; from 30 days left on, `up` and `start` ask for a new one
 
 ### Changed
 

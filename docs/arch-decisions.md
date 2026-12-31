@@ -1732,7 +1732,8 @@ Decision:
 - The files have mode `0644`, and the folder has `0700`: no other user of the host gets through the folder, and user 13 reads the mounted file, because a mount starts below the folder
 - Both files are overwritten, never renamed: a mounted file stays the old one after a rename
 - The key is ECDSA P-384, made with the crates `p384` and `x509-cert`; the CA can sign hosts, but no other CA
-- It is valid for 100 days; from 30 days left on, `sbxctr` asks for a new one
+- It is valid for 100 days; from 30 days left on, `up` and `start` ask for a new one and `exec` warns; an expired one stops `up` and `start`
+- `--replace` restarts the running proxies that use this CA; a label names its folder
 - The certificate names only `sbxctr CA`, because the agent sees it
 - In the agent, `ca.pem` replaces `/etc/ssl/certs/ca-certificates.crt`, so the agent trusts only the proxy; four variables name this file, each for a tool that needs it:
 
@@ -1758,4 +1759,5 @@ Consequences:
 - A crash or a full disk while a file is written can damage it; `--replace` repairs that
 - Nobody should add this CA to the trust store of a host or a browser: there, its key would be worth stealing
 - `tests/live/ca.bats` checks `curl`, `git`, `gh`, `claude`, Node, and Python of the unchanged agent image, and an image of Red Hat
-- Proxy and agent get the files with a later change
+- `sbxctr` has no service in the background: a sandbox that runs until the CA expires loses HTTPS until `config ca --replace`
+- Until Isolation 03 and 05, the agent has no network and `squid.conf` does not decrypt, so nothing uses the mounted files yet
