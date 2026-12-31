@@ -74,13 +74,13 @@ shown() {
     write_proj '[proxy]' "$v"
     run --separate-stderr "$SCRIPT" up
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: ${v%% *} in [proxy] of $PROJFILE has a wrong value"
+    stderr_has_line "sbxctr.sh: error: ${v%% *} for [proxy] in $PROJFILE cannot be used"
     no_change
     write_proj '[proxy]'
     write_conf '[proxy]' "$v"
     run --separate-stderr "$SCRIPT" up
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: ${v%% *} in [proxy] of $CONF has a wrong value"
+    stderr_has_line "sbxctr.sh: error: ${v%% *} for [proxy] in $CONF cannot be used"
     no_change
     rm "$CONF"
   done
@@ -137,12 +137,25 @@ shown() {
   done
 }
 
-@test "squid_file must be readable for the user of the proxy" {
-  chmod 0600 my.conf
-  write_proj '[proxy]' 'squid_file = "my.conf"'
-  refused "squid_file $DEMO/my.conf is not readable for the proxy"
-  chmod 0644 my.conf
-  accepted
+@test "allowed_hosts outside of its section ends up, and does not leave the default hosts" {
+  local text
+  for text in $'[agent]\nallowed_hosts = []' $'allowed_hosts = []\n[agent]'; do
+    write_proj "$text"
+    run --separate-stderr "$SCRIPT" up
+    [ "$status" -eq 1 ]
+    stderr_has_line "sbxctr.sh: error: allowed_hosts for [proxy] in $PROJFILE cannot be used"
+    no_change
+  done
+}
+
+@test "update --rebuild finds a wrong host before it removes a container" {
+  "$SCRIPT" up
+  write_proj '[proxy]' 'allowed_hosts = ["https://a.org"]'
+  : >"$STUB_LOG"
+  run --separate-stderr "$SCRIPT" update --rebuild --yes
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"host 'https://a.org' is a URL or has a path"* ]]
+  no_change
 }
 
 @test "a squid_file that never reads the allowed hosts gives a warning when they are set" {
@@ -159,7 +172,7 @@ shown() {
 @test "allowed_hosts_file cannot be the file that sbxctr writes" {
   printf 'a.org\n' >sbx-local/allowed-hosts
   write_proj '[proxy]' 'allowed_hosts_file = "sbx-local/allowed-hosts"'
-  refused "allowed_hosts_file $DEMO/sbx-local/allowed-hosts is the file that sbxctr writes for Squid"
+  refused "allowed_hosts_file $DEMO/sbx-local/allowed-hosts is a file that sbxctr writes for Squid"
 }
 
 @test "the generated files show the default hosts, and the list works once it is active" {
@@ -224,13 +237,31 @@ proxy_mounts() {
 @test "up mounts squid_file, and a change inside the file makes the proxy new" {
   write_proj '[proxy]' 'squid_file = "my.conf"'
   "$SCRIPT" up
-  [ "$(proxy_mounts)" = "type=bind,source=$DEMO/my.conf,target=/config/squid.conf,ro" ]
+  [ "$(proxy_mounts)" = "type=bind,source=$DEMO/sbx-local/squid-in-use.conf,target=/config/squid.conf,ro" ]
+  cmp my.conf sbx-local/squid-in-use.conf
   : >"$STUB_LOG"
   "$SCRIPT" up
   no_change
   echo '# more' >>my.conf
   "$SCRIPT" up
   grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+}
+
+@test "an edit of squid_file waits for the next up, and other files on the disk make the proxy new" {
+  chmod 0600 my.conf
+  write_proj '[proxy]' 'squid_file = "my.conf"'
+  "$SCRIPT" up
+  echo '# more' >>my.conf
+  "$SCRIPT" stop
+  "$SCRIPT" start
+  run ! grep -q more sbx-local/squid-in-use.conf
+  # the settings are the same, but a restart may have read this
+  echo '# other' >sbx-local/squid-in-use.conf
+  sed -i '$d' my.conf
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+  cmp my.conf sbx-local/squid-in-use.conf
 }
 
 @test "files that Squid refuses change neither the proxy nor its hosts" {

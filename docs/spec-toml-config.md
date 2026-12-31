@@ -292,8 +292,8 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `allowed_hosts`, `allowed_hosts_file`, and `squid_file` (AD-99):
   - the project file wins over the user file for the hosts, whichever of the two keys it has; in one file, `allowed_hosts_file` wins with a warning
   - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
-  - a value of a wrong type, or an entry that is no host name, ends `up`, because the list of the image can be wider
-  - a relative path starts at the folder of its config file; a file that the agent can write is refused
+  - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the list of the image can be wider
+  - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check

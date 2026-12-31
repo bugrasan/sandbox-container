@@ -71,6 +71,7 @@ impl App {
         let mode = self.stale_mode()?;
         self.check_relative_worktrees()?;
         self.check_proxy_timeout()?;
+        self.check_proxy_files()?;
         Ok(mode)
     }
 

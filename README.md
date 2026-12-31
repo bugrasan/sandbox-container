@@ -46,6 +46,7 @@ The folder name does not have to match it, so you can move or rename the folder.
     ├── SHADOWS                # one record per shadowed base file
     ├── IMAGES.lock            # image digests
     ├── allowed-hosts          # made from allowed_hosts for the proxy
+    ├── squid-in-use.conf      # copy of squid_file for the proxy
     ├── .ancestor/<f>          # the base file at shadow time, one per shadow
     ├── images/<image>/        # optional custom Dockerfile
     └── <f>                    # shadows and extra files
@@ -75,7 +76,7 @@ sandbox-container/
 | `<project folder>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir`, or the image default `/home/vscode` when it is unset |
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
 | `sbx-local/allowed-hosts`, only with your own list | `/config/allowed-hosts` in `proxy`, read-only |
-| `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
+| `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
 
 The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, `sbx-keep/`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4); `up` refuses a `mnt-home/` or `mnt-workspaces/` that leads to one of them.

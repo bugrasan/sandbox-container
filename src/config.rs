@@ -407,11 +407,16 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
             _ if item.is_array_of_tables() => {
                 bad_sections.add(&mut r, n, format!("[[{name}]]"));
             }
-            _ => r.warn(
-                n,
-                format!("key '{name}' before the first section header"),
-                format!("move it below the header of its section; see '{run} config keys'"),
-            ),
+            _ => {
+                if let Some(k) = KEYS.iter().find(|k| k.name == name && k.is_strict()) {
+                    r.out.broken.push(format!("{}.{name}", k.section));
+                }
+                r.warn(
+                    n,
+                    format!("key '{name}' before the first section header"),
+                    format!("move it below the header of its section; see '{run} config keys'"),
+                )
+            }
         }
     }
     bad_sections.fill(
@@ -541,6 +546,10 @@ impl Reader<'_> {
             return;
         }
         let Some(key) = rows.iter().find(|k| k.section == section) else {
+            // it has no effect here, as with a wrong value
+            if first.is_strict() {
+                self.out.broken.push(format!("{}.{name}", first.section));
+            }
             let secs: Vec<String> = rows.iter().map(|k| format!("[{}]", k.section)).collect();
             let list = match secs.as_slice() {
                 [a, b] => format!("{a} or {b}"),

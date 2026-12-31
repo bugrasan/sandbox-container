@@ -53,7 +53,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `sbx-base/images/` is not a base file: it is never shadowed and never resolved by RS-01; its files are hashed in `MANIFEST` (MF-01)
 - LY-03 `tests/acceptance.sh` moves to `sbx-base/acceptance.sh`: `test` runs the copy that matches the compose files of the snapshot (AD-60)
 - LY-04 Reserved names, never shadowable and never base files: `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images`
-- LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts only `sbx-local/allowed-hosts`, read-only (RS-05)
+- LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts only its two generated files there, read-only (RS-05)
 - LY-06 Write protection: after a fetch, every file in `sbx-base/` has mode `0444` and the folder `0555`
   - `update` gives the folder `u+w` back only to remove it (SY-06)
 - LY-07 `.hidden` lists `mnt-home`, `sbx-base`, `sbx-keep`, and `sbx-local`, one per line
@@ -66,7 +66,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Removed: `COMPOSE_FILE` (AD-97)
-- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it mounts that file at `/config/squid.conf`; both read-only
+- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; both read-only. Files on the disk that differ from the settings make the proxy new
 - RS-06 Removed: relative paths in compose files (AD-97)
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)

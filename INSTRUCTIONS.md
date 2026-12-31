@@ -826,7 +826,7 @@ The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 | Linux capabilities, new privileges | none | none |
 | Network | `<name>.agent`, which has no way out and resolves no names | `<name>.agent` and `<name>.proxy`, the way out; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
-| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | your `allowed-hosts` and `squid_file`, if set, read-only |
+| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, if set, read-only |
 
 After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
@@ -1177,7 +1177,8 @@ sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
 - A new proxy image can bring new rules; compare your file with it after an `update`
 
 A relative path starts at the folder of the config file.
-Both files must be outside `mnt-home/` and `mnt-workspaces/`, because the agent can write there, and `squid_file` must be readable for everyone (`chmod o+r`), because Squid does not run as you.
+Both files must be outside of every `mnt-home/` and `mnt-workspaces/`, because an agent can write there.
+`up` and `proxy-restart` check your files and give the proxy a copy in `sbx-local/`, so an edit has no effect before the next `up`.
 
 ## 10. Shell completion
 

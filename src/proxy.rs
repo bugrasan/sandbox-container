@@ -1,9 +1,7 @@
 //! The files of the proxy that the user can set (AD-99): the allowed hosts, and a
 //! Squid file of their own. Without them, those of the proxy image apply
 
-use std::os::unix::fs::PermissionsExt;
-
-use crate::app::{App, file_value, prog};
+use crate::app::{App, agent_folder, file_value, prog};
 use crate::config::{find_key, user_config_path};
 use crate::container::{Bind, Spec};
 use crate::error::{IoContext, Result, fail_hint};
@@ -13,50 +11,56 @@ use crate::ui::{Message, errln};
 
 /// Where the file of the image reads the allowed hosts
 const HOSTS_TARGET: &str = "/config/allowed-hosts";
-/// The file that sbxctr makes for Squid, below the project folder
+/// The files that sbxctr makes for Squid, below the project folder. The second is
+/// a copy of squid_file: a restart of the proxy reads the mounted files again, and
+/// must not find an edit that nobody checked
 const HOSTS_FILE: &str = "sbx-local/allowed-hosts";
+const SQUID_FILE: &str = "sbx-local/squid-in-use.conf";
 
 /// What replaces the files of the proxy image
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ProxyFiles {
     /// The allowed hosts; an empty list allows none
     pub hosts: Option<Vec<String>>,
-    /// The path of the user's own squid.conf
-    pub squid: Option<String>,
+    /// The path of the user's own squid.conf, and its text
+    pub squid: Option<(String, String)>,
 }
 
 impl ProxyFiles {
-    /// The mounts over the files of the image, for project `root`
-    pub fn binds(&self, root: &str) -> Vec<Bind> {
-        let mut out = Vec::new();
-        let mut add = |source: String, target: &str| {
-            out.push(Bind {
-                source,
-                target: target.into(),
-                mode: "ro".into(),
-            });
+    /// The files that sbxctr makes, below the project folder: their name, the place
+    /// in the proxy, and their text
+    fn made(&self) -> Vec<(&'static str, &'static str, String)> {
+        let hosts = self.hosts.as_deref().map(hosts::file_text);
+        let squid = self.squid.as_ref().map(|(_, text)| text.clone());
+        let all = [
+            hosts.map(|t| (HOSTS_FILE, HOSTS_TARGET, t)),
+            squid.map(|t| (SQUID_FILE, "/config/squid.conf", t)),
+        ];
+        all.into_iter().flatten().collect()
+    }
+
+    /// The mounts over the files of the image, for project `root`; the name of each
+    /// file ends with `suffix`
+    pub fn binds(&self, root: &str, suffix: &str) -> Vec<Bind> {
+        let bind = |(file, target, _): (&str, &str, String)| Bind {
+            source: format!("{root}/{file}{suffix}"),
+            target: target.into(),
+            mode: "ro".into(),
         };
-        if self.hosts.is_some() {
-            add(format!("{root}/{HOSTS_FILE}"), HOSTS_TARGET);
-        }
-        if let Some(path) = &self.squid {
-            add(path.clone(), "/config/squid.conf");
-        }
-        out
+        self.made().into_iter().map(bind).collect()
     }
 
     /// A hash of what the mounts hold
-    pub fn contents(&self) -> Result<String> {
-        let mut text = self
-            .hosts
-            .as_deref()
-            .map(hosts::file_text)
-            .unwrap_or_default();
-        if let Some(path) = &self.squid {
-            text += "\0";
-            text += &sys::read(path)?;
-        }
-        Ok(sys::sha256_text(&text))
+    pub fn contents(&self) -> String {
+        let texts: Vec<String> = self.made().into_iter().map(|(_, _, t)| t).collect();
+        sys::sha256_text(&texts.join("\0"))
+    }
+
+    /// Whether the files on the disk are those that the proxy should have
+    pub fn in_place(&self, root: &str) -> bool {
+        self.made().iter().all(|(file, _, text)| {
+            std::fs::read_to_string(format!("{root}/{file}")).is_ok_and(|t| t == *text)
+        })
     }
 }
 
@@ -68,27 +72,50 @@ enum Hosts {
     File(String, Option<String>),
 }
 
-/// The problem of a file that the user named in `key`, if any: it holds the walls
-/// of the sandbox, so the agent of project `root` must not be able to change it
-fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
-    let name = sys::basename(path);
-    // the path itself, a link in its last part, and the file that it leads to
-    let places = [
-        path.to_string(),
-        format!("{}/{name}", real(&sys::parent(path))),
-        real(path),
-    ];
-    for m in ["mnt-home", "mnt-workspaces"] {
-        let dir = format!("{root}/{m}");
-        if places
-            .iter()
-            .any(|p| within(p, &dir) || within(p, &real(&dir)))
-        {
-            return Some((
-                format!("{key} {path} is writable by the agent"),
-                "move the file out of mnt-workspaces/ and mnt-home/".into(),
-            ));
+/// Every place that the system passes on the way to `path`: each folder, each
+/// symlink, and the file itself. Whoever can write one of them decides what `path` is
+fn places(path: &str) -> Vec<String> {
+    let mut left: Vec<String> = path.rsplit('/').map(String::from).collect();
+    let (mut at, mut out) = (String::new(), Vec::new());
+    // as many symlinks as Linux follows
+    let mut links = 40;
+    while let Some(part) = left.pop() {
+        match part.as_str() {
+            "" | "." => continue,
+            ".." => {
+                at.truncate(at.rfind('/').unwrap_or(0));
+                continue;
+            }
+            _ => {}
         }
+        let next = format!("{at}/{part}");
+        out.push(next.clone());
+        match std::fs::read_link(&next) {
+            Ok(to) if links > 0 => {
+                links -= 1;
+                let to = to.to_string_lossy().into_owned();
+                if to.starts_with('/') {
+                    at.clear();
+                }
+                left.extend(to.rsplit('/').map(String::from));
+            }
+            _ => at = next,
+        }
+    }
+    out
+}
+
+/// The problem of a file that the user named in `key`, if any: it holds the walls
+/// of the sandbox, so neither the agent of project `root` nor that of another
+/// project may be able to change it
+fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
+    let own = ["mnt-home", "mnt-workspaces"].map(|m| real(&format!("{root}/{m}")));
+    let writable = |p: &String| own.iter().any(|d| within(p, d)) || agent_folder(p).is_some();
+    if places(path).iter().any(writable) {
+        return Some((
+            format!("{key} {path} is writable by the agent"),
+            "move the file out of mnt-workspaces/ and mnt-home/".into(),
+        ));
     }
     (!sys::is_file(path)).then(|| {
         (
@@ -127,7 +154,7 @@ impl App {
             let broken = self.broken.iter().find(|(_, id)| id.starts_with("proxy."));
             if let Some((file, id)) = broken {
                 let key = id.trim_start_matches("proxy.");
-                let msg = format!("{key} in [proxy] of {file} has a wrong value");
+                let msg = format!("{key} for [proxy] in {file} cannot be used");
                 self.ui.problem(
                     msg,
                     "correct it as the warning says; without it, the setting of the proxy image would apply",
@@ -159,15 +186,20 @@ impl App {
         Ok(files)
     }
 
+    /// A setting must not name a file that sbxctr overwrites
+    fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
+        let made = [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.root)));
+        made.contains(&real(path)).then(|| {
+            (
+                format!("{key} {path} is a file that sbxctr writes for Squid"),
+                "give your file another name".into(),
+            )
+        })
+    }
+
     fn hosts_of_file(&mut self, path: &str) -> Result<Option<Vec<String>>> {
         let mut problem = file_problem(&self.root, "allowed_hosts_file", path);
-        let own = format!("{}/{HOSTS_FILE}", self.root);
-        if problem.is_none() && real(path) == real(&own) {
-            problem = Some((
-                format!("allowed_hosts_file {path} is the file that sbxctr writes for Squid"),
-                "give your file another name".into(),
-            ));
-        }
+        problem = problem.or_else(|| self.made_problem("allowed_hosts_file", path));
         if let Some((msg, hint)) = problem {
             self.ui.problem(msg, hint)?;
             return Ok(None);
@@ -185,21 +217,14 @@ impl App {
 
     /// Checks squid_file; Squid checks its rules before the proxy starts. `hosts`:
     /// the user set the allowed hosts
-    fn check_squid_file(&mut self, hosts: bool) -> Result<Option<String>> {
+    fn check_squid_file(&mut self, hosts: bool) -> Result<Option<(String, String)>> {
         let Some(path) = self.get("proxy", "squid_file") else {
             return Ok(None);
         };
-        if let Some((msg, hint)) = file_problem(&self.root, "squid_file", &path) {
+        let problem = file_problem(&self.root, "squid_file", &path);
+        let problem = problem.or_else(|| self.made_problem("squid_file", &path));
+        if let Some((msg, hint)) = problem {
             self.ui.problem(msg, hint)?;
-            return Ok(None);
-        }
-        // Squid runs as a user that is not you on the host
-        let mode = std::fs::metadata(&path).map_or(0, |m| m.permissions().mode());
-        if mode & 0o004 == 0 {
-            self.ui.problem(
-                format!("squid_file {path} is not readable for the proxy"),
-                format!("run 'chmod o+r {}'", sys::sh_word(&path)),
-            )?;
             return Ok(None);
         }
         let text = sys::read(&path)?;
@@ -210,33 +235,29 @@ impl App {
                 format!("add a rule with \"{HOSTS_TARGET}\", as in the squid.conf of the proxy image"),
             );
         }
-        Ok(Some(real(&path)))
+        Ok(Some((path, text)))
     }
 
-    /// Writes the hosts for the proxy of `spec`. Squid checks new files before they
-    /// take their place and before a container changes, so that a mistake leaves
-    /// the running proxy as it is; `same`: this proxy exists already
-    pub fn ready_proxy_files(&mut self, files: &ProxyFiles, spec: &Spec, same: bool) -> Result<()> {
-        let file = format!("{}/{HOSTS_FILE}", self.root);
-        let text = files.hosts.as_deref().map(hosts::file_text);
-        let current = std::fs::read_to_string(&file).ok();
-        if same && (text.is_none() || text == current) {
-            return Ok(());
-        }
-        let new = format!("{file}.new");
-        if let Some(text) = &text {
-            sys::mkdir(&sys::parent(&file))?;
+    /// Writes the files for the proxy of `spec`. Squid checks them before they take
+    /// their place and before a container changes, so that a mistake leaves the
+    /// running proxy as it is
+    pub fn ready_proxy_files(&mut self, files: &ProxyFiles, spec: &Spec) -> Result<()> {
+        let paths: Vec<(String, String)> = files
+            .made()
+            .into_iter()
+            .map(|(file, _, text)| (format!("{}/{file}", self.root), text))
+            .collect();
+        for (file, text) in &paths {
+            let new = format!("{file}.new");
+            sys::mkdir(&sys::parent(file))?;
             sys::write(&new, text)?;
             // Squid does not run as you
             sys::chmod(&new, 0o644).or_fail(format!("cannot set the mode of {new}"))?;
         }
-        let candidate = text.is_some().then(|| Bind {
-            source: new.clone(),
-            target: HOSTS_TARGET.into(),
-            mode: "ro".into(),
-        });
-        if let Some(why) = self.squid_problems(spec, candidate.as_ref())? {
-            let _ = std::fs::remove_file(&new);
+        if let Some(why) = self.squid_problems(spec, &files.binds(&self.root, ".new"))? {
+            for (file, _) in &paths {
+                let _ = std::fs::remove_file(format!("{file}.new"));
+            }
             let named = |l: &&str| ["ERROR", "FATAL", "Error"].iter().any(|w| l.contains(w));
             let lines: Vec<&str> = why.lines().filter(named).collect();
             errln(&if lines.is_empty() {
@@ -245,7 +266,7 @@ impl App {
                 lines.join("\n")
             });
             return Err(match &files.squid {
-                Some(path) => fail_hint(
+                Some((path, _)) => fail_hint(
                     format!("Squid cannot use squid_file {path}; the proxy is not changed"),
                     "correct what the lines above name",
                 ),
@@ -255,8 +276,8 @@ impl App {
                 ),
             });
         }
-        if text.is_some() {
-            std::fs::rename(&new, &file).or_fail(format!("cannot write {file}"))?;
+        for (file, _) in &paths {
+            std::fs::rename(format!("{file}.new"), file).or_fail(format!("cannot write {file}"))?;
         }
         Ok(())
     }
@@ -282,6 +303,17 @@ mod tests {
         link("mnt-home/f", "own/to-agent");
         link("own/f", "mnt-home/from-agent");
         link("mnt-home", "own/dir");
+        // links of the agent in the middle: the ends are outside of its folders
+        std::fs::create_dir(format!("{root}/mnt-home/d")).unwrap();
+        link("mnt-home/from-agent", "own/chain");
+        link("own", "mnt-home/to-own");
+        link("mnt-home/to-own", "own/dirchain");
+        link("own/loop", "own/loop");
+        // another project, whose agent can write below it
+        std::fs::create_dir_all(format!("{root}/b/mnt-workspaces/r")).unwrap();
+        std::fs::write(format!("{root}/b/sbxctr.toml"), "").unwrap();
+        std::fs::write(format!("{root}/b/mnt-workspaces/r/f"), "").unwrap();
+        std::fs::write(format!("{root}/b/f"), "").unwrap();
         let why = |p: &str| {
             let p = file_problem(&root, "squid_file", &format!("{root}/{p}"));
             p.map(|m| m.0.rsplit(" is ").next().unwrap().to_string())
@@ -295,10 +327,15 @@ mod tests {
             "own/dir/f",
             "own/dir/from-agent",
             "own/../mnt-home/f",
+            "own/chain",
+            "own/dirchain/f",
+            "b/mnt-workspaces/r/f",
         ] {
             assert_eq!(why(p).unwrap(), "writable by the agent", "{p}");
         }
         assert_eq!(why("own/f"), None);
+        assert_eq!(why("b/f"), None);
+        assert_eq!(why("own/loop").unwrap(), "not a file");
         assert_eq!(why("own").unwrap(), "not a file");
         assert_eq!(why("missing").unwrap(), "not a file");
     }

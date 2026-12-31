@@ -58,7 +58,7 @@ fn nearest_project(dir: &str) -> Option<String> {
 
 /// AD-93: the project above folder `dir` that mounts it into its agent, with the
 /// name of the mounted folder
-fn agent_folder(dir: &str) -> Option<(String, &'static str)> {
+pub fn agent_folder(dir: &str) -> Option<(String, &'static str)> {
     let mut above = sys::parent(dir);
     while let Some(outer) = nearest_project(&above) {
         let mounts = ["mnt-workspaces", "mnt-home"];

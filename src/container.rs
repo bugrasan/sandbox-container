@@ -495,7 +495,7 @@ impl App {
 
     fn proxy_spec(&self, image: String, at: &Addresses, files: &ProxyFiles) -> Result<Spec> {
         let mut binds = vec![ca::proxy_bind()];
-        binds.extend(files.binds(&self.root));
+        binds.extend(files.binds(&self.root, ""));
         Ok(Spec {
             role: PROXY,
             image,
@@ -511,7 +511,7 @@ impl App {
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
-            contents: files.contents()?,
+            contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
             // Squid first
@@ -720,9 +720,9 @@ impl App {
     }
 
     /// Lets Squid read its files in a container without network, with the walls and
-    /// mounts of `spec`; `hosts` is mounted instead of the file at that place.
+    /// mounts of `spec`; `files` are mounted instead of the files at their places.
     /// Returns what Squid refuses
-    pub fn squid_problems(&self, spec: &Spec, hosts: Option<&Bind>) -> Result<Option<String>> {
+    pub fn squid_problems(&self, spec: &Spec, files: &[Bind]) -> Result<Option<String>> {
         let mut c = podman([
             "run",
             "--rm",
@@ -735,7 +735,7 @@ impl App {
         ]);
         c.arg(format!("--user={0}:{0}", spec.uid));
         for b in &spec.binds {
-            let b = hosts.filter(|h| h.target == b.target).unwrap_or(b);
+            let b = files.iter().find(|f| f.target == b.target).unwrap_or(b);
             c.arg(format!("--mount={}", b.option()));
         }
         c.args([
@@ -760,9 +760,14 @@ impl App {
         let proxy = self.proxy_spec(proxy, &at, files)?;
         let agent = self.agent_spec(agent, &at)?;
         let found = self.containers()?;
-        let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash());
-        self.ready_proxy_files(files, &proxy, same)?;
-        self.ensure(&proxy, found.get(PROXY), false)?;
+        // the mounted files are read at each start of the container, so other files
+        // on the disk can be in use although the settings are the same
+        let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
+            && files.in_place(&self.root);
+        if !same {
+            self.ready_proxy_files(files, &proxy)?;
+        }
+        self.ensure(&proxy, found.get(PROXY), !same)?;
         self.wait_proxy()?;
         self.ensure(&agent, found.get(AGENT), false)
     }
@@ -824,7 +829,7 @@ impl App {
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
         let spec = self.proxy_spec(image, &self.networks()?, files)?;
-        self.ready_proxy_files(files, &spec, false)?;
+        self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
         self.wait_proxy()
     }

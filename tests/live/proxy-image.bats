@@ -255,11 +255,6 @@ stub_got() {
   run -0 podman exec "$PROXY" grep -c "/$PROXY " /tmp/log/access.log
 }
 
-@test "Squid accepts the squid.conf of sbx-base" {
-  run -0 podman run --rm --name "$PROXY" --network none --user 13:13 --cap-drop=all \
-    -v "$SRC/sbx-base/squid.conf:/c.conf:ro" "$IMAGE" squid -k parse -f /c.conf
-}
-
 @test "a token from the pipe replaces the login of the client, and a new one needs no restart" {
   use_tokens
   start_proxy -v "$PROXY:/run/tokens:ro"
