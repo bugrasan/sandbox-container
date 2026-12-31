@@ -212,16 +212,13 @@ impl App {
         } else {
             self.check_tool("podman", Some(PODMAN_MIN))?;
         }
-        self.check_tool("docker-compose", None)?;
         self.check_git();
-        self.check_tool("age", None)?;
         if sys::is_mac() {
             self.check_mac(&runtime)?;
         } else {
             self.check_linux();
         }
         self.ui.text("optional");
-        self.check_optional("age-plugin-yubikey")?;
         self.check_bash();
         if sys::is_mac() {
             self.check_gnu_find()?;

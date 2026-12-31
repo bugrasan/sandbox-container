@@ -318,6 +318,14 @@ pub fn version_ge(a: &str, b: &str) -> bool {
 
 // --- input ---
 
+/// The number in `v`, when it is a whole number from `min` to `max`
+pub fn in_range(v: &str, min: u64, max: u64) -> Option<u64> {
+    if !re!("^[0-9]+$").is_match(v) {
+        return None;
+    }
+    v.parse().ok().filter(|n| (min..=max).contains(n))
+}
+
 /// Reads one line of stdin without its newline, byte by byte, so nothing is
 /// taken from a later reader; a signal ends the wait
 pub fn read_line() -> Result<String> {
@@ -549,6 +557,12 @@ pub fn quoted(s: &str) -> String {
 }
 
 // --- files ---
+
+/// The lowercase hex SHA-256 of `text`
+pub fn sha256_text(text: &str) -> String {
+    let hash = Sha256::digest(text.as_bytes());
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// The lowercase hex SHA-256 of file `p`
 pub fn sha256(p: &str) -> Result<String> {

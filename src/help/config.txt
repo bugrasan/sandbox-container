@@ -13,8 +13,8 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, shadows, mounts, and broker settings
-  mounts    generate or merge sbx-local/compose.mounts.yaml
+  validate  check the config, base, shadows, and mounts
+  mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
 
 Options:
@@ -23,7 +23,7 @@ Options:
   --dry-run    gen: print the template to stdout; write nothing
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
-  --update     mounts: merge new mount folders into the file (default)
+  --update     mounts: add new sources, and remove missing ones (default)
   --replace    ca: make a new CA
   -h, --help   show this help
 

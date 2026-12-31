@@ -7,8 +7,8 @@ use clap::{ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Sub
 
 use crate::app::prog;
 use crate::config;
-use crate::error::{Result, usage, usage_hint};
-use crate::sys::{VERSION, re};
+use crate::error::{Result, usage};
+use crate::sys::VERSION;
 use crate::ui::{Ui, out, outln};
 
 #[derive(Parser)]
@@ -46,7 +46,7 @@ pub enum Cmd {
     Diff(Operands),
     #[command(
         about = "Run a command in a running container of this project (default: bash).",
-        override_usage = "[--service agent|proxy|broker] [--] [<command>...]",
+        override_usage = "[--service agent|proxy] [--] [<command>...]",
         after_help = "  --                        end of options; the rest is the command\n"
     )]
     Exec(ExecArgs),
@@ -54,7 +54,7 @@ pub enum Cmd {
         about = "Copy files and folders of a container to a new folder in sbx-keep/.\n\
                  A path is absolute, or relative to the home folder of the agent.\n\
                  A copy can hold credentials.",
-        override_usage = "[--service agent|proxy|broker] [--force] <path>..."
+        override_usage = "[--service agent|proxy] [--force] <path>..."
     )]
     Keep(KeepArgs),
     #[command(
@@ -130,7 +130,7 @@ pub enum ConfigCmd {
     )]
     Validate(ScopeArgs),
     #[command(
-        about = "Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.",
+        about = "Merge the folders of mnt-home/ into mounts of sbxctr.toml.",
         override_usage = "[--update|--force] [--diff]"
     )]
     Mounts(MountsArgs),
@@ -145,20 +145,14 @@ pub enum ConfigCmd {
 pub enum RunCmd {
     #[command(about = "Build the local images.", override_usage = "[--pull]")]
     Build(BuildArgs),
-    #[command(
-        about = "Start the sandbox.",
-        override_usage = "[--build] [--unsafe] [options]"
-    )]
+    #[command(about = "Start the sandbox.", override_usage = "[--build]")]
     Up(UpArgs),
     #[command(about = "List the containers.", override_usage = "")]
     Ps(Common),
     #[command(about = "Stop the containers.", override_usage = "")]
     Stop(Common),
-    #[command(
-        about = "Start stopped containers.",
-        override_usage = "[--max-runtime <dur>] [--revoke-grace <sec>]"
-    )]
-    Start(StartArgs),
+    #[command(about = "Start stopped containers.", override_usage = "")]
+    Start(Common),
     #[command(
         about = "Remove the containers and their volumes.",
         override_usage = "[--now]"
@@ -169,17 +163,6 @@ pub enum RunCmd {
         override_usage = ""
     )]
     ProxyRestart(Common),
-    #[command(
-        about = "Restart the token broker and load the GitHub App key (needs [broker] enabled).",
-        override_usage = "[--max-runtime <dur>] [--revoke-grace <sec>]"
-    )]
-    BrokerRestart(StartArgs),
-    #[command(
-        about = "Check the broker, the token, and gh in the agent (needs [broker] enabled).\n\
-                 Report only; exit 1 if a check fails.",
-        override_usage = ""
-    )]
-    BrokerCheck(Common),
     #[command(about = "Run the acceptance tests.", override_usage = "")]
     Test(Common),
 }
@@ -289,7 +272,7 @@ pub struct ExecArgs {
     #[arg(
         long,
         value_name = "name",
-        help = "service: agent (default), proxy, or broker",
+        help = "service: agent (default) or proxy",
         allow_hyphen_values = true
     )]
     pub service: Option<String>,
@@ -302,7 +285,7 @@ pub struct KeepArgs {
     #[arg(
         long,
         value_name = "name",
-        help = "service: agent (default), proxy, or broker",
+        help = "service: agent (default) or proxy",
         allow_hyphen_values = true
     )]
     pub service: Option<String>,
@@ -391,9 +374,9 @@ pub struct GenArgs {
 
 #[derive(Args)]
 pub struct MountsArgs {
-    #[arg(long, help = "merge new mount folders into the file (default)")]
+    #[arg(long, help = "add new sources, and remove missing ones (default)")]
     pub update: bool,
-    #[arg(long, help = "overwrite an existing target; keep a backup")]
+    #[arg(long, help = "make the list new; keep a backup")]
     pub force: bool,
     #[arg(long, help = "print a diff; write nothing")]
     pub diff: bool,
@@ -417,80 +400,10 @@ pub struct BuildArgs {
     common: Common,
 }
 
-#[derive(Args, Clone, Default)]
-pub struct BrokerRun {
-    #[arg(
-        long,
-        value_name = "dur",
-        help = "broker run time, this run only (e.g. 2h)",
-        allow_hyphen_values = true
-    )]
-    pub max_runtime: Option<String>,
-    #[arg(
-        long,
-        value_name = "sec",
-        help = "seconds to keep the old token, this run only",
-        allow_hyphen_values = true
-    )]
-    pub revoke_grace: Option<String>,
-}
-
-impl RunCmd {
-    /// The options of the broker, for the commands that have them
-    pub fn broker_run(&self) -> Option<&BrokerRun> {
-        match self {
-            RunCmd::Up(a) => Some(&a.run),
-            RunCmd::Start(a) | RunCmd::BrokerRestart(a) => Some(&a.run),
-            _ => None,
-        }
-    }
-}
-
-impl BrokerRun {
-    pub fn is_given(&self) -> bool {
-        self.max_runtime.is_some() || self.revoke_grace.is_some()
-    }
-
-    /// Checks the values as the CLI sees them; the range of the grace needs
-    /// broker_refresh and is checked with the settings
-    fn check(&self) -> Result<()> {
-        if let Some(v) = &self.max_runtime
-            && v != "0"
-            && (!re!("^[0-9]+[smhd]$").is_match(v) || re!("^0+[smhd]$").is_match(v))
-        {
-            return Err(usage_hint(
-                format!("--max-runtime '{v}' is invalid"),
-                "use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit",
-            ));
-        }
-        if let Some(v) = &self.revoke_grace
-            && !re!("^[0-9]+$").is_match(v)
-        {
-            return Err(usage_hint(
-                format!("--revoke-grace '{v}' is invalid"),
-                "use whole seconds (e.g. 600)",
-            ));
-        }
-        Ok(())
-    }
-}
-
 #[derive(Args)]
 pub struct UpArgs {
     #[arg(long, help = "build the images first")]
     pub build: bool,
-    #[arg(long, help = "start despite failed invariant checks")]
-    pub r#unsafe: bool,
-    #[command(flatten)]
-    pub run: BrokerRun,
-    #[command(flatten)]
-    common: Common,
-}
-
-#[derive(Args)]
-pub struct StartArgs {
-    #[command(flatten)]
-    pub run: BrokerRun,
     #[command(flatten)]
     common: Common,
 }
@@ -586,11 +499,6 @@ pub fn parse(ui: &mut Ui, argv: &[String]) -> Result<Option<Cmd>> {
         .and_then(|mut v| v.next())
     {
         return Err(usage(format!("unexpected argument '{extra}'")));
-    }
-    if let Cmd::Run(run) | Cmd::Pm { cmd: run } = &cmd
-        && let Some(run) = run.broker_run()
-    {
-        run.check()?;
     }
     // OUT-04: an invalid --console is a usage error before any change; help
     // never needs the form, and completion takes the option only with --write
@@ -805,10 +713,6 @@ mod tests {
             ("cf show x", "config show: unexpected argument 'x'"),
             ("cf nope", "config: unknown command 'nope'"),
             ("nope", ": unknown command 'nope'"),
-            (
-                "podman up --max-runtime 0h",
-                "pm up: --max-runtime '0h' is invalid",
-            ),
             (
                 "install --install-dir=",
                 "install: --install-dir needs a value",

@@ -1,5 +1,7 @@
 # Dev FAQ – agent sandbox (phase 1, Podman focus)
 
+> **Version 11 (AD-97):** `sbxctr` makes the containers itself. Rules here about compose files, `COMPOSE_FILE`, the `socket` container, the token broker (`[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, `--revoke-grace`), `sbx-local/compose.mounts.yaml`, and `--unsafe` describe version 10 and no longer hold. The rules that replace them are CT, WS-06, and IV in `docs/spec-layout-v2.md`. Isolation 13 removes the old text.
+
 Sources: this repository (`src/`, `sbx-base/`, `images/`, `.github/`), `handover-secure-container-env.md`, `docs/spec-gh-token-broker.md`, and the Docker, Podman, and Git docs linked below.
 Statements marked "unverified" or "untested" have not been run.
 
@@ -88,12 +90,9 @@ Statements marked "unverified" or "untested" have not been run.
 - A separate `.env` could drift from the folder layout; the derived paths cannot
 - On Docker you export the variables by hand until `dk` exists (`INSTRUCTIONS.md`, section 11)
 
-**Why does `sbxctr` parse `compose.mounts.yaml` line by line?**
-- `config mounts` edits single lines of the file and keeps your comments, and the commented examples are part of the format
-- It checks only one-line short-syntax entries such as `- "../mnt-home/.claude:/home/vscode/.claude"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
-- It warns about every other line except `services:`, `agent:`, `volumes:`, comments, and blank lines
-- In these "loose" lines it still finds `../mnt-home/<X>` and `/home/vscode/<Y>`: `config mounts --update` treats `X` as listed, and a `Y` that repeats or nests with another target is an error
-- Compose still applies the unchecked lines, so long-syntax mounts work but skip the checks (AD-02, TD-02 in `tech-debt.md`)
+**Why are the mounts in `sbxctr.toml`, and not in a compose file?**
+- `sbxctr` makes the containers itself (AD-97), so a compose file has no reader any more
+- The list goes through a TOML parser, so every entry is checked; in the YAML file, lines of another form went to compose unchecked (TD-02)
 
 **What are `sbx-base/` and `sbx-local/`?**
 - `sbx-base/` is a read-only copy of the repo folders `sbx-base/` and `images/` at one commit of `base_repo`, with a `MANIFEST` of sha256 hashes; `init` and `update` fetch it with Git (AD-54, AD-71)
@@ -130,38 +129,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbxctr` uses no `GIT_AUTHOR_*` variables, because they would override the identity of every repo
 - Without `[agent] working_dir`, the agent starts in the working directory of its image, `/home/vscode` for the published image
 
-## Volumes and the socket
-
-**Why is there a `socket` container?**
-- Squid runs as UID 13 and must create `/run/egress/http.sock` in the `egress` named volume
-- A fresh named volume is root-owned, and Docker has no `:U` volume option
-- `socket` is a one-shot root helper (only `CHOWN`, no network) that runs `chown 13:13 /run/egress`
-- It uses the small `docker.io/library/debian:trixie-slim` image, because it only runs `chown`; before v5 it used the agent image, which `agent` now builds alone (AD-17)
-- `proxy` waits for it through `depends_on` with `service_completed_successfully`
-- On Podman, `:U` may make it unnecessary (unverified, AT-26)
-
-**Is the socket created on the host? How does `socket` touch `proxy`?**
-- The socket lives in the `egress` named volume, in the engine's storage area, not in the project folder
-- `socket` never enters the proxy container; it mounts the same volume and changes the ownership of the volume's root directory
-- Containers share the volume, not each other's filesystems
-
-**Can other UID 13 processes write to the socket?**
-- Any process that can reach the socket can connect, because `socat` creates it with `mode=666`
-- Replacing or deleting it needs write access to the directory
-- Only `proxy` and `socket` mount the volume read-write; `agent` mounts it `:ro`
-- Risk: a future container that mounts `egress` read-write and runs as UID 13
-
-**Named volume vs. bind mount vs. anonymous volume?**
-- Named volume: engine-managed storage, referenced by name, kept until removed
-- Bind mount: a host path you choose, visible on the host; `mnt-workspaces/` and the home mounts are bind mounts
-- Anonymous volume: a named volume with a random name, from `VOLUME` in a Dockerfile or `-v /path`
-- Bind mounts can hold Unix sockets on Linux; named volumes avoid the host path and ownership problem (my reasoning; macOS file-share limits are unverified)
-
-**What does "survives `down` unless you use `-v`" mean?**
-- `docker compose down` removes containers and networks but keeps named volumes
-- `down -v` also deletes the named volumes declared in the compose file
-- A stale `http.sock` can remain after a plain `down`; `socat` uses `unlink-early` to replace it
-- `sbxctr pm down` runs `down -v`; bind mounts such as `mnt-home/` are never deleted
+## Containers
 
 **What is the difference between `pm stop` and `pm down`?**
 - `pm stop` runs `compose stop`: the containers stay, stopped, and so do the network and the `egress` volume
@@ -170,14 +138,13 @@ Statements marked "unverified" or "untested" have not been run.
 - Use `pm stop` and `pm start` for a pause, and `pm down` then `pm up` after a change that needs new containers
 - Bind mounts and files in the repo are never affected
 
-**Do Docker and Podman support tmpfs-backed named volumes?**
-- Yes, through the `local` driver: `--opt type=tmpfs --opt device=tmpfs --opt o=size=100m,uid=1000`
-  - Docker: https://docs.docker.com/reference/cli/docker/volume/create/
-  - Podman: https://docs.podman.io/en/latest/markdown/podman-volume-create.1.html
-- Podman documents mount options other than `uid`/`gid` as needing root privileges, so rootless may fail (unverified)
-- Tracked as a phase 2 todo in `README.md`
+**Why does `sbxctr` not use Podman's API or compose for the containers?**
+- The Docker-compatible API of Podman ignores the runtime and starts a normal container instead of gVisor or krun; the CLI honors it (tested on 2026-12-30)
+- With the CLI, `podman inspect` can check the settings before the first start (IV-02)
 
-## Containers
+**Why is the user of the proxy not mapped to me, as that of the agent?**
+- Files of the agent in `mnt-workspaces/` must belong to you, so its UID 1000 is you on the host (`keep-id`)
+- The proxy writes no file on the host; its UID 13 is a UID on the host without any rights, so a way out of the proxy gives nothing
 
 **How are the containers named, and why?**
 - `<name>.agent`, `<name>.proxy`, and `<name>.socket`, set with `container_name` in `compose.yaml` (AD-17, AD-21)
@@ -258,44 +225,11 @@ Statements marked "unverified" or "untested" have not been run.
 - Docker injects proxy variables only from `proxies` in `~/.docker/config.json`: https://docs.docker.com/engine/cli/proxy/
 - If you set `proxies`, the same bypass risk applies
 
-**Is docker-compose a Podman binary?**
-- No, it is Docker's own Compose tool
-- It talks to Podman through the API socket via `DOCKER_HOST`
-- `podman compose` is a thin wrapper that runs `docker-compose` or `podman-compose`: https://docs.podman.io/en/latest/markdown/podman-compose.1.html
-
-**Why start `podman.socket`? Is it related to `docker context`?**
-- Podman has no daemon; docker-compose needs an API endpoint
-- `podman.socket` is a socket-activated, opt-in systemd unit; the service starts on the first connection and exits after idle time: https://docs.podman.io/en/latest/markdown/podman-system-service.1.html
-- `sbxctr pm` runs `systemctl --user start podman.socket` and sets `DOCKER_HOST` for its own compose calls
-- Use `systemctl --user enable --now podman.socket` to start it at login (unverified)
-- A `docker context` is an alternative to `DOCKER_HOST` for the `docker` CLI; this setup uses `DOCKER_HOST`
-- Contexts: https://docs.docker.com/engine/manage-resources/contexts/
-
-**What does `compose.podman.yaml` override?**
-- Nothing; it adds `userns_mode: keep-id:uid=1000,gid=1000` to `agent`
-- Files the agent writes in `/workspaces` belong to the host user
-- `socket` and `proxy` keep the default mapping
-- `sbxctr pm` adds it to `COMPOSE_FILE` and sets `AGENT_UID` and `AGENT_GID` to 1000
-- Agent access to a socket owned by a subuid is untested (AT-26, OPEN-21)
-
-**How different are the files with podman-compose?**
-- The podman-compose source handles the keys used here (checked, not run)
-- Expect `_` in the names of networks and volumes unless `x-podman: name_separator_compat: true` is set; container names come from `container_name` (AD-17)
-- No `podman.socket` or `DOCKER_HOST` needed; `http_proxy = false` is still needed
-- The pod and `network_mode: none` interaction is unverified (EV-13, PIT-12)
-- `sbxctr.sh` supports only docker-compose; podman-compose needs manual exports as on Docker (untested)
-
 ## Build and run issues (Podman)
 
 **Why does the agent image build fail at `apt-get purge -y sudo`?**
 - The `sudo` pre-removal script refuses to run when no root password is set, so `apt-get` exits with code 100
 - `images/agent/Dockerfile` sets `SUDO_FORCE_REMOVE=yes` for this step; the image must ship without sudo (HRD-02)
-
-**Why does `docker-compose exec proxy bash` fail with "failed to connect to the docker API at unix:///var/run/docker.sock"?**
-- `DOCKER_HOST` is not set in that shell, and rootless Podman has no `/var/run/docker.sock`
-- `sbxctr.sh` sets `DOCKER_HOST` only for its own calls, not for your shell
-- Run `systemctl --user start podman.socket` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`
-- Add the export to `~/.bashrc` to keep it
 
 **Why does `mount` in a container show my host username and home directory?**
 - It prints the root overlay options (`lowerdir`, `upperdir`, `workdir`), which are host paths in Podman's storage under `~/.local/share/containers/storage`
@@ -358,7 +292,7 @@ Statements marked "unverified" or "untested" have not been run.
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
-- All tests of `keep` are there, and those of the proxy image (`proxy-image.bats`, AD-95): it builds the image, or tests the one that `SBX_PROXY_IMAGE` names, and needs `curl`, `openssl`, `python3`, and network for the images
+- All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95): it builds the image, or tests the one that `SBX_PROXY_IMAGE` names, and needs `curl`, `openssl`, `python3`, and network for the images
 - `ca.bats` (AD-98) checks the CA of `config ca` with the published images of proxy and agent, or those that `SBX_PROXY_IMAGE` and `SBX_AGENT_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
@@ -418,86 +352,6 @@ Statements marked "unverified" or "untested" have not been run.
 - The proxy `stop_grace_period` (45 s) must stay above the lifetime, or the engine kills Squid first
 - A shadow `sbx-local/squid.conf` keeps its own value; after a change, run `sbxctr proxy-restart`
 - `pm down --now` runs `down -v --timeout <n>` (`down_now_timeout`, default 3); the timeout is per container and replaces every stop grace period, including the broker's, so token revocation and a graceful Squid exit are not guaranteed
-
-## Token broker
-
-**Where is the GitHub App key?**
-- On the host, as an `age`-encrypted file (default `~/.config/sbxctr/gh-app.pem.age`); setup in `github-app-setup.md`
-- When the broker needs a key (state `none`, `init`, `waiting`, or `stale`), `age -d` decrypts it on the host and pipes it into `broker-load-key` in the broker (AD-34, AD-38)
-- In the broker it lives in the unexported shell variable `APP_KEY` of `gh-app-token`, in memory only
-- It is never in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store (KEY-09 in `spec-gh-token-broker.md`)
-- On the host, the stream passes through the `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
-- The client `gh-token-client` waits 10 s for the broker; `GH_BROKER_TIMEOUT` overrides it
-- The agent container never gets it, not even a path
-
-**Why a FIFO, and why does the key not touch a file?**
-- `broker-entrypoint` creates `/tmp/key/key.fifo` before `gh-app-token` starts; a FIFO is a named pipe and stores no data on the filesystem
-- `broker-load-key` waits up to 30 s for the FIFO, then copies stdin into it with `cat`; `gh-app-token` reads it once and removes the FIFO
-- Signing uses `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY")`; the key passes through a `/dev/fd` pipe (tested with OpenSSL 3.5 in the script tests)
-- Options that leave a file (Podman secrets, a tmpfs file) are rejected in AD-34
-- Memory can still be swapped to disk (TD-07)
-- Ctrl-C or TERM during the key load stops the broker, so no broker keeps waiting for a key; `gh-app-token` itself gives up after `broker_key_timeout` seconds (exit code 3)
-
-**Why does the broker run as UID 10015?**
-- The agent is 1000 and Squid is 13; a different UID keeps files and log lines on shared volumes attributable to one service (BR-06)
-- `socket` sets the owner of `/run/broker` to 10015:10015
-
-**How do I see the broker logs?**
-- `podman logs <name>.broker` (untested)
-- `docker-compose logs broker` needs the full environment of `pm` with the broker on: `compose.broker.yaml` in `COMPOSE_FILE` and all `SBXI_BROKER*` and `SBXI_GH_APPS_*` variables (`INSTRUCTIONS.md`, section 7); without them compose stops at the first `:?` check
-- The proxy log shows the broker's requests under the broker listener (port 3129); read it with `logs proxy`
-- The broker prints errors such as an invalid key (exit code 3) to its log; it never prints the key or a token (unverified)
-
-**How are tokens revoked?**
-- `gh-app-token run` attempts to revoke its tokens when the wrapped command ends, on `TERM` and `INT`, at the maximum runtime (`broker_max_runtime`, default 4 h), and when the token expires without a refresh (BR-73, BR-74)
-- On refresh, the old token stays valid for `broker_revoke_grace` seconds (default 600; range 60 to 3600 − `broker_refresh` − 60), then a background job revokes it; the next refresh still comes after `broker_refresh` seconds (BR-75)
-- The grace exists because the agent's `gh` reads the token once when a command starts; a longer `gh` command across a refresh gets `401` after the grace
-- After a delayed refresh the grace is cut so that the old token is revoked one minute before it expires (OPEN-01); a failed revoke call cannot be guaranteed away (LIM-03)
-- `pm stop` and `pm down` stop the agent first, then the broker (which revokes), then the proxy, so the revoke call still has a route (BR-08)
-- After a `SIGKILL` or a stop that takes more than 60 s, tokens stay valid until their hour ends (LIM-03)
-- A stop during a refresh still writes the new token, so cleanup attempts to revoke it
-- Stop and expiry cleanup attempts to revoke the current token and every outstanding old token at once
-- `stop_grace_period` of the broker is 60 s; each revoke during cleanup has a 10 s limit, so both revokes fit
-
-**Which states does the broker have, and what does `pm up` do in each?**
-- `none` (not running), `init`, `waiting`, `minting`, `serving`, and `stale` (CMD-31); the broker writes `init`, `waiting`, `minting`, and `serving` to `/tmp/broker/state`, and `broker-health` decides `stale`
-- `up` and `start` load the key in `none`, `init`, and `waiting`, recreate and load in `stale`, wait in `minting`, and do nothing in `serving`; the table is in `INSTRUCTIONS.md`, section 12
-- Why not recreate the broker on every `up` and `start` (S2)? That prompts every time; AD-39 keeps S2 as the alternative and names the triggers for a switch: state detection keeps failing, or the number of states grows
-
-**What happens when a refresh keeps failing, or the maximum runtime ends?**
-- The broker fails closed and does not restart: compose uses `restart: "no"`, and a restart could not supply the key anyway (AD-34)
-- No refresh by one minute before the token expires: the broker stops serving, attempts to revoke, removes the socket, exits 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-73)
-- Maximum runtime: exit 124 and `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'` (BR-74)
-- Recover with `sbxctr broker-restart`; the agent keeps running and has no token until the broker serves again
-- The health check does not restart anything: Podman's `--health-on-failure` defaults to `none` ([podman-run](https://docs.podman.io/en/latest/markdown/podman-run.1.html)); whether rootless Podman runs compose health checks on schedule through `docker-compose` is unverified (FUT-08)
-
-**How do I check that the token works end to end?**
-- `sbxctr broker-check` (also `pm broker-check`) reports the broker state, then runs `gh-token-client check` in the agent; the check goes through the agent's `gh` shim, so it covers agent, socket, token, agent proxy, Squid, and the API (CMD-34, CMD-35)
-- It shows the token prefix and length only, lists the installation's repos, checks each repo in `gh_apps_token_repos`, and exits 1 on a failure or when the agent does not run
-- It loads no key and restarts nothing
-
-**What do `--max-runtime` and `--revoke-grace` change?**
-- They override `broker_max_runtime` and `broker_revoke_grace` for the broker run that `up`, `start`, or `broker-restart` starts; precedence is option, `SBXCTR_<KEY>`, project file, user file, default (CFG-23)
-- They are not written to a file and never change GitHub's one-hour token life
-- A reused running broker keeps its old values; the command warns and names `broker-restart`
-
-**Why do my own `gh` credentials bypass the broker?**
-- The broker only controls the token that `git` and `gh` get from the socket; it cannot block other credentials in the agent
-- A home mount of `.config/gh` or `.config` brings `~/.config/gh/hosts.yml` into the agent, and `gh` can use that login instead; `config validate` warns about these targets (CMD-20)
-- `~/.gitconfig` and `.git/config` in the agent can add credential helpers after the system level (TD-08)
-- Harnesses with their own GitHub sign-in (Copilot, Claude) do not use the broker token (LIM-06)
-- Fix: do not mount `.config/gh`; the broker is the only GitHub credential the agent should have
-
-**Why does the agent's `git push` fail for `.github/workflows/`?**
-- The app lacks the Workflows permission, which is off on purpose; see `github-app-setup.md`, "Workflows permission"
-
-**Why is the broker opt-in, and why does `pm up` ask for a passphrase?**
-- With `[broker] enabled = "off"` (default), nothing changes from version 5
-- With it on, the key must be decrypted by a person on the host; the prompt comes from `age` on the terminal of `pm up`
-- A new or recreated broker repeats the prompt; `pm broker-restart` (or the top-level `broker-restart`) always does, and `pm up` and `pm start` ask only when the broker state needs a key; a `serving` broker is reused with no prompt (AD-38)
-- `gh_apps_token_repos` is required and lives only in `[broker]` of `sbxctr.toml`, so a token never covers repos that nobody chose for this project (AD-80)
-- The other broker keys live in `[broker]` of `config.toml` or `sbxctr.toml` (files `user,project`); a relative `gh_apps_key_file` or `age_identity` resolves against `~/` in the user file and against the project root in the project file (AD-35)
-- The broker becomes opt-out later (FUT-04)
 
 ## Releases and images
 

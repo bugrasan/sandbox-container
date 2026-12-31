@@ -4,8 +4,7 @@ use std::process::Command;
 
 use crate::app::{App, Report, prog};
 use crate::base::{Manifest, base_url, ref_problem, repo_problem, writable_problem};
-use crate::broker::Preflight;
-use crate::cli::{BrokerRun, ScopeArgs};
+use crate::cli::ScopeArgs;
 use crate::config::{self, Scope};
 use crate::error::{Error, Result};
 use crate::images::Mode;
@@ -262,17 +261,15 @@ impl App {
         Ok(out)
     }
 
-    /// Reports every problem of the settings that up and start check: the proxy,
-    /// and with the broker on the broker
-    fn check_start_config(&mut self) -> Result<()> {
-        let on = self.broker_is_on();
-        if let Err((msg, hint)) = &on {
-            self.ui.problem(msg, hint)?;
-        }
-        let on = on.unwrap_or(false);
-        let ok = self.check_settings(true, on.then_some(Preflight::Full), &BrokerRun::default())?;
-        if ok && on {
-            self.ui.ok("broker settings", "OK", "");
+    /// The seconds that up and start wait for the proxy
+    pub fn check_proxy_timeout(&mut self) -> Result<()> {
+        let v = self.setting("proxy", "proxy_timeout");
+        self.rt.proxy_timeout = sys::in_range(&v, 10, 600).unwrap_or(60);
+        if sys::in_range(&v, 10, 600).is_none() {
+            self.ui.problem(
+                format!("proxy_timeout '{v}' is invalid"),
+                "use a number of seconds from 10 to 600",
+            )?;
         }
         Ok(())
     }
@@ -329,7 +326,7 @@ impl App {
         self.check_stale("warn")?;
         self.ui.subject = "settings".into();
         self.check_keys()?;
-        self.ui.subject = "compose.mounts.yaml".into();
+        self.ui.subject = "mounts".into();
         let mounts = self.check_mounts()?;
         // WS-04: validate only warns; up sets the value in the agent
         for r in self.repos_without_relpaths()? {
@@ -350,29 +347,15 @@ impl App {
             );
         }
         self.ui.failed |= file_failed;
-        // step 6: the start check, then the invariants
+        // step 6: the settings of up that belong to no file
         self.ui.subject = "settings".into();
-        self.check_start_config()?;
-        self.ui.subject = "invariants".into();
-        self.rt.broker = self.broker_set_on();
-        if !sys::has("docker-compose") {
-            return self.ui.problem("docker-compose not found", self.tool_fix());
-        }
-        if let Some((msg, hint)) = self.missing_compose_file() {
-            return self.ui.problem(msg, hint);
-        }
-        self.compose_env()?;
-        match self.check_invariants(true)? {
-            Err((msg, hint)) => self.ui.problem(msg, hint)?,
-            Ok(broken) => {
-                self.ui.problems(&Self::invariant_problems(broken))?;
-                // WS-08: warns about missing values of host and app, unless the
-                // user's own Git config is mounted
-                let mode = self.setting("agent", "git_author");
-                if (mode == "host" || mode == "app") && self.rt.git_mount.is_none() {
-                    self.git_identity(&mode)?;
-                }
-            }
+        self.check_proxy_timeout()?;
+        self.check_protected()?;
+        // WS-08: warns about missing values of host and app, unless the user's own
+        // Git config is mounted
+        let mode = self.setting("agent", "git_author");
+        if (mode == "host" || mode == "app") && self.git_mount()?.is_none() {
+            self.git_identity(&mode)?;
         }
         Ok(())
     }
@@ -386,7 +369,7 @@ impl App {
         self.ui.hints_on();
         let mut files = Vec::new();
         if a.project {
-            // only for settings such as the broker; its problems belong to --user
+            // only for the settings; its problems belong to --user
             self.load_file(&config::user_config_path(), Scope::User, Report::Quiet)?;
             self.find_root()?;
         } else {

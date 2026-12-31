@@ -6,8 +6,7 @@ on:
   pull_request:
     paths:
       - "images/**"
-      - sbx-base/compose.yaml
-      - sbx-base/compose.broker.yaml
+      - src/config.rs
       - .github/workflows/images.yaml
       - .github/scripts/image-checks.sh
   push:
@@ -15,8 +14,7 @@ on:
     branches: [main, feat/rust-port]
     paths:
       - "images/**"
-      - sbx-base/compose.yaml
-      - sbx-base/compose.broker.yaml
+      - src/config.rs
       - .github/workflows/images.yaml
       - .github/scripts/image-checks.sh
   # Weekly rebuild without cache: picks up fixes of the base images

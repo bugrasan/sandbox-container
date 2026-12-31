@@ -5,9 +5,8 @@ use std::process::Command;
 
 use crate::app::{App, prog};
 use crate::base::{Manifest, Snapshot, fetch};
-use crate::broker::Preflight;
 use crate::checks::edited_fix;
-use crate::cli::{BrokerRun, UpdateArgs};
+use crate::cli::UpdateArgs;
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{
     ImageCheck, ImageLock, Mode, SERVICES, State, Step, dockerfile_missing, image_repo, image_var,
@@ -60,7 +59,6 @@ impl App {
         self.check_container_folder()?;
         self.check_working_dir()?;
         self.check_working_dir_host()?;
-        self.rt.broker = self.broker_is_on()?;
         // a build folder below sbx-base/ is checked after the fetch, if there is one
         self.resolve_images(if base { Mode::Prefetch } else { Mode::Build })?;
         // IM-05: a malformed lock stops pm up, unless this run repairs it
@@ -72,14 +70,7 @@ impl App {
         }
         let mode = self.stale_mode()?;
         self.check_relative_worktrees()?;
-        // the squid.conf listener of the broker depends on the new base, so only
-        // the host part of the preflight
-        let broker = self.rt.broker.then_some(Preflight::Host);
-        self.check_settings(true, broker, &BrokerRun::default())?;
-        // BI-03: pm up needs a temp folder for the override, while pm down runs
-        // without it; write it once, strict
-        self.write_override()?;
-        self.rt.override_dir = None;
+        self.check_proxy_timeout()?;
         Ok(mode)
     }
 
@@ -89,9 +80,8 @@ impl App {
     fn check_new_build_folders(&self, new: &str) -> Result<()> {
         let base = real(&self.base_dir());
         for name in SERVICES {
-            // the caller's variable ignores build, and the Dockerfile of the broker
-            // counts only with it on
-            if env(&image_var(name)).is_some() || !self.image_runs(name) {
+            // the caller's variable ignores build
+            if env(&image_var(name)).is_some() {
                 continue;
             }
             let Some(b) = self.get(name, "build") else {
@@ -314,9 +304,7 @@ impl App {
             }
             r.new_lock = true;
             // another image recreates the service (UQ-05)
-            if self.image_runs(c.name) {
-                r.recreate.push(c.name);
-            }
+            r.recreate.push(c.name);
         }
         if !check.lock.bad.is_empty() {
             r.new_lock = true;
@@ -348,8 +336,7 @@ impl App {
     }
 
     /// UQ-05: the text below the report: the services that the next up recreates,
-    /// and the loss of files in the agent when it can be one of them. A shadowed
-    /// compose file hides the one of the base, so its change has no effect
+    /// and the loss of files in the agent when it can be one of them
     fn report_effect(&mut self, r: &Report, new: Option<&str>) {
         let run = prog();
         let mut text = Vec::new();
@@ -359,14 +346,7 @@ impl App {
                 r.recreate.join(", ")
             ));
         }
-        let compose = crate::compose::file_names(false);
         let agent = r.recreate.contains(&"agent")
-            || r.changed
-                .iter()
-                .map(|c| &c.0)
-                .chain(&r.edited)
-                .filter(|f| compose.contains(&f.as_str()))
-                .any(|f| !sys::is_file(format!("{}/{f}", self.local_dir())))
             || r.new_base && new.is_some_and(|n| self.agent_tag_changes(n));
         if agent {
             text.push(format!("With the next '{run} up', the agent may be recreated; its files outside the mounts are lost"));
@@ -442,30 +422,16 @@ impl App {
     /// installed base and lock (UQ-10)
     fn update_rebuild(&mut self) -> Result<()> {
         self.manifest()?;
-        self.rt.broker = self.broker_is_on()?;
         self.resolve_images(Mode::Build)?;
-        let (mut pull, mut build) = (vec!["socket"], Vec::new());
-        for i in self.active_images() {
+        for i in &self.rt.images {
             match i.step {
-                Step::Build => build.push(i.name),
-                // a localhost/ image the caller set exists only here
-                Step::Env if i.image.starts_with("localhost/") => {}
-                _ => pull.push(i.name),
+                Step::Build => self.build_image(i, false)?,
+                // it exists only here, or must not be pulled
+                _ if i.image.starts_with("localhost/") || i.pull == "never" => {}
+                _ => self.pull_image(i)?,
             }
         }
-        self.rt.settings = Default::default();
-        self.export_compose_env(true)?;
-        for (verb, services) in [("build", build), ("pull", pull)] {
-            let mut c = self.compose([verb]);
-            c.args(&services);
-            if !services.is_empty() && sys::run(c)? != 0 {
-                return Err(Error::Exit(1));
-            }
-        }
-        // the images that were built and pulled are those that up starts
-        let mut up = self.own_command("up")?;
-        self.with_env(&mut up);
-        sys::must(up)
+        sys::must(self.own_command("up")?)
     }
 
     /// CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks once,
@@ -497,7 +463,7 @@ impl App {
         }
         if images {
             self.ui.columns_for(
-                &["images", "agent", "proxy", "broker", "IMAGES.lock"],
+                &["images", "agent", "proxy", "IMAGES.lock"],
                 &["Checking", "Not locked", "Up to date"],
             );
         }
@@ -578,8 +544,7 @@ impl App {
             return Ok(());
         }
         if rebuild {
-            // CM-05: down with the old compose files, so that a service the new base
-            // removes or renames goes too; pm down takes the lock itself
+            // CM-05: pm down takes the lock itself
             self.release_lock();
             if sys::run(self.own_command("down")?)? != 0 {
                 return Err(Error::Exit(1));

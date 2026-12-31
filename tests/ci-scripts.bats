@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of the CI helper scripts of layout v2: .github/scripts/image-checks.sh
 # (RL-02 reserved names, RL-05, RL-07, RL-09, AC8) in a temp git repo built
-# from this repo's images/ and sbx-base/compose*.yaml; base-manifest.sh is
+# from this repo's images/ and src/config.rs; base-manifest.sh is
 # gone (RL-02); rule IDs come from docs/spec-layout-v2.md; no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
@@ -9,15 +9,16 @@ bats_require_minimum_version 1.5.0
 
 REPO_ROOT=$BATS_TEST_DIRNAME/..
 CHECKS=$REPO_ROOT/.github/scripts/image-checks.sh
-BASE_FILES="acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml squid.conf"
+BASE_FILES="acceptance.sh squid.conf"
 
-# The template repo: images/, sbx-base/compose*.yaml, and a README, in one
+# The template repo: images/, sbx-base/, src/config.rs, and a README, in one
 # commit; built once per file
 setup_file() {
   local t=$BATS_FILE_TMPDIR/repo
-  mkdir -p "$t/sbx-base"
+  mkdir -p "$t/src"
   cp -a "$REPO_ROOT/images" "$t/images"
-  cp "$REPO_ROOT"/sbx-base/compose*.yaml "$t/sbx-base/"
+  cp -a "$REPO_ROOT/sbx-base" "$t/sbx-base"
+  sed 's|/sbx-proxy:[0-9]*"|/sbx-proxy:1"|' "$REPO_ROOT/src/config.rs" >"$t/src/config.rs"
   # fixed start versions, so a release of an image never changes these tests
   printf '1.0.0\n' | tee "$t"/images/{agent,proxy,broker}/VERSION >/dev/null
   echo readme >"$t/README.md"
@@ -53,12 +54,10 @@ set_version() {
   printf '%s\n' "$2" >"images/$1/VERSION"
 }
 
-# Makes the compose file reference major $2 for image $1
-set_compose_major() {
-  local f=sbx-base/compose.yaml
-  [ "$1" != broker ] || f=sbx-base/compose.broker.yaml
-  sed -i "s|ghcr.io/bugrasan/sbx-$1:[0-9]*}|ghcr.io/bugrasan/sbx-$1:$2}|" "$f"
-  grep -q "sbx-$1:$2}" "$f"
+# Makes src/config.rs name major $2 as the default of image $1
+set_default_major() {
+  sed -i "s|/sbx-$1:[0-9]*\"|/sbx-$1:$2\"|" src/config.rs
+  grep -q "/sbx-$1:$2\"" src/config.rs
 }
 
 # Runs image-checks.sh from the base commit to HEAD (stdout and stderr)
@@ -115,7 +114,7 @@ assert_errors() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RL-07 AC8 a major bump without the compose change fails" {
+@test "RL-07 AC8 a major bump without the new default fails" {
   touch_image agent
   set_version agent 2.0.0
   commit_all
@@ -125,30 +124,25 @@ assert_errors() {
   grep '^error: ' <<<"$output" | grep -q agent
 }
 
-@test "RL-07 AC8 a major bump with the matching compose change passes" {
+@test "RL-07 AC8 a major bump with the matching default passes" {
   touch_image agent
   set_version agent 2.0.0
-  set_compose_major agent 2
+  set_default_major agent 2
   commit_all
   checks
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RL-07 the broker major is checked against compose.broker.yaml" {
+@test "RL-07 the broker has no default, so its major is free" {
   touch_image broker broker-health
   set_version broker 2.0.0
   commit_all
   checks
-  [ "$status" -eq 1 ]
-  grep '^error: ' <<<"$output" | grep -q broker
-  set_compose_major broker 2
-  commit_all
-  checks
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RL-07 a compose major that differs from VERSION fails" {
-  set_compose_major proxy 2
+@test "RL-07 a default major that differs from VERSION fails" {
+  set_default_major proxy 2
   commit_all
   checks
   [ "$status" -eq 1 ]
@@ -261,37 +255,6 @@ assert_errors() {
   [ ! -e "$REPO_ROOT/sbx-base/MANIFEST" ]
   [ "$(cd "$REPO_ROOT/sbx-base" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' |
     LC_ALL=C sort | tr '\n' ' ')" = "$BASE_FILES " ]
-}
-
-# Runs acceptance.sh with a stub compose command; $1 is the answer of curl
-# for api.github.com, as <http code>/<connect code>
-run_acceptance() {
-  cat >"$TMP/compose" <<STUB
-#!/usr/bin/env bash
-case "\$*" in
-  *"proxy getent ahosts api.github.com") printf '10.1.0.4 STREAM api.github.com\n10.1.0.4 DGRAM\n' ;;
-  *"agent curl"*--noproxy*) printf 000/000 ;;
-  *"agent curl"*https://api.github.com) printf $1 ;;
-  "logs proxy") printf '%s\n' 'TCP_DENIED/403 CONNECT example.com:443' 'TCP_DENIED/403 CONNECT api.github.com:443' ;;
-esac
-STUB
-  chmod +x "$TMP/compose"
-  COMPOSE=$TMP/compose COMPOSE_FILE=x SBXI_NAME=demo SBXI_MOUNT_TARGETS='' \
-    run bash "$REPO_ROOT/sbx-base/acceptance.sh"
-}
-
-@test "AT-01 a failure shows the addresses the proxy gets and its log lines" {
-  run_acceptance 000/403
-  grep -Fx "FAIL AT-01: expected '200', got '403'" <<<"$output"
-  grep -Fx 'INFO AT-01: api.github.com in the proxy: 10.1.0.4' <<<"$output"
-  grep -Fx 'INFO AT-01: proxy log: TCP_DENIED/403 CONNECT api.github.com:443' <<<"$output"
-  [[ $output != *'INFO'*example.com* ]]
-}
-
-@test "AT-01 a pass prints no INFO lines" {
-  run_acceptance 200/200
-  grep -Fx 'PASS AT-01' <<<"$output"
-  [[ $output != *INFO* ]]
 }
 
 @test "LY-03 acceptance.sh lives in sbx-base/, not in tests/" {

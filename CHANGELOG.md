@@ -8,16 +8,30 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
+Version 11.0.0 is in work: **until the agent gets its network to the proxy, it has no network at all.** There is no migration from version 10.
+
 ### Added
 
+- `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
+- `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
   - Nothing uses it yet: proxy and agent get it with a later change
 
 ### Changed
 
-- Proxy image 2.0.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
-  - A project keeps its image until `sbxctr update`; nothing else changes: the proxy still passes TLS through without decryption
-  - The image also brings a start script and a token helper for the coming isolation design; compose uses neither
+- `sbxctr` makes the containers itself with Podman; `docker-compose` and `age` are no longer needed (AD-97)
+  - The network of the proxy is `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
+  - `up` makes a container new only when its settings or its image changed
+- The image digests for `IMAGES.lock` come from Podman directly
+- Config files can hold a list of strings, for the key `mounts`
+- Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
+  - A project keeps its image until `sbxctr update`; the proxy still passes TLS through without decryption
+  - The image also brings a start script and a token helper for the coming isolation design, and no `socat`
+
+### Removed
+
+- The GitHub token broker with `[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, and `--revoke-grace`; tokens come back as a function of the proxy
+- The base files `compose*.yaml`, and `up --unsafe`, which skipped the check of these files
 
 ## [10.0.0] - 2026-12-30
 

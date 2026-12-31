@@ -1,9 +1,8 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh version 8 shadows: shadow, shadow --ack, stale
 # detection, diff, stale shadows on up, config validate of the project part,
-# and the invariant checks on the merged compose config. Rule IDs come from
-# docs/spec-layout-v2.md (SH, DF, ST, CM-09, IV, HN); the invariant tests
-# run the real docker-compose through the stub's config call
+# and the walls of the containers. Rule IDs come from docs/spec-layout-v2.md
+# (SH, DF, ST, CM-09, IV, HN)
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -33,29 +32,6 @@ stale_hint_re() {
   printf '^(sbxctr\\.sh: |hint: )?%s$' "$(re_escape "run '$RUN_HINT diff $1', merge into sbx-local/$1, then '$RUN_HINT shadow --ack $1'; or set [project] stale_shadow = \"warn\"")"
 }
 
-# Edits the shadow sbx-local/compose.yaml with the awk program $1, which
-# sees the agent block with a=1 (after the line "  agent:")
-edit_agent() {
-  [ -f "$LOCAL/compose.yaml" ] || make_shadow compose.yaml
-  awk "/^  agent:\$/ { a = 1 } $1 { print }" "$LOCAL/compose.yaml" >"$TMP/compose.new"
-  mv "$TMP/compose.new" "$LOCAL/compose.yaml"
-}
-
-# The agent gets network_mode host
-agent_network_host() {
-  edit_agent 'a && !n && /^    network_mode: none$/ { sub(/none/, "host"); n = 1 }'
-}
-
-# The agent drops only NET_RAW
-agent_cap_drop_net_raw() {
-  edit_agent 'a && !d && /^    <<: \*hardening$/ { print; print "    cap_drop: [NET_RAW]"; d = 1; next }'
-}
-
-# The agent bind-mounts source $1 at /opt/policy
-agent_bind() {
-  edit_agent "a && /^      - \\.\\.\\/mnt-workspaces:\\/workspaces\$/ { print; print \"      - $1:/opt/policy:ro\"; next }"
-}
-
 # Sets up the conflict of AC6 on the branch dev of the base repo: a commit
 # that changes line 1 of sbx-base/squid.conf, a shadow with a local edit of
 # line 1, then a commit that changes the same line again, and an update
@@ -70,11 +46,6 @@ ac6_conflict() {
   base_change dev "sed -i '1s/.*/# base two/' sbx-base/squid.conf"
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "update 2: $stderr" >&2; return 1; }
-}
-
-# The agent adds the capabilities $1 (a YAML flow list such as [NET_ADMIN])
-agent_cap_add() {
-  edit_agent "a && !d && /^    <<: \\*hardening\$/ { print; print \"    cap_add: $1\"; d = 1; next }"
 }
 
 @test "SH-02 shadow copies the base file and writes the record" {
@@ -115,9 +86,9 @@ Next steps:
   sbx shadow --console plain squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "${lines[0]}" = "squid.conf Shadowed sbx-local/squid.conf" ]
-  sbx shadow --console bogus compose.yaml
+  sbx shadow --console bogus acceptance.sh
   assert_usage_error "shadow: --console 'bogus' is invalid" shadow '' 'use auto, tty, or plain'
-  [ ! -e "$LOCAL/compose.yaml" ]
+  [ ! -e "$LOCAL/acceptance.sh" ]
 }
 
 @test "OUT-04 an invalid SBXCTR_CONSOLE warns once on shadow and uses auto" {
@@ -129,19 +100,17 @@ Next steps:
 }
 
 @test "SH-01 SH-02 the record holds source, commit, and the ancestor sha256" {
-  sbx shadow compose.yaml
+  sbx shadow squid.conf
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(shadow_records)" = "compose.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.yaml")" ]
+  [ "$(shadow_records)" = "squid.conf	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/squid.conf")" ]
 }
 
 @test "SH-01 SHADOWS records are sorted by name" {
   sbx shadow squid.conf
   [ "$status" -eq 0 ]
-  sbx shadow compose.yaml
-  [ "$status" -eq 0 ]
   sbx shadow acceptance.sh
   [ "$status" -eq 0 ]
-  [ "$(shadow_records | cut -f1 | tr '\n' ' ')" = "acceptance.sh compose.yaml squid.conf " ]
+  [ "$(shadow_records | cut -f1 | tr '\n' ' ')" = "acceptance.sh squid.conf " ]
 }
 
 @test "SH-01 MF-03 the record of a branch base holds its source and commit" {
@@ -178,15 +147,6 @@ Next steps:
   assert_error_hint "sbx-local/squid.conf overrides the base without a SHADOWS record" \
     "remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
   [ "$(cat "$LOCAL/squid.conf")" = mine ]
-  [ -z "$(shadow_records)" ]
-}
-
-@test "SH-02 SH-07 config mounts --update on an untracked local file gives the SH-06 text" {
-  printf 'services: {}\n' >"$MOUNTS_FILE"
-  sbx config mounts --update
-  assert_error_hint "sbx-local/compose.mounts.yaml overrides the base without a SHADOWS record" \
-    "remove it, or move it away, run '$RUN_HINT shadow compose.mounts.yaml', and copy your changes back"
-  [ "$(cat "$MOUNTS_FILE")" = 'services: {}' ]
   [ -z "$(shadow_records)" ]
 }
 
@@ -256,9 +216,9 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
 
 # --- stale shadows (SH-04, SH-05, ST) ---
 
-@test "SH-04 ST-02 AC5 refuse: up lists the stale shadow and runs no compose command" {
+@test "SH-04 ST-02 AC5 refuse: up lists the stale shadow and changes no container" {
   make_shadow squid.conf
-  make_shadow compose.podman.yaml
+  make_shadow acceptance.sh
   release_v9_squid
   sbx update --base --yes
   [ "$status" -eq 0 ]
@@ -267,8 +227,8 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   grep -Eq "$(stale_hint_re squid.conf)" <<<"$stderr"
-  [[ $stderr != *"stale shadow: compose.podman.yaml"* ]]
-  no_compose_call
+  [[ $stderr != *"stale shadow: acceptance.sh"* ]]
+  no_change
 }
 
 @test "SH-04 a shadow whose base file was removed is stale" {
@@ -277,7 +237,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   [ "$status" -eq 1 ]
   stderr_has_line "sbxctr.sh: error: stale shadow: acceptance.sh (base changed since the shadow)"
-  no_compose_call
+  no_change
 }
 
 @test "SH-04 an edited shadow of an unchanged base is not stale" {
@@ -286,7 +246,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $stderr != *stale* ]]
-  log_has 'docker-compose up'
+  log_has 'podman create'
 }
 
 @test "ST-02 AC5 warn: up warns about the stale shadow and starts" {
@@ -296,7 +256,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "stale shadow: squid.conf" "run '$RUN_HINT diff squid.conf'"
-  log_has 'docker-compose up'
+  log_has 'podman create'
 }
 
 @test "ST-03 AC5 update never refuses for stale shadows and lists them" {
@@ -309,22 +269,13 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [[ $output != *"stale shadows:"* ]]
 }
 
-@test "ST-04 up --unsafe does not skip the stale check" {
-  make_shadow squid.conf
-  change_base squid.conf '# changed'
-  sbx up --unsafe
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
-  no_compose_call
-}
-
 @test "ST-01 an invalid stale_shadow dies" {
   make_shadow squid.conf
   change_base squid.conf '# changed'
   set_key project stale_shadow maybe
   sbx up
   assert_error_hint "stale_shadow 'maybe' is invalid" "use refuse or warn"
-  no_compose_call
+  no_change
 }
 
 @test "SH-05 up ignores a record whose sbx-local/<f> is missing" {
@@ -334,7 +285,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $stderr != *stale* ]]
-  [ "$(compose_var SBX_SQUID_CONF)" = "$BASE/squid.conf" ]
+  created_opt proxy mount | grep -q "source=$BASE/squid.conf,"
 }
 
 @test "SH-05 config validate warns about a record whose sbx-local/<f> is missing" {
@@ -363,7 +314,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   assert_error_hint "sbx-local/squid.conf overrides the base without a SHADOWS record" \
     "remove it, or move it away, run '$RUN_HINT shadow squid.conf', and copy your changes back"
-  log_lacks 'docker-compose up'
+  no_change
 }
 
 @test "SH-06 extra files and folders in sbx-local/ are allowed" {
@@ -387,10 +338,10 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   rm "$LOCAL/.ancestor/squid.conf"
   sbx diff squid.conf
   assert_runtime_error "squid.conf is not shadowed"
-  make_shadow compose.yaml
-  rm "$LOCAL/compose.yaml"
-  sbx diff compose.yaml
-  assert_runtime_error "compose.yaml is not shadowed"
+  make_shadow acceptance.sh
+  rm "$LOCAL/acceptance.sh"
+  sbx diff acceptance.sh
+  assert_runtime_error "acceptance.sh is not shadowed"
 }
 
 @test "DF-02 DF-03 diff of an unchanged shadow prints the file and exits 0" {
@@ -588,7 +539,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
 }
 
 @test "CM-09 errors of several steps are all reported" {
-  edit_base compose.podman.yaml '# edited'
+  edit_base acceptance.sh '# edited'
   make_shadow squid.conf
   rm "$LOCAL/.ancestor/squid.conf"
   set_key project stale_shadow maybe
@@ -599,230 +550,101 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [[ $output != *"local files OK"* ]]
 }
 
-# --- invariant checks (IV, AC7) ---
+# --- the walls of the containers (IV-01, LY-05, AD-97) ---
 
-@test "IV-01 up checks the merged config of the effective compose files" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  make_shadow compose.yaml
+@test "IV-01 up gives both containers no rights, and the agent no network" {
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q "^docker-compose config --format json | COMPOSE_FILE=$LOCAL/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml:/" "$STUB_LOG"
-  assert_order '^docker-compose config --format json' '^docker-compose up'
+  local r
+  for r in agent proxy; do
+    [ "$(created_opt $r cap-drop)" = all ]
+    [ "$(created_opt $r security-opt)" = no-new-privileges ]
+    [ "$(created_opt $r http-proxy)" = false ]
+    ! created $r | grep -Eq '^--(cap-add|privileged|device|pid|ipc|publish)' || { created $r >&2; return 1; }
+  done
+  [ "$(created_opt agent network)" = none ]
+  [ "$(created_opt agent user)" = 1000:1000 ]
+  [ "$(created_opt agent userns)" = keep-id:uid=1000,gid=1000 ]
+  [ "$(created_opt proxy network)" = demo.proxy ]
+  [ "$(created_opt proxy user)" = 13:13 ]
+  # the proxy is no user of the host: a way out of it gives nothing
+  [ "$(created_opt proxy userns)" = host ]
+  created proxy | grep -qx -- --read-only
+  created proxy | grep -qx -- --read-only-tmpfs=false
+  [ "$(created_opt proxy tmpfs | tr '\n' ' ')" = '/tmp /dev/shm:size=64m ' ]
 }
 
-@test "IV-02 IV-03 AC7 an agent network_mode other than none refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_network_host
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent network_mode is 'host', not none"
-  # IV-03 with HN-01: the refusal line, then its hint line, end stderr
-  [ "$(tail -n 2 <<<"$stderr" | head -n 1)" = 'sbxctr.sh: error: refusing to start' ] ||
-    { echo "$stderr" >&2; return 1; }
-  [[ $(tail -n 1 <<<"$stderr") == "hint: "* ]]
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 IV-02 AD-75 an agent cap_add refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_cap_add '[NET_ADMIN]'
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent cap_add adds NET_ADMIN"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-02 AD-75 cap_add names every added capability, comma-separated" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_cap_add '[NET_ADMIN, SYS_PTRACE]'
-  sbx config validate
-  [ "$status" -eq 1 ]
-  grep -Eq " Error (invariant: )?(agent )?(cap_add )?(adds )?NET_ADMIN, ?SYS_PTRACE\$" <<<"$output" ||
-    { echo "$output" >&2; return 1; }
-}
-
-@test "IV-01 an empty agent cap_add passes" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_cap_add '[]'
+@test "IV-01 LY-05 the containers mount only their folders" {
+  mkdir -p mnt-home/.claude mnt-home/.config/gh
+  set_mounts .claude .config/gh:/home/vscode/.config/gh:ro,Z
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $stderr != *cap_add* ]]
+  [ "$(created_opt agent mount)" = "type=bind,source=$DEMO/mnt-workspaces,target=/workspaces
+type=bind,source=$DEMO/mnt-home/.claude,target=/home/vscode/.claude
+type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,relabel=private" ]
+  [ "$(created_opt proxy mount)" = "type=bind,source=$BASE/squid.conf,target=/config/squid.conf,ro" ]
 }
 
-@test "IV-04 AC7 up --unsafe warns about the failed check and starts" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_network_host
-  sbx up --unsafe
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q "warning: .*agent network_mode is 'host', not none" <<<"$stderr"
-  stderr_has_line "sbxctr.sh: warning: --unsafe: starting despite failed invariant checks"
-  log_has 'docker-compose up'
-}
-
-@test "IV-02 an agent cap_drop without ALL refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_cap_drop_net_raw
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent cap_drop does not contain ALL"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-02 a bind mount of ../sbx-local into the agent refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_bind ../sbx-local
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $LOCAL, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 a mounts-file entry of a file in sbx-base/ refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  make_shadow compose.mounts.yaml
-  printf 'services:\n  agent:\n    volumes:\n      - "../sbx-base/squid.conf:/home/vscode/squid.conf:ro"\n' >"$MOUNTS_FILE"
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $BASE/squid.conf, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 a mounts-file entry of the project root refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  make_shadow compose.mounts.yaml
-  printf 'services:\n  agent:\n    volumes:\n      - "..:/home/vscode/proj"\n' >"$MOUNTS_FILE"
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $DEMO, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 a bind mount of / refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_bind /
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts /, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 a bind mount of sbxctr.toml refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_bind ../sbxctr.toml
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $DEMO/sbxctr.toml, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 a mounts-file entry of the user config folder refuses up" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  mkdir -p "$XDG_CONFIG_HOME/sbxctr"
-  make_shadow compose.mounts.yaml
-  printf 'services:\n  agent:\n    volumes:\n      - "%s:/home/vscode/cfg:ro"\n' "$XDG_CONFIG_HOME/sbxctr" >"$MOUNTS_FILE"
-  sbx up
-  [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invariant: agent mounts $XDG_CONFIG_HOME/sbxctr, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 sources are compared after realpath" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  ln -s "$BASE" "$TMP/base-link"
-  agent_bind "$TMP/base-link"
-  sbx up
-  [ "$status" -eq 1 ]
-  grep -q "^sbxctr\.sh: error: invariant: agent mounts .*, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config$" <<<"$stderr"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-01 config validate reports a failed invariant as an error" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_network_host
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_status "invariants Error agent network_mode is 'host', not none" \
-    "fix the compose files in sbx-local/"
-}
-
-# Makes docker-compose config fail with two lines of error output; the last
-# one holds '; run', which must not be split into the hint
-config_fails() {
-  export STUB_CONFIG_RC=1
-  export STUB_CONFIG_ERR='time=x level=warning msg="ignored"
-service "agent": variable X is missing; run it with X set'
-  CONFIG_ERR_LINE='docker-compose config failed: service "agent": variable X is missing; run it with X set'
-}
-readonly OLD_BASE_HINT="sbx-base/ may be older than this sbxctr; run '$RUN_HINT update --base'"
-
-@test "CM-09 O99 config validate without docker-compose or jq names the fix" {
-  local path=$PATH t
-  for t in docker-compose $(! is_script || echo jq); do
-    PATH=$path
-    hide_command "$t"
-    sbx config validate
-    [ "$status" -eq 1 ]
-    output_has_status "invariants Error $t not found" "install it; '$RUN_HINT doctor' lists the required tools" ||
-      { echo "$t: $output$stderr" >&2; return 1; }
-    [ -z "$stderr" ] || { echo "$t: $stderr" >&2; return 1; }
+@test "IV-01 a container that Podman makes with other walls is removed and never starts" {
+  local row filter want role
+  for row in 'agent|.[0].EffectiveCaps = ["CAP_KILL"]|it has the capabilities CAP_KILL' \
+    'agent|.[0].BoundingCaps = ["CAP_CHOWN"]|it has the capabilities CAP_CHOWN' \
+    'agent|.[0].HostConfig.SecurityOpt = []|it can gain privileges' \
+    'agent|.[0].HostConfig.Privileged = true|it is privileged' \
+    'agent|if .[0].HostConfig.NetworkMode == "none" then .[0].HostConfig.NetworkMode = "bridge" else . end|its network is '"'bridge', not none" \
+    'agent|if .[0].Config.User == "1000:1000" then .[0].Config.User = "0:0" else . end|its user is '"'0:0', not 1000:1000" \
+    'agent|.[0].Image = "x"|it has another image' \
+    'agent|.[0].HostConfig.PidMode = "host"|it shares the processes or the memory of the host' \
+    'agent|.[0].HostConfig.Devices = [{}]|it has devices of the host' \
+    'proxy|.[0].HostConfig.UsernsMode = "private"|its users are mapped in another way' \
+    'agent|.[0].Mounts += [{Type: "bind", Name: "", Source: "/etc", Destination: "/x", RW: false}]|it mounts /etc at /x' \
+    'proxy|.[0].Mounts[0].RW = true|it can write /config/squid.conf' \
+    'proxy|.[0].HostConfig.ReadonlyRootfs = false|its root file system is writable'; do
+    IFS='|' read -r role filter want <<<"$row"
+    sbx down
+    : >"$STUB_LOG"
+    STUB_WALLS=$filter sbx up
+    [ "$status" -eq 1 ] || { echo "$row: status $status" >&2; return 1; }
+    [[ $stderr == *"without the settings of the sandbox: $want; it is removed"* ]] || { echo "$row: $stderr" >&2; return 1; }
+    [ ! -e "$STUB_LOG.ctr/c/demo.agent" ] && log_lacks 'podman start demo.agent' || { echo "$row" >&2; return 1; }
   done
 }
 
-@test "IV-03 O99 the refusal of up has the fix of config validate as its hint" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  agent_network_host
+@test "IV-02 a container that was not checked never gets its name and never starts" {
+  # the check itself fails
+  STUB_FAIL=inspect sbx up
+  assert_runtime_error 'cannot read the settings of demo.proxy: stub: inspect failed'
+  [ -z "$(ls "$STUB_LOG.ctr/c")" ]
+  # a crash between create and the check leaves one behind, with other walls
   sbx up
-  [ "$status" -eq 1 ]
-  next_hint 'sbxctr.sh: error: refusing to start' \
-    "fix the compose files in sbx-local/" "$stderr"
-  # a hint never proposes to skip the checks
-  [[ $stderr != *--unsafe* ]]
-}
-
-@test "IV-05 a failing docker-compose config stops up with Compose's last error line" {
-  config_fails
-  sbx up
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $CONFIG_ERR_LINE
-hint: $OLD_BASE_HINT" ] || { echo "$stderr" >&2; return 1; }
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-05 a failing docker-compose config stops proxy-restart the same way" {
-  config_fails
-  sbx proxy-restart
-  assert_error_hint "$CONFIG_ERR_LINE" "$OLD_BASE_HINT"
-  log_lacks 'docker-compose up'
-}
-
-@test "IV-05 a docker-compose config that fails without a message has no empty details" {
-  export STUB_CONFIG_RC=1 STUB_CONFIG_ERR=''
-  sbx up
-  assert_error_hint "docker-compose config failed" "$OLD_BASE_HINT"
-}
-
-@test "IV-05 O99 config validate reports a failing docker-compose config with the hint" {
-  config_fails
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_status "invariants Error $CONFIG_ERR_LINE" "$OLD_BASE_HINT"
-  [ -z "$stderr" ] || { echo "$stderr" >&2; return 1; }
-}
-
-@test "IV-05 the message names a variable that sbxctr does not export" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  make_shadow compose.yaml
-  printf 'x-new: ${SBX_NEW_VARIABLE:?}\n' >>"$LOCAL/compose.yaml"
-  sbx up
-  [ "$status" -eq 1 ]
-  grep -q '^sbxctr\.sh: error: docker-compose config failed: .*SBX_NEW_VARIABLE' <<<"$stderr" ||
-    { echo "$stderr" >&2; return 1; }
-}
-
-@test "IV-06 with the broker off the check gets the broker placeholders" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+  sbx stop
+  mv "$STUB_LOG.ctr/c/demo.agent" "$STUB_LOG.ctr/c/demo.agent.new"
+  : >"$STUB_LOG"
+  sbx start
+  assert_error_hint 'container demo.agent does not exist' "run '$RUN_HINT up'"
+  log_lacks 'podman start demo.agent'
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq '^SBXI_GH_APPS_CLIENT_ID=.+' "$STUB_LOG.env.config"
-  grep -Eq '^SBXI_GH_APPS_TOKEN_REPOS=.+' "$STUB_LOG.env.config"
+  assert_order '^podman rm --force --volumes --ignore demo.agent.new$' '^podman create --name=demo.agent.new ' \
+    '^podman inspect --type=container demo.agent.new$' '^podman rename demo.agent.new demo.agent$' '^podman start demo.agent$'
+  # down removes such a leftover, too
+  mv "$STUB_LOG.ctr/c/demo.agent" "$STUB_LOG.ctr/c/demo.agent.new"
+  sbx down
+  [ -z "$(ls "$STUB_LOG.ctr/c")" ]
+}
+
+@test "LY-05 a mount folder that leads to the config of the sandbox is refused" {
+  local d
+  for d in "$DEMO" "$LOCAL" "$HOME/.config/sbxctr"; do
+    mkdir -p "$d"
+    rm -rf mnt-home
+    ln -s "$d" mnt-home
+    sbx up
+    assert_error_hint "mnt-home/ is $d, which contains or is inside the config of the sandbox" \
+      'make it a folder of its own' || { echo "$d" >&2; return 1; }
+    sbx config validate
+    [ "$status" -eq 1 ]
+    output_has_error "mnt-home/ is $d, which contains or is inside the config of the sandbox"
+  done
+  no_change
 }

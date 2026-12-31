@@ -86,8 +86,6 @@ Linux (all cells):
 - apt: `bats`, `parallel`, `uidmap`, `age`, `zsh`, `nftables`, `socat`, `jq`, `openssl`, `python3` (macOS ships zsh); GNU `parallel` lets bats run tests in parallel (G5)
 - then the apt column of the dependency manifest (see below)
 - the install runs in a child shell with `set -E` and an `ERR` trap that prints `gh-test-install: failed at line <n>: <command>` to stderr, so a failing step is never silent
-- the token reaches only the `gh api` call of `docker-compose` (passed as `GH_TEST_API_TOKEN`, not `GH_TOKEN`), never Homebrew or apt
-- `docker-compose`: the standalone binary of the latest release of `docker/compose` (resolved through `gh api repos/docker/compose/releases/latest`), asset `docker-compose-linux-x86_64` or `docker-compose-linux-aarch64`, checked against the release `checksums.txt`, installed to `/usr/local/bin/docker-compose`
 
 Linux podman cells:
 - Homebrew on Linux: installed when `brew` is missing; then `brew install podman` (latest; Ubuntu ships an older one)
@@ -103,14 +101,14 @@ Linux podman cells:
   - user units `~/.config/systemd/user/podman.socket` (ListenStream `%t/podman/podman.sock`) and `podman.service` (ExecStart the Homebrew `podman system service --time=0`, Environment `PATH` with the Homebrew `bin` first), Environment `CONTAINERS_CONF_OVERRIDE`, then `systemctl --user daemon-reload`
   - lingering for the runner user and `XDG_RUNTIME_DIR=/run/user/<uid>` exported through `$GITHUB_ENV` when not set
 - diagnostics (errors ignored): the network backend and its version from `podman info`, and the firewall driver
-- checks: `podman --version` resolves to the Homebrew binary; `podman info` succeeds rootless; `systemctl --user start podman.socket`, then through `podman --url unix://$XDG_RUNTIME_DIR/podman/podman.sock` a `network create gh-test-smoke` and `run --rm --network gh-test-smoke docker.io/library/busybox true` (the netavark bridge path, as `docker-compose` uses it) succeed, and the network is removed; any failure fails the install with a clear message
+- checks: `podman --version` resolves to the Homebrew binary; `podman info` succeeds rootless; `systemctl --user start podman.socket`, then through `podman --url unix://$XDG_RUNTIME_DIR/podman/podman.sock` a `network create gh-test-smoke` and `run --rm --network gh-test-smoke docker.io/library/busybox true` (the netavark bridge path, as the proxy uses it) succeed, and the network is removed; any failure fails the install with a clear message
 
 Linux docker cells:
 - remove the image's `moby-*` packages (finding none is not an error), add Docker's apt repository for the runner's Ubuntu codename, install `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin`, start the service, and add the runner user to group `docker`
 - check: `sudo docker info` succeeds
 
 macOS (`none`):
-- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core parallel docker-compose age socat jq openssl@3 python3`, then the brew column of the dependency manifest
+- `brew install bash coreutils findutils gnu-sed gnu-getopt bats-core parallel age socat jq openssl@3 python3`, then the brew column of the dependency manifest
 - the install puts the Homebrew `bin` folder, the `gnu-getopt` and `openssl@3` `bin` folders, and the `gnubin` folders (`$(brew --prefix)/opt/<tool>/libexec/gnubin` for `coreutils`, `findutils`, and `gnu-sed`) first on `PATH`, in this order of precedence: `gnubin` folders, `$(brew --prefix openssl@3)/bin`, `$(brew --prefix gnu-getopt)/bin`, Homebrew `bin`, system folders
 - `gnu-getopt` is keg-only: the install also puts `$(brew --prefix gnu-getopt)/bin` on `PATH`, ahead of the Homebrew `bin`, so `getopt -T` exits 4 as `sbxctr.sh`, the reference, requires (`docs/spec-cli.md`, PR-03)
 - `openssl@3` is keg-only: the install also puts `$(brew --prefix openssl@3)/bin` on `PATH`, ahead of the Homebrew `bin`, so `openssl` is version 3 even when Homebrew links another version
@@ -128,7 +126,7 @@ Dependency manifest (all cells):
 - a missing file prints nothing and exits 0 (branches from before the manifest)
 - Linux installs the apt column with `apt-get install -y`; macOS installs the brew column with `brew install`; each after the fixed list
 
-Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, docker-compose, parallel, and, where installed, podman and docker.
+Every run writes `$RUNNER_TEMP/gh-test-versions.txt` with one `name: version` line each for: os, arch, bash, git, bats, parallel, and, where installed, podman and docker.
 On Linux it also records `coreutils` (the installed `coreutils-from-*` package), `timeout` (the first line of `timeout --version`), and `timeout-path` (`readlink -f` of `timeout`), so a report shows whether GNU or uutils ran the tests.
 On every cell (Linux and macOS), only when the install succeeded, the script then checks in the parent shell, after Homebrew and the GNU tools are back on `PATH`, that `bats`, `parallel`, `timeout`, `age`, `socat`, `jq`, `openssl`, and `python3` are on `PATH`; a missing tool fails the install with `required tool missing: <name>`.
 A failed install exits non-zero; `gh-test-run.sh` still runs and reports status `error` for the cell (G5).
@@ -233,7 +231,7 @@ These tests need containers, so they are exempt on the `macos` cell:
 
 | exempt on `macos` | what stays unverified on macOS |
 |---|---|
-| `tests/live` | `keep` with real containers, and the proxy image: certificate checks, rights, tokens, logs |
+| `tests/live` | the life cycle and `keep` with real containers, and the proxy image: certificate checks, rights, tokens, logs |
 | the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
 
 - Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
