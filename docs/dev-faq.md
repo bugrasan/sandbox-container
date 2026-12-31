@@ -310,6 +310,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Words combine as a union: `/gh-test linux-arm64 podman` runs `linux-amd64:podman`, `linux-arm64:podman`, and `linux-arm64:docker`
 - The unit cells (`linux-amd64:unit`, `macos`) run bats only; the podman and docker cells run the end-to-end test only (AD-51)
 - Or open the Actions tab, pick `gh-test`, choose "Run workflow", and fill in `pr` (the PR number) and `cells`
+- For a PR against `feat/rust-port`, use this second way and pick the branch `feat/rust-port`, or run `gh workflow run gh-test.yaml --ref feat/rust-port -f pr=<n> -f cells=default`; a comment runs the scripts of `main`, which do not build the Rust binary (AD-96)
 - The comment must start with `/gh-test` as its first word; `/gh-testing` does nothing
 - Selection words are in `INSTRUCTIONS.md`, "Testing a pull request on GitHub"
 
@@ -513,6 +514,7 @@ Statements marked "unverified" or "untested" have not been run.
 - A patch or minor bump needs nothing else: CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and a dated tag, and projects on `:X` get it at their next pull
 - A major bump also changes the major in the default of `sbx-base/compose.yaml` or `sbx-base/compose.broker.yaml`, for example `ghcr.io/bugrasan/sbx-agent:2`; the check fails when the two differ, and projects get the new major with the next base snapshot
 - Check a range locally: `.github/scripts/image-checks.sh <base sha> <head sha>`
+- Images are published from `main` and from `feat/rust-port`; an image that changes on `feat/rust-port` gets a new major version, else the weekly rebuild of `main` moves `:X` back to its own version (AD-96)
 - A newly published image stays private until the owner sets it to public in the package settings on GHCR, after its first CI run; GHCR package visibility is set by the owner, not by CI
 
 **How do I test a change of the base files locally?**

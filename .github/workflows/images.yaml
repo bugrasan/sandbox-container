@@ -11,7 +11,8 @@ on:
       - .github/workflows/images.yaml
       - .github/scripts/image-checks.sh
   push:
-    branches: [main]
+    # Both branches publish (AD-96)
+    branches: [main, feat/rust-port]
     paths:
       - "images/**"
       - sbx-base/compose.yaml
@@ -25,7 +26,7 @@ on:
 
 permissions: {}
 
-# A new PR push cancels the older PR run; main runs one after the other
+# A new PR push cancels the older PR run; a branch runs one after the other
 concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -36,7 +37,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # gh run list: the last successful run on main
+      # gh run list: the last successful run on the branch
       actions: read
     outputs:
       images: ${{ steps.changed.outputs.images }}
@@ -60,13 +61,17 @@ jobs:
             base=$PR_BASE
           else
             # RL-06: a run that publishes checks every change since the last
-            # successful run on main, so a failed, replaced (concurrency
+            # successful run on its branch, so a failed, replaced (concurrency
             # keeps one pending run), or scheduled run publishes no unchecked
-            # change and builds every image changed since then
-            base=$(gh run list -R "$REPO" -w images.yaml -b main -s success \
-              -L 50 --json headSha,event \
-              -q 'map(select(.event != "pull_request"))[0].headSha // ""') ||
-              base=
+            # change and builds every image changed since then. The first run
+            # of a branch starts at the last successful run on main
+            for branch in "$GITHUB_REF_NAME" main; do
+              base=$(gh run list -R "$REPO" -w images.yaml -b "$branch" \
+                -s success -L 50 --json headSha,event \
+                -q 'map(select(.event != "pull_request"))[0].headSha // ""') ||
+                base=
+              [[ -z $base ]] || break
+            done
           fi
           # No successful run yet, or a force push dropped its commit from
           # the history: check against the parent of head instead
@@ -121,10 +126,11 @@ jobs:
             schedule | workflow_dispatch) build=true ;;
             *) [[ " $CHANGED " == *" $IMAGE "* ]] && build=true || build=false ;;
           esac
-          # Only main publishes; a PR or a dispatch on another branch builds
+          # Only main and feat/rust-port publish; a PR or a dispatch on another
+          # branch builds
           push=false
           if [[ $build == true && $EVENT != pull_request &&
-            $REF == refs/heads/main ]]; then
+            ($REF == refs/heads/main || $REF == refs/heads/feat/rust-port) ]]; then
             push=true
           fi
           echo "build=$build" >>"$GITHUB_OUTPUT"

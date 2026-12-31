@@ -132,7 +132,7 @@ TD-10 is a workaround for an upstream defect and links it.
 
 ## TD-15 – `images.yaml` falls back to the parent of head on an API error (F8)
 
-- A publishing run of `images.yaml` checks the range from the head of the last successful run on `main` (RL-06 in `spec-layout-v2.md`)
+- A publishing run of `images.yaml` checks the range from the head of the last successful run on its branch (RL-06 in `spec-layout-v2.md`)
 - When `gh run list` fails, the workflow uses the parent of head, so it checks and builds only the changes of the last commit
 - An image change in an earlier commit of the same push then stays unpublished until a later run
 - Why accepted: the weekly scheduled run and `workflow_dispatch` rebuild and push every image, and the workflow prints a notice with the base it used
