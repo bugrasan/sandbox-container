@@ -367,7 +367,8 @@ calls() {
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(calls)" = 'create,start proxy,create,start agent' ] || { calls >&2; return 1; }
-  assert_order '^podman network create --ignore --label=sbxctr.project=demo demo.proxy$' \
+  assert_order '^podman network create --ignore --label=sbxctr.project=demo --opt=isolate=strict demo.proxy$' \
+    '^podman network create --ignore --label=sbxctr.project=demo --internal --disable-dns demo.agent$' \
     '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$' '^proxy-health: healthy$' \
     '^podman create --name=demo.agent.new ' '^podman start demo.agent$'
   [ "$(created_opt agent label)" = "$(printf 'sbxctr.%s\n' project=demo role=agent "root=$DEMO" \
@@ -443,7 +444,7 @@ calls() {
   assert_runtime_error 'cannot start demo.proxy: stub: start failed'
 }
 
-@test "pm: stop and down end the agent before the proxy; down also removes the network" {
+@test "pm: stop and down end the agent before the proxy; down also removes the networks" {
   "$SCRIPT" up
   : >"$STUB_LOG"
   run "$SCRIPT" pm stop
@@ -458,12 +459,18 @@ calls() {
   run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   assert_order '^podman rm --force --volumes demo.agent$' '^podman rm --force --volumes demo.proxy$' \
-    '^podman network rm demo.proxy$'
+    '^podman network rm demo.agent$' '^podman network rm demo.proxy$'
   : >"$STUB_LOG"
   run "$SCRIPT" pm down
   [ "$status" -eq 0 ]
   no_change
   log_lacks 'podman network rm'
+}
+
+@test "pm: a network that cannot be made leaves the containers alone" {
+  STUB_FAIL=network:agent run --separate-stderr "$SCRIPT" up
+  assert_runtime_error 'cannot create the network demo.agent: stub: network create failed'
+  no_change
 }
 
 @test "pm: start starts the proxy first, and names up without containers" {

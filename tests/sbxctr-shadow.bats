@@ -552,7 +552,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
 
 # --- the walls of the containers (IV-01, LY-05, AD-97) ---
 
-@test "IV-01 up gives both containers no rights, and the agent no network" {
+@test "IV-01 up gives both containers no rights, and the agent only its own network" {
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local r
@@ -562,10 +562,10 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
     [ "$(created_opt $r http-proxy)" = false ]
     ! created $r | grep -Eq '^--(cap-add|privileged|device|pid|ipc|publish)' || { created $r >&2; return 1; }
   done
-  [ "$(created_opt agent network)" = none ]
+  [ "$(created_opt agent network)" = demo.agent:ip=10.89.1.3 ]
   [ "$(created_opt agent user)" = 1000:1000 ]
   [ "$(created_opt agent userns)" = keep-id:uid=1000,gid=1000 ]
-  [ "$(created_opt proxy network)" = demo.proxy ]
+  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.1.2' ]
   [ "$(created_opt proxy user)" = 13:13 ]
   # the proxy is no user of the host: a way out of it gives nothing
   [ "$(created_opt proxy userns)" = host ]
@@ -591,7 +591,8 @@ type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,rel
     'agent|.[0].BoundingCaps = ["CAP_CHOWN"]|it has the capabilities CAP_CHOWN' \
     'agent|.[0].HostConfig.SecurityOpt = []|it can gain privileges' \
     'agent|.[0].HostConfig.Privileged = true|it is privileged' \
-    'agent|if .[0].HostConfig.NetworkMode == "none" then .[0].HostConfig.NetworkMode = "bridge" else . end|its network is '"'bridge', not none" \
+    'agent|.[0].HostConfig.NetworkMode = "host"|its network mode is host' \
+    'agent|.[0].NetworkSettings.Networks.podman = {}|its networks are '"'demo." \
     'agent|if .[0].Config.User == "1000:1000" then .[0].Config.User = "0:0" else . end|its user is '"'0:0', not 1000:1000" \
     'agent|.[0].Image = "x"|it has another image' \
     'agent|.[0].HostConfig.PidMode = "host"|it shares the processes or the memory of the host' \
@@ -605,9 +606,63 @@ type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,rel
     : >"$STUB_LOG"
     STUB_WALLS=$filter sbx up
     [ "$status" -eq 1 ] || { echo "$row: status $status" >&2; return 1; }
-    [[ $stderr == *"without the settings of the sandbox: $want; it is removed"* ]] || { echo "$row: $stderr" >&2; return 1; }
+    [[ $stderr == *"without the settings of the sandbox: $want"*'; it is removed'* ]] || { echo "$row: $stderr" >&2; return 1; }
     [ ! -e "$STUB_LOG.ctr/c/demo.agent" ] && log_lacks 'podman start demo.agent' || { echo "$row" >&2; return 1; }
   done
+}
+
+@test "IV-07 a network of another kind stops up before a container uses it" {
+  local row filter want net
+  for row in 'agent|.[0].internal = false|it has a way out' \
+    'agent|.[0].dns_enabled = true|it resolves names' \
+    'agent|.[0].labels = {}|it was not made for this project' \
+    'agent|.[0].subnets = [{subnet: "fd00::/64"}]|it has not one IPv4 subnet with room for two containers' \
+    'proxy|.[0].options = {}|other containers of the host reach it' \
+    'proxy|.[0].internal = true|it has no way out'; do
+    IFS='|' read -r net filter want <<<"$row"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$row: $stderr" >&2; return 1; }
+    : >"$STUB_LOG"
+    # the stub shows both networks through the filter, so it names the kind
+    [ "$net" = agent ] && filter="if .[0].internal then $filter else . end" ||
+      filter="if .[0].internal then . else $filter end"
+    STUB_NET=$filter sbx up
+    assert_error_hint "the network demo.$net is not one of the sandbox: $want" \
+      "run '$RUN_HINT down' and '$RUN_HINT up'; if it stays, see 'podman network rm'"
+    no_change
+    sbx down
+    [ -z "$(ls -d "$STUB_LOG".ctr/net.* 2>/dev/null)" ] || return 1
+  done
+}
+
+@test "IV-07 down keeps a network that only has the name" {
+  mkdir -p "$STUB_LOG.ctr"
+  echo '10.1.1.0/24 create --label=other=x demo.agent ' >"$STUB_LOG.ctr/net.demo.agent"
+  sbx down
+  [ "$status" -eq 0 ]
+  [ -e "$STUB_LOG.ctr/net.demo.agent" ]
+}
+
+@test "AD-100 the agent gets the address of the proxy, and nothing else as a proxy" {
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(created_opt agent env)" = "HOME=/home/vscode
+HTTPS_PROXY=http://10.89.1.2:3128
+https_proxy=http://10.89.1.2:3128
+HTTP_PROXY=http://10.89.1.2:3128
+http_proxy=http://10.89.1.2:3128
+NO_PROXY=localhost,127.0.0.1,::1
+no_proxy=localhost,127.0.0.1,::1
+ALL_PROXY=
+all_proxy=
+FTP_PROXY=
+ftp_proxy=
+NODE_USE_ENV_PROXY=1
+DISABLE_TELEMETRY=1
+DISABLE_ERROR_REPORTING=1" ]
+  [ -z "$(created_opt proxy env)" ]
+  # the health check asks where the agent connects
+  [ "$(created_opt proxy health-cmd)" = '["bash","-c",": </dev/tcp/10.89.1.2/3128"]' ]
 }
 
 @test "IV-02 a container that was not checked never gets its name and never starts" {
