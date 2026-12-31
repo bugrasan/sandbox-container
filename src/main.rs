@@ -1,6 +1,7 @@
 //! sbxctr manages sandbox projects: a hardened agent container with a proxy. See
 //! docs/port-map.md for the modules
 
+mod age;
 mod app;
 mod base;
 mod ca;
@@ -20,9 +21,11 @@ mod mounts;
 mod network;
 mod pm;
 mod proxy;
+mod services;
 mod shadow;
 mod show;
 mod sys;
+mod tokens;
 mod ui;
 mod update;
 
@@ -72,6 +75,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
             ConfigCmd::Validate(a) => app.config_validate(a),
             ConfigCmd::Mounts(a) => app.config_mounts(a),
             ConfigCmd::Ca(a) => app.config_ca(a),
+            ConfigCmd::Tokens(a) => app.config_tokens(a),
         },
         Cmd::Pm { cmd } => app.podman(cmd),
         Cmd::Run(cmd) => app.run_runtime(cmd),

@@ -15,6 +15,7 @@ use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
 use crate::proxy::ProxyFiles;
 use crate::sys::{self, env, re, real};
+use crate::tokens::{self, Tokens};
 use crate::ui::Kind;
 
 /// The labels of a container; the first one also of a network
@@ -83,8 +84,10 @@ pub struct Spec {
     networks: Vec<(String, Option<Ipv4Addr>)>,
     /// A read-only root file system with these folders in memory
     memory: &'static [&'static str],
-    env: Vec<(&'static str, String)>,
+    env: Vec<(String, String)>,
     binds: Vec<Bind>,
+    /// The name of a volume, mounted read-only, and its place
+    volume: Option<(String, &'static str)>,
     /// A hash of the mounted files that the container reads only at its start; the
     /// mounts themselves name only the paths
     contents: String,
@@ -127,6 +130,11 @@ impl Spec {
         }
         o.extend(self.env.iter().map(|(k, v)| format!("--env={k}={v}")));
         o.extend(self.binds.iter().map(|b| format!("--mount={}", b.option())));
+        o.extend(
+            self.volume.iter().map(|(name, target)| {
+                format!("--mount=type=volume,source={name},target={target},ro")
+            }),
+        );
         if !self.workdir.is_empty() {
             o.push(format!("--workdir={}", self.workdir));
         }
@@ -256,6 +264,15 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     for m in i.mounts.iter().flatten() {
         // a volume that the image asks for has a random name and is empty
         let own = m.r#type == "volume" && re!("^[0-9a-f]{64}$").is_match(&m.name);
+        let volume = spec.volume.as_ref().is_some_and(|(name, target)| {
+            m.r#type == "volume" && m.name == *name && m.destination == *target
+        });
+        if volume {
+            if m.writable {
+                out.push(format!("it can write {}", m.destination));
+            }
+            continue;
+        }
         let asked = spec.binds.iter().find(|b| {
             m.r#type == "bind" && b.target == m.destination && real(&b.source) == real(&m.source)
         });
@@ -279,7 +296,7 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
 }
 
 /// podman with these arguments and without input
-fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Command {
+pub fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Command {
     let mut c = Command::new("podman");
     c.args(args).stdin(Stdio::null());
     c
@@ -388,6 +405,26 @@ fn image_id(reference: &str) -> Result<Option<String>> {
     Ok((o.code == 0).then(|| o.out.trim().to_string()))
 }
 
+/// The variables that sbxctr sets in the agent, for a proxy with this address
+pub fn agent_env(proxy: &str) -> Vec<(String, String)> {
+    let proxy = format!("http://{proxy}:{PROXY_PORT}");
+    // empty values override what the image or containers.conf sets
+    let mut env: Vec<(&str, &str)> = vec![("HOME", crate::mounts::AGENT_HOME)];
+    env.extend(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(|k| (k, &*proxy)));
+    env.extend(["NO_PROXY", "no_proxy"].map(|k| (k, "localhost,127.0.0.1,::1")));
+    env.extend(["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"].map(|k| (k, "")));
+    env.extend(
+        [
+            "NODE_USE_ENV_PROXY",
+            "DISABLE_TELEMETRY",
+            "DISABLE_ERROR_REPORTING",
+        ]
+        .map(|k| (k, "1")),
+    );
+    env.extend(ca::AGENT_ENV);
+    env.into_iter().map(|(k, v)| (k.into(), v.into())).collect()
+}
+
 impl App {
     pub fn container(&self, role: &str) -> String {
         format!("{}.{role}", self.name)
@@ -447,7 +484,7 @@ impl App {
     }
 
     /// `image` is the ID of the image on this machine
-    fn agent_spec(&self, image: String, at: &Addresses) -> Result<Spec> {
+    fn agent_spec(&self, image: String, at: &Addresses, t: &Tokens) -> Result<Spec> {
         let mut binds = vec![Bind {
             source: self.ws_dir(),
             target: "/workspaces".into(),
@@ -455,25 +492,8 @@ impl App {
         }];
         binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
-        let proxy = format!("http://{}:{PROXY_PORT}", at.proxy);
-        // empty values override what the image or containers.conf sets
-        let mut env: Vec<(&str, String)> = vec![("HOME", crate::mounts::AGENT_HOME.into())];
-        env.extend(
-            ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(|k| (k, proxy.clone())),
-        );
-        env.extend(["NO_PROXY", "no_proxy"].map(|k| (k, "localhost,127.0.0.1,::1".into())));
-        env.extend(
-            ["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"].map(|k| (k, String::new())),
-        );
-        env.extend(
-            [
-                "NODE_USE_ENV_PROXY",
-                "DISABLE_TELEMETRY",
-                "DISABLE_ERROR_REPORTING",
-            ]
-            .map(|k| (k, "1".into())),
-        );
-        env.extend(ca::AGENT_ENV.map(|(k, v)| (k, v.into())));
+        let mut env = agent_env(&at.proxy.to_string());
+        env.extend(t.env().cloned());
         Ok(Spec {
             role: AGENT,
             image,
@@ -485,6 +505,7 @@ impl App {
             memory: &[],
             env,
             binds,
+            volume: None,
             contents: String::new(),
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
@@ -494,6 +515,7 @@ impl App {
     }
 
     fn proxy_spec(&self, image: String, at: &Addresses, files: &ProxyFiles) -> Result<Spec> {
+        let tokens = files.token_hosts.is_some();
         let mut binds = vec![ca::proxy_bind()];
         binds.extend(files.binds(&self.root, ""));
         Ok(Spec {
@@ -511,6 +533,7 @@ impl App {
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
+            volume: tokens.then(|| (self.token_volume(), tokens::TARGET)),
             contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
@@ -721,8 +744,8 @@ impl App {
 
     /// Lets Squid read its files in a container without network, with the walls and
     /// mounts of `spec`; `files` are mounted instead of the files at their places.
-    /// Returns what Squid refuses
-    pub fn squid_problems(&self, spec: &Spec, files: &[Bind]) -> Result<Option<String>> {
+    /// Returns whether Squid takes them, and its messages
+    pub fn squid_check(&self, spec: &Spec, files: &[Bind]) -> Result<(bool, String)> {
         let mut c = podman([
             "run",
             "--rm",
@@ -747,18 +770,27 @@ impl App {
             "/config/squid.conf",
         ]);
         let o = sys::capture(c)?;
-        Ok((o.code != 0).then_some(o.err))
+        Ok((o.code == 0, o.err))
+    }
+
+    /// What follows each start of the proxy, before the agent is used
+    fn proxy_started(&mut self, t: &Tokens) -> Result<()> {
+        self.wait_proxy()?;
+        self.load_tokens(t)
     }
 
     // --- commands ---
 
-    pub fn containers_up(&mut self, build: bool, files: &ProxyFiles) -> Result<()> {
+    pub fn containers_up(&mut self, build: bool, files: &ProxyFiles, t: &Tokens) -> Result<()> {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
         let at = self.networks()?;
         let proxy = self.proxy_spec(proxy, &at, files)?;
-        let agent = self.agent_spec(agent, &at)?;
+        let agent = self.agent_spec(agent, &at, t)?;
+        if !t.is_empty() {
+            self.ready_token_volume()?;
+        }
         let found = self.containers()?;
         // the mounted files are read at each start of the container, so other files
         // on the disk can be in use although the settings are the same
@@ -768,11 +800,11 @@ impl App {
             self.ready_proxy_files(files, &proxy)?;
         }
         self.ensure(&proxy, found.get(PROXY), !same)?;
-        self.wait_proxy()?;
+        self.proxy_started(t)?;
         self.ensure(&agent, found.get(AGENT), false)
     }
 
-    pub fn containers_start(&mut self) -> Result<()> {
+    pub fn containers_start(&mut self, t: &Tokens) -> Result<()> {
         let found = self.containers()?;
         for role in [PROXY, AGENT] {
             if !found.contains_key(role) {
@@ -783,7 +815,7 @@ impl App {
             }
         }
         self.start_one(PROXY)?;
-        self.wait_proxy()?;
+        self.proxy_started(t)?;
         self.start_one(AGENT)
     }
 
@@ -810,6 +842,7 @@ impl App {
             }
             self.remove_unchecked(role)?;
         }
+        self.remove_token_volume()?;
         self.remove_networks()
     }
 
@@ -819,7 +852,7 @@ impl App {
     }
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
-    pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
+    pub fn proxy_restart(&mut self, files: &ProxyFiles, t: &Tokens) -> Result<()> {
         let found = self.containers()?;
         if found.is_empty() {
             return Err(fail_hint(
@@ -829,9 +862,12 @@ impl App {
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
         let spec = self.proxy_spec(image, &self.networks()?, files)?;
+        if !t.is_empty() {
+            self.ready_token_volume()?;
+        }
         self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.wait_proxy()
+        self.proxy_started(t)
     }
 
     /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and
@@ -896,8 +932,9 @@ mod tests {
             keep_id: true,
             networks: vec![("d.agent".into(), Some(Ipv4Addr::new(10, 89, 1, 3)))],
             memory: &[],
-            env: vec![("A", "b c".into())],
+            env: vec![("A".into(), "b c".into())],
             binds: Vec::new(),
+            volume: None,
             contents: String::new(),
             workdir: String::new(),
             stop_timeout: 10,

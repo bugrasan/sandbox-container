@@ -1,0 +1,13 @@
+# Claude Code with a Claude subscription. The token comes from
+# 'claude setup-token', run on the host, and is valid for one year.
+
+# The file claude next to this one runs in the agent
+tool = true
+
+[env]
+CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-sbxctr-dummy"
+
+[[inject]]
+host = "api.anthropic.com"
+header = "Authorization"
+format = "Bearer {token}"

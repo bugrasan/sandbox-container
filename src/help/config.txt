@@ -16,6 +16,7 @@ Commands:
   validate  check the config, base, shadows, and mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
+  tokens    set the token of a service, such as claude, in the age file
 
 Options:
   --user       use the user file (show, path, gen, validate)

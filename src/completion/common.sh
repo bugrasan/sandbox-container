@@ -150,8 +150,11 @@ _sbxctr_pick() {
           _sbxctr_opt --update --force; _sbxctr_opt --force --update
           _sbxctr_opt --diff; _sbxctr_opt --console; _sbxctr_opt --help ;;
         ca) _sbxctr_opt --replace; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        tokens)
+          if (( n == 3 )); then _sbxctr_R+=' claude'; fi
+          _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='show path gen keys validate mounts ca --help'
+             _sbxctr_R='show path gen keys validate mounts ca tokens --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     help)
@@ -160,7 +163,7 @@ _sbxctr_pick() {
         _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart test'
       elif (( n == 3 )); then
         case $prev in
-          config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
+          config|cf) _sbxctr_R='show path gen keys validate mounts ca tokens' ;;
           pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
         esac
       fi ;;

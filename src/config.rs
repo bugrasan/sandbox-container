@@ -11,7 +11,7 @@ use crate::sys::{self, VERSION, env, home};
 
 pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
 /// S13.1: [user] only in the user file, the others in both files
-pub const SECTIONS: [&str; 4] = ["user", "project", "agent", "proxy"];
+pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "tokens"];
 
 /// The default column of a key without a default that must be set
 const REQUIRED: &str = "none, required";
@@ -248,6 +248,27 @@ pub const KEYS: &[Key] = {
             "",
             "own squid.conf that replaces the one of the proxy image; you are responsible for its rules",
         ),
+        key(
+            "use",
+            Both,
+            "tokens",
+            "",
+            "services that get a login of yours from the proxy, as a list: \"claude\", or a file services/<name>.toml next to the user config",
+        ),
+        key(
+            "file",
+            Both,
+            "tokens",
+            "~/.config/sbxctr/tokens.age",
+            "age file with the tokens; 'config tokens <service>' writes it",
+        ),
+        key(
+            "identity",
+            Both,
+            "tokens",
+            "",
+            "file with your age key for the token file (empty: a passphrase)",
+        ),
     ]
 };
 
@@ -265,6 +286,10 @@ impl Key {
     pub fn default_value(&self) -> String {
         match self.default_text() {
             d if d == REQUIRED || d == OF_IMAGE => String::new(),
+            // next to the config file, also with XDG_CONFIG_HOME
+            _ if self.section == "tokens" && self.name == "file" => {
+                format!("{}/tokens.age", sys::parent(&user_config_path()))
+            }
             d if self.is_path() => sys::expand_home(&d),
             d => d,
         }
@@ -278,7 +303,7 @@ impl Key {
     /// Keys that name a file; a relative path starts at the folder of the config
     /// file
     fn is_file(&self) -> bool {
-        ["allowed_hosts_file", "squid_file"].contains(&self.name)
+        ["allowed_hosts_file", "squid_file", "file", "identity"].contains(&self.name)
     }
 
     /// Keys for which a wrong value ends the command, as their default can open
@@ -289,7 +314,7 @@ impl Key {
 
     /// Keys that hold a list; its value is one item per line
     pub fn is_list(&self) -> bool {
-        ["mounts", "allowed_hosts"].contains(&self.name)
+        ["mounts", "allowed_hosts", "use"].contains(&self.name)
     }
 
     /// The env name (S13.3); none for a key that belongs to one project. It
@@ -297,9 +322,11 @@ impl Key {
     pub fn env_name(&self) -> Option<String> {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
-            "name" | "mounts" | "allowed_hosts" => None,
+            "name" | "mounts" | "allowed_hosts" | "use" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
+            "build" | "pull_policy" | "working_dir" | "file" | "identity" => {
+                Some(format!("SBXCTR_{sec}_{name}"))
+            }
             _ => Some(format!("SBXCTR_{name}")),
         }
     }
@@ -505,9 +532,7 @@ impl Reader<'_> {
 
     /// The line where a part of the file starts
     fn line(&self, span: Option<Range<usize>>) -> usize {
-        let start = span.map_or(0, |s| s.start).min(self.text.len());
-        let before = &self.text.as_bytes()[..start];
-        before.iter().filter(|b| **b == b'\n').count() + 1
+        sys::line_at(self.text, span.map_or(0, |s| s.start))
     }
 
     fn line_of(&self, table: &dyn TableLike, name: &str) -> usize {
@@ -653,6 +678,10 @@ fn body(scope: Scope, values: &Values) -> String {
                         "name" => String::new(),
                         "mounts" => {
                             out += "#mounts = [\".claude:/home/vscode/.claude\"]\n";
+                            continue;
+                        }
+                        "use" => {
+                            out += "#use = [\"claude\"]\n";
                             continue;
                         }
                         "allowed_hosts" => {

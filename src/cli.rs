@@ -139,6 +139,11 @@ pub enum ConfigCmd {
         override_usage = "[--replace]"
     )]
     Ca(CaArgs),
+    #[command(
+        about = "Set the token of a service in the age file of [tokens].",
+        override_usage = "<service>"
+    )]
+    Tokens(TokensArgs),
 }
 
 #[derive(Subcommand)]
@@ -390,6 +395,13 @@ pub struct CaArgs {
     pub replace: bool,
     #[command(flatten)]
     common: Common,
+}
+
+#[derive(Args)]
+pub struct TokensArgs {
+    #[command(flatten)]
+    pub con: Console,
+    pub args: Vec<String>,
 }
 
 #[derive(Args)]

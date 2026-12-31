@@ -62,6 +62,18 @@ fn host(entry: &str) -> Result<String, Message> {
     Ok(h)
 }
 
+/// The one host of `entry` in small letters; a domain with its subdomains is none
+pub fn exact(entry: &str) -> Result<String, Message> {
+    let h = host(entry)?;
+    if h.starts_with('.') {
+        return Err((
+            format!("host {} has a leading dot", quoted(entry)),
+            "name each host; a login is not for a whole domain".into(),
+        ));
+    }
+    Ok(h)
+}
+
 /// True when `host` matches everything that `other` matches
 fn covers(host: &str, other: &str) -> bool {
     match host.strip_prefix('.') {
@@ -119,7 +131,7 @@ pub fn from_file(text: &str) -> Result<Vec<String>, Vec<(usize, Message)>> {
 
 /// The text of the file for Squid
 pub fn file_text(hosts: &[String]) -> String {
-    let mut text = "# Made by sbxctr from [proxy]; do not edit\n".to_string();
+    let mut text = "# Made by sbxctr from its config files; do not edit\n".to_string();
     for h in hosts {
         text += h;
         text.push('\n');

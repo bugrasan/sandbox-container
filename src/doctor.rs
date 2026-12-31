@@ -224,6 +224,10 @@ impl App {
             self.check_tool("podman", Some(PODMAN_MIN))?;
         }
         self.check_git();
+        let tokens = !self.setting("tokens", "use").is_empty();
+        if tokens {
+            self.check_tool("age", None)?;
+        }
         if sys::is_mac() {
             self.check_mac(&runtime)?;
         } else {
@@ -233,6 +237,9 @@ impl App {
         self.check_bash();
         if sys::is_mac() {
             self.check_gnu_find()?;
+        }
+        if !tokens {
+            self.check_optional("age")?;
         }
         self.check_optional("shellcheck")?;
         self.check_optional("bats")?;
