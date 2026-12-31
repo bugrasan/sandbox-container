@@ -64,6 +64,9 @@ state() { podman ps -a --filter "name=^$P\.$1\$" --format '{{.State}}'; }
 # Field $2 (a Go template) of podman inspect of container $1
 field() { podman inspect --format "$2" "$P.$1"; }
 
+# The address of container $1 of this project in its network $2
+address() { field "$1" "{{(index .NetworkSettings.Networks \"$P.$2\").IPAddress}}"; }
+
 # The IDs of both containers
 ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 
@@ -160,8 +163,8 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 
 @test "proxy-restart checks squid.conf first, and leaves the agent alone" {
   "$SBXCTR" up
-  local before
-  before=$(ids)
+  local before ip
+  before=$(ids) ip=$(address proxy agent)
   "$SBXCTR" shadow squid.conf
   echo 'no_such_directive on' >>sbx-local/squid.conf
   run -1 "$SBXCTR" proxy-restart
@@ -172,10 +175,8 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(ids | head -n 1)" = "$(head -n 1 <<<"$before")" ]
   [ "$(ids | tail -n 1)" != "$(tail -n 1 <<<"$before")" ]
   [ "$(state proxy)" = running ]
+  [ "$(address proxy agent)" = "$ip" ]
 }
-
-# The address of container $1 of this project in its network $2
-address() { field "$1" "{{(index .NetworkSettings.Networks \"$P.$2\").IPAddress}}"; }
 
 # Status of a CONNECT to $1 from the agent through its proxy variable
 ask() {
@@ -244,7 +245,7 @@ reach() {
   [ "${got[*]}" = 'open closed closed' ] || { echo "${got[*]}" >&2; return 1; }
 }
 
-@test "AD-100 the proxy keeps its address over a restart, and when it is made new" {
+@test "AD-100 the proxy keeps its address over podman restart" {
   "$SBXCTR" up
   local ip agent
   ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
@@ -254,8 +255,13 @@ reach() {
   timeout 20 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$P.proxy"
   [ "$(address proxy agent)" = "$ip" ]
   [ "$(ask github.com:443)" = 200 ]
-  "$SBXCTR" proxy-restart
-  [ "$(address proxy agent)" = "$ip" ]
+  [ "$(field agent '{{.Id}}')" = "$agent" ]
+}
+
+@test "AD-100 the proxy keeps its address over stop and start" {
+  "$SBXCTR" up
+  local ip agent
+  ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
   "$SBXCTR" stop
   "$SBXCTR" start
   [ "$(address proxy agent)" = "$ip" ]
