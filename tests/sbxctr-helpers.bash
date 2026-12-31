@@ -608,6 +608,8 @@ assert_tty_columns() {
 #                       default healthy
 #   STUB_NO_IMAGE       words: images that are not on this machine until a pull or
 #                       build; "*" for all
+#   STUB_LOCAL_SALT     as STUB_DIGEST_SALT, for the digest that an image on this
+#                       machine has until a pull
 #   STUB_IMAGE_SALT     changes the ID of every image, as a rebuild does
 #   STUB_PULLED         "<image>" words that podman events shows as pulled in time
 #   STUB_FAIL           words of subcommands that fail, for example "start"; the
@@ -711,8 +713,18 @@ case $sub in
     for i in ${STUB_PULLED-}; do echo "$i"; done ;;
   image)
     image_here "$last" || fail "$last: image not known"
+    if [[ $* == *RepoDigests* ]]; then
+      # the digest of the last pull, else that of $STUB_LOCAL_SALT
+      d=$ctr/digest.$(printf %s "$last" | sha256sum | cut -c1-64)
+      [ -e "$d" ] || printf '%s' "$last${STUB_LOCAL_SALT-}" | sha256sum | cut -c1-64 >"$d"
+      echo "${last%:*}@sha256:$(<"$d")"
+      exit 0
+    fi
     image_id "$last" ;;
-  pull) : >"$ctr/image.$(image_id "$last")" ;;
+  pull)
+    : >"$ctr/image.$(image_id "$last")"
+    printf '%s' "$last${STUB_DIGEST_SALT-}" | sha256sum | cut -c1-64 \
+      >"$ctr/digest.$(printf %s "$last" | sha256sum | cut -c1-64)" ;;
   build)
     while (($# > 1)); do
       [ "$1" != --tag ] || : >"$ctr/image.$(image_id "$2")"

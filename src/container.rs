@@ -489,8 +489,8 @@ impl App {
         sys::must(c)
     }
 
-    pub fn pull_image(&self, i: &Image) -> Result<()> {
-        sys::must(podman(["pull", "--", &i.image]))
+    pub fn pull_image(&self, image: &str) -> Result<()> {
+        sys::must(podman(["pull", "--", image]))
     }
 
     /// Builds or pulls an image as its pull policy says (IM-03), and returns its ID
@@ -506,7 +506,7 @@ impl App {
                 None => i.pull == "always",
             };
             if (here.is_none() && i.pull != "never") || old {
-                self.pull_image(i)?;
+                self.pull_image(&i.image)?;
             }
         }
         image_id(&i.image)?.ok_or_else(|| {
@@ -833,10 +833,13 @@ impl App {
     // --- commands ---
 
     pub fn containers_up(&mut self, build: bool, files: &ProxyFiles) -> Result<()> {
+        let shared = self.is_shared();
+        if shared {
+            self.offer_shared_image()?;
+        }
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
-        let shared = self.is_shared();
         let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files);
         let renew = !shared || self.ask_renewal(&proxy, files)?;
         let own = self.owner();

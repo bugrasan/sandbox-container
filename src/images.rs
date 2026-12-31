@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -536,8 +536,13 @@ fn read_digest(answer: &str) -> Result<String, String> {
 
 /// RD-01: the digest of `reference` in its registry, with one request to Podman's
 /// API and no download. HTTP/1.0 has no chunked answers and ends with the
-/// connection
-fn image_digest(socket: &str, reference: &str) -> Result<Result<String, String>> {
+/// connection. `limit` ends the wait for a registry that does not answer
+fn image_digest(
+    socket: &str,
+    reference: &str,
+    limit: Option<Duration>,
+) -> Result<Result<String, String>> {
+    let start = Instant::now();
     if !re!("^[A-Za-z0-9][A-Za-z0-9._:/-]*$").is_match(reference) {
         return Ok(Err(format!("{reference} is not an image name")));
     }
@@ -557,7 +562,10 @@ fn image_digest(socket: &str, reference: &str) -> Result<Result<String, String>>
             Ok(0) => break,
             Ok(n) => answer.extend(&buf[..n]),
             Err(e) if [Interrupted, TimedOut, WouldBlock].contains(&e.kind()) => {
-                sys::interrupted()?
+                sys::interrupted()?;
+                if limit.is_some_and(|l| start.elapsed() > l) {
+                    return Ok(Err("the registry does not answer".into()));
+                }
             }
             Err(e) => return Err(failed(e)),
         }
@@ -624,6 +632,10 @@ impl App {
         let lock = ImageLock::read(&self.root)?;
         let mut images = Vec::new();
         for name in SERVICES {
+            if name == PROXY && self.is_shared() {
+                // no lock of a project pins it (AD-103)
+                continue;
+            }
             let mut c = Checked {
                 name,
                 state: State::Skipped,
@@ -661,7 +673,7 @@ impl App {
         let socket = self.digest_socket(alt)?;
         let mut pins = HashMap::new();
         for (name, reference) in refs {
-            match image_digest(&socket, &reference)? {
+            match image_digest(&socket, &reference, None)? {
                 Ok(d) => pins.insert(name, format!("{}@{d}", image_repo(&reference))),
                 Err(e) => {
                     check.error = Some(e);
@@ -684,6 +696,54 @@ impl App {
             };
         }
         Ok(check)
+    }
+}
+
+/// Whether the registry has a newer image for the shared proxy
+pub enum SharedImage {
+    /// Why it is not checked
+    Skipped(String),
+    UpToDate,
+    /// The image to pull, and its build date or nothing
+    Newer(String, String),
+    Failed(String),
+}
+
+/// The digests that the registry gave an image that is on this machine
+fn local_digests(reference: &str) -> Result<Option<Vec<String>>> {
+    let form = r#"--format={{range .RepoDigests}}{{.}}{{"\n"}}{{end}}"#;
+    let mut cmd = Command::new("podman");
+    cmd.args(["image", "inspect", form, reference]);
+    let o = sys::capture(cmd)?;
+    let digest = |l: &str| l.rsplit('@').next().unwrap_or_default().to_string();
+    Ok((o.code == 0).then(|| o.out.lines().map(digest).collect()))
+}
+
+impl App {
+    /// IM-17: compares the image of the shared proxy on this machine with the one
+    /// that its tag has in the registry; downloads and changes nothing. The tag
+    /// names a major version, so a newer image fits this sbxctr
+    pub fn check_shared_image(&self, alt: &str, limit: Option<Duration>) -> Result<SharedImage> {
+        if let Some(why) = self.unlocked_reason(PROXY) {
+            return Ok(SharedImage::Skipped(why));
+        }
+        if self.setting(PROXY, "pull_policy") == "never" {
+            return Ok(SharedImage::Skipped("pull_policy is never".into()));
+        }
+        let reference = full_name(&self.setting(PROXY, "image"));
+        let Some(local) = local_digests(&reference)? else {
+            let why = format!("not on this machine; '{} up' pulls it", prog());
+            return Ok(SharedImage::Skipped(why));
+        };
+        let socket = self.digest_socket(alt)?;
+        Ok(match image_digest(&socket, &reference, limit)? {
+            Err(e) => SharedImage::Failed(e),
+            Ok(d) if local.contains(&d) => SharedImage::UpToDate,
+            Ok(d) => {
+                let date = image_date(&format!("{}@{d}", image_repo(&reference)))?;
+                SharedImage::Newer(reference, date)
+            }
+        })
     }
 }
 

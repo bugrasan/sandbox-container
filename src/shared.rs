@@ -6,11 +6,13 @@ use std::fs::{DirBuilder, File, TryLockError};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::os::unix::fs::DirBuilderExt;
+use std::time::Duration;
 
 use crate::app::{App, file_value, prog};
 use crate::config::{KEYS, user_config_path};
 use crate::container::{AGENT, Found, Owner, PROXY, ROLE, Spec, networks_of, podman_out};
-use crate::error::{IoContext, Result};
+use crate::error::{Error, IoContext, Result};
+use crate::images::SharedImage;
 use crate::proxy::ProxyFiles;
 use crate::sys;
 use crate::ui::{Kind, Message, errln, wrap};
@@ -32,6 +34,14 @@ pub fn owner() -> Owner {
 /// The name of its container
 pub fn name() -> String {
     owner().container(PROXY)
+}
+
+/// An image with its build date, if it is known
+pub fn newer_text(image: &str, date: &str) -> String {
+    match date {
+        "" => image.into(),
+        d => format!("{image} ({d})"),
+    }
 }
 
 /// The shared proxy as Podman shows it
@@ -136,6 +146,38 @@ impl App {
                 Ok((format!("{p}.{AGENT}"), at.proxy))
             })
             .collect()
+    }
+
+    /// IM-17: when this up will start the shared proxy, asks to pull a newer image,
+    /// as that interrupts nobody. A failed check, for example without internet, is
+    /// no reason to stop
+    pub fn offer_shared_image(&mut self) -> Result<()> {
+        if self.shared_proxy()?.is_some_and(|s| s.found.running) {
+            return Ok(());
+        }
+        let limit = Some(Duration::from_secs(10));
+        let (image, date) = match self.check_shared_image("", limit) {
+            Ok(SharedImage::Newer(image, date)) => (image, date),
+            Ok(_) | Err(Error::Fail { .. }) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let text = newer_text(&image, &date);
+        if !sys::stdin_is_tty() {
+            let hint = format!("run '{} update --images'", prog());
+            self.ui.line(Kind::Warn, PROXY, "Outdated", &text, &hint);
+            return Ok(());
+        }
+        self.ui.close_work();
+        errln(&wrap(
+            &format!("There is a newer image for the shared proxy: {text}"),
+            self.ui.columns(),
+            0,
+            false,
+        ));
+        if self.ui.confirm("Pull it now? [y/N] ")? {
+            self.pull_image(&image)?;
+        }
+        Ok(())
     }
 
     /// Whether the proxy of `spec` runs with other settings, and may be made new

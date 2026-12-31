@@ -324,3 +324,83 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   [ "$(grep -c '^podman restart ' "$STUB_LOG")" = 1 ]
   log_has "podman restart $SHARED"
 }
+
+# --- its image (IM-17) ---
+
+IMAGE=ghcr.io/bugrasan/sbx-proxy:2
+
+@test "IMAGES.lock of a project does not pin the shared proxy" {
+  printf 'SBX_PROXY_IMAGE\t%s\t%s@sha256:%064d\n' "$IMAGE" "${IMAGE%:*}" 1 >sbx-local/IMAGES.lock
+  run -0 --separate-stderr "$SCRIPT" up
+  [ -z "$stderr" ]
+  grep -qx "$IMAGE" "$STUB_LOG.ctr/c/$SHARED/args"
+}
+
+@test "up without a terminal names a newer image, and goes on with the one here" {
+  export STUB_DIGEST_SALT=new STUB_CREATED="$(printf '%s' "${IMAGE}new" | sha256sum | sed 's/ .*//; s/^/sha256:/')=2027-01-02T00:00:00Z"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $output == *"proxy Outdated $IMAGE (2027-01-02)"* ]] || { echo "$output" >&2; return 1; }
+  [[ $output == *"run 'sbxctr.sh update --images'"* ]]
+  log_lacks 'podman pull'
+  [ "$(containers running)" = "demo.agent $SHARED" ]
+  # while it runs, up does not ask the registry
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  log_lacks 'socket '
+}
+
+@test "in a terminal, up asks before it pulls a newer image" {
+  export STUB_DIGEST_SALT=new
+  run run_in_tty "'$SCRIPT' up" <<<n
+  [[ $output == *"newer image for the shared proxy: $IMAGE"*'Pull it now? [y/N]'* ]] || { echo "$output" >&2; return 1; }
+  log_lacks 'podman pull'
+  "$SCRIPT" stop
+  run run_in_tty "'$SCRIPT' up" <<<y
+  log_has "podman pull -- $IMAGE"
+  # it is up to date now
+  "$SCRIPT" stop
+  run -0 "$SCRIPT" up
+  [[ $output != *Outdated* ]]
+}
+
+@test "up goes on without the registry, and does not check images that never change" {
+  STUB_RESOLVE_ERR='no route' run -0 --separate-stderr "$SCRIPT" up
+  [ -z "$stderr" ]
+  [[ $output != *Outdated* ]]
+  "$SCRIPT" stop
+  local key
+  export STUB_DIGEST_SALT=new
+  for key in 'image = "localhost/p:1"' 'pull_policy = "never"' 'pull_policy = "daily"'; do
+    write_conf '[proxy]' "$key"
+    : >"$STUB_LOG"
+    "$SCRIPT" up
+    log_lacks 'socket '
+    "$SCRIPT" stop
+  done
+}
+
+@test "a missing image is pulled without a question" {
+  STUB_NO_IMAGE=$IMAGE run -0 "$SCRIPT" up
+  log_has "podman pull -- $IMAGE"
+  log_lacks 'socket '
+}
+
+@test "update pulls a newer image of the shared proxy, and writes no lock for it" {
+  # the lock of the agent is up to date only without the salt
+  "$SCRIPT" update --images --yes
+  run ! grep ^SBX_PROXY_IMAGE sbx-local/IMAGES.lock
+  grep -q ^SBX_AGENT_IMAGE sbx-local/IMAGES.lock
+  run -0 "$SCRIPT" update --images
+  [[ $output == *'proxy Up to date shared by all projects'* ]] || { echo "$output" >&2; return 1; }
+
+  export STUB_DIGEST_SALT=new
+  run "$SCRIPT" update --images --dry-run
+  [[ $output == *"proxy Outdated $IMAGE; shared by all projects"* ]] || { echo "$output" >&2; return 1; }
+  [[ $output == *'makes the shared proxy new'* ]]
+  log_lacks 'podman pull'
+  run -0 "$SCRIPT" update --images --yes
+  [[ $output == *"proxy Pulled $IMAGE"* ]]
+  log_has "podman pull -- $IMAGE"
+  STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update --images
+  [[ $output == *'cannot check the images: no route; nothing was changed'* ]]
+}
