@@ -19,6 +19,7 @@ mod install;
 mod keep;
 mod lock;
 mod mounts;
+mod network;
 mod pm;
 mod shadow;
 mod show;

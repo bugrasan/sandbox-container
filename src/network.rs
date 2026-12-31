@@ -1,0 +1,229 @@
+//! The two networks of a project (AD-100): `<name>.proxy`, the way out of the
+//! proxy, and `<name>.agent`, which has no way out and connects both containers
+
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+
+use serde::Deserialize;
+
+use crate::app::{App, prog};
+use crate::container::{AGENT, PROJECT, PROXY, podman_out};
+use crate::error::{Result, fail_hint};
+
+pub const PROXY_PORT: u16 = 3128;
+
+/// The fixed addresses in the network of the agent. Without them, Podman gives a
+/// restarted container the next free one
+#[derive(Debug, PartialEq, Eq)]
+pub struct Addresses {
+    pub proxy: Ipv4Addr,
+    pub agent: Ipv4Addr,
+}
+
+/// What podman network inspect says about a network
+#[derive(Deserialize)]
+struct Inspect {
+    driver: String,
+    internal: bool,
+    dns_enabled: bool,
+    #[serde(default)]
+    ipv6_enabled: bool,
+    #[serde(default)]
+    subnets: Vec<Subnet>,
+    #[serde(default)]
+    options: BTreeMap<String, String>,
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct Subnet {
+    subnet: String,
+}
+
+/// The options of podman network create. `strict`: else each container of the
+/// host reaches the proxy over its way out, and could use what it allows
+fn options(role: &str) -> &'static [&'static str] {
+    match role {
+        PROXY => &["--opt=isolate=strict"],
+        _ => &["--internal", "--disable-dns"],
+    }
+}
+
+/// The second and third address of a subnet such as 10.89.1.0/24
+fn addresses(subnet: &str) -> Option<Addresses> {
+    let (base, prefix) = subnet.split_once('/')?;
+    let base: Ipv4Addr = base.parse().ok()?;
+    if prefix.parse::<u8>().ok()? > 29 {
+        return None;
+    }
+    let at = |n: u32| Some(Ipv4Addr::from(u32::from(base).checked_add(n)?));
+    Some(Addresses {
+        proxy: at(2)?,
+        agent: at(3)?,
+    })
+}
+
+/// IV-07: what differs from the settings of the network for `role`, and the
+/// addresses in it. An existing network can be of any kind
+fn check(role: &str, project: &str, text: &str) -> std::result::Result<Addresses, String> {
+    let all: Vec<Inspect> = serde_json::from_str(text)
+        .map_err(|e| format!("podman network inspect cannot be read: {e}"))?;
+    let [n] = all.as_slice() else {
+        return Err("podman network inspect does not show one network".into());
+    };
+    let mut out = Vec::new();
+    if n.labels.get(PROJECT).is_none_or(|p| p != project) {
+        out.push("it was not made for this project");
+    }
+    if n.driver != "bridge" {
+        out.push("it is not a bridge");
+    }
+    if role == AGENT {
+        if !n.internal {
+            out.push("it has a way out");
+        }
+        if n.dns_enabled {
+            out.push("it resolves names");
+        }
+    } else {
+        if n.internal {
+            out.push("it has no way out");
+        }
+        if n.options.get("isolate").is_none_or(|o| o != "strict") {
+            out.push("other containers of the host reach it");
+        }
+    }
+    let found = match n.subnets.as_slice() {
+        [s] if !n.ipv6_enabled => addresses(&s.subnet),
+        _ => None,
+    };
+    if found.is_none() {
+        out.push("it has not one IPv4 subnet with room for two containers");
+    }
+    match found {
+        Some(a) if out.is_empty() => Ok(a),
+        _ => Err(out.join(", ")),
+    }
+}
+
+impl App {
+    /// Makes both networks where they are missing, checks them, and returns the
+    /// addresses in the one of the agent. Podman chooses free subnets
+    pub fn networks(&self) -> Result<Addresses> {
+        self.network(PROXY)?;
+        self.network(AGENT)
+    }
+
+    fn network(&self, role: &str) -> Result<Addresses> {
+        let name = self.container(role);
+        let label = format!("--label={PROJECT}={}", self.name);
+        let mut args = vec!["network", "create", "--ignore", &label];
+        args.extend(options(role));
+        args.push(&name);
+        podman_out(args, &format!("cannot create the network {name}"))?;
+        let text = podman_out(
+            ["network", "inspect", &name],
+            &format!("cannot read the settings of the network {name}"),
+        )?;
+        check(role, &self.name, &text).map_err(|why| {
+            let run = prog();
+            fail_hint(
+                format!("the network {name} is not one of the sandbox: {why}"),
+                format!("run '{run} down' and '{run} up'; if it stays, see 'podman network rm'"),
+            )
+        })
+    }
+
+    /// Removes the networks of the project; one that only has their name stays
+    pub fn remove_networks(&mut self) -> Result<()> {
+        let filter = format!("--filter=label={PROJECT}={}", self.name);
+        let all = podman_out(
+            ["network", "ls", "--format={{.Name}}", &filter],
+            &format!("cannot list the networks of '{}'", self.name),
+        )?;
+        for role in [AGENT, PROXY] {
+            let name = self.container(role);
+            if all.lines().any(|l| l == name) {
+                podman_out(
+                    ["network", "rm", &name],
+                    &format!("cannot remove the network {name}"),
+                )?;
+                self.ui.ok(&name, "Removed", "network");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INNER: &str = r#"[{"name":"d.agent","driver":"bridge","subnets":[{"subnet":"10.89.1.0/24"}],
+        "ipv6_enabled":false,"internal":true,"dns_enabled":false,"labels":{"sbxctr.project":"d"}}]"#;
+    const OUTER: &str = r#"[{"name":"d.proxy","driver":"bridge","subnets":[{"subnet":"10.89.0.0/24","gateway":"10.89.0.1"}],
+        "ipv6_enabled":false,"internal":false,"dns_enabled":true,"options":{"isolate":"strict"},"labels":{"sbxctr.project":"d"}}]"#;
+
+    #[test]
+    fn both_containers_get_fixed_addresses() {
+        let a = addresses("10.89.1.0/24").unwrap();
+        assert_eq!(a.proxy.to_string(), "10.89.1.2");
+        assert_eq!(a.agent.to_string(), "10.89.1.3");
+        for bad in ["", "10.89.1.0", "10.89.1.0/30", "fd00::/64", "x/24"] {
+            assert_eq!(addresses(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_network_of_another_kind_is_found() {
+        assert!(check(AGENT, "d", INNER).is_ok());
+        assert!(check(PROXY, "d", OUTER).is_ok());
+        for (role, from, to, want) in [
+            (
+                AGENT,
+                r#""d"}"#,
+                r#""e"}"#,
+                "it was not made for this project",
+            ),
+            (AGENT, "bridge", "macvlan", "it is not a bridge"),
+            (
+                AGENT,
+                r#""internal":true"#,
+                r#""internal":false"#,
+                "it has a way out",
+            ),
+            (
+                AGENT,
+                r#""dns_enabled":false"#,
+                r#""dns_enabled":true"#,
+                "it resolves names",
+            ),
+            (
+                AGENT,
+                r#"ipv6_enabled":false"#,
+                r#"ipv6_enabled":true"#,
+                "it has not one IPv4 subnet with room for two containers",
+            ),
+            (
+                PROXY,
+                r#""internal":false"#,
+                r#""internal":true"#,
+                "it has no way out",
+            ),
+            (
+                PROXY,
+                "strict",
+                "true",
+                "other containers of the host reach it",
+            ),
+        ] {
+            let text = if role == AGENT { INNER } else { OUTER };
+            assert!(text.contains(from), "{from}");
+            assert_eq!(check(role, "d", &text.replace(from, to)), Err(want.into()));
+        }
+        for bad in ["", "[]", "[{}]"] {
+            assert!(check(AGENT, "d", bad).is_err(), "{bad}");
+        }
+    }
+}

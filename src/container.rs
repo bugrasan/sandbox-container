@@ -1,7 +1,8 @@
 //! The containers of a project, made with the Podman CLI (AD-97): their settings,
 //! the check of these settings, and the steps from none to running
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -11,11 +12,12 @@ use crate::app::{App, prog};
 use crate::ca;
 use crate::error::{Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
+use crate::network::{Addresses, PROXY_PORT};
 use crate::sys::{self, env, re, real};
 use crate::ui::Kind;
 
-/// The labels of a container; the first three also of a network
-const PROJECT: &str = "sbxctr.project";
+/// The labels of a container; the first one also of a network
+pub const PROJECT: &str = "sbxctr.project";
 const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
@@ -76,16 +78,16 @@ pub struct Spec {
     /// Whether this user is you on the host, for files that both sides edit. Else
     /// it is an unprivileged user there, so a way out of the container gives nothing
     keep_id: bool,
-    /// The network; "none" for no network at all
-    network: String,
+    /// Its networks, with the address in those where it is fixed
+    networks: Vec<(String, Option<Ipv4Addr>)>,
     /// A read-only root file system with these folders in memory
     memory: &'static [&'static str],
-    env: Vec<(&'static str, &'static str)>,
+    env: Vec<(&'static str, String)>,
     binds: Vec<Bind>,
     /// Empty: that of the image
     workdir: String,
     stop_timeout: u32,
-    health: Option<&'static str>,
+    health: Option<String>,
     /// Empty: that of the image
     command: &'static [&'static str],
 }
@@ -109,7 +111,10 @@ impl Spec {
             true => format!("--userns=keep-id:uid={id},gid={id}"),
             false => "--userns=host".into(),
         });
-        o.push(format!("--network={}", self.network));
+        o.extend(self.networks.iter().map(|(name, ip)| match ip {
+            Some(ip) => format!("--network={name}:ip={ip}"),
+            None => format!("--network={name}"),
+        }));
         o.push(format!("--stop-timeout={}", self.stop_timeout));
         if !self.memory.is_empty() {
             o.push("--read-only".into());
@@ -121,7 +126,7 @@ impl Spec {
         if !self.workdir.is_empty() {
             o.push(format!("--workdir={}", self.workdir));
         }
-        if let Some(h) = self.health {
+        if let Some(h) = &self.health {
             o.push(format!("--health-cmd={h}"));
             o.push("--health-interval=2s".into());
             o.push("--health-timeout=5s".into());
@@ -155,7 +160,14 @@ struct Inspect {
     bounding_caps: Option<Vec<String>>,
     config: InspectConfig,
     host_config: HostConfig,
+    network_settings: NetworkSettings,
     mounts: Option<Vec<InspectMount>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NetworkSettings {
+    networks: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +216,7 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
         out.push("it has another image".into());
     }
     let caps = i.effective_caps.iter().chain(&i.bounding_caps).flatten();
-    let caps: std::collections::BTreeSet<&String> = caps.collect();
+    let caps: BTreeSet<&String> = caps.collect();
     if !caps.is_empty() {
         let list: Vec<&str> = caps.iter().map(|c| c.as_str()).collect();
         out.push(format!("it has the capabilities {}", list.join(", ")));
@@ -217,8 +229,15 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     if !opts.into_iter().any(|o| o == "no-new-privileges") {
         out.push("it can gain privileges".into());
     }
-    if spec.network == "none" && h.network_mode != "none" {
-        out.push(format!("its network is '{}', not none", h.network_mode));
+    // a namespace of the host or of another container has another mode
+    if h.network_mode != "bridge" {
+        out.push(format!("its network mode is {}", h.network_mode));
+    }
+    let networks = i.network_settings.networks.iter().flatten();
+    let networks: BTreeSet<&str> = networks.map(|(name, _)| name.as_str()).collect();
+    if networks != spec.networks.iter().map(|(n, _)| n.as_str()).collect() {
+        let list: Vec<&str> = networks.into_iter().collect();
+        out.push(format!("its networks are '{}'", list.join(", ")));
     }
     if h.pid_mode == "host" || h.ipc_mode == "host" {
         out.push("it shares the processes or the memory of the host".into());
@@ -262,7 +281,7 @@ fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Comm
 }
 
 /// Runs podman and returns its output; its errors become the error `what`
-fn podman_out<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(
+pub fn podman_out<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(
     args: I,
     what: &str,
 ) -> Result<String> {
@@ -369,10 +388,6 @@ impl App {
         format!("{}.{role}", self.name)
     }
 
-    fn network(&self) -> String {
-        self.container(PROXY)
-    }
-
     // --- images ---
 
     pub fn build_image(&self, i: &Image, pull: bool) -> Result<()> {
@@ -426,8 +441,8 @@ impl App {
         images.find(|i| i.name == role).expect("resolved images")
     }
 
-    fn agent_spec(&self, build: bool) -> Result<Spec> {
-        let i = self.image_of(AGENT);
+    /// `image` is the ID of the image on this machine
+    fn agent_spec(&self, image: String, at: &Addresses) -> Result<Spec> {
         let mut binds = vec![Bind {
             source: self.ws_dir(),
             target: "/workspaces".into(),
@@ -435,21 +450,33 @@ impl App {
         }];
         binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
-        let mut env = vec![
-            ("HOME", crate::mounts::AGENT_HOME),
-            ("NODE_USE_ENV_PROXY", "1"),
-            ("DISABLE_TELEMETRY", "1"),
-            ("DISABLE_ERROR_REPORTING", "1"),
-        ];
-        env.extend(ca::AGENT_ENV);
+        let proxy = format!("http://{}:{PROXY_PORT}", at.proxy);
+        // empty values override what the image or containers.conf sets
+        let mut env: Vec<(&str, String)> = vec![("HOME", crate::mounts::AGENT_HOME.into())];
+        env.extend(
+            ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(|k| (k, proxy.clone())),
+        );
+        env.extend(["NO_PROXY", "no_proxy"].map(|k| (k, "localhost,127.0.0.1,::1".into())));
+        env.extend(
+            ["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"].map(|k| (k, String::new())),
+        );
+        env.extend(
+            [
+                "NODE_USE_ENV_PROXY",
+                "DISABLE_TELEMETRY",
+                "DISABLE_ERROR_REPORTING",
+            ]
+            .map(|k| (k, "1".into())),
+        );
+        env.extend(ca::AGENT_ENV.map(|(k, v)| (k, v.into())));
         Ok(Spec {
             role: AGENT,
-            image: self.ready_image(i, build)?,
-            reference: i.image.clone(),
+            image,
+            reference: self.image_of(AGENT).image.clone(),
             uid: 1000,
             keep_id: true,
-            // no way out until the proxy has a network for each agent (Isolation 03)
-            network: "none".into(),
+            // the only way out is the proxy
+            networks: vec![(self.container(AGENT), Some(at.agent))],
             memory: &[],
             env,
             binds,
@@ -460,15 +487,17 @@ impl App {
         })
     }
 
-    fn proxy_spec(&self, build: bool) -> Result<Spec> {
-        let i = self.image_of(PROXY);
+    fn proxy_spec(&self, image: String, at: &Addresses) -> Result<Spec> {
         Ok(Spec {
             role: PROXY,
-            image: self.ready_image(i, build)?,
-            reference: i.image.clone(),
+            image,
+            reference: self.image_of(PROXY).image.clone(),
             uid: 13,
             keep_id: false,
-            network: self.network(),
+            networks: vec![
+                (self.container(PROXY), None),
+                (self.container(AGENT), Some(at.proxy)),
+            ],
             // Squid does not start without a writable /dev/shm (AD-95)
             memory: &["/tmp", "/dev/shm:size=64m"],
             env: Vec::new(),
@@ -484,7 +513,12 @@ impl App {
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
             // Squid first
             stop_timeout: 45,
-            health: Some(r#"["bash","-c",": </dev/tcp/127.0.0.1/3128"]"#),
+            // where the agent connects, so that a squid.conf that listens only on
+            // the loopback address does not count as healthy
+            health: Some(format!(
+                r#"["bash","-c",": </dev/tcp/{}/{PROXY_PORT}"]"#,
+                at.proxy
+            )),
             command: &[],
         })
     }
@@ -686,14 +720,11 @@ impl App {
 
     pub fn containers_up(&mut self, build: bool) -> Result<()> {
         // both images first, so that a failed build or pull changes nothing
-        let (proxy, agent) = (self.proxy_spec(build)?, self.agent_spec(build)?);
+        let proxy = self.ready_image(self.image_of(PROXY), build)?;
+        let agent = self.ready_image(self.image_of(AGENT), build)?;
+        let at = self.networks()?;
+        let (proxy, agent) = (self.proxy_spec(proxy, &at)?, self.agent_spec(agent, &at)?);
         let found = self.containers()?;
-        let network = self.network();
-        let label = format!("--label={PROJECT}={}", self.name);
-        podman_out(
-            ["network", "create", "--ignore", &label, &network],
-            &format!("cannot create the network {network}"),
-        )?;
         self.ensure(&proxy, found.get(PROXY), false)?;
         self.wait_proxy()?;
         self.ensure(&agent, found.get(AGENT), false)
@@ -737,16 +768,7 @@ impl App {
             }
             self.remove_unchecked(role)?;
         }
-        let network = self.network();
-        let o = sys::capture(podman(["network", "exists", &network]))?;
-        if o.code == 0 {
-            podman_out(
-                ["network", "rm", &network],
-                &format!("cannot remove the network {network}"),
-            )?;
-            self.ui.ok(&network, "Removed", "network");
-        }
-        Ok(())
+        self.remove_networks()
     }
 
     pub fn containers_ps(&self) -> Result<()> {
@@ -757,7 +779,7 @@ impl App {
     /// Checks the effective squid.conf with squid in the proxy image, then makes
     /// the proxy new: a restart would keep the old file (a new or removed shadow)
     pub fn proxy_restart(&mut self) -> Result<()> {
-        let spec = self.proxy_spec(false)?;
+        let image = self.ready_image(self.image_of(PROXY), false)?;
         let file = self.resolve("squid.conf")?;
         let mount = Bind {
             source: format!("{}/{file}", self.root),
@@ -772,7 +794,7 @@ impl App {
             "--pull=never",
         ])
         .arg(format!("--mount={}", mount.option()))
-        .args([&spec.image, "squid", "-k", "parse", "-f", "/c.conf"]);
+        .args([&image, "squid", "-k", "parse", "-f", "/c.conf"]);
         if sys::run(c)? != 0 {
             return Err(fail(format!("{file} check failed; proxy not restarted")));
         }
@@ -783,6 +805,7 @@ impl App {
                 format!("run '{} up'", prog()),
             ));
         }
+        let spec = self.proxy_spec(image, &self.networks()?)?;
         self.ensure(&spec, found.get(PROXY), true)?;
         self.wait_proxy()
     }
@@ -847,9 +870,9 @@ mod tests {
             reference: "r:1".into(),
             uid: 1000,
             keep_id: true,
-            network: "none".into(),
+            networks: vec![("d.agent".into(), Some(Ipv4Addr::new(10, 89, 1, 3)))],
             memory: &[],
-            env: vec![("A", "b c")],
+            env: vec![("A", "b c".into())],
             binds: Vec::new(),
             workdir: String::new(),
             stop_timeout: 10,
@@ -859,7 +882,7 @@ mod tests {
     }
 
     const GOOD: &str = r#"[{"Image":"id","EffectiveCaps":null,"BoundingCaps":[],"Config":{"User":"1000:1000"},"Mounts":[],
-        "HostConfig":{"NetworkMode":"none","Privileged":false,"PidMode":"private","IpcMode":"shareable","UsernsMode":"private","Devices":[],"ReadonlyRootfs":false,
+        "NetworkSettings":{"Networks":{"d.agent":{}}},"HostConfig":{"NetworkMode":"bridge","Privileged":false,"PidMode":"private","IpcMode":"shareable","UsernsMode":"private","Devices":[],"ReadonlyRootfs":false,
         "SecurityOpt":["no-new-privileges"]}}]"#;
 
     #[test]
@@ -887,7 +910,8 @@ mod tests {
     fn every_setting_changes_the_hash() {
         let first = spec().hash();
         assert_eq!(first, spec().hash());
-        let changes: [fn(&mut Spec); 6] = [
+        let changes: [fn(&mut Spec); 7] = [
+            |s| s.networks[0].1 = None,
             |s| s.keep_id = false,
             |s| s.image = "other".into(),
             |s| s.workdir = "/workspaces/a".into(),
@@ -947,10 +971,11 @@ mod tests {
                 r#""BoundingCaps":["CAP_CHOWN"]"#,
                 "it has the capabilities CAP_CHOWN",
             ),
+            (r#""bridge""#, r#""host""#, "its network mode is host"),
             (
-                r#""none""#,
-                r#""bridge""#,
-                "its network is 'bridge', not none",
+                r#""d.agent":{}"#,
+                r#""d.agent":{},"podman":{}"#,
+                "its networks are 'd.agent, podman'",
             ),
             (
                 r#""Privileged":false"#,

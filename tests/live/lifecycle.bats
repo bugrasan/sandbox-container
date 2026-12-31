@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Tests of the life cycle with a real Podman and real containers (AD-97): up, ps,
-# stop, start, down, exec, and keep without docker-compose, and the walls of the
-# containers. Not part of `bats tests`; run: bats tests/live/lifecycle.bats
+# stop, start, down, exec, and keep without docker-compose, the walls of the
+# containers, and the way out through the proxy (AD-100), which needs the
+# internet. Not part of `bats tests`; run: bats tests/live/lifecycle.bats
 # SBX_LIVE_PROXY: proxy image to use, default a build of images/proxy/Dockerfile
 # shellcheck disable=SC2016
 
@@ -63,10 +64,13 @@ state() { podman ps -a --filter "name=^$P\.$1\$" --format '{{.State}}'; }
 # Field $2 (a Go template) of podman inspect of container $1
 field() { podman inspect --format "$2" "$P.$1"; }
 
+# The address of container $1 of this project in its network $2
+address() { field "$1" "{{(index .NetworkSettings.Networks \"$P.$2\").IPAddress}}"; }
+
 # The IDs of both containers
 ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 
-@test "up, ps, stop, start, exec, and down work without docker-compose" {
+@test "up, ps, exec, and down work without docker-compose" {
   run -0 "$SBXCTR" up
   [ "$(state proxy) $(state agent)" = 'running running' ]
   run -0 "$SBXCTR" ps
@@ -75,13 +79,10 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$output" = '/home/vscode mounted' ]
   # the file of the agent belongs to you
   [ -O mnt-workspaces/new ]
-  run -0 "$SBXCTR" stop
-  [ "$(state proxy) $(state agent)" = 'exited exited' ]
-  run -0 "$SBXCTR" start
-  [ "$(state proxy) $(state agent)" = 'running running' ]
   run -0 "$SBXCTR" down
   [ -z "$(state proxy)$(state agent)" ]
   run -1 podman network exists "$P.proxy"
+  run -1 podman network exists "$P.agent"
 }
 
 @test "keep copies a file of the agent" {
@@ -92,7 +93,7 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 }
 
 # The values that docker-compose gave with sbxctr 10.0.0, recorded 2026-12-31.
-# On purpose, the socket volume and the proxy variables are gone
+# On purpose, the socket volume is gone, and the agent has a network
 @test "podman inspect shows the same hardening as with compose" {
   "$SBXCTR" up
   local c caps='CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_KILL CAP_NET_BIND_SERVICE CAP_SETFCAP CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_CHROOT'
@@ -104,11 +105,14 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
     [ "$(field $c '{{.HostConfig.PidMode}} {{.HostConfig.IpcMode}} {{.HostConfig.CgroupMode}}')" = 'private shareable private' ]
     [ "$(field $c '{{.HostConfig.PidsLimit}} {{len .HostConfig.PortBindings}} {{len .HostConfig.Devices}}')" = '2048 0 0' ]
   done
-  [ "$(field agent '{{.Config.User}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.StopTimeout}}')" = '1000:1000 none false 10' ]
+  [ "$(field agent '{{.Config.User}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.StopTimeout}}')" = '1000:1000 bridge false 10' ]
   [ "$(field proxy '{{.Config.User}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.StopTimeout}}')" = '13:13 bridge true 45' ]
   # keep-id only for the agent: the proxy is an unprivileged user on the host
   [ "$(field agent '{{.HostConfig.UsernsMode}}')" = private ]
   [ -z "$(field proxy '{{.HostConfig.UsernsMode}}')" ]
+  local nets='{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}'
+  [ "$(field agent "$nets")" = "$P.agent " ]
+  [ "$(field proxy "$nets")" = "$P.agent $P.proxy " ]
   local mounts='{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}'
   [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/etc/ssl/certs/ca-certificates.crt false\n/home/vscode/.claude false\n/workspaces true' ]
   [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = $'/ca/ca-key.pem false\n/config/squid.conf false' ]
@@ -117,7 +121,7 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 @test "the walls hold inside the containers" {
   "$SBXCTR" up
   run -0 "$SBXCTR" exec sh -c 'grep -E "^(CapEff|CapBnd|NoNewPrivs)" /proc/self/status | tr -d "\t"; ls /sys/class/net; id -u'
-  [ "$output" = $'CapEff:0000000000000000\nCapBnd:0000000000000000\nNoNewPrivs:1\nlo\n1000' ]
+  [ "$output" = $'CapEff:0000000000000000\nCapBnd:0000000000000000\nNoNewPrivs:1\neth0\nlo\n1000' ]
   run -0 "$SBXCTR" exec sh -c 'touch ~/.claude/x 2>&1 || echo read-only'
   [[ $output == *read-only ]]
   run -0 "$SBXCTR" exec --service proxy sh -c 'id -u; for d in / /usr /var/tmp /config; do ! touch $d/x 2>/dev/null || echo "$d is writable"; done; touch /tmp/x /dev/shm/x && echo ok'
@@ -155,8 +159,8 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
 
 @test "proxy-restart checks squid.conf first, and leaves the agent alone" {
   "$SBXCTR" up
-  local before
-  before=$(ids)
+  local before ip
+  before=$(ids) ip=$(address proxy agent)
   "$SBXCTR" shadow squid.conf
   echo 'no_such_directive on' >>sbx-local/squid.conf
   run -1 "$SBXCTR" proxy-restart
@@ -167,6 +171,110 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(ids | head -n 1)" = "$(head -n 1 <<<"$before")" ]
   [ "$(ids | tail -n 1)" != "$(tail -n 1 <<<"$before")" ]
   [ "$(state proxy)" = running ]
+  [ "$(address proxy agent)" = "$ip" ]
+}
+
+# Status of a CONNECT to $1 from the agent through its proxy variable
+ask() {
+  "$SBXCTR" exec timeout 20 bash -c '
+    p=${HTTPS_PROXY#http://}; exec 3<>"/dev/tcp/${p%:*}/${p#*:}" || { echo unreachable; exit; }
+    printf "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" "$1" "$1" >&3; read -r _ status _ <&3; echo "$status"' - "$1"
+}
+
+# Prints open or closed: whether container $1 connects to address $2, port $3
+reach() {
+  podman exec "$1" timeout 5 bash -c ': <"/dev/tcp/$1/$2"' - "$2" "$3" 2>/dev/null && echo open || echo closed
+}
+
+@test "AD-100 the agent reaches an allowed host through the proxy, and nothing else" {
+  "$SBXCTR" up
+  [ "$(ask github.com:443)" = 200 ]
+  # not allowed, another port, the host, and a private address
+  local to
+  for to in example.com:443 github.com:22 host.containers.internal:443 169.254.1.2:443 192.168.1.1:443; do
+    [ "$(ask $to)" = 403 ] || { echo "$to: $(ask $to)" >&2; return 1; }
+  done
+
+  # a second project, and a server on the host
+  local first=$P one=$DIR host port=$((20000 + RANDOM % 10000)) server
+  cp -R "$DIR" "$BATS_TEST_TMPDIR/second"
+  cd "$BATS_TEST_TMPDIR/second"
+  P=${first}b
+  sed -i.bak "s/name = \"$first\"/name = \"$P\"/" sbxctr.toml
+  "$SBXCTR" up
+  local b_agent b_proxy b_out
+  b_agent=$(address agent agent) b_proxy=$(address proxy agent) b_out=$(address proxy proxy)
+  podman exec -d "$P.agent" perl -MIO::Socket::INET -e \
+    '$s = IO::Socket::INET->new(LocalPort => 7000, Listen => 5) or die; while ($c = $s->accept) { close $c }'
+  python3 -I -m http.server "$port" --directory "$BATS_TEST_TMPDIR/second/mnt-workspaces" >/dev/null 2>&1 3>&- &
+  server=$!
+  P=$first
+  cd "$one"
+  host=$(podman exec "$P.proxy" getent hosts host.containers.internal | awk '{ print $1; exit }')
+  sleep 1
+  local -a got=(
+    # these prove that the addresses answer to somebody
+    "$(reach "$P.proxy" "$host" "$port")" "$(reach "${first}b.agent" "$b_proxy" 3128)"
+    "$(reach "${first}b.proxy" "$b_agent" 7000)" "$(reach "$P.proxy" 1.1.1.1 443)"
+    "$(reach "$P.agent" "$host" "$port")" "$(reach "$P.agent" "$b_proxy" 3128)"
+    "$(reach "$P.agent" "$b_agent" 7000)" "$(reach "$P.agent" 1.1.1.1 443)"
+    "$(reach "$P.agent" "$b_out" 3128)" "$(reach "$P.agent" "$(address proxy proxy)" 3128)"
+    # nor does one proxy reach the other project
+    "$(reach "$P.proxy" "$b_out" 3128)" "$(reach "$P.proxy" "$b_agent" 7000)"
+  )
+  kill "$server"
+  (cd "$BATS_TEST_TMPDIR/second" && "$SBXCTR" down --now)
+  [ "${got[*]}" = 'open open open open closed closed closed closed closed closed closed closed' ] ||
+    { echo "${got[*]}" >&2; return 1; }
+  run ! "$SBXCTR" exec getent hosts github.com
+}
+
+@test "AD-100 other containers of the host do not reach the proxy" {
+  "$SBXCTR" up
+  local other=${P}other ip
+  podman network create "$other" >/dev/null
+  podman run -d --init --name "$other" --network podman --network "$other" "$AGENT_IMAGE" sleep 60 >/dev/null
+  local -a got=("$(reach "$other" 1.1.1.1 443)")
+  for ip in "$(address proxy proxy)" "$(address proxy agent)"; do got+=("$(reach "$other" "$ip" 3128)"); done
+  podman rm -f -t 0 "$other" >/dev/null
+  podman network rm "$other" >/dev/null
+  [ "${got[*]}" = 'open closed closed' ] || { echo "${got[*]}" >&2; return 1; }
+}
+
+@test "AD-100 the proxy keeps its address over podman restart" {
+  "$SBXCTR" up
+  local ip agent
+  ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
+  podman restart --time 1 "$P.proxy" >/dev/null
+  # as sbxctr does it: podman wait needs the timers of systemd, which a CI
+  # runner does not run
+  timeout 20 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$P.proxy"
+  [ "$(address proxy agent)" = "$ip" ]
+  [ "$(ask github.com:443)" = 200 ]
+  [ "$(field agent '{{.Id}}')" = "$agent" ]
+}
+
+@test "AD-100 stop and start work, and the proxy keeps its address" {
+  "$SBXCTR" up
+  local ip agent
+  ip=$(address proxy agent) agent=$(field agent '{{.Id}}')
+  run -0 "$SBXCTR" stop
+  [ "$(state proxy) $(state agent)" = 'exited exited' ]
+  run -0 "$SBXCTR" start
+  [ "$(state proxy) $(state agent)" = 'running running' ]
+  [ "$(address proxy agent)" = "$ip" ]
+  [ "$(ask github.com:443)" = 200 ]
+  [ "$(field agent '{{.Id}}')" = "$agent" ]
+}
+
+@test "a squid.conf that the agent cannot reach fails at up" {
+  "$SBXCTR" shadow squid.conf
+  sed -i.bak 's/^http_port 0.0.0.0:3128/http_port 127.0.0.1:3128/' sbx-local/squid.conf
+  echo 'proxy_timeout = "10"' >timeout
+  sed -i.bak '/^\[proxy\]/r timeout' sbxctr.toml
+  run -1 "$SBXCTR" up
+  [[ $output == *'the proxy is not healthy within 10s'* ]]
+  [ -z "$(state agent)" ]
 }
 
 @test "TERM ends both containers in time, without a kill" {
