@@ -214,14 +214,22 @@ e2e_keep() {
   fi
 }
 
-# True when init failed only because the registry does not have an image
-# version yet that this PR adds: it is published after the merge, and the cell
-# builds agent and proxy itself. The lock is the last step of init
+# True when the only error of init is that the registry does not have the
+# version of the agent or proxy image that <src> names: a PR that raises it is
+# published after the merge, and the cell builds these two itself
 unpublished_image() {
+  local errors image version
   [[ -z $timed_out ]] || return 1
-  grep -qE '^sbx-local/IMAGES\.lock Error .*manifest unknown' "$out/e2e.log" || return 1
-  echo "gh-test: an image version is not published yet; the cell builds it" \
-    >>"$out/e2e.log"
+  errors=$(grep -E '^(error:|[^ ]+ Error( |$))' "$out/e2e.log") || return 1
+  for image in agent proxy; do
+    version=$(head -n 1 "$src/images/$image/VERSION" 2>/dev/null) || continue
+    # One line only: the pattern has no newline
+    [[ $errors != *$'\n'* && $errors == "sbx-local/IMAGES.lock Error "*"/sbx-$image:$version: "*"manifest unknown" ]] || continue
+    echo "gh-test: sbx-$image:$version is not published yet; the cell builds it" \
+      >>"$out/e2e.log"
+    return 0
+  done
+  return 1
 }
 
 # Step 2: end-to-end test in a throwaway project whose base snapshot and

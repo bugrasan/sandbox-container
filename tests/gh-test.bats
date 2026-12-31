@@ -767,20 +767,27 @@ build = "elsewhere"
   grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
 }
 
-@test "run: an init that finds an image version unpublished goes on, another init error does not" {
+@test "run: only an unpublished agent or proxy version lets the cell go on after a failed init" {
   e2e_stub "$TOML_SECTIONS"
+  mkdir -p "$BATS_TEST_TMPDIR/src/images/proxy" "$BATS_TEST_TMPDIR/src/images/broker"
+  echo 2.0.0 | tee "$BATS_TEST_TMPDIR/src/images/proxy/VERSION" >"$BATS_TEST_TMPDIR/src/images/broker/VERSION"
   # init does its work, prints $STUB_INIT, and fails
   sed -i.bak -e 's/^case /cmd=$1; case /' \
     -e 's/^exit 0$/[ "$cmd" != init ] || { echo "$STUB_INIT"; exit 1; }/' \
     "$BATS_TEST_TMPDIR/src/sbxctr.sh"
-  STUB_INIT=$'sbx-local/IMAGES.lock Error \t* ghcr.io/bugrasan/sbx-proxy:2.0.0: manifest unknown' run_cell podman 'exit 0'
+  local e lock=$'sbx-local/IMAGES.lock Error \t* ghcr.io/bugrasan/sbx-'
+  local unknown=': reading manifest 2.0.0: manifest unknown'
+  STUB_INIT=${lock}proxy:2.0.0$unknown run_cell podman 'exit 0'
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
   [ "$(meta_val e2e)" = pass ]
   grep -q '|pm test$' "$BATS_TEST_TMPDIR/calls"
-  grep -q '^gh-test: an image version is not published yet' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -q '^gh-test: sbx-proxy:2.0.0 is not published yet' "$BATS_TEST_TMPDIR/out/e2e.log"
   : >"$BATS_TEST_TMPDIR/calls"
-  local e
-  for e in 'sbx-local/IMAGES.lock Error connection refused' 'sbx-base/ Error manifest unknown'; do
+  # another cause, another version, an image the cell does not build, another
+  # step, and a second error
+  for e in "${lock}proxy:2.0.0: connection refused" "${lock}proxy:1.9.0$unknown" \
+    "${lock}broker:2.0.0$unknown" 'sbx-base/ Error manifest unknown' \
+    "mnt-workspaces/repo/ Error clone failed"$'\n'"${lock}proxy:2.0.0$unknown"; do
     STUB_INIT=$e run_cell podman 'exit 0'
     [ "$status" -eq 1 ]
     [ "$(meta_val e2e)" = error ]
