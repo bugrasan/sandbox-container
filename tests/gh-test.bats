@@ -617,8 +617,8 @@ meta_val() {
   b() { cell=$1 runtime=$2; source "$f"; echo "$budget_minutes"; }
   [ "$(b linux-amd64:unit none)" = 9 ]
   [ "$(b macos none)" = 16 ]
-  [ "$(b linux-amd64:podman podman)" = 4 ]
-  [ "$(b linux-arm64:podman podman)" = 4 ]
+  [ "$(b linux-amd64:podman podman)" = 6 ]
+  [ "$(b linux-arm64:podman podman)" = 6 ]
   [ "$(b linux-amd64:docker docker)" = 1 ]
 }
 
