@@ -580,9 +580,11 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(created_opt agent mount)" = "type=bind,source=$DEMO/mnt-workspaces,target=/workspaces
+type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca.pem,target=/etc/ssl/certs/ca-certificates.crt,ro
 type=bind,source=$DEMO/mnt-home/.claude,target=/home/vscode/.claude
 type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,relabel=private" ]
-  [ "$(created_opt proxy mount)" = "type=bind,source=$BASE/squid.conf,target=/config/squid.conf,ro" ]
+  [ "$(created_opt proxy mount)" = "type=bind,source=$BASE/squid.conf,target=/config/squid.conf,ro
+type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca-key.pem,target=/ca/ca-key.pem,ro" ]
 }
 
 @test "IV-01 a container that Podman makes with other walls is removed and never starts" {

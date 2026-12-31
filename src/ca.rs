@@ -25,6 +25,7 @@ use x509_cert::time::{Time, Validity};
 
 use crate::app::{App, prog};
 use crate::cli::CaArgs;
+use crate::container::Bind;
 use crate::error::{IoContext, Result, fail, fail_hint};
 use crate::sys;
 use crate::ui::Kind;
@@ -47,6 +48,19 @@ const CERT_FILE: &str = "ca.pem";
 /// starts below the folder
 const FILE_MODE: u32 = 0o644;
 const DIR_MODE: u32 = 0o700;
+
+/// Where the agent has the certificate: the list of public CAs of Debian and
+/// others, so that it trusts only the proxy
+const AGENT_FILE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+/// The variables of the agent for programs that read another list: OpenSSL in
+/// images with other paths, Git there, Node, and Python requests (AD-98)
+pub const AGENT_ENV: [(&str, &str); 4] = [
+    ("SSL_CERT_FILE", AGENT_FILE),
+    ("GIT_SSL_CAINFO", AGENT_FILE),
+    ("NODE_EXTRA_CA_CERTS", AGENT_FILE),
+    ("REQUESTS_CA_BUNDLE", AGENT_FILE),
+];
 
 const CERT_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 
@@ -173,12 +187,29 @@ fn date(secs: i64) -> String {
 
 /// The folder of the CA. No agent can mount it: up refuses mounts that contain
 /// the folder of the user config, or are inside it (LY-05)
-fn dir() -> String {
+pub fn dir() -> String {
     format!("{}/ca", sys::parent(&crate::config::user_config_path()))
 }
 
 fn replace_hint() -> String {
     format!("run '{} config ca --replace'", prog())
+}
+
+fn bind(file: &str, target: &str) -> Bind {
+    Bind {
+        source: format!("{}/{file}", dir()),
+        target: target.into(),
+        mode: "ro".into(),
+    }
+}
+
+/// The mount of the agent; it never gets the file with the key
+pub fn agent_bind() -> Bind {
+    bind(CERT_FILE, AGENT_FILE)
+}
+
+pub fn proxy_bind() -> Bind {
+    bind(KEY_FILE, "/ca/ca-key.pem")
 }
 
 /// Gives `file` this text and FILE_MODE. A running container still shows the old
@@ -211,9 +242,18 @@ fn mode(path: &str) -> Result<u32> {
     Ok(m.permissions().mode() & 0o777)
 }
 
-/// The CA in folder `dir`, and whether it is new: one is made when there is none,
-/// or with `replace`
-fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
+/// What `load` did with the files
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Files {
+    Kept,
+    /// The same files with a new CA, which running containers see
+    Overwritten,
+    /// New files: a running container still has the old ones until it starts again
+    Made,
+}
+
+/// The CA in folder `dir`: a new one when there is none, or with `replace`
+fn load(dir: &str, replace: bool) -> Result<(Ca, Files)> {
     // up knows only the folder of the user config, not where a link leads (LY-05)
     if sys::is_link(dir) {
         return Err(fail_hint(
@@ -255,40 +295,108 @@ fn load(dir: &str, replace: bool) -> Result<(Ca, bool)> {
     } else if let Some(f) = files.into_iter().find(|f| sys::is_link(f)) {
         return Err(fail_hint(format!("{f} is a symlink"), replace_hint()));
     }
-    let new = replace || !sys::exists(&key_file);
-    let ca = if new {
-        Ca::new(sys::now()).map_err(|e| fail(format!("cannot make a CA: {e}")))?
-    } else {
+    let done = match sys::exists(&key_file) {
+        false => Files::Made,
+        true if replace => Files::Overwritten,
+        true => Files::Kept,
+    };
+    let ca = if done == Files::Kept {
         Ca::parse(&sys::read(&key_file)?)
             .ok_or_else(|| fail_hint(format!("{key_file} is damaged"), replace_hint()))?
+    } else {
+        Ca::new(sys::now()).map_err(|e| fail(format!("cannot make a CA: {e}")))?
     };
     put(&key_file, &format!("{}{}", ca.key, ca.cert))?;
     put(&cert_file, &ca.cert)?;
-    Ok((ca, new))
+    Ok((ca, done))
+}
+
+/// The text for a number of days left
+fn days_text(days: i64) -> String {
+    format!("{days} {}", if days == 1 { "day" } else { "days" })
 }
 
 impl App {
-    /// CF-76: makes a missing CA and shows it; with --replace, makes a new one
-    pub fn config_ca(&mut self, a: &CaArgs) -> Result<()> {
-        self.load_config()?;
-        let dir = dir();
-        let (ca, new) = load(&dir, a.replace)?;
-        ca.check_dates()?;
+    /// The status line of the CA; from WARN_DAYS on, a warning
+    fn show_ca(&mut self, ca: &Ca, word: &str) {
         let days = ca.days_left();
-        let word = match (a.replace, new) {
-            (true, _) => "Updated",
-            (_, true) => "Created",
-            _ => "OK",
-        };
-        let left = if days == 1 { "day" } else { "days" };
-        let details = format!("until {}, {days} {left} left", date(ca.end));
+        let details = format!("until {}, {} left", date(ca.end), days_text(days));
         let (kind, hint) = match days <= WARN_DAYS {
             true => (Kind::Warn, replace_hint()),
             false => (Kind::Ok, String::new()),
         };
-        self.ui
-            .line(kind, &format!("{dir}/{CERT_FILE}"), word, &details, &hint);
+        let file = format!("{}/{CERT_FILE}", dir());
+        self.ui.line(kind, &file, word, &details, &hint);
+    }
+
+    /// CF-78: makes a new CA, and restarts the proxies, as Squid reads the key
+    /// only at its start
+    fn replace_ca(&mut self) -> Result<()> {
+        let (ca, files) = load(&dir(), true)?;
+        self.show_ca(&ca, "Updated");
+        self.restart_proxies(&match files {
+            // the agents still have the files of the old CA
+            Files::Made => format!(
+                "run '{0} stop' and '{0} start' in each project that runs",
+                prog()
+            ),
+            _ => "programs that already run in an agent, such as claude, must start again".into(),
+        })
+    }
+
+    /// CF-76: makes a missing CA and shows it; with --replace, makes a new one
+    pub fn config_ca(&mut self, a: &CaArgs) -> Result<()> {
+        self.load_config()?;
+        if a.replace {
+            return self.replace_ca();
+        }
+        let (ca, files) = load(&dir(), false)?;
+        ca.check_dates()?;
+        self.show_ca(
+            &ca,
+            match files {
+                Files::Kept => "OK",
+                _ => "Created",
+            },
+        );
         Ok(())
+    }
+
+    /// CF-80: the CA for up and start: makes a missing one, and asks for a new one
+    /// in time. The containers of this project must start after it
+    pub fn ready_ca(&mut self) -> Result<()> {
+        let (ca, files) = load(&dir(), false)?;
+        if files == Files::Made {
+            self.show_ca(&ca, "Created");
+            // they still have the files of a CA that somebody removed
+            return self.containers_stop();
+        }
+        ca.check_dates()?;
+        if ca.days_left() > WARN_DAYS {
+            return Ok(());
+        }
+        let left = days_text(ca.days_left());
+        if !sys::stdin_is_tty() {
+            self.ui
+                .warn(format!("the CA expires in {left}"), replace_hint());
+            return Ok(());
+        }
+        let question = format!("The CA expires in {left}. Replace it now? [y/N] ");
+        if self.ui.confirm(&question)? {
+            self.replace_ca()?;
+        }
+        Ok(())
+    }
+
+    /// CF-81: a warning before exec; other problems are for up and start
+    pub fn warn_ca(&mut self) {
+        let text = sys::read(&format!("{}/{KEY_FILE}", dir())).unwrap_or_default();
+        let problem = match Ca::parse(&text).map(|ca| ca.days_left()) {
+            Some(0) => "the CA has expired, so HTTPS fails in the agent".into(),
+            Some(days) if days <= WARN_DAYS => format!("the CA expires in {}", days_text(days)),
+            _ => return,
+        };
+        self.ui.warn(problem, replace_hint());
     }
 }
 
@@ -355,7 +463,7 @@ mod tests {
     #[test]
     fn only_you_enter_the_folder_and_only_the_proxy_file_has_the_key() {
         let (_d, dir) = folder();
-        assert!(load(&dir, false).unwrap().1);
+        assert_eq!(load(&dir, false).unwrap().1, Files::Made);
         assert_eq!(mode(&dir).unwrap(), 0o700);
         for f in [KEY_FILE, CERT_FILE] {
             assert_eq!(mode(&format!("{dir}/{f}")).unwrap(), 0o644);
@@ -376,13 +484,13 @@ mod tests {
         let (key, cert) = (state(KEY_FILE), state(CERT_FILE));
         // a lost or changed certificate comes back from the file with the key
         fs::write(format!("{dir}/{CERT_FILE}"), "").unwrap();
-        assert!(!load(&dir, false).unwrap().1);
+        assert_eq!(load(&dir, false).unwrap().1, Files::Kept);
         assert_eq!(
             (state(KEY_FILE), state(CERT_FILE)),
             (key.clone(), cert.clone())
         );
 
-        assert!(load(&dir, true).unwrap().1);
+        assert_eq!(load(&dir, true).unwrap().1, Files::Overwritten);
         assert_eq!(state(KEY_FILE).0, key.0);
         assert_eq!(state(CERT_FILE).0, cert.0);
         assert_ne!(state(CERT_FILE).1, cert.1);
@@ -397,7 +505,7 @@ mod tests {
         sys::chmod(&dir, 0o750).unwrap();
         let e = load(&dir, false).err().unwrap().to_string();
         assert!(e.starts_with("other users can open "), "{e}");
-        load(&dir, true).unwrap();
+        assert_eq!(load(&dir, true).unwrap().1, Files::Made);
         assert_eq!(mode(&dir).unwrap(), 0o700);
         // who has the old file open does not get the new key
         let seen = std::io::read_to_string(old).unwrap();
@@ -488,7 +596,7 @@ mod tests {
             let all: Vec<_> = (0..8).map(|_| s.spawn(|| load(&dir, false))).collect();
             all.into_iter()
                 .map(|t| t.join().unwrap().unwrap().1)
-                .filter(|new| *new)
+                .filter(|done| *done == Files::Made)
                 .count()
         });
         assert_eq!(new, 1);

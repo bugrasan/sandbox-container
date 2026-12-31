@@ -559,7 +559,15 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
   - a file that is a symlink is refused, `<file> is a symlink`, with the hint above; `--replace` removes the link and leaves its target alone
 - CF-78 `--replace` always makes a new CA, valid for 100 days, and prints `Updated`; it overwrites both files and never deletes or renames them, so a container that mounts one sees the new content at once
   - only after others could open the folder, it deletes both files first, because somebody can still have them open; a running container then needs a restart
+  - it then restarts each running proxy that has this CA, of all projects, as Squid reads the key only at its start: `<name>.proxy  Restarted`; the containers and the tokens in memory stay
+  - the line `agents  Unchanged` follows with the hint `programs that already run in an agent, such as claude, must start again`, or, when the files are new ones, `run '<PROG> stop' and '<PROG> start' in each project that runs`
+  - without `podman`, or when it fails, the new CA stays, and a proxy that did not restart is a warning
 - CF-79 With 30 days or less left, the line is a warning with the hint of CF-77; an expired CA is an error, `the CA expired on <local date>`, exit 1, with the same hint, and so is one from a clock that was ahead, `the CA is not valid before <local date>`
+- CF-80 `up` and `start` need a valid CA; they check it after the settings and before any change
+  - a missing one: they make it and print the line of CF-76; containers of the project that run are stopped first, as they still have the files of the lost CA
+  - a CA that CF-77 or CF-79 refuses: the same error, exit 1
+  - 30 days or less left: on a terminal the question `The CA expires in <n> days. Replace it now? [y/N] `, and `y` does the same as `config ca --replace`; without one, the warning `the CA expires in <n> days` with the hint of CF-77; both go on
+- CF-81 `exec` warns in the same way, never asks, and still runs the command; for an expired CA it says `the CA has expired, so HTTPS fails in the agent`; it makes no CA
 
 ## IN – `init`
 
@@ -699,6 +707,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
   - the command words are passed unchanged
 - EX-08 `exec` replaces the shell, so the exit status is the one of `podman exec` and so of the command; it may be larger than 2
   - a container that is not running yields the podman error and its status; the script adds no message
+- EX-10 It warns when the CA expires soon (CF-81)
 - EX-09 No config key is read except `[project] name` (EX-05) and `runtime`-independent behavior: `exec` always uses `podman`, whatever the `runtime` key says
 
 ## KP – `keep` (AD-87)
@@ -1091,7 +1100,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - glyphs: `✔` done, `-` skipped, `!` warning, `✘` error
   - in the tty form the object column has the width of the widest object of the command, and the status column the width of its widest status word
   - color by the rule of OUT-04: `✔` green, `!` yellow, `✘` red, `-` plain
-- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Copied`, `Unchanged`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
+- OUT-02 Status words, capitalized past tense or state (O56): `Created`, `Exists`, `Skipped`, `Cloned`, `Fetched`, `Up to date`, `Changed`, `Updated`, `Stale`, `Shadowed`, `Added`, `Enabled`, `Disabled`, `Acknowledged`, `Extra`, `Written`, `Saved`, `Set`, `Locked`, `Copied`, `Unchanged`, `Restarted`, `Installed`, `Linked`, `OK`, `Missing`, `Outdated`, `Warning`, `Error`
 - OUT-03 Slow steps (a clone, a fetch, an image pull) print a working line first, with the `-ing` word: `Cloning`, `Fetching`, `Pulling`
   - tty: the working line ` … <object>  <Working>  <details>` has no newline; when the step ends, `\r` and `\e[2K` erase it, and the status line takes its place
   - a step whose tool writes to the terminal while it runs (the image pulls of IM-06) ends its working line with a newline first, so no other output lands on it

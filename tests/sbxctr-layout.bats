@@ -1634,7 +1634,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 @test "WS-01 AC2 mnt-workspaces is one bind mount at /workspaces; a new repo needs no change" {
   sbx up
   [ "$status" -eq 0 ]
-  [ "$(created_opt agent mount)" = "type=bind,source=$WS,target=/workspaces" ]
+  [ "$(created_opt agent mount | grep -F "$WS")" = "type=bind,source=$WS,target=/workspaces" ]
   make_workspace_repo "$WS/newrepo" https://example.com/new.git t t@t
   : >"$STUB_LOG"
   sbx up
