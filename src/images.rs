@@ -2,19 +2,21 @@
 //! sbx-local/IMAGES.lock with its check (IL, RD, LF of docs/spec-layout-v2.md)
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Map, json};
 
 use crate::app::{App, default_image, prog};
-use crate::compose::{escape, run_config};
-use crate::error::{IoContext, Result, fail_hint, usage_hint};
+use crate::container::api_socket;
+use crate::error::{IoContext, Result, fail, fail_hint, reason, usage_hint};
 use crate::sys::{self, re, real, within};
 use crate::ui::Message;
 
 /// The services in the order of the lock
-pub const SERVICES: [&str; 3] = ["agent", "proxy", "broker"];
+pub const SERVICES: [&str; 2] = ["agent", "proxy"];
 pub const LOCK_FILE: &str = "sbx-local/IMAGES.lock";
 /// RD-01: the first Podman whose API looks up the digest of an image in its
 /// registry
@@ -75,9 +77,8 @@ pub struct ImageLock {
 
 impl ImageLock {
     fn parse(text: &str) -> Self {
-        let form = re!(
-            r"^(SBX_AGENT_IMAGE|SBX_PROXY_IMAGE|SBX_BROKER_IMAGE)\t(\S+)\t([^\s@]+@sha256:[0-9a-f]{64})$"
-        );
+        let form =
+            re!(r"^(SBX_AGENT_IMAGE|SBX_PROXY_IMAGE)\t(\S+)\t([^\s@]+@sha256:[0-9a-f]{64})$");
         let mut l = ImageLock::default();
         for (i, line) in text.lines().enumerate() {
             if line.trim().is_empty() || line.starts_with('#') {
@@ -110,6 +111,16 @@ pub fn image_repo(r: &str) -> &str {
     match r.rfind(':') {
         Some(i) if !r[i..].contains('/') => &r[..i],
         _ => r,
+    }
+}
+
+/// IM-04: a name without a registry means Docker Hub, as in Compose. Podman itself
+/// would ask the registries of the host
+pub fn full_name(r: &str) -> String {
+    match r.split_once('/') {
+        Some((host, _)) if host.contains(['.', ':']) || host == "localhost" => r.into(),
+        Some(_) => format!("docker.io/{r}"),
+        None => format!("docker.io/library/{r}"),
     }
 }
 
@@ -248,21 +259,6 @@ impl App {
         Ok(())
     }
 
-    /// IL-04: whether a service has a container: the broker is locked also while it
-    /// is off, but not running
-    pub fn image_runs(&self, name: &str) -> bool {
-        name != "broker" || self.broker_set_on()
-    }
-
-    /// The images of this run, that of the broker only with it on
-    pub fn active_images(&self) -> impl Iterator<Item = &Image> {
-        let on = self.rt.broker;
-        self.rt
-            .images
-            .iter()
-            .filter(move |i| i.name != "broker" || on)
-    }
-
     fn resolve_image(&mut self, name: &'static str, mode: Mode, lock: &ImageLock) -> Result<Image> {
         let keys = mode != Mode::Lax;
         let mut pull = self.setting(name, "pull_policy");
@@ -285,7 +281,7 @@ impl App {
         };
         // step 1: the caller's variable ignores build and the lock
         if let Some(v) = sys::env(&i.var()) {
-            i.image = v;
+            i.image = full_name(&v);
             i.step = Step::Env;
             return Ok(i);
         }
@@ -297,6 +293,7 @@ impl App {
             }
             key = None;
         }
+        let key = key.map(|k| full_name(&k));
         let build = self.get(name, "build");
         if build.is_none() && keys && self.is_set_in_file(name, "build") {
             self.ui.problem(
@@ -304,9 +301,9 @@ impl App {
                 "use a folder that holds a Dockerfile",
             )?;
         }
-        // step 2: a build; the Dockerfile of the broker counts only with it on
+        // step 2: a build
         if let Some(b) = build {
-            let mut strict = keys && self.image_runs(name);
+            let mut strict = keys;
             // CM-05: before the fetch of update --rebuild, the new base may add a
             // Dockerfile in sbx-base/ or a folder below it, which is checked later
             if mode == Mode::Prefetch
@@ -326,7 +323,7 @@ impl App {
         let Some((locked, pin)) = lock.records.get(&var) else {
             return Ok(i);
         };
-        let warns = mode == Mode::Check && self.image_runs(name);
+        let warns = mode == Mode::Check;
         let fix = format!("run '{} update --images'", prog());
         let mut problem = None;
         if moving_policy(&i.pull) {
@@ -363,13 +360,14 @@ impl App {
         Ok(i)
     }
 
-    /// BI-04: the services with a build key, the broker only with it on; none is
-    /// the usage error of build (DF9)
-    pub fn build_services(&mut self) -> Result<Vec<&'static str>> {
+    /// BI-04: the services with a build key; none is the usage error of build (DF9)
+    pub fn build_services(&mut self) -> Result<Vec<Image>> {
         let v: Vec<_> = self
-            .active_images()
+            .rt
+            .images
+            .iter()
             .filter(|i| i.step == Step::Build)
-            .map(|i| i.name)
+            .cloned()
             .collect();
         if v.is_empty() {
             self.ui.cmd_name = if self.ui.cmd_name.starts_with("pm ") {
@@ -382,7 +380,7 @@ impl App {
             return Err(usage_hint(
                 "nothing to build; the images are published ones",
                 format!(
-                    "run '{} update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml",
+                    "run '{} update' to get newer images, or set build in [agent] or [proxy] of sbxctr.toml",
                     prog()
                 ),
             ));
@@ -496,6 +494,72 @@ fn image_date(pin: &str) -> Result<String> {
     })
 }
 
+#[derive(Deserialize)]
+struct Distribution {
+    #[serde(rename = "Descriptor")]
+    descriptor: Descriptor,
+}
+
+#[derive(Deserialize)]
+struct Descriptor {
+    digest: String,
+}
+
+#[derive(Deserialize)]
+struct ApiError {
+    message: String,
+}
+
+/// The digest in an HTTP answer of the lookup, or its error
+fn read_digest(answer: &str) -> Result<String, String> {
+    let (head, body) = answer
+        .split_once("\r\n\r\n")
+        .ok_or("podman gave no answer")?;
+    if let Ok(d) = serde_json::from_str::<Distribution>(body)
+        && re!("^sha256:[0-9a-f]{64}$").is_match(&d.descriptor.digest)
+    {
+        return Ok(d.descriptor.digest);
+    }
+    let text = match serde_json::from_str::<ApiError>(body) {
+        Ok(e) => e.message,
+        Err(_) => head.lines().next().unwrap_or_default().to_string(),
+    };
+    // the last line names the image and the cause
+    let last = text.trim_end().lines().last().unwrap_or_default();
+    Err(last.trim_start_matches(['\t', ' ', '*']).to_string())
+}
+
+/// RD-01: the digest of `reference` in its registry, with one request to Podman's
+/// API and no download. HTTP/1.0 has no chunked answers and ends with the
+/// connection
+fn image_digest(socket: &str, reference: &str) -> Result<Result<String, String>> {
+    if !re!("^[A-Za-z0-9][A-Za-z0-9._:/-]*$").is_match(reference) {
+        return Ok(Err(format!("{reference} is not an image name")));
+    }
+    let failed = |e: std::io::Error| fail(format!("cannot ask podman at {socket}: {}", reason(&e)));
+    let mut s = UnixStream::connect(socket).map_err(failed)?;
+    // short, so that a signal ends the wait
+    s.set_read_timeout(Some(Duration::from_millis(200)))
+        .map_err(failed)?;
+    let request =
+        format!("GET /v1.41/distribution/{reference}/json HTTP/1.0\r\nHost: podman\r\n\r\n");
+    // one write: the answer can come, and the connection end, after the first
+    s.write_all(request.as_bytes()).map_err(failed)?;
+    let (mut answer, mut buf) = (Vec::new(), [0u8; 4096]);
+    loop {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => answer.extend(&buf[..n]),
+            Err(e) if [Interrupted, TimedOut, WouldBlock].contains(&e.kind()) => {
+                sys::interrupted()?
+            }
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    Ok(read_digest(&String::from_utf8_lossy(&answer)))
+}
+
 /// PV-04: the version of the Podman server, which on macOS runs in the Podman
 /// machine and answers the registry requests, else that of the client
 pub fn podman_version() -> Result<String> {
@@ -527,13 +591,10 @@ impl App {
         }
     }
 
-    /// Makes Compose ask the engine of the runtime key. A Podman that cannot look
-    /// up digests fails here, as its own error is only "Not Found" (PV-02); `alt`
-    /// is another way for the hint that needs no lookup
-    fn check_engine(&mut self, alt: &str) -> Result<()> {
-        if self.runtime()? != "podman" {
-            return Ok(());
-        }
+    /// The API socket of the engine that looks up the digests. A Podman that cannot
+    /// do it fails here, as its own error is only "Not Found" (PV-02); `alt` is
+    /// another way for the hint that needs no lookup
+    fn digest_socket(&self, alt: &str) -> Result<String> {
         if !sys::has("podman") {
             return Err(fail_hint("podman not found", self.tool_fix()));
         }
@@ -546,57 +607,11 @@ impl App {
                 format!("{fix}{alt}"),
             ));
         }
-        self.podman_host(true)
-    }
-
-    /// RD-01: the pin of each reference, with one request to the engine and no
-    /// download, or the last line of the error
-    fn image_digests(
-        &self,
-        refs: &[(&'static str, String)],
-    ) -> Result<Result<HashMap<&'static str, String>, String>> {
-        let services: Map<_, _> = refs
-            .iter()
-            .map(|(n, r)| (n.to_string(), json!({"image": escape(r)})))
-            .collect();
-        let text = json!({"name": "sbxctr", "services": services}).to_string();
-        let dir = sys::temp_dir("sbxctr.").tempdir();
-        let file = dir.and_then(|d| {
-            let f = d.path().join("compose.yaml");
-            std::fs::write(&f, text)?;
-            Ok((d, f))
-        });
-        let Ok((_dir, file)) = file else {
-            let tmp = std::env::temp_dir();
-            return Ok(Err(format!(
-                "cannot create a temp folder in {}",
-                tmp.display()
-            )));
-        };
-        let mut cmd = self.compose(["config", "--resolve-image-digests", "--format", "json"]);
-        cmd.env("COMPOSE_FILE", file).current_dir(&self.root);
-        let found = match run_config(cmd)? {
-            Ok(c) => c.services,
-            Err(e) if e.is_empty() => return Ok(Err("docker-compose config failed".into())),
-            Err(e) => return Ok(Err(e)),
-        };
-        let mut pins = HashMap::new();
-        for (name, reference) in refs {
-            let image = found.get(*name).and_then(|s| s.image.as_deref());
-            let image = image.unwrap_or_default();
-            let Some(digest) = sys::first_match(re!("@sha256:[0-9a-f]{64}$"), image) else {
-                return Ok(Err(format!(
-                    "docker-compose returned no digest for {reference}"
-                )));
-            };
-            pins.insert(*name, format!("{}{digest}", image_repo(image)));
-        }
-        Ok(Ok(pins))
+        api_socket()
     }
 
     /// RD-01, RD-02: compares IMAGES.lock with the registry for the images of base
-    /// folder `base` (sbx-base/ or a fetched snapshot), also of the broker while
-    /// it is off (IL-04). Downloads and changes nothing. A failed lookup is in the
+    /// folder `base` (sbx-base/ or a fetched snapshot). Downloads and changes nothing. A failed lookup is in the
     /// result; a wrong setup is an error
     pub fn check_images(&mut self, base: &str, alt: &str) -> Result<ImageCheck> {
         // the check repairs a malformed lock, so a bad record is no error here
@@ -617,7 +632,7 @@ impl App {
                     Some(v) if v.contains(char::is_whitespace) => {
                         return Err(bad_image_key(name, &v).into());
                     }
-                    Some(v) => v,
+                    Some(v) => full_name(&v),
                     None => self.default_reference(name, base)?,
                 };
             }
@@ -637,17 +652,17 @@ impl App {
         if refs.is_empty() {
             return Ok(check);
         }
-        if !sys::has("docker-compose") {
-            return Err(fail_hint("docker-compose not found", self.tool_fix()));
+        let socket = self.digest_socket(alt)?;
+        let mut pins = HashMap::new();
+        for (name, reference) in refs {
+            match image_digest(&socket, &reference)? {
+                Ok(d) => pins.insert(name, format!("{}@{d}", image_repo(&reference))),
+                Err(e) => {
+                    check.error = Some(e);
+                    return Ok(check);
+                }
+            };
         }
-        self.check_engine(alt)?;
-        let pins = match self.image_digests(&refs)? {
-            Ok(p) => p,
-            Err(e) => {
-                check.error = Some(e);
-                return Ok(check);
-            }
-        };
         for c in &mut check.images {
             let Some(pin) = pins.get(c.name) else {
                 continue;
@@ -772,6 +787,15 @@ mod tests {
         assert_eq!(image_repo("localhost:5000/a"), "localhost:5000/a");
         assert_eq!(image_repo("h:1/a:2@sha256:ff"), "h:1/a");
         assert_eq!(short_digest("a@sha256:0123456789"), "0123456");
+        for (name, full) in [
+            ("debian:trixie", "docker.io/library/debian:trixie"),
+            ("me/a:1", "docker.io/me/a:1"),
+            ("ghcr.io/me/a", "ghcr.io/me/a"),
+            ("localhost/a:1", "localhost/a:1"),
+            ("reg:5000/a", "reg:5000/a"),
+        ] {
+            assert_eq!(full_name(name), full);
+        }
     }
 
     #[test]
@@ -792,6 +816,26 @@ mod tests {
         ));
         assert_eq!(l.records["SBX_AGENT_IMAGE"], ("r:1".into(), pin));
         assert_eq!(l.bad, [4]);
+    }
+
+    #[test]
+    fn a_digest_or_the_cause_is_read() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        let ok =
+            format!("HTTP/1.0 200 OK\r\nA: b\r\n\r\n{{\"Descriptor\":{{\"digest\":\"{d}\"}}}}");
+        assert_eq!(read_digest(&ok), Ok(d));
+        let bad = r#"{"message":"1 error occurred:\n\t* r:9: manifest unknown\n\n"}"#;
+        assert_eq!(
+            read_digest(&format!("HTTP/1.0 404 Not Found\r\n\r\n{bad}")),
+            Err("r:9: manifest unknown".into())
+        );
+        assert_eq!(
+            read_digest("HTTP/1.0 500 Oops\r\n\r\n"),
+            Err("HTTP/1.0 500 Oops".into())
+        );
+        assert!(read_digest("").is_err());
+        let short = "HTTP/1.0 200 OK\r\n\r\n{\"Descriptor\":{\"digest\":\"sha256:12\"}}";
+        assert!(read_digest(short).is_err());
     }
 
     #[test]

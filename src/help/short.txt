@@ -19,8 +19,6 @@ Sandbox (see '{prog} help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs [broker] enabled)
-  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see '{prog} help config'):

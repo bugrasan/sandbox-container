@@ -1,6 +1,5 @@
 //! The state of a command: the settings, the project, and its paths
 
-use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::config::{self, Scope, Unreadable, Values, find_key};
@@ -91,6 +90,8 @@ pub struct App {
     /// The values of the user file and the project file, once loaded
     pub user: Option<Values>,
     pub project: Option<Values>,
+    /// The lists of the project file that are none
+    pub broken: Vec<String>,
     /// The project folder, once found
     pub root: String,
     /// The valid project name
@@ -107,6 +108,7 @@ impl App {
             ui: Ui::new(),
             user: None,
             project: None,
+            broken: Vec::new(),
             root: String::new(),
             name: String::new(),
             lock: None,
@@ -123,6 +125,9 @@ impl App {
         let mut warnings = Vec::new();
         let values = match config::parse(file, scope) {
             Ok(p) => {
+                if scope == Scope::Project {
+                    self.broken = p.broken;
+                }
                 warnings = p.warnings;
                 p.values
             }
@@ -211,11 +216,6 @@ impl App {
     /// The source of the value of a key: env, project, user, or default
     pub fn origin(&self, section: &str, key: &str) -> &'static str {
         self.find(section, key).map_or("default", |(_, from)| from)
-    }
-
-    /// Whether the broker key says on, without a check of other values
-    pub fn broker_set_on(&self) -> bool {
-        self.setting("broker", "enabled") == "on"
     }
 
     // --- the project ---
@@ -391,48 +391,6 @@ impl App {
         Ok(self
             .find_effective(name)
             .ok_or_else(|| self.missing_file(name))?)
-    }
-
-    /// CM-11: a copied project folder has the same project name, so its commands
-    /// would hit the containers of the original. Each container remembers the
-    /// folder it was started from: if that is another folder that still exists,
-    /// stop. If it is gone, the project was moved, and the containers are its own
-    pub fn check_container_folder(&mut self) -> Result<()> {
-        if !sys::has("podman") {
-            return Err(fail("podman not found"));
-        }
-        // a stopped Podman machine gets its own message, not a failed lookup
-        if sys::is_mac() {
-            crate::compose::machine_socket()?;
-        }
-        let mut cmd = Command::new("podman");
-        cmd.args(["ps", "-a", "--filter"])
-            .arg(format!("label=com.docker.compose.project={}", self.name))
-            .args([
-                "--format",
-                "{{.Label \"com.docker.compose.project.working_dir\"}}",
-            ]);
-        let o = sys::capture(cmd)?;
-        if !o.err.is_empty() {
-            crate::ui::err(&o.err);
-        }
-        if o.code != 0 {
-            return Err(fail(format!(
-                "cannot list the containers of '{}'",
-                self.name
-            )));
-        }
-        for dir in o.out.lines().filter(|l| l.contains('/')) {
-            // the label holds <project folder>/sbx-base or <project folder>/sbx-local
-            let dir = dir.rsplit_once('/').map_or("", |(d, _)| d);
-            if sys::is_dir(dir) && !sys::same_file(dir, &self.root) {
-                return Err(fail_hint(
-                    format!("the name '{}' is in use by {dir}", self.name),
-                    format!("set another [project] name in {}", self.project_file()),
-                ));
-            }
-        }
-        Ok(())
     }
 }
 

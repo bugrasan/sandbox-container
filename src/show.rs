@@ -145,6 +145,8 @@ impl App {
                 (Some(self.setting(k.section, k.name)), origin)
             };
             let Some(value) = value else { continue };
+            // a list has one item per line
+            let value = value.replace('\n', ", ");
             rows.push((
                 id,
                 if value.is_empty() {

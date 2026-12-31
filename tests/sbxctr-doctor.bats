@@ -20,10 +20,8 @@ setup() {
   swaps
   stub_tool git 'git version 2.53.0'
   stub_tool jq 'jq-1.7.1'
-  stub_tool docker-compose 'docker-compose version 2.40.0'
   stub_tool shellcheck 'ShellCheck - shell script analysis tool'
   stub_tool bats 'Bats 1.11.0'
-  stub_tool age-plugin-yubikey 'age-plugin-yubikey 0.5.0'
   # the host may ship uutils; the GNU timeout check must not depend on it
   stub_tool timeout 'timeout (GNU coreutils) 9.7'
 }
@@ -59,8 +57,7 @@ dm_entry() {
   [[ "${lines[0]}" == *"version 8"* ]]
   # OUT-10 CM-10: <tool> OK <version>
   local l
-  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'age OK 1\.2\.1' \
-    'podman OK 6\.2\.1' 'docker-compose OK 2\.40\.0'; do
+  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'podman OK 6\.2\.1'; do
     grep -Eq "^$l( |\$)" <<<"$output" || { echo "no line $l: $output" >&2; return 1; }
   done
   [[ "$output" != *failed* ]]
@@ -71,14 +68,14 @@ dm_entry() {
 @test "doctor: needs no project folder and starts nothing" {
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  no_compose_call
+  no_change
   log_lacks systemctl
   log_lacks "podman machine start"
 }
 
 @test "doctor: a missing required tool fails with exit 1" {
   local t
-  for t in podman docker-compose age git $(! is_script || echo jq sha256sum); do
+  for t in podman git; do
     stub_tool "$t" "$t 1.0"
     (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
     [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t" >&2; return 1; }
@@ -155,13 +152,13 @@ dm_entry() {
 
 @test "doctor: OUT-10 a missing optional tool is Skipped and never changes the exit code" {
   local t
-  for t in shellcheck bats age-plugin-yubikey; do
+  for t in shellcheck bats; do
     rm -f "$TMP/stubs/$t"
     hide_command "$t"
   done
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  for t in shellcheck bats age-plugin-yubikey; do
+  for t in shellcheck bats; do
     output_has_line "$t Skipped optional, not found" || { echo "$t: $output" >&2; return 1; }
   done
 }
@@ -281,7 +278,7 @@ dm_entry() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   t=$(tty_lines)
-  grep -Eq '^ ✔ age +OK +1\.2\.1( |$)' <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq '^ ✔ podman +OK +6\.2\.1( |$)' <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ! git +Outdated +2\.47\.3( |$)' <<<"$t"
   grep -Eq '^ - bats +Skipped +optional, not found$' <<<"$t"
   assert_tty_columns
@@ -289,15 +286,15 @@ dm_entry() {
 }
 
 @test "OUT-08 doctor: a missing required tool is an error line with the error glyph and exit 1" {
-  (hide_command age; run --separate-stderr "$SCRIPT" doctor --console tty
+  (hide_command git; run --separate-stderr "$SCRIPT" doctor --console tty
     echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out"; printf '%s\n' "$stderr" >"$TMP/err")
   [ "$(cat "$TMP/rc")" -eq 1 ]
-  grep -Eq '^ ✘ age +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
+  grep -Eq '^ ✘ git +Missing( |$)' "$TMP/out" || { cat "$TMP/out" >&2; return 1; }
   # OUT-08: the hint starts in the details column, on stdout
   ! grep -q '^hint: ' "$TMP/err"
   local row hint
-  row=$(grep -A1 '^ ✘ age ' "$TMP/out") hint=${row#*$'\n'}
-  [ "${hint##* hint: }" = 'install age with the package manager of your system' ]
+  row=$(grep -A1 '^ ✘ git ' "$TMP/out") hint=${row#*$'\n'}
+  [ "${hint##* hint: }" = 'install git with the package manager of your system' ]
   # a line with details, such as bash OK 5.2, shows the column
   row=$(grep '^ ✔ bash ' "$TMP/out") row=${row%%[0-9]*}
   hint=${hint%%hint:*}
@@ -320,7 +317,7 @@ dm_entry() {
 @test "OUT-04 doctor takes --console; an invalid value is a usage error" {
   run --separate-stderr "$SCRIPT" doctor --console plain
   [ "$status" -eq 0 ]
-  grep -Eq '^age OK 1\.2\.1( |$)' <<<"$output"
+  grep -Eq '^podman OK 6\.2\.1( |$)' <<<"$output"
   run --separate-stderr "$SCRIPT" doctor --console loud
   assert_usage_error "doctor: --console 'loud' is invalid" doctor '' 'use auto, tty, or plain'
 }
@@ -329,7 +326,7 @@ dm_entry() {
   export SBXCTR_CONSOLE=tty
   run --separate-stderr "$SCRIPT" doctor
   [ "$status" -eq 0 ]
-  grep -Eq '^ ✔ age +OK +1\.2\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq '^ ✔ podman +OK +6\.2\.1( |$)' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
 }
 
 # --- swap info (CMD-11) ---

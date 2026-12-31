@@ -11,12 +11,10 @@ use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
 use crate::error::{Result, fail, fail_hint, usage_hint};
 use crate::images::SERVICES;
-use crate::mounts::{MOUNTS_YAML, mount_line};
-use crate::pm::broker_off;
+use crate::mounts::{AGENT_HOME, mount_entry};
 use crate::sys::{self, normalize, overlaps, re, sh_word, within};
 use crate::ui::out;
 
-const AGENT_HOME: &str = "/home/vscode";
 const STAGE: &str = ".partial.";
 
 /// The service of --service
@@ -25,7 +23,7 @@ fn service(given: &Option<String>) -> Result<&str> {
     if !SERVICES.contains(&s) {
         return Err(usage_hint(
             format!("unknown service '{s}'"),
-            "use agent, proxy, or broker",
+            "use agent or proxy",
         ));
     }
     Ok(s)
@@ -179,12 +177,6 @@ impl App {
     pub fn exec(&mut self, a: &ExecArgs, words: &[OsString]) -> Result<()> {
         let service = service(&a.service)?;
         self.load_project_config()?;
-        if service == "broker" {
-            self.load_config()?;
-            if !self.broker_is_on()? {
-                return Err(broker_off());
-            }
-        }
         self.project_name()?;
         self.check_container_folder()?;
         let mut c = Command::new("podman");
@@ -291,10 +283,8 @@ impl App {
                 continue;
             };
             let copy = sh_word(&format!("sbx-keep/{name}{p}"));
-            if rel.contains([':', '"', '\\', '$']) {
-                skipped.push(format!(
-                    "# {copy}: a mount line cannot hold ':', '\"', '\\', or '$'"
-                ));
+            if rel.contains([':', '\\']) {
+                skipped.push(format!("# {copy}: a mount cannot hold ':' or '\\'"));
                 continue;
             }
             let target = format!("mnt-home/{rel}");
@@ -311,7 +301,10 @@ impl App {
                 cmds.push(format!("cp -a {copy} {}", sh_word(&target)));
             }
             if rel.contains('/') {
-                lines.push(mount_line("#   ", rel));
+                lines.push(format!(
+                    "#   {},",
+                    crate::config::toml_string(&mount_entry(rel))
+                ));
             } else {
                 top = true;
             }
@@ -328,10 +321,7 @@ impl App {
             steps.push("# to mount the copies, copy them to mnt-home/:".into());
             steps.append(&mut cmds);
             if !lines.is_empty() {
-                if !sys::resolves(MOUNTS_YAML) {
-                    steps.push(format!("{run} shadow compose.mounts.yaml"));
-                }
-                steps.push(format!("# add these lines to {MOUNTS_YAML}:"));
+                steps.push("# add these lines to mounts in [agent] of sbxctr.toml:".into());
                 steps.append(&mut lines);
             }
             if top {
@@ -342,7 +332,7 @@ impl App {
         format!("\nNext steps:\n  {}\n", steps.join("\n  "))
     }
 
-    /// It never changes a container, mnt-home/, or the mounts file (KP-14)
+    /// It never changes a container, mnt-home/, or sbxctr.toml (KP-14)
     pub fn keep(&mut self, a: &KeepArgs) -> Result<()> {
         // KP-01: before any project lookup
         if a.args.is_empty() {
@@ -362,16 +352,13 @@ impl App {
         if self.runtime()? == "docker" {
             return self.docker();
         }
-        if service == "broker" && !self.broker_is_on()? {
-            return Err(broker_off());
-        }
         self.project_name()?;
         let ctr = format!("{}.{service}", self.name);
         // KP-06: no up or down runs during the copy
         self.acquire_lock()?;
         self.check_container_folder()?;
         let running = self.keep_running(&ctr, &paths)?;
-        // KP-10: /tmp of the other services is a tmpfs. A stop deletes its files,
+        // KP-10: /tmp of the proxy is a tmpfs. A stop deletes its files,
         // and podman cp then copies the /tmp of the image
         if service != "agent" && !running && paths.iter().any(|p| within(p, "/tmp")) {
             return Err(fail_hint(
@@ -402,7 +389,7 @@ impl App {
         }
         self.ui.end();
         if running {
-            // stopping deletes the tmpfs /tmp, the only writable folder of the others
+            // stopping deletes the tmpfs /tmp, the only writable folder of the proxy
             let hint = match service {
                 "agent" => format!(
                     "for a consistent copy, run '{} stop', then the same command again",
@@ -416,13 +403,8 @@ impl App {
                 hint,
             );
         }
-        match service {
-            "broker" => self.ui.warn(
-                "the copy can hold a live GitHub token",
-                "delete it when you no longer need it",
-            ),
-            "agent" => out(&self.keep_next_steps(&cwd, &name, &paths)),
-            _ => {}
+        if service == "agent" {
+            out(&self.keep_next_steps(&cwd, &name, &paths));
         }
         Ok(())
     }
@@ -450,7 +432,7 @@ mod tests {
             ("agent", ".config"),
             ("agent", "a*"),
             ("agent", "a\nb"),
-            ("broker", "x"),
+            ("proxy", "x"),
         ] {
             assert!(container_path(service, arg, false).is_err(), "{arg}");
         }

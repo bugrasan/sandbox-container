@@ -202,14 +202,13 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/gh-test-out"
-          # Trusted copy: no PR code runs before the step that holds the token
+          # Trusted copy: no PR code runs before the tests
           ci/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-before.txt" 2>&1
 
       - name: Install tools
         id: install
         continue-on-error: true
         env:
-          GH_TEST_API_TOKEN: ${{ github.token }}
           GH_TEST_DEPS_FILE: src/tests/deps.tsv
           RUNTIME: ${{ matrix.runtime }}
         run: ci/.github/scripts/gh-test-install.sh "$RUNTIME"

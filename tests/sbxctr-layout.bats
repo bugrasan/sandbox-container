@@ -21,9 +21,9 @@ teardown() {
   teardown_fixture
 }
 
-BASE_FILES="acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml squid.conf"
+BASE_FILES="acceptance.sh squid.conf"
 # Top-level entries of a fetched sbx-base/ in LC_ALL=C order (entries output)
-BASE_ENTRIES="MANIFEST acceptance.sh compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml images squid.conf "
+BASE_ENTRIES="MANIFEST acceptance.sh images squid.conf "
 
 # Fails unless folder $1 holds the LY-01 layout of a fresh project; $2 is
 # the name of a repo folder that must exist in mnt-workspaces/ (optional)
@@ -59,25 +59,6 @@ assert_fetch_error() {
     printf 'stderr differs\nwant:\n%s\ngot:\n%s\n' "$want" "$stderr" >&2
     return 1
   }
-}
-
-# Runs `docker-compose config --format json` with the real docker-compose
-# and the variables of the last compose call that the stub logged, with the
-# logged copy of the generated override as the last file (RS-04); extra
-# compose files in $1 are inserted before the mounts file
-real_config_from_log() {
-  local files ovr=$TMP/override.yaml
-  files=$(compose_var COMPOSE_FILE)
-  cp "$STUB_LOG.override" "$ovr"
-  files=${files%:*}
-  [ -z "${1-}" ] || files=${files%:*}:$1:${files##*:}
-  files+=:$ovr
-  run --separate-stderr env -u DOCKER_HOST \
-    SBXI_NAME="$(compose_var SBXI_NAME)" \
-    SBX_SQUID_CONF="$(compose_var SBX_SQUID_CONF)" COMPOSE_FILE="$files" \
-    SBXI_GH_APPS_CLIENT_ID=x SBXI_GH_APPS_INSTALLATION_ID=1 \
-    SBXI_GH_APPS_TOKEN_REPOS=x SBXI_GH_APPS_TOKEN_PERMS_JSON='{}' \
-    "$REAL_COMPOSE" config --format json
 }
 
 # Stub $1 that prints $2 for --version and logs any other call
@@ -181,26 +162,20 @@ log_git() {
   diff -r "$FIXTURE/checkout/images" "$PROJ/sbx-base/images"
 }
 
-@test "AC1 IM-02 IN-A1 compose config of a new project references the locked published images" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
+@test "AC1 IM-02 IN-A1 a new project starts with the locked published images" {
   init_fixture
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$PROJ"
-  sbx ps
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  real_config_from_log "$PROJ/sbx-base/compose.broker.yaml"
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local img repo
   for img in agent proxy; do
     repo=ghcr.io/bugrasan/sbx-$img
-    [ "$(jq -r ".services.$img.image" <<<"$output")" = \
+    [ "$(created_image $img)" = \
       "$repo@$(stub_digest "$repo:$(head -n 1 "$PROJ/sbx-base/images/$img/VERSION")")" ] ||
-      { echo "$img: $output" >&2; return 1; }
+      { echo "$img: $(created_image $img)" >&2; return 1; }
   done
-  # the override has no broker while it is off, so its base file applies
-  [ "$(jq -r .services.broker.image <<<"$output")" = ghcr.io/bugrasan/sbx-broker:1 ]
-  [ "$(jq -r .services.socket.image <<<"$output")" = docker.io/library/debian:trixie-slim ]
 }
 
 @test "V7-14 AD-69 O71 init --repo clones into mnt-workspaces/<repo> and sets no relative worktrees" {
@@ -852,14 +827,14 @@ refused_writable() {
   rm -rf "$BASE"
   sbx ps
   assert_error_hint "$DEMO/sbx-base missing" "run '$RUN_HINT update --base'"
-  no_compose_call
+  no_change
 }
 
 @test "CM-02 HN-03 a project command needs sbx-base/MANIFEST" {
   remove_base MANIFEST
   sbx ps
   assert_error_hint "$DEMO/sbx-base/MANIFEST missing" "run '$RUN_HINT update --base'"
-  no_compose_call
+  no_change
 }
 
 # --- version check (MF-06, AD-81) ---
@@ -867,14 +842,15 @@ refused_writable() {
 # The source record of the default base repo (SY-02)
 readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
 
-@test "MF-06 up warns about an older and a newer release tag before any Compose call" {
+@test "MF-06 up warns about an older and a newer release tag before any change" {
   rewrite_manifest v6 "$DEFAULT_SOURCE"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update --base'"
   rewrite_manifest v10 "$DEFAULT_SOURCE"
   : >"$STUB_LOG"
-  STUB_UP_BROKER_RC=1 STUB_CONFIG_RC=1 sbx up
+  sbx down
+  STUB_FAIL=create sbx up
   [ "$status" -eq 1 ]
   [ "$(head -n 2 <<<"$stderr")" = "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 8
 hint: install a newer sbxctr" ] ||
@@ -961,23 +937,23 @@ hint: install a newer sbxctr" ] ||
 # --- containers of another folder (CM-11) ---
 
 # Every command that acts on containers; ps only lists them
-readonly CONTAINER_CMDS=(up start stop down proxy-restart broker-restart
-  'update --rebuild' build 'exec true' test broker-check)
+readonly CONTAINER_CMDS=(up start stop down proxy-restart
+  'update --rebuild' build 'exec true' test)
 
 # The lookup of CM-11 for the project demo; the format string is the one that
 # podman accepts ('{{index .Labels ...}}' fails)
-readonly PS_CALL='podman ps -a --filter label=com.docker.compose.project=demo --format {{.Label "com.docker.compose.project.working_dir"}}'
+readonly PS_CALL='podman ps -a --filter=label=sbxctr.project=demo --format={{.Label "sbxctr.root"}}'
 
 # Fails if the log shows a call that acts on containers
 no_container_action() {
-  no_compose_call || return 1
+  no_change || return 1
   if grep '^podman ' "$STUB_LOG" | grep -Fvx -- "$PS_CALL" >&2; then return 1; fi
 }
 
 @test "CM-11 every command stops when another existing folder started the containers" {
   local c
   mkdir -p "$TMP/other"
-  export STUB_PS_DIRS=$TMP/other/sbx-base
+  export STUB_PS_DIRS=$TMP/other
   for c in "${CONTAINER_CMDS[@]}"; do
     : >"$STUB_LOG"
     # shellcheck disable=SC2086 # words of a command
@@ -992,12 +968,12 @@ no_container_action() {
 
 @test "CM-11 a failing lookup stops every command" {
   local c
-  export STUB_PS_RC=125
+  export STUB_FAIL=ps
   for c in "${CONTAINER_CMDS[@]}"; do
     : >"$STUB_LOG"
     # shellcheck disable=SC2086 # words of a command
     sbx $c
-    assert_runtime_error "cannot list the containers of 'demo'" ||
+    assert_runtime_error "cannot list the containers of 'demo': stub: ps failed" ||
       { echo "command: $c" >&2; return 1; }
     no_container_action || { echo "command: $c" >&2; return 1; }
   done
@@ -1006,18 +982,18 @@ no_container_action() {
 @test "CM-11 containers of this folder or of a folder that is gone let up continue" {
   local d
   ln -s "$DEMO" "$TMP/link"
-  for d in "$BASE" "$LOCAL" "$TMP/gone/sbx-base" "$TMP/link/sbx-base" \
-    "$TMP/gone/sbx-local"$'\n\n'"$BASE"; do
+  for d in "$DEMO" "$TMP/gone" "$TMP/link" "$TMP/gone"$'\n\n'"$DEMO"; do
+    sbx down
     : >"$STUB_LOG"
     STUB_PS_DIRS=$d sbx up
     [ "$status" -eq 0 ] || { printf '%s\n' "$d" "$stderr" >&2; return 1; }
-    log_has 'docker-compose up' || return 1
+    log_has 'podman create' || return 1
   done
 }
 
 @test "CM-11 one container of another existing folder is enough to stop" {
   mkdir -p "$TMP/other"
-  export STUB_PS_DIRS=$BASE$'\n'$TMP/gone/sbx-base$'\n'$TMP/other/sbx-local
+  export STUB_PS_DIRS=$DEMO$'\n'$TMP/gone$'\n'$TMP/other
   sbx down
   assert_error_hint "the name 'demo' is in use by $TMP/other" \
     "set another [project] name in $DEMO/sbxctr.toml"
@@ -1026,14 +1002,14 @@ no_container_action() {
 
 @test "CM-11 ps, update, and config validate do not check the containers" {
   mkdir -p "$TMP/other"
-  export STUB_PS_DIRS=$TMP/other/sbx-base
+  export STUB_PS_DIRS=$TMP/other
   local c
   for c in ps "update --yes" 'config validate'; do
     # shellcheck disable=SC2086 # words of a command
     sbx $c
     [ "$status" -eq 0 ] || { printf '%s\n' "$c" "$stderr" >&2; return 1; }
   done
-  log_lacks 'podman ps'
+  log_lacks 'podman ps .*sbxctr.root'
 }
 
 @test "CM-11 MAC-06 on macOS a stopped podman machine is named before the lookup" {
@@ -1087,7 +1063,7 @@ no_container_action() {
 
 @test "CM-05 SH-04 update lists the shadows that became stale" {
   make_shadow squid.conf
-  make_shadow compose.yaml
+  make_shadow acceptance.sh
   release_v9_squid
   set_key project base_ref v9
   sbx update --base --yes
@@ -1097,7 +1073,7 @@ no_container_action() {
   [[ $output != *"changed:"* ]]
   # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
   output_has_status "squid.conf Stale base changed since the shadow" "run '$RUN_HINT diff squid.conf'"
-  lacks_line_re '^compose\.yaml Stale'
+  lacks_line_re '^acceptance\.sh Stale'
   [[ $output != *"stale shadows:"* ]]
 }
 
@@ -1165,69 +1141,24 @@ no_container_action() {
 
 # --- resolution (RS) ---
 
-@test "RS-04 COMPOSE_FILE order without the broker; the override is last" {
-  sbx ps
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local files
-  files=$(compose_var COMPOSE_FILE)
-  [ "${files%:*}" = "$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.mounts.yaml" ] ||
-    { echo "$files" >&2; return 1; }
-}
-
-@test "RS-04 COMPOSE_FILE order with the broker; the override is last" {
-  broker_fixture
-  sbx ps
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local files
-  files=$(compose_var COMPOSE_FILE)
-  [ "${files%:*}" = "$BASE/compose.yaml:$BASE/compose.podman.yaml:$BASE/compose.broker.yaml:$BASE/compose.mounts.yaml" ] ||
-    { echo "$files" >&2; return 1; }
-}
-
-@test "RS-04 BI-03 the generated override is an absolute temp file outside the project, removed at exit" {
-  sbx ps
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local o
-  o=$(compose_var COMPOSE_FILE)
-  o=${o##*:}
-  [[ $o == /* ]]
-  [[ $o != "$DEMO"/* ]]
-  [ ! -e "$o" ]
-  [ -s "$STUB_LOG.override" ]
-}
-
-@test "RS-01 RS-02 RS-04 a shadow replaces its base file in COMPOSE_FILE" {
-  make_shadow compose.podman.yaml
-  make_shadow compose.mounts.yaml
-  sbx ps
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local files
-  files=$(compose_var COMPOSE_FILE)
-  [ "${files%:*}" = "$BASE/compose.yaml:$LOCAL/compose.podman.yaml:$LOCAL/compose.mounts.yaml" ]
-}
-
-@test "RS-05 AC4 SBX_SQUID_CONF is the base file without a shadow" {
-  sbx ps
-  [ "$status" -eq 0 ]
-  [ "$(compose_var SBX_SQUID_CONF)" = "$BASE/squid.conf" ]
-}
-
-@test "RS-01 RS-05 AC4 SBX_SQUID_CONF points at the shadow, and back at the base after removal" {
+@test "RS-01 RS-05 AC4 the proxy gets the shadow of squid.conf, and the base file after its removal" {
+  sbx up
+  created_opt proxy mount | grep -q "source=$BASE/squid.conf,"
   make_shadow squid.conf
-  sbx ps
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_SQUID_CONF)" = "$LOCAL/squid.conf" ]
+  created_opt proxy mount | grep -q "source=$LOCAL/squid.conf,"
   rm "$LOCAL/squid.conf"
-  sbx ps
+  sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(compose_var SBX_SQUID_CONF)" = "$BASE/squid.conf" ]
+  created_opt proxy mount | grep -q "source=$BASE/squid.conf,"
 }
 
 @test "RS-03 HN-03 a base file missing in sbx-base/ and sbx-local/ dies" {
-  remove_base compose.podman.yaml
-  sbx ps
-  assert_error_hint "compose.podman.yaml missing in sbx-base/ and sbx-local/" "run '$RUN_HINT update --base'"
-  no_compose_call
+  remove_base squid.conf
+  sbx up
+  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run '$RUN_HINT update --base'"
+  no_change
 }
 
 @test "LY-02 RS-01 sbx-base/images/ is never resolved as a base file" {
@@ -1240,32 +1171,24 @@ no_container_action() {
 
 # --- workspaces (WS) ---
 
-@test "RS-07 WS-02 BI-03 without working_dir the override sets none, and no repo folder is needed" {
+@test "RS-07 WS-02 BI-03 without working_dir up sets none, and no repo folder is needed" {
   rm -rf "$WS/demo"
   local c
   for c in up start ps; do
     sbx "$c"
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
-    [ "$(ovr '.services.agent | has("working_dir")')" = false ] || return 1
+    [ -z "$(created_opt agent workdir)" ] || return 1
   done
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RS-07 BI-03 a $ in working_dir reaches Compose doubled" {
-  mkdir -p "$WS/a\$b"
-  set_key agent working_dir '/workspaces/a$b'
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr .services.agent.working_dir)" = '/workspaces/a$$b' ]
-}
-
-@test "WS-02 BI-03 the key [agent] working_dir sets working_dir in the override" {
+@test "WS-02 BI-03 the key [agent] working_dir sets the folder of the agent" {
   mkdir -p "$WS/other/src"
   set_key agent working_dir /workspaces/other/src
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr .services.agent.working_dir)" = /workspaces/other/src ]
+  [ "$(created_opt agent workdir)" = /workspaces/other/src ]
 }
 
 @test "WS-02 a worktree folder is a valid working_dir" {
@@ -1273,7 +1196,7 @@ no_container_action() {
   set_key agent working_dir /workspaces/worktrees/demo/feat
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr .services.agent.working_dir)" = /workspaces/worktrees/demo/feat ]
+  [ "$(created_opt agent workdir)" = /workspaces/worktrees/demo/feat ]
 }
 
 @test "S13 WS-02 env SBXCTR_AGENT_WORKING_DIR beats the project file" {
@@ -1281,10 +1204,10 @@ no_container_action() {
   set_key agent working_dir /workspaces/nope
   SBXCTR_AGENT_WORKING_DIR=/workspaces/other sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr .services.agent.working_dir)" = /workspaces/other ]
+  [ "$(created_opt agent workdir)" = /workspaces/other ]
 }
 
-@test "WS-02 an invalid working_dir dies before any compose call" {
+@test "WS-02 an invalid working_dir dies before any change" {
   local v
   for v in workspaces/demo /workspaces /workspaces/ /workspaces/demo/ /home/vscode \
     /workspaces/demo/../x /workspaces/./demo /workspaces//demo /workspacesx/demo; do
@@ -1293,7 +1216,7 @@ no_container_action() {
     assert_error_hint "[agent] working_dir '$v' is invalid" 'use /workspaces/<repo>[/<path>]' ||
       { echo "value: $v" >&2; return 1; }
   done
-  no_compose_call
+  no_change
 }
 
 @test "WS-02 down, stop, and ps ignore working_dir, also an invalid one" {
@@ -1303,20 +1226,18 @@ no_container_action() {
     : >"$STUB_LOG"
     sbx "$c"
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
-    grep -q "^docker-compose $c " "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
-    [ "$(ovr '.services.agent | has("working_dir")')" = false ]
   done
 }
 
-@test "WS-02 an invalid working_dir still stops start, build, test, and proxy-restart" {
+@test "WS-02 an invalid working_dir still stops start and test" {
   local c
   set_key agent working_dir Bad
-  for c in start build test proxy-restart; do
+  for c in start test; do
     sbx "$c"
     assert_error_hint "[agent] working_dir 'Bad' is invalid" 'use /workspaces/<repo>[/<path>]' ||
       { echo "command: $c" >&2; return 1; }
   done
-  no_compose_call
+  no_change
 }
 
 @test "WS-02 up needs the host folder of working_dir" {
@@ -1325,7 +1246,7 @@ no_container_action() {
   sbx up
   assert_error_hint "mnt-workspaces/demo missing" \
     "clone the repo there, or set [agent] working_dir in sbxctr.toml"
-  log_lacks 'docker-compose up'
+  no_change
 }
 
 @test "WS-02 start needs the host folder of working_dir" {
@@ -1333,7 +1254,7 @@ no_container_action() {
   sbx start
   assert_error_hint "mnt-workspaces/other/sub missing" \
     "clone the repo there, or set [agent] working_dir in sbxctr.toml"
-  log_lacks 'docker-compose start'
+  log_lacks 'podman start'
 }
 
 @test "WS-02 CM-09 config validate reports a missing working_dir folder" {
@@ -1352,15 +1273,15 @@ no_container_action() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "$CONF:2: 'working_dir' is a project setting" \
     "put it in the sbxctr.toml of the project"
-  [ "$(ovr '.services.agent | has("working_dir")')" = false ]
+  [ -z "$(created_opt agent workdir)" ]
 }
 
 # --- WS-08: the git identity of the agent (AD-79) ---
 
 # The agent git config calls of WS-08 in the stub log, without the prefix
-# "docker-compose exec -T agent git config --global "
+# "podman exec demo.agent git config --global "
 identity_calls() {
-  stub_log | sed -n 's/^docker-compose exec -T agent git config --global //p'
+  stub_log | sed -n 's/^podman exec demo.agent git config --global //p'
 }
 
 # The global git identity of the host (HOME is the test's): $1 and $2
@@ -1372,15 +1293,6 @@ host_identity() {
 # Fails unless the identity calls of the last run are the lines $@
 assert_identity_calls() {
   diff -u <(printf '%s' "${@/%/$'\n'}") <(identity_calls) >&2
-}
-
-# Adds volume lines $@ to the agent in a shadow of compose.podman.yaml, a
-# compose file that is not the mounts file (RV-18)
-agent_volumes() {
-  [ -f "$LOCAL/compose.podman.yaml" ] || make_shadow compose.podman.yaml
-  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
-  chmod u+w "$LOCAL/compose.podman.yaml"
-  { echo '    volumes:'; printf '      %s\n' "$@"; } >>"$LOCAL/compose.podman.yaml"
 }
 
 NO_HOST_NAME="git user.name is not set in your global Git config; the agent gets none"
@@ -1408,7 +1320,7 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_identity_calls 'user.name Host User' 'user.email host@example.com'
-  assert_order '^docker-compose up -d$' '^docker-compose exec -T agent git config --global user.name'
+  assert_order '^podman start demo.agent$' '^podman exec demo.agent git config --global user.name'
   output_has_status 'git identity Set host'
   lacks_line_re 'warning: ' "$stderr"
 }
@@ -1420,20 +1332,6 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_identity_calls 'user.name bot[bot]' 'user.email bot@example.com'
   output_has_status 'git identity Set app'
-}
-
-@test "WS-08 BR-66 the identity is the same with the broker on, and Compose sets none" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  broker_fixture
-  host_identity 'Host User' host@example.com
-  set_key agent git_author host
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  assert_identity_calls 'user.name Host User' 'user.email host@example.com'
-  run ! grep -q SBXI_GIT_ "$STUB_LOG.env" "$STUB_LOG.env.config"
-  real_config_from_log
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(jq '.services.agent.environment | keys | map(select(startswith("GIT_"))) | length' <<<"$output")" = 0 ]
 }
 
 @test "WS-08 RV-10 host without a value warns, removes it from the agent, and goes on" {
@@ -1492,101 +1390,46 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
 }
 
 @test "WS-08 a mounted git config is left alone" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   host_identity 'Host User' host@example.com
   set_key agent git_author host
   local t
   for t in .gitconfig .config .config/git .config/git/config; do
     : >"$STUB_LOG"
     mkdir -p "$DEMO/mnt-home/$t"
-    write_mounts_file "$t"
+    set_mounts "$t"
     sbx up
     [ "$status" -eq 0 ] || { echo "$t: $stderr" >&2; return 1; }
     output_has_status "git identity Skipped $DEMO/mnt-home/$t is mounted; set user.name and user.email there"
     [ -z "$(identity_calls)" ] || { echo "$t" >&2; return 1; }
     [[ $output != *'git identity Set'* ]]
-    # the mounts come from the config call of the invariant check
-    [ "$(log_count '^docker-compose config')" -eq 1 ]
   done
 }
 
 @test "WS-08 a mount elsewhere in .config is no git config" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   host_identity 'Host User' host@example.com
   set_key agent git_author host
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.gitconfig.d"
-  write_mounts_file .config/gh .gitconfig.d
+  set_mounts .config/gh .gitconfig.d
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'git identity Set host'
-}
-
-@test "WS-08 RV-18 a mount in another compose file counts, in short and long syntax" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  set_key agent git_author host
-  mkdir -p "$TMP/my"
-  : >"$TMP/my/gitconfig"
-  agent_volumes "- $TMP/my/gitconfig:/home/vscode/.gitconfig:ro"
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "git identity Skipped $TMP/my/gitconfig is mounted; set user.name and user.email there"
-  [ -z "$(identity_calls)" ]
-  # nothing is missing: the mounted file is the place for the identity
-  [[ $stderr != *'is not set in your global Git config'* ]]
-  agent_volumes '- type: bind' "  source: $TMP/my" '  target: /home/vscode/.config/git/'
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "git identity Skipped $TMP/my is mounted; set user.name and user.email there"
-}
-
-@test "WS-08 BUG-16 a mount at the home folder itself counts as a git config" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  host_identity 'Host User' host@example.com
-  set_key agent git_author host
-  mkdir -p "$TMP/my"
-  local t
-  for t in /home/vscode /home/vscode/; do
-    agent_volumes "- $TMP/my:$t"
-    sbx up
-    [ "$status" -eq 0 ] || { echo "$t: $stderr" >&2; return 1; }
-    output_has_status "git identity Skipped $TMP/my is mounted; set user.name and user.email there"
-    [ -z "$(identity_calls)" ] || { echo "$t" >&2; return 1; }
-  done
-  # a mount next to or above other folders of the home does not count
-  agent_volumes "- $TMP/my:/home/vscode2" "- $TMP/my:/home/vscode/src"
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status 'git identity Set host'
-}
-
-@test "WS-08 BUG-21 a volume or a tmpfs at the home folder does not count" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  host_identity 'Host User' host@example.com
-  set_key agent git_author host
-  # an anonymous volume and a tmpfs hold no file of the user
-  local v
-  for v in '- /home/vscode' '- {type: tmpfs, target: /home/vscode}'; do
-    agent_volumes "$v"
-    sbx up
-    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
-    output_has_status 'git identity Set host'
-  done
 }
 
 @test "WS-08 none prints nothing about a mounted git config" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   : >"$DEMO/mnt-home/.gitconfig"
-  write_mounts_file .gitconfig
+  set_mounts .gitconfig
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output$stderr != *'git identity'* ]]
 }
 
-@test "WS-08 an invalid git_author stops up before any compose call, but not start or stop" {
+@test "WS-08 an invalid git_author stops up before any change, but not start or stop" {
+  sbx up
+  : >"$STUB_LOG"
   set_key agent git_author bot
   sbx up
   assert_error_hint "[agent] git_author is 'bot'" 'use "none", "host", or "app"'
-  no_compose_call
+  no_change
   local c
   for c in start stop; do
     sbx "$c"
@@ -1619,17 +1462,16 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
 }
 
 @test "WS-08 CM-09 config validate has no identity line for none, a full identity, or a mounted git config" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   sbx config validate
   [ "$status" -eq 0 ]
   [[ $output != *'git identity'* ]]
   set_key agent git_author host
   : >"$DEMO/mnt-home/.gitconfig"
-  write_mounts_file .gitconfig
+  set_mounts .gitconfig
   sbx config validate
   [ "$status" -eq 0 ]
   [[ $output != *'git identity'* ]]
-  write_mounts_file
+  set_mounts
   host_identity 'Host User' host@example.com
   sbx config validate
   [ "$status" -eq 0 ]
@@ -1638,7 +1480,7 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
 
 # The agent git config calls of WS-04 in the stub log
 relpath_calls() {
-  stub_log | grep -E '^docker-compose exec -T agent git -C /workspaces/[^ ]+ config worktree\.useRelativePaths true$' || true
+  stub_log | grep -E '^podman exec demo.agent git -C /workspaces/[^ ]+ config worktree\.useRelativePaths true$' || true
 }
 
 @test "WS-04 AD-69 up sets relative worktrees in the agent for each repo without them" {
@@ -1651,10 +1493,10 @@ relpath_calls() {
   git init -q "$WS/worktrees"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(relpath_calls)" = "docker-compose exec -T agent git -C /workspaces/demo config worktree.useRelativePaths true
-docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativePaths true" ] ||
+  [ "$(relpath_calls)" = "podman exec demo.agent git -C /workspaces/demo config worktree.useRelativePaths true
+podman exec demo.agent git -C /workspaces/later config worktree.useRelativePaths true" ] ||
     { stub_log >&2; return 1; }
-  assert_order '^docker-compose up ' '^docker-compose exec -T agent git -C /workspaces/demo config'
+  assert_order '^podman start demo.agent' '^podman exec demo.agent git -C /workspaces/demo config'
   # OUT-10 WS-04: one status line per repo on stdout
   output_has_line "mnt-workspaces/demo/ Set worktree.useRelativePaths"
   output_has_line "mnt-workspaces/later/ Set worktree.useRelativePaths"
@@ -1678,8 +1520,8 @@ docker-compose exec -T agent git -C /workspaces/later config worktree.useRelativ
     "run '$RUN_HINT up', which sets it"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(relpath_calls | LC_ALL=C sort)" = "docker-compose exec -T agent git -C /workspaces/..x config worktree.useRelativePaths true
-docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelativePaths true" ] ||
+  [ "$(relpath_calls | LC_ALL=C sort)" = "podman exec demo.agent git -C /workspaces/..x config worktree.useRelativePaths true
+podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePaths true" ] ||
     { stub_log >&2; return 1; }
 }
 
@@ -1717,8 +1559,8 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   git -C "$WS/demo" config --unset worktree.useRelativePaths
   mkdir -p "$TMP/wrap"
   printf '#!/usr/bin/env bash\ncase "$*" in *"config worktree.useRelativePaths true") echo "$*" >>%q; exit 1 ;; esac\nexec %q "$@"\n' \
-    "$STUB_LOG" "$TMP/stubs/docker-compose" >"$TMP/wrap/docker-compose"
-  chmod +x "$TMP/wrap/docker-compose"
+    "$STUB_LOG" "$TMP/stubs/podman" >"$TMP/wrap/podman"
+  chmod +x "$TMP/wrap/podman"
   PATH=$TMP/wrap:$PATH sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "could not set worktree.useRelativePaths in mnt-workspaces/demo; worktrees will not resolve in the container" \
@@ -1732,8 +1574,8 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   git -C "$WS/x;id" config --unset worktree.useRelativePaths
   mkdir -p "$TMP/wrap"
   printf '#!/usr/bin/env bash\ncase "$*" in *"config worktree.useRelativePaths true") exit 1 ;; esac\nexec %q "$@"\n' \
-    "$TMP/stubs/docker-compose" >"$TMP/wrap/docker-compose"
-  chmod +x "$TMP/wrap/docker-compose"
+    "$TMP/stubs/podman" >"$TMP/wrap/podman"
+  chmod +x "$TMP/wrap/podman"
   PATH=$TMP/wrap:$PATH sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $stderr == *"run 'git -C $WS/x\\;id config worktree.useRelativePaths true'"* ]] || { echo "$stderr" >&2; return 1; }
@@ -1777,7 +1619,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   done
 }
 
-@test "WS-04 S13.2 up stops on an invalid relative_worktrees before any compose call" {
+@test "WS-04 S13.2 up stops on an invalid relative_worktrees before any change" {
   local v
   git -C "$WS/demo" config --unset worktree.useRelativePaths
   for v in false no 0; do
@@ -1785,45 +1627,19 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
     set_key project relative_worktrees "$v"
     sbx up
     assert_error_hint "[project] relative_worktrees is '$v'" 'use "on" or "off"'
-    no_compose_call
+    no_change
   done
 }
 
 @test "WS-01 AC2 mnt-workspaces is one bind mount at /workspaces; a new repo needs no change" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  sbx ps
+  sbx up
   [ "$status" -eq 0 ]
-  real_config_from_log
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # Only type, source, and target: the bind object differs between compose
-  # versions (2.26.1 adds create_host_path)
-  local binds='[.services.agent.volumes[] | select(.type == "bind")
-    | {type, source, target}]'
-  jq -c "$binds" <<<"$output" >"$TMP/before"
-  [ "$(cat "$TMP/before")" = "[{\"type\":\"bind\",\"source\":\"$WS\",\"target\":\"/workspaces\"}]" ] ||
-    { cat "$TMP/before" >&2; return 1; }
-  [ "$(jq -r .services.agent.working_dir <<<"$output")" = null ]
+  [ "$(created_opt agent mount)" = "type=bind,source=$WS,target=/workspaces" ]
   make_workspace_repo "$WS/newrepo" https://example.com/new.git t t@t
-  sbx ps
-  real_config_from_log
+  : >"$STUB_LOG"
+  sbx up
   [ "$status" -eq 0 ]
-  jq -c "$binds" <<<"$output" |
-    diff "$TMP/before" -
-}
-
-@test "RS-07 no compose file of the base sets working_dir or reads SBX_WORKING_DIR" {
-  run grep -EnH 'working_dir:|SBX_WORKING_DIR' "$BASE"/compose*.yaml
-  [ -z "$output" ] || { echo "$output" >&2; return 1; }
-  file_lacks "$BASE/compose.yaml" SBX_PRIMARY
-}
-
-@test "LY-05 neither sbx-base/ nor sbx-local/ is mounted into the agent" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  sbx ps
-  real_config_from_log
-  [ "$status" -eq 0 ]
-  run jq -r '.services.agent.volumes[].source' <<<"$output"
-  [[ $output != *sbx-base* && $output != *sbx-local* ]]
+  no_change
 }
 
 @test "WS-03 AC3 a host worktree with relative paths resolves at another mount path" {
@@ -1858,95 +1674,11 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
 
 # --- home mounts (WS-06, SH-07) ---
 
-@test "SH-07 WS-06 config mounts shadows compose.mounts.yaml and enables a mnt-home source" {
-  mkdir -p "$DEMO/mnt-home/.claude"
-  sbx config mounts
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.claude:/home/vscode/.claude"'
-  cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
-  [ "$(shadow_records)" = "compose.mounts.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.mounts.yaml")" ]
-  assert_status_order "compose.mounts.yaml Shadowed sbx-local/compose.mounts.yaml" \
-    "compose.mounts.yaml Written 1 mounts"
-  no_prog_prefix
-}
-
-@test "WS-06 config mounts adds an entry for a new mnt-home folder" {
-  make_shadow compose.mounts.yaml
-  mkdir -p "$DEMO/mnt-home/.foo"
-  sbx config mounts --update
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.foo:/home/vscode/.foo"'
-  # OUT-10 V7-13: a status line on stdout, no longer on stderr
-  output_has_line ".foo Added"
-  [[ $stderr != *"added: .foo"* ]]
-}
-
-@test "SH-07 config mounts --force regenerates from sbx-base/ and keeps a backup" {
-  mkdir -p "$DEMO/mnt-home/.x"
-  write_mounts_file .x
-  printf '# mine\n' >>"$MOUNTS_FILE"
-  sbx config mounts --force
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local bak
-  bak=$(backup_of "$MOUNTS_FILE")
-  file_has_line "$bak" '# mine'
-  file_lacks "$MOUNTS_FILE" '# mine'
-  file_has_line "$MOUNTS_FILE" '      # - "../mnt-home/.claude:/home/vscode/.claude"'
-  file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.x:/home/vscode/.x"'
-}
-
-@test "SH-07 AD-75 config mounts --force sets the ancestor and record to the current base file" {
-  mkdir -p "$DEMO/mnt-home/.x"
-  write_mounts_file .x
-  change_base compose.mounts.yaml '# newer base'
-  sbx config mounts --force
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
-  [ "$(shadow_records)" = "compose.mounts.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.mounts.yaml")" ]
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $stderr != *"stale shadow"* ]]
-}
-
-@test "SH-07 config mounts --update with a record but no local file shadows it again" {
-  make_shadow compose.mounts.yaml
-  rm "$MOUNTS_FILE"
-  change_base compose.mounts.yaml '# newer base'
-  sbx config mounts --update
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
-  [ "$(shadow_records | cut -f4)" = "$(sha_of "$BASE/compose.mounts.yaml")" ]
-}
-
-@test "V7-10 config mounts --diff labels both sides sbx-local/compose.mounts.yaml" {
-  make_shadow compose.mounts.yaml
-  mkdir -p "$DEMO/mnt-home/.foo"
-  local before
-  before=$(checksum "$MOUNTS_FILE")
-  sbx config mounts --diff
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "${lines[0]}" = "--- a/sbx-local/compose.mounts.yaml" ]
-  [ "${lines[1]}" = "+++ b/sbx-local/compose.mounts.yaml" ]
-  [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
-}
-
 @test "WS-06 config validate reports a mount source missing in mnt-home/" {
-  write_mounts_file .gone
+  set_mounts .gone
   sbx config validate
   [ "$status" -eq 1 ]
   output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
-}
-
-@test "WS-06 a mount entry maps mnt-home/<source> to /home/vscode/<target>" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
-  mkdir -p "$DEMO/mnt-home/.claude"
-  write_mounts_file .claude
-  sbx ps
-  [ "$status" -eq 0 ]
-  real_config_from_log
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(jq -r '.services.agent.volumes[] | select(.target == "/home/vscode/.claude")
-      | .source' <<<"$output")" = "$DEMO/mnt-home/.claude" ]
 }
 
 # --- config show, test, doctor (CM-07, CM-08, CM-10) ---
@@ -1965,15 +1697,15 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
 
 @test "CM-08 config show marks shadows, stale shadows, and untracked overrides" {
   make_shadow squid.conf
-  make_shadow compose.yaml
-  edit_base compose.yaml '# changed'
-  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
+  make_shadow acceptance.sh
+  edit_base acceptance.sh '# changed'
   sbx config show
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq '^squid\.conf: *sbx-local/squid\.conf   \[shadow\]$' <<<"$output"
-  grep -Eq '^compose\.yaml: *sbx-local/compose\.yaml   \[shadow, stale\]$' <<<"$output"
-  grep -Eq '^compose\.podman\.yaml: *sbx-local/compose\.podman\.yaml   \[override, untracked\]$' <<<"$output"
-  grep -Eq '^acceptance\.sh: *sbx-base/acceptance\.sh$' <<<"$output"
+  grep -Eq '^acceptance\.sh: *sbx-local/acceptance\.sh   \[shadow, stale\]$' <<<"$output"
+  printf '# sbxctr shadows\n' >"$LOCAL/SHADOWS"
+  sbx config show
+  grep -Eq '^acceptance\.sh: *sbx-local/acceptance\.sh   \[override, untracked\]$' <<<"$output"
 }
 
 @test "CM-08 config show puts the base lines after the project line, before the table" {
@@ -2016,20 +1748,20 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   output_has_line "wd=</workspaces/demo>"
 }
 
-# Runs the base acceptance.sh with working directory $1 on a fake Compose:
+# Runs the base acceptance.sh with working directory $1 with a fake podman:
 # its agent runs file commands on the host, with /workspaces as $WS, and logs
 # them in $TMP/agent.log. All network checks fail, so only lines count
 run_acceptance() {
-  cat >"$TMP/stubs/fake-compose" <<STUB
+  cat >"$TMP/stubs/podman" <<STUB
 #!/usr/bin/env bash
-[ "\$1 \$2 \$3" = "exec -T agent" ] || exit 0
-shift 3
+[ "\$1 \$2" = "exec demo.agent" ] || exit 0
+shift 2
 case \$1 in touch | rm | test | ls) ;; pwd) echo "$1"; exit ;; *) exit 0 ;; esac
 echo "\$*" >>"$TMP/agent.log"
 exec "\${@/#\/workspaces/$WS}"
 STUB
-  chmod +x "$TMP/stubs/fake-compose"
-  run env COMPOSE=fake-compose COMPOSE_FILE=x SBXI_NAME=demo SBX_WORKING_DIR="$1" \
+  chmod +x "$TMP/stubs/podman"
+  run env SBXI_NAME=demo SBX_WORKING_DIR="$1" \
     bash "$BASE/acceptance.sh"
 }
 
@@ -2047,22 +1779,13 @@ STUB
   local wd
   for wd in '' /workspaces/demo; do
     : >"$TMP/agent.log"
-    ENGINE='' run_acceptance "$wd"
+    run_acceptance "$wd"
     output_has_line "PASS AT-20" || { echo "$output" >&2; return 1; }
     lacks_line_re 'inspect .* on the host'
     grep -Eq "^touch (-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
     grep -Eq "^rm (-f )?(-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
     [ -z "$(find "$WS" -name '.acceptance-*')" ]
   done
-}
-
-@test "CM-07 O91 AT-20 expects AGENT_UID with ENGINE=docker and fails on another owner" {
-  ENGINE=docker AGENT_UID=$(id -u) run_acceptance ''
-  output_has_line "PASS AT-20" || { echo "$output" >&2; return 1; }
-  ENGINE=docker AGENT_UID=4242 run_acceptance ''
-  [ "$status" -eq 1 ]
-  output_has_line "FAIL AT-20: expected '4242', got '$(id -u)'" || { echo "$output" >&2; return 1; }
-  [ -z "$(find "$WS" -name '.acceptance-*')" ]
 }
 
 @test "CM-10 doctor requires sha256sum and jq" {
@@ -2122,8 +1845,6 @@ Sandbox (see 'sbxctr help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs [broker] enabled)
-  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see 'sbxctr help config'):
@@ -2145,14 +1866,13 @@ EOF
   printf '%s\n' "$output" | assert_file_is "$TMP/want"
 }
 
-@test "V7-03 pm group help names local builds and the --unsafe option" {
+@test "V7-03 pm group help names local builds" {
   script_as_sbxctr
   run "$SBXCTR" help pm
   [ "$status" -eq 0 ]
   output_has_line "  build          build the local images"
   output_has_line "  proxy-restart  check squid.conf and restart the proxy"
-  output_has_line "  --unsafe       up: start despite failed invariant checks"
-  [[ $output == *"  --build "*$'\n'"  --unsafe "* ]]
+  [[ $output == *"  --build "* && $output != *--unsafe* ]]
 }
 
 @test "V7-04 V7-09 config group help has no policy command" {
@@ -2160,8 +1880,8 @@ EOF
   run "$SBXCTR" help config
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
-  output_has_line "  validate  check the config, base, shadows, mounts, and broker settings"
-  output_has_line "  mounts    generate or merge sbx-local/compose.mounts.yaml"
+  output_has_line "  validate  check the config, base, shadows, and mounts"
+  output_has_line "  mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml"
   output_has_line "  --diff       gen, mounts: print a diff; write nothing"
   output_has_line "  --force      gen, mounts: overwrite; keep a backup"
   [[ $output != *policy* ]]
@@ -2182,9 +1902,9 @@ update^update [--base] [--images] [--dry-run] [--yes]^Show new versions of the b
 shadow^shadow [--ack] <file>^Copy a base file to sbx-local/ to edit it, or accept a changed base.
 diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base file.
 config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
-config mounts^config mounts [--update|--force] [--diff]^Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.
+config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
 pm build^pm build [--pull]^Build the local images.
-pm up^pm up [--build] [--unsafe] [options]^Start the sandbox.
+pm up^pm up [--build]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
 EOF
 }
@@ -2201,7 +1921,7 @@ EOF
   run "$SBXCTR" help shadow
   output_has_line "$(opt_line --ack 'accept the current base file as the new ancestor')"
   run "$SBXCTR" help pm up
-  output_has_line "$(opt_line --unsafe 'start despite failed invariant checks')"
+  output_has_line "$(opt_line --build 'build the images first')"
 }
 
 @test "V7-08 help topics add shadow and diff; config policy is gone" {
@@ -2236,8 +1956,8 @@ EOF
   for c in shadow diff; do
     sbx "$c"
     assert_usage_error "$c: file required" "$c" || return 1
-    sbx "$c" squid.conf compose.yaml
-    assert_usage_error "$c: unexpected argument 'compose.yaml'" "$c" || return 1
+    sbx "$c" squid.conf acceptance.sh
+    assert_usage_error "$c: unexpected argument 'acceptance.sh'" "$c" || return 1
   done
 }
 
@@ -2262,10 +1982,10 @@ EOF
   [ "$(bash_complete sbxctr diff '')" = "$(words --help squid.conf)" ]
 }
 
-@test "V7-15 completion: up offers --unsafe; init offers --base-repo and --base-ref" {
+@test "V7-15 completion: up offers --build; init offers --base-repo and --base-ref" {
   gen_completion
-  [ "$(bash_complete sbxctr up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --console --help)" ]
-  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --unsafe --max-runtime --revoke-grace --console --help)" ]
+  [ "$(bash_complete sbxctr up '')" = "$(words --build --console --help)" ]
+  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --console --help)" ]
   local got
   got=$(bash_complete sbxctr init '')
   [[ " $got" == *" --base-repo "* && " $got" == *" --base-ref "* &&
@@ -2322,7 +2042,6 @@ EOF
     $'relative_worktrees\n  env:       SBXCTR_RELATIVE_WORKTREES\n  files:     user, project\n  section:   project\n  default:   on\n' \
     $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error and warning: on or off' \
     $'working_dir\n  env:       SBXCTR_AGENT_WORKING_DIR\n  files:     project\n  section:   agent\n  default:   ""\n' \
-    $'enabled\n  env:       SBXCTR_BROKER_ENABLED\n  files:     user, project\n  section:   broker\n  default:   off\n' \
     $'proxy_timeout\n  env:       SBXCTR_PROXY_TIMEOUT\n  files:     user, project\n  section:   proxy\n'; do
     [[ $output == *"$want"* ]] || { echo "missing block: ${want%%$'\n'*}" >&2; return 1; }
   done
@@ -2338,7 +2057,7 @@ EOF
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local k
   for k in user.code_dir project.base_repo project.base_ref project.stale_shadow \
-    agent.working_dir agent.git_author proxy.proxy_timeout broker.enabled; do
+    agent.working_dir agent.git_author proxy.proxy_timeout; do
     grep -Eq "^$(re_escape "$k")( |$)" <<<"$output" || { echo "no row $k: $output" >&2; return 1; }
   done
   ! grep -Eq '^(primary|images|base_source)( |$)' <<<"$output"
@@ -2352,13 +2071,6 @@ EOF
     [ "$status" -eq 0 ] || { echo "$k: $stderr" >&2; return 1; }
     [[ $stderr == *"$PROJFILE:2: unknown key '$k'"* ]] || { echo "$k: $stderr" >&2; return 1; }
   done
-}
-
-@test "S13 broker in [project] is an unknown key; [broker] enabled replaces it" {
-  write_proj '[project]' 'broker = "on"'
-  sbx config show
-  [ "$status" -eq 0 ]
-  [[ $stderr == *"$PROJFILE:2: unknown key 'broker'"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "S13.1 a key in a section it does not belong to warns and is skipped" {
@@ -2405,29 +2117,27 @@ EOF
 @test "S13.3 env names of multi-section keys carry the section" {
   mkdir -p "$TMP/b/agent"
   printf 'FROM x\n' >"$TMP/b/agent/Dockerfile"
-  SBXCTR_AGENT_BUILD=$TMP/b/agent SBXCTR_PROXY_PULL_POLICY=never sbx up
+  STUB_NO_IMAGE='*' SBXCTR_AGENT_BUILD=$TMP/b/agent SBXCTR_PROXY_PULL_POLICY=always sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr '.services.agent.build.context')" = "$TMP/b/agent" ]
-  [ "$(ovr '.services.proxy.pull_policy')" = never ]
+  grep -q "^podman build --tag localhost/sbx-agent:.* $TMP/b/agent\$" "$STUB_LOG"
+  grep -q '^podman pull -- .*sbx-proxy' "$STUB_LOG"
 }
 
-@test "S13.3 SBXCTR_BUILD and SBXCTR_ENABLED without a section are not read" {
+@test "S13.3 SBXCTR_BUILD without a section is not read" {
   mkdir -p "$TMP/b/agent"
   printf 'FROM x\n' >"$TMP/b/agent/Dockerfile"
-  SBXCTR_BUILD=$TMP/b/agent SBXCTR_ENABLED=on sbx up
+  STUB_NO_IMAGE='*' SBXCTR_BUILD=$TMP/b/agent sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(ovr '.services.agent.build')" = null ]
-  [ "$(ovr '.services.broker')" = null ]
+  log_lacks 'podman build'
 }
 
-@test "S13.5 V7-21 the project template has [project], [agent], [proxy], and [broker]" {
+@test "S13.5 V7-21 the project template has [project], [agent], and [proxy]" {
   sbx config gen --project --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] [broker] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] " ]
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
-  sed -n '/^\[proxy\]$/,/^\[broker\]$/p' <<<"$output" >"$TMP/proxy"
-  sed -n '/^\[broker\]$/,$p' <<<"$output" >"$TMP/broker"
+  sed -n '/^\[proxy\]$/,$p' <<<"$output" >"$TMP/proxy"
   local l
   for l in '#base_repo = "bugrasan/sandbox-container"' '#base_ref = "v8"' \
     '#stale_shadow = "refuse"' '#relative_worktrees = "on"' '#runtime = "podman"' \
@@ -2440,8 +2150,6 @@ EOF
   done
   file_has_line "$TMP/proxy" '#proxy_timeout = "60"'
   file_has_line "$TMP/proxy" '#pull_policy = "missing"'
-  file_has_line "$TMP/broker" '#enabled = "off"'
-  file_has_line "$TMP/broker" '#pull_policy = "missing"'
   [[ $output != *code_dir* && $output != *hints* && $output != *primary* ]]
 }
 
@@ -2462,7 +2170,7 @@ EOF
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] [broker] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] " ]
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
@@ -2494,12 +2202,11 @@ EOF2
 }
 
 @test "HN-01 CM-09 config validate problem lines get their hints on stdout" {
-  write_mounts_file .gone .dup .dup
+  set_mounts .gone .dup .dup
   mkdir -p "$DEMO/mnt-home/.dup"
   set_key project stale_shadow maybe
   set_key project relative_worktrees no
   set_key agent working_dir /workspaces/nowhere
-  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
   sbx config validate
   [ "$status" -eq 1 ]
   output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
@@ -2512,7 +2219,7 @@ EOF2
 }
 
 @test "HN-01 O99 up prints the fix of each mount problem as its hint" {
-  write_mounts_file .gone link .dup .dup .dup/sub
+  set_mounts .gone link .dup .dup .dup/sub
   mkdir -p "$DEMO/mnt-home/.dup/sub"
   ln -s "$TMP" "$DEMO/mnt-home/link"
   sbx up
@@ -2525,14 +2232,13 @@ EOF2
   [ "$(grep -c '^hint: remove one of them$' <<<"$stderr")" -eq 1 ]
   # every error has its own step, so there is no default hint
   [[ $stderr != *"to check the project"* ]]
-  no_compose_call
+  no_change
 }
 
 @test "HN-01 a mount problem that states its rule has a hint of its own in up" {
-  write_mounts_file
-  entry ../x x >>"$MOUNTS_FILE"
+  set_mounts ../x:/home/vscode/x
   sbx up
-  assert_error_hint "invalid source '../x': must be relative, without '..' components or '\\'" \
+  assert_error_hint "invalid source '../x': must be relative, without '.' or '..' components or '\\'" \
     'correct the source path of this entry'
 }
 
@@ -2601,7 +2307,7 @@ hint: move the keys you need to a section listed by '$RUN_HINT config keys', the
 }
 
 @test "HN-02 hints = off holds for the warnings of the same file, also above the key" {
-  write_conf '[nope]' '[broker]' 'enabled = on' '[user]' 'hints = "off"'
+  write_conf '[nope]' '[proxy]' 'proxy_timeout = on' '[user]' 'hints = "off"'
   sbx config show
   [ "$status" -eq 0 ]
   [ "$stderr" = "sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
@@ -2636,8 +2342,8 @@ sbxctr.sh: warning: $PROJFILE:6: 'code_dir' is a user setting
 hint: put it in $CONF
 sbxctr.sh: warning: $PROJFILE:7: section [agent] appears twice
 hint: remove one of them
-sbxctr.sh: warning: $PROJFILE:8: arrays are not supported yet
-hint: write the items in one string, separated by commas" ] || { echo "$stderr" >&2; return 1; }
+sbxctr.sh: warning: $PROJFILE:8: value must not be a list
+hint: write one value in double quotes" ] || { echo "$stderr" >&2; return 1; }
   sbx config validate
   [ "$(head -n 8 <<<"$output" | tail -n 7)" = "$PROJFILE:2 Error value must be quoted
 $PROJFILE:3 Error value must be quoted
@@ -2650,7 +2356,7 @@ hint: remove one of them" ] || { echo "$output" >&2; return 1; }
 
 @test "HN-02 OUT-08 config validate and doctor: hints off drops the hint lines and nothing else" {
   write_conf '[nope]' '[user]' 'bogus = "1"'
-  write_mounts_file .gone .dup .dup
+  set_mounts .gone .dup .dup
   set_key project stale_shadow maybe
   # doctor needs a finding, too
   fake_git_version 2.43.0
@@ -2715,9 +2421,10 @@ EOF3
 
 @test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
   command -v script >/dev/null || skip "script not installed"
-  local cmd f files=(compose.broker.yaml compose.mounts.yaml compose.podman.yaml compose.yaml)
+  local cmd f files=(a-new-file.yaml another-file.conf)
   make_shadow squid.conf
-  make_shadow compose.podman.yaml
+  make_shadow acceptance.sh
+  base_change main "printf '# v9\n' >>sbx-base/acceptance.sh"
   for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
   release_v9_squid
   set_key project base_ref v9
@@ -2726,21 +2433,21 @@ EOF3
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   max_columns 80
   for f in "${files[@]}"; do
-    tty_lines | grep -Eq "^ ! DRY-RUN MODE - ${f//./\\.} +Changed\$" || { echo "$output" >&2; return 1; }
+    tty_lines | grep -Eq "^ ! DRY-RUN MODE - ${f//./\\.} +Changed( |\$)" || { echo "$output" >&2; return 1; }
   done
   tty_lines | grep -Eq '^ ! DRY-RUN MODE - squid\.conf +Stale ' || { echo "$output" >&2; return 1; }
-  tty_lines | grep -Eq "^ +'$RUN_HINT diff compose\.podman\.yaml'\$" || { echo "$output" >&2; return 1; }
+  tty_lines | grep -Eq "^ +'$RUN_HINT diff acceptance\.sh'\$" || { echo "$output" >&2; return 1; }
   [[ $output != *"--console plain"* ]]
 }
 
 @test "OUT-08 a hint wraps under the details column, and its quoted command stays whole" {
   command -v script >/dev/null || skip "script not installed"
-  cp "$BASE/compose.podman.yaml" "$LOCAL/compose.podman.yaml"
+  cp "$BASE/acceptance.sh" "$LOCAL/acceptance.sh"
   local line col cmd n=0
   printf -v cmd 'cd %q && NO_COLOR=1 %q config validate' "$DEMO" "$SCRIPT"
   run run_in_cols 80 "$cmd"
   [ "$status" -eq 1 ]
-  tty_lines | grep -A9 'yaml overrides$' >"$TMP/rows" || { echo "$output" >&2; return 1; }
+  tty_lines | grep -A9 'acceptance.sh overrides' >"$TMP/rows" || { echo "$output" >&2; return 1; }
   # the hint and its later lines start where the details start
   line=$(head -n 1 "$TMP/rows")
   [[ $line =~ ^(.*\ Error\ +) ]]
@@ -2752,7 +2459,7 @@ EOF3
     n=$((n + 1))
   done <"$TMP/hint"
   [ "$n" -ge 2 ] || { cat "$TMP/rows" >&2; return 1; }
-  grep -Fq "'$RUN_HINT shadow compose.podman.yaml'" "$TMP/hint" || { cat "$TMP/hint" >&2; return 1; }
+  grep -Fq "'$RUN_HINT shadow acceptance.sh'" "$TMP/hint" || { cat "$TMP/hint" >&2; return 1; }
 }
 
 @test "OUT-08 a quoted command that is wider than the details column is not broken" {
@@ -2810,7 +2517,7 @@ tty_colored() {
   [ "$status" -eq 2 ]
   tty_colored "sbxctr.sh: error: shadow: unknown option '--bogus'" 31
   tty_colored "hint: see 'sbxctr.sh help shadow'" 36
-  write_mounts_file .gone
+  set_mounts .gone
   run run_in_tty "'$SCRIPT' up"
   [ "$status" -eq 1 ]
   tty_colored "sbxctr.sh: error: source missing: mnt-home/.gone" 31
@@ -2819,7 +2526,7 @@ tty_colored() {
 
 @test "OUT-04 error lines have no color with NO_COLOR, in the plain form, and in a pipe" {
   command -v script >/dev/null || skip "script not installed"
-  write_mounts_file .gone
+  set_mounts .gone
   local a
   for a in 'shadow nope.conf' 'shadow --bogus' up; do
     run run_in_tty "NO_COLOR= '$SCRIPT' $a"
@@ -2876,7 +2583,7 @@ hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
   [ "$status" -eq 2 ]
   [ "$stderr" = "$warning
 sbxctr.sh: error: build: nothing to build; the images are published ones
-hint: run 'sbxctr.sh update' to get newer images, or set build in [agent], [proxy], or [broker] of sbxctr.toml" ] ||
+hint: run 'sbxctr.sh update' to get newer images, or set build in [agent] or [proxy] of sbxctr.toml" ] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -2910,11 +2617,3 @@ sbxctr.sh: error: unknown command 'bogus'
 hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
 }
 
-@test "ER-01 HN-03 the step in a usage error is its only hint" {
-  sbx up --max-runtime 0h
-  assert_usage_error "up: --max-runtime '0h' is invalid" '' '' \
-    'use a nonzero whole number with s, m, h, or d (e.g. 2h), or 0 for no limit'
-  sbx pm start --revoke-grace 1m
-  assert_usage_error "pm start: --revoke-grace '1m' is invalid" '' '' \
-    'use whole seconds (e.g. 600)'
-}

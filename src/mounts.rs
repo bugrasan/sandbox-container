@@ -1,80 +1,59 @@
-//! The mounts file (WS-06, SH-07): its checks, and config mounts
+//! The home mounts of the agent (WS-06): [agent] mounts in sbxctr.toml, their
+//! checks, and config mounts
 
-use std::collections::BTreeMap;
-
-use regex::Captures;
+use toml_edit::{Array, DocumentMut, Item, Value};
 
 use crate::app::App;
 use crate::cli::MountsArgs;
+use crate::container::Bind;
 use crate::error::{IoContext, Result, fail_hint};
-use crate::sys::{self, overlaps, re, within};
+use crate::sys::{self, overlaps, re};
 use crate::ui::Message;
 
-/// The local mounts file that config mounts writes
-pub const MOUNTS_YAML: &str = "sbx-local/compose.mounts.yaml";
-const MOUNTS_NAME: &str = "compose.mounts.yaml";
+pub const AGENT_HOME: &str = "/home/vscode";
+
+/// Folders of mnt-home/ of which config mounts takes only these deeper paths: the
+/// whole folder would hide files of the image
+const DEEP: [&str; 2] = [".cache/uv", ".config/gh"];
 
 struct Entry {
+    /// Relative to mnt-home/
     source: String,
+    /// Relative to the agent's home folder
     target: String,
     mode: String,
 }
 
-/// The entries of a mounts file (TD-02: only one-line short syntax)
+/// The entries of [agent] mounts
 #[derive(Default)]
 pub struct Mounts {
     entries: Vec<Entry>,
-    /// Targets in lines that are no entries; they count for overlaps only
-    loose: Vec<String>,
-    /// Number and text of the lines that are not checked
-    unchecked: Vec<(usize, String)>,
+    /// Entries of another form
+    bad: Vec<String>,
 }
 
-fn is_ignored(line: &str) -> bool {
-    re!(r"^\s*((#.*)?|(services|agent|volumes):\s*(\[\])?\s*(#.*)?)$").is_match(line)
-}
-
-/// Source, target, and mode of an entry line
-fn entry(line: &str) -> Option<Entry> {
-    // in an unquoted line, the target would take in a comment and blanks
-    let line = match line.contains('"') {
-        true => line,
-        false => re!(r"\s+#")
-            .splitn(line, 2)
-            .next()
-            .unwrap_or(line)
-            .trim_end(),
-    };
-    let c =
-        re!(r#"^\s*-\s+"?\.\./mnt-home/([^":]+):/home/vscode/([^":]+)(:[a-zA-Z,]+)?"?\s*(#.*)?$"#)
-            .captures(line)?;
-    let mode = c.get(3).map_or("", |m| m.as_str()).trim_start_matches(':');
+/// The entry "<source>:/home/vscode/<target>[:<mode>]"
+fn entry(text: &str) -> Option<Entry> {
+    let c = re!("^([^:]+):/home/vscode/([^:]+)(?::([a-zA-Z,]+))?$").captures(text)?;
     Some(Entry {
-        source: c[1].into(),
-        target: c[2].into(),
-        mode: mode.into(),
+        source: sys::clean_slashes(&c[1]),
+        target: sys::clean_slashes(&c[2]).trim_start_matches('/').into(),
+        mode: c.get(3).map_or("", |m| m.as_str()).into(),
     })
 }
 
-/// A commented line: its indentation and the text of the list item
-fn commented(line: &str) -> Option<Captures<'_>> {
-    re!(r"^(\s*)#\s*(-\s+.*)$").captures(line)
-}
-
-pub fn mount_line(indent: &str, path: &str) -> String {
-    format!("{indent}- \"../mnt-home/{path}:/home/vscode/{path}\"")
+/// The entry that mounts `path` of mnt-home/ at the same place of the home folder
+pub fn mount_entry(path: &str) -> String {
+    format!("{path}:{AGENT_HOME}/{path}")
 }
 
 impl Mounts {
-    pub fn parse(text: &str) -> Self {
+    pub fn parse<'a>(list: impl IntoIterator<Item = &'a str>) -> Self {
         let mut m = Mounts::default();
-        for (i, line) in text.lines().enumerate() {
-            if let Some(e) = entry(line) {
-                m.entries.push(e);
-            } else if !is_ignored(line) {
-                let target = re!(r#"/home/vscode/([^"':,\s]+)"#).captures(line);
-                m.loose.extend(target.map(|c| c[1].to_string()));
-                m.unchecked.push((i + 1, line.into()));
+        for text in list {
+            match entry(text) {
+                Some(e) => m.entries.push(e),
+                None => m.bad.push(text.into()),
             }
         }
         m
@@ -88,9 +67,25 @@ impl Mounts {
         self.entries.iter().map(|e| e.target.as_str())
     }
 
+    /// The mounts of the container for mount folder `dir`
+    pub fn binds(&self, dir: &str) -> Vec<Bind> {
+        let bind = |e: &Entry| Bind {
+            source: format!("{dir}/{}", e.source),
+            target: format!("{AGENT_HOME}/{}", e.target),
+            mode: e.mode.clone(),
+        };
+        self.entries.iter().map(bind).collect()
+    }
+
     /// The problems of the entries for mount folder `dir`
     fn problems(&self, dir: &str) -> Vec<Message> {
         let mut out = Vec::new();
+        for text in &self.bad {
+            out.push((
+                format!("invalid mount '{text}'"),
+                format!("write it as \"<path in mnt-home/>:{AGENT_HOME}/<path>[:<mode>]\""),
+            ));
+        }
         for e in &self.entries {
             relative(&mut out, "target", &e.target);
             if relative(&mut out, "source", &e.source) {
@@ -103,17 +98,9 @@ impl Mounts {
                 ));
             }
         }
-        unique(
-            &mut out,
-            "source",
-            &self
-                .entries
-                .iter()
-                .map(|e| e.source.as_str())
-                .collect::<Vec<_>>(),
-        );
-        let targets = self.targets().chain(self.loose.iter().map(String::as_str));
-        unique(&mut out, "target", &targets.collect::<Vec<_>>());
+        let sources: Vec<&str> = self.entries.iter().map(|e| e.source.as_str()).collect();
+        unique(&mut out, "source", &sources);
+        unique(&mut out, "target", &self.targets().collect::<Vec<_>>());
         out
     }
 }
@@ -122,19 +109,21 @@ impl Mounts {
 fn relative(out: &mut Vec<Message>, kind: &str, path: &str) -> bool {
     let bad = path.is_empty()
         || path.starts_with('/')
-        || path.split('/').any(|c| c == "..")
-        || path.contains('\\');
+        || path.split('/').any(|c| c == "." || c == "..")
+        || path.contains('\\')
+        || path.chars().any(char::is_control);
     if bad {
         out.push((
-            format!("invalid {kind} '{path}': must be relative, without '..' components or '\\'"),
+            format!(
+                "invalid {kind} '{path}': must be relative, without '.' or '..' components or '\\'"
+            ),
             format!("correct the {kind} path of this entry"),
         ));
     }
     !bad
 }
 
-/// Short syntax would make the engine create a missing source as a folder; a
-/// symlink could point outside mnt-home/
+/// A symlink could point outside mnt-home/
 fn source_problem(dir: &str, src: &str) -> Option<Message> {
     let mut path = String::new();
     for part in src.split('/') {
@@ -174,78 +163,60 @@ fn unique(out: &mut Vec<Message>, kind: &str, paths: &[&str]) {
     }
 }
 
-/// The merge of new mount folders into a mounts file
-struct Merge<'a> {
-    app: &'a mut App,
-    lines: Vec<String>,
-    /// Source of a commented entry to its line
-    commented: BTreeMap<String, usize>,
+/// The list [agent] mounts of a project file; made when it is missing
+fn list(doc: &mut DocumentMut) -> Option<&mut Array> {
+    let agent = doc.entry("agent").or_insert(toml_edit::table());
+    let item = agent
+        .as_table_mut()?
+        .entry("mounts")
+        .or_insert(Item::Value(Value::Array(Array::new())));
+    item.as_array_mut()
+}
+
+/// Writes each entry of the list on its own line
+fn one_per_line(list: &mut Array) {
+    for v in list.iter_mut() {
+        // a comment above an entry stays
+        let above = v.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
+        if !above.contains('\n') {
+            v.decor_mut().set_prefix("\n  ");
+        }
+    }
+    list.set_trailing_comma(!list.is_empty());
+    let end = list.trailing().as_str().unwrap_or("");
+    if !end.contains('\n') {
+        list.set_trailing(if list.is_empty() { "" } else { "\n" });
+    }
 }
 
 impl App {
-    /// Reads the effective mounts file `file` and warns about lines that are not
-    /// checked, which Compose still applies
-    fn read_mounts(&mut self, file: &str) -> Result<Mounts> {
-        let m = Mounts::parse(&sys::read(file)?);
-        self.ui.warn_hold();
-        for (n, line) in &m.unchecked {
-            let place = format!("{file}:{n}");
-            let msg = format!("line not checked: {line}");
-            let msg = if self.ui.report {
-                msg
-            } else {
-                format!("{place}: {msg}")
-            };
-            self.ui.check_warn(
-                &place,
-                msg,
-                "write it as '- \"../mnt-home/<path>:/home/vscode/<path>\"', or check it by hand",
-            );
-        }
-        self.ui.warn_flush();
-        Ok(m)
+    /// The mounts that the project file sets
+    pub fn mounts(&self) -> Result<Mounts> {
+        let text = self.setting("agent", "mounts");
+        Ok(Mounts::parse(text.lines()))
     }
 
-    /// Step 5 of CM-09: the effective mounts file and mnt-home/; returns the
-    /// number of entries
+    /// Step 5 of CM-09: the mounts and mnt-home/; returns the number of entries
     pub fn check_mounts(&mut self) -> Result<usize> {
-        let Some(file) = self.find_effective(MOUNTS_NAME) else {
-            let (msg, hint) = self.missing_file(MOUNTS_NAME);
-            self.ui.problem(msg, hint)?;
-            return Ok(0);
-        };
-        let m = self.read_mounts(&file)?;
-        self.ui.problems(&m.problems(&self.mounts_dir()))?;
-        self.warn_broker_mounts(&m);
+        // config validate has a line for it already
+        if !self.ui.report && self.broken.iter().any(|b| b == "agent.mounts") {
+            self.ui.problem(
+                format!(
+                    "mounts in [agent] of {} is not a valid list",
+                    self.project_file()
+                ),
+                "correct it as the warning says; without it, the agent would lose its mounts",
+            )?;
+        }
+        let m = self.mounts()?;
+        let problems = m.problems(&self.mounts_dir());
+        self.ui.problems(&problems)?;
         Ok(m.len())
     }
 
-    /// CMD-20: with the broker on, a mount of the user's gh settings would give
-    /// the agent personal credentials that bypass the broker
-    fn warn_broker_mounts(&mut self, m: &Mounts) {
-        // an invalid value of the key is reported by the setting checks
-        if !self.broker_set_on() {
-            return;
-        }
-        for t in m.targets() {
-            let t = t.trim_end_matches('/');
-            if t == ".config" || within(t, ".config/gh") {
-                let text = "can expose personal gh credentials, which bypass the broker";
-                let msg = match self.ui.report {
-                    true => format!("mount {text}"),
-                    false => format!("mount target {t} {text}"),
-                };
-                self.ui.check_warn(
-                    t,
-                    msg,
-                    "remove this mount; gh in the agent gets its token from the broker",
-                );
-            }
-        }
-    }
-
-    /// The top-level entries of mnt-home/ that can be mounted
-    fn mount_candidates(&mut self) -> Vec<String> {
+    /// The entries of mnt-home/ that can be mounted and that no source in `covered`
+    /// overlaps
+    fn mount_candidates(&mut self, covered: &[String]) -> Vec<String> {
         let dir = self.mounts_dir();
         if !sys::is_dir(&dir) {
             self.ui.warn(
@@ -255,225 +226,130 @@ impl App {
             return Vec::new();
         }
         self.ui.warn_hold();
-        let mut names = sys::names(&dir);
-        names.retain(|n| {
-            if n.contains([':', '"', '\\', '\n']) {
-                let n = sys::quoted(n);
-                self.ui.warn(
-                    format!(
-                        "skipping mnt-home/{n}: the name contains ':', '\"', '\\', or a newline"
-                    ),
-                    "rename it to mount it",
-                );
-                return false;
-            }
-            // the mark that sys::names leaves for other bytes
-            if n.contains(char::REPLACEMENT_CHARACTER) {
-                self.ui.warn(
-                    format!("skipping mnt-home/{n}: the name is not valid UTF-8"),
-                    "rename it to mount it",
-                );
-                return false;
-            }
-            if sys::is_link(format!("{dir}/{n}")) {
-                self.ui.warn(
-                    format!("skipping mnt-home/{n}: symlink"),
-                    "replace the symlink with the real file or folder",
-                );
-                return false;
-            }
-            true
-        });
-        self.ui.warn_flush();
-        names
-    }
-
-    /// The text of `file` with the entries of mnt-home/; `update` disables
-    /// entries whose source is gone
-    fn merge_mounts(&mut self, file: &str, update: bool) -> Result<String> {
-        // the text is written back, so no byte of it may change (AD-92)
-        let text = std::fs::read_to_string(file).or_fail(format!("cannot read {file}"))?;
-        let dir = self.mounts_dir();
-        let mut m = Merge {
-            app: self,
-            lines: Vec::new(),
-            commented: BTreeMap::new(),
-        };
-        let mut covered: Vec<String> = Vec::new();
-        let (mut indent, mut list_indent) = (None::<String>, String::new());
-        let (mut anchor, mut volumes) = (None, None);
-        for line in text.lines() {
-            let at = m.lines.len();
-            let mut line = line.to_string();
-            let uncommented = commented(&line)
-                .and_then(|c| Some((c[1].to_string(), entry(&format!("{}{}", &c[1], &c[2]))?)));
-            if let Some(e) = entry(&line) {
-                let ind = line[..line.len() - line.trim_start().len()].to_string();
-                if update && !sys::resolves(format!("{dir}/{}", e.source)) {
-                    line = format!("{ind}# {}", line.trim_start());
-                    m.app.ui.ok(&e.source, "Disabled", "");
-                    m.commented.insert(e.source, at);
-                } else {
-                    covered.push(e.source);
-                }
-                indent.get_or_insert(ind);
-                anchor = Some(at);
-            } else if let Some((ind, e)) = uncommented {
-                indent.get_or_insert(ind);
-                m.commented.entry(e.source).or_insert(at);
-                anchor = Some(at);
-            } else if !is_ignored(&line) {
-                let source = re!(r#"\.\./mnt-home/([^"':,\s]+)"#).captures(&line);
-                covered.extend(source.map(|c| c[1].to_string()));
-            } else if volumes.is_none()
-                && let Some(c) = re!(r"^(\s*)volumes:\s*(\[\])?\s*(#.*)?$").captures(&line)
-            {
-                volumes = Some(at);
-                list_indent = format!("{}  ", &c[1]);
-                let comment = c
-                    .get(3)
-                    .map(|m| format!(" {}", m.as_str()))
-                    .unwrap_or_default();
-                line = format!("{}volumes:{comment}", &c[1]);
-            }
-            m.lines.push(line);
-        }
-        let Some(volumes) = volumes else {
-            return Err(fail_hint("cannot update: no volumes: list", "use --force"));
-        };
-        let indent = indent.unwrap_or(list_indent);
-        let mut anchor = anchor.unwrap_or(volumes);
-
-        for name in m.app.mount_candidates() {
-            if covered.iter().any(|c| overlaps(&name, c)) {
+        let mut out = Vec::new();
+        for n in sys::names(&dir) {
+            if covered.iter().any(|c| overlaps(&n, c)) {
                 continue;
             }
-            if let Some(at) = m.commented.get(&name).copied() {
-                m.enable(at, &name);
+            // the mark that sys::names leaves for other bytes
+            let problem = if n.contains(char::REPLACEMENT_CHARACTER) {
+                Some((
+                    n.clone(),
+                    "the name is not valid UTF-8",
+                    "rename it to mount it",
+                ))
+            } else if n.contains([':', '\\']) || n.chars().any(char::is_control) {
+                let why = "the name contains ':', '\\', or a control character";
+                Some((sys::quoted(&n), why, "rename it to mount it"))
+            } else if sys::is_link(format!("{dir}/{n}")) {
+                let fix = "replace the symlink with the real file or folder";
+                Some((n.clone(), "symlink", fix))
             } else {
-                match m.enable_nested(&name, &dir) {
-                    Nested::NoSource => continue,
-                    Nested::Enabled => {}
-                    Nested::None => {
-                        anchor += 1;
-                        m.lines.insert(anchor, mount_line(&indent, &name));
-                        m.commented
-                            .values_mut()
-                            .filter(|i| **i >= anchor)
-                            .for_each(|i| *i += 1);
-                        m.app.ui.ok(&name, "Added", "");
-                    }
-                }
+                None
+            };
+            if let Some((shown, why, fix)) = problem {
+                self.ui
+                    .warn(format!("skipping mnt-home/{shown}: {why}"), fix);
+                continue;
             }
-            covered.push(name);
+            let deep: Vec<&str> = DEEP
+                .into_iter()
+                .filter(|d| d.split('/').next() == Some(n.as_str()))
+                .collect();
+            if deep.is_empty() {
+                out.push(n);
+                continue;
+            }
+            let there = |d: &&str| sys::resolves(format!("{dir}/{d}"));
+            let found: Vec<String> = deep.iter().copied().filter(there).map(Into::into).collect();
+            if found.is_empty() {
+                self.ui.warn(
+                    format!("skipping {n}: mounting all of it would hide files of the image"),
+                    format!(
+                        "create {} in mnt-home/, or add a deeper path by hand",
+                        deep.join(" or ")
+                    ),
+                );
+            }
+            out.extend(found);
         }
-        Ok(m.lines.join("\n") + "\n")
+        self.ui.warn_flush();
+        out
     }
 
-    /// CF-70 to CF-75, SH-07: writes sbx-local/compose.mounts.yaml, a shadow of
-    /// the base file; without a record it is shadowed first
+    /// The project file `text` with the entries of mnt-home/ in [agent] mounts:
+    /// entries whose source is gone are removed; `force` starts with an empty list
+    fn merge_mounts(&mut self, text: &str, force: bool) -> Result<String> {
+        let file = self.project_file();
+        let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+            fail_hint(
+                format!("cannot change {file}: {}", e.message()),
+                "run 'config validate', and correct the file",
+            )
+        })?;
+        let dir = self.mounts_dir();
+        let Some(list) = list(&mut doc) else {
+            return Err(fail_hint(
+                format!("cannot change {file}: mounts in [agent] is not a list"),
+                "write it as mounts = [\"<source>:<target>\"]",
+            ));
+        };
+        if force {
+            list.clear();
+        }
+        let mut covered = Vec::new();
+        list.retain(|v| {
+            let Some(e) = v.as_str().and_then(entry) else {
+                return true;
+            };
+            let there = sys::resolves(format!("{dir}/{}", e.source));
+            if there {
+                covered.push(e.source);
+            } else {
+                self.ui.ok(&e.source, "Removed", "");
+            }
+            there
+        });
+        for name in self.mount_candidates(&covered) {
+            list.push(mount_entry(&name));
+            self.ui.ok(&name, "Added", "");
+        }
+        one_per_line(list);
+        Ok(doc.to_string())
+    }
+
+    /// CF-70 to CF-75: merges the folders of mnt-home/ into [agent] mounts
     pub fn config_mounts(&mut self, a: &MountsArgs) -> Result<()> {
-        let f = MOUNTS_NAME;
         // the sources are known only after the merge, so tty lines wait
         self.ui.hold();
-        // --diff writes nothing, so it prints no Added, Enabled, or Disabled
+        // --diff writes nothing, so it prints no Added or Removed
         self.ui.mute = a.diff;
         self.load_config()?;
-        let manifest = self.load_context()?;
-        let mut shadows = self.read_shadows()?;
-        let (text, current) = if a.force {
-            self.need_base_file(f)?;
-            (
-                self.merge_mounts(&format!("sbx-base/{f}"), false)?,
-                self.resolve(f)?,
-            )
-        } else {
-            // no record, or one without its local file: shadow it (again), so the
-            // record and the ancestor match the current base file
-            if !a.diff && (!shadows.has(f) || !sys::exists(MOUNTS_YAML)) {
-                self.need_base_file(f)?;
-                self.make_shadow(&manifest, &mut shadows, f)?;
-            }
-            let file = self.resolve(f)?;
-            (self.merge_mounts(&file, true)?, file)
-        };
+        self.enter_project()?;
+        let file = self.project_file();
+        // the text is written back, so no byte of it may change (AD-92)
+        let old = std::fs::read_to_string(&file).or_fail(format!("cannot read {file}"))?;
+        let new = self.merge_mounts(&old, a.force)?;
         if a.diff {
             // CF-74, V7-10
-            let old = sys::read(&current)?;
-            self.show_diff(
-                &format!("a/{MOUNTS_YAML}"),
-                &format!("b/{MOUNTS_YAML}"),
-                &old,
-                &text,
-            );
+            self.show_diff("a/sbxctr.toml", "b/sbxctr.toml", &old, &new);
             return Ok(());
         }
-        if a.force {
-            if sys::resolves(MOUNTS_YAML) {
-                self.backup(MOUNTS_YAML)?;
+        if new != old {
+            if a.force {
+                self.backup(&file)?;
             }
-            // SH-07, AD-75: the file is made from the current base file, so its
-            // record is too, and it is never stale
-            self.set_ancestor(&manifest, &mut shadows, f)?;
+            sys::write_atomic(&file, &new).or_fail(format!("cannot write {file}"))?;
         }
-        sys::write(MOUNTS_YAML, &text)?;
-        let m = self.read_mounts(MOUNTS_YAML)?;
-        self.ui.problems(&m.problems(&self.mounts_dir()))?;
-        self.ui.ok(f, "Written", &format!("{} mounts", m.len()));
+        self.load_file(
+            &file,
+            crate::config::Scope::Project,
+            crate::app::Report::Quiet,
+        )?;
+        let n = self.check_mounts()?;
+        self.ui.ok("sbxctr.toml", "Written", &format!("{n} mounts"));
         self.ui.end();
         Ok(())
-    }
-}
-
-enum Nested {
-    /// No commented line names a deeper path
-    None,
-    Enabled,
-    NoSource,
-}
-
-impl Merge<'_> {
-    /// Uncomments the entry line `at` with source `src`
-    fn enable(&mut self, at: usize, src: &str) {
-        let line = commented(&self.lines[at]).map(|c| format!("{}{}", &c[1], &c[2]));
-        if let Some(l) = line {
-            self.lines[at] = l;
-        }
-        self.app.ui.ok(src, "Enabled", "");
-    }
-
-    /// Commented lines may list only deeper paths of candidate `name`, e.g.
-    /// .config/gh; mounting all of .config would hide the image's files. Enables
-    /// those whose source exists
-    fn enable_nested(&mut self, name: &str, dir: &str) -> Nested {
-        let subs: Vec<(String, usize)> = self
-            .commented
-            .iter()
-            .filter(|(s, _)| s.starts_with(&format!("{name}/")))
-            .map(|(s, at)| (s.clone(), *at))
-            .collect();
-        if subs.is_empty() {
-            return Nested::None;
-        }
-        let mut found = false;
-        for (src, at) in &subs {
-            if sys::resolves(format!("{dir}/{src}")) {
-                self.enable(*at, src);
-                found = true;
-            }
-        }
-        if found {
-            return Nested::Enabled;
-        }
-        let list: Vec<&str> = subs.iter().map(|(s, _)| s.as_str()).collect();
-        self.app.ui.warn(
-            format!(
-                "skipping {name}: the base file lists only deeper paths ({})",
-                list.join(", ")
-            ),
-            "create one of them in mnt-home/, or add a line by hand",
-        );
-        Nested::NoSource
     }
 }
 
@@ -482,34 +358,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entries_loose_lines_and_problems() {
-        let m = Mounts::parse(
-            "services:\n  agent:\n    volumes:\n      - \"../mnt-home/a:/home/vscode/a:ro\" # x\n      \
-             - ../mnt-home/b:/home/vscode/b # y\n      # - \"../mnt-home/c:/home/vscode/c\"\n      \
-             - type: bind /home/vscode/a/b\n",
-        );
-        assert_eq!(m.targets().collect::<Vec<_>>(), ["a", "b"]);
-        assert_eq!(m.entries[0].mode, "ro");
-        assert_eq!(m.unchecked.len(), 1);
+    fn entries_and_problems() {
         let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_str().unwrap();
         std::fs::create_dir(d.path().join("a")).unwrap();
-        let texts: Vec<String> = m
-            .problems(d.path().to_str().unwrap())
-            .into_iter()
-            .map(|p| p.0)
-            .collect();
+        let texts = |list: &[&str]| -> Vec<String> {
+            let m = Mounts::parse(list.iter().copied());
+            m.problems(dir).into_iter().map(|p| p.0).collect()
+        };
+        assert!(texts(&["a:/home/vscode/a:ro",]).is_empty());
         assert_eq!(
-            texts,
+            texts(&["a:/home/vscode/a", "b:/home/vscode/a/b"]),
             ["source missing: mnt-home/b", "nested targets 'a' and 'a/b'"]
         );
+        for bad in [
+            "a",
+            "a:/etc/x",
+            "a:b",
+            "a:/home/vscode/",
+            "a:/home/vscode/a:ro:x",
+        ] {
+            assert_eq!(texts(&[bad]), [format!("invalid mount '{bad}'")]);
+        }
+        assert_eq!(
+            texts(&["a:/home/vscode/a:rx"]),
+            ["invalid mode ':rx' of target 'a'"]
+        );
+        let binds = Mounts::parse(["a/:/home/vscode//b/:ro"]).binds("/p/mnt-home");
+        assert_eq!(binds[0].source, "/p/mnt-home/a");
+        assert_eq!(binds[0].target, "/home/vscode/b");
+        assert_eq!(binds[0].mode, "ro");
     }
 
     #[test]
     fn paths_must_stay_below_the_mount_folder() {
         let mut out = Vec::new();
-        for bad in ["", "/a", "../a", "a/..", "a\\b"] {
+        for bad in ["", "/a", "../a", "a/..", "a/./b", "a\\b", "a\nb"] {
             assert!(!relative(&mut out, "source", bad), "{bad}");
         }
         assert!(relative(&mut out, "source", "a..b/c"));
+    }
+
+    #[test]
+    fn the_list_is_made_and_keeps_comments() {
+        let mut doc: DocumentMut = "[project]\nname = \"x\" # mine\n".parse().unwrap();
+        list(&mut doc).unwrap().push("a:/home/vscode/a");
+        one_per_line(list(&mut doc).unwrap());
+        let want =
+            "[project]\nname = \"x\" # mine\n\n[agent]\nmounts = [\n  \"a:/home/vscode/a\",\n]\n";
+        assert_eq!(doc.to_string(), want);
+        let text = "[agent]\nmounts = [\n  # why\n  \"a:/home/vscode/a\",\n]\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        list(&mut doc).unwrap().push("b:/home/vscode/b");
+        one_per_line(list(&mut doc).unwrap());
+        let want =
+            "[agent]\nmounts = [\n  # why\n  \"a:/home/vscode/a\",\n  \"b:/home/vscode/b\",\n]\n";
+        assert_eq!(doc.to_string(), want);
+        let mut doc: DocumentMut = "[agent]\nmounts = \"a\"\n".parse().unwrap();
+        assert!(list(&mut doc).is_none());
     }
 }
