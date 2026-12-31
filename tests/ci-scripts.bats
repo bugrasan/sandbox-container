@@ -9,7 +9,7 @@ bats_require_minimum_version 1.5.0
 
 REPO_ROOT=$BATS_TEST_DIRNAME/..
 CHECKS=$REPO_ROOT/.github/scripts/image-checks.sh
-BASE_FILES="acceptance.sh squid.conf"
+BASE_FILES="acceptance.sh"
 
 # The template repo: images/, sbx-base/, src/config.rs, and a README, in one
 # commit; built once per file

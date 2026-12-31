@@ -1572,12 +1572,12 @@ Next steps:
 
 @test "V7-14 --here creates SHADOWS in an existing sbx-local/ and keeps its files" {
   mkdir -p "$HERE/sbx-local"
-  printf 'my squid\n' >"$HERE/sbx-local/squid.conf"
+  printf 'my squid\n' >"$HERE/sbx-local/other.conf"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   output_has_status "sbx-local/SHADOWS Created"
   [ "$(cat "$HERE/sbx-local/SHADOWS")" = '# sbxctr shadows' ]
-  [ "$(cat "$HERE/sbx-local/squid.conf")" = 'my squid' ]
+  [ "$(cat "$HERE/sbx-local/other.conf")" = 'my squid' ]
 }
 
 @test "V7-14 --here works in a folder that already holds other files" {

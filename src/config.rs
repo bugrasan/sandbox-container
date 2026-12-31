@@ -15,6 +15,8 @@ pub const SECTIONS: [&str; 4] = ["user", "project", "agent", "proxy"];
 
 /// The default column of a key without a default that must be set
 const REQUIRED: &str = "none, required";
+/// The default column of allowed_hosts
+const OF_IMAGE: &str = "the list of the proxy image";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scope {
@@ -225,6 +227,27 @@ pub const KEYS: &[Key] = {
             "60",
             "seconds up and start wait for a healthy proxy, 10 to 600",
         ),
+        key(
+            "allowed_hosts",
+            Both,
+            "proxy",
+            OF_IMAGE,
+            "hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none",
+        ),
+        key(
+            "allowed_hosts_file",
+            Both,
+            "proxy",
+            "",
+            "file with the allowed hosts, one per line, instead of allowed_hosts",
+        ),
+        key(
+            "squid_file",
+            Both,
+            "proxy",
+            "",
+            "own squid.conf that replaces the one of the proxy image; you are responsible for its rules",
+        ),
     ]
 };
 
@@ -238,10 +261,10 @@ impl Key {
         }
     }
 
-    /// The default as a value: empty for a required key, a path without ~
+    /// The default as a value: empty when it is only described, a path without ~
     pub fn default_value(&self) -> String {
         match self.default_text() {
-            d if d == REQUIRED => String::new(),
+            d if d == REQUIRED || d == OF_IMAGE => String::new(),
             d if self.is_path() => sys::expand_home(&d),
             d => d,
         }
@@ -249,12 +272,24 @@ impl Key {
 
     /// Keys whose value starts with ~ or ~/ for $HOME
     fn is_path(&self) -> bool {
-        ["code_dir", "install_dir"].contains(&self.name)
+        ["code_dir", "install_dir"].contains(&self.name) || self.is_file()
+    }
+
+    /// Keys that name a file; a relative path starts at the folder of the config
+    /// file
+    fn is_file(&self) -> bool {
+        ["allowed_hosts_file", "squid_file"].contains(&self.name)
+    }
+
+    /// Keys for which a wrong value ends the command, as their default can open
+    /// more than the user wants, or drops a mount
+    fn is_strict(&self) -> bool {
+        self.is_list() || self.is_file()
     }
 
     /// Keys that hold a list; its value is one item per line
     pub fn is_list(&self) -> bool {
-        self.name == "mounts"
+        ["mounts", "allowed_hosts"].contains(&self.name)
     }
 
     /// The env name (S13.3); none for a key that belongs to one project. It
@@ -262,7 +297,7 @@ impl Key {
     pub fn env_name(&self) -> Option<String> {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
-            "name" | "mounts" => None,
+            "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
             "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
             _ => Some(format!("SBXCTR_{name}")),
@@ -311,7 +346,7 @@ pub struct Warning {
 #[derive(Default)]
 pub struct Parsed {
     pub values: Values,
-    /// The lists that are set to a value that is none: dropping one of them would
+    /// The strict keys with a value of a wrong type: dropping one of them would
     /// change the containers without a word (WS-06)
     pub broken: Vec<String>,
     pub warnings: Vec<Warning>,
@@ -372,11 +407,16 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
             _ if item.is_array_of_tables() => {
                 bad_sections.add(&mut r, n, format!("[[{name}]]"));
             }
-            _ => r.warn(
-                n,
-                format!("key '{name}' before the first section header"),
-                format!("move it below the header of its section; see '{run} config keys'"),
-            ),
+            _ => {
+                if let Some(k) = KEYS.iter().find(|k| k.name == name && k.is_strict()) {
+                    r.out.broken.push(format!("{}.{name}", k.section));
+                }
+                r.warn(
+                    n,
+                    format!("key '{name}' before the first section header"),
+                    format!("move it below the header of its section; see '{run} config keys'"),
+                )
+            }
         }
     }
     bad_sections.fill(
@@ -506,6 +546,10 @@ impl Reader<'_> {
             return;
         }
         let Some(key) = rows.iter().find(|k| k.section == section) else {
+            // it has no effect here, as with a wrong value
+            if first.is_strict() {
+                self.out.broken.push(format!("{}.{name}", first.section));
+            }
             let secs: Vec<String> = rows.iter().map(|k| format!("[{}]", k.section)).collect();
             let list = match secs.as_slice() {
                 [a, b] => format!("{a} or {b}"),
@@ -521,17 +565,20 @@ impl Reader<'_> {
         let id = format!("{section}.{name}");
         match value(item, key.is_list()) {
             Err((text, hint)) => {
-                if key.is_list() {
+                if key.is_strict() {
                     self.out.broken.push(id);
                 }
                 self.warn(n, text, hint);
             }
             Ok(v) => {
-                let v = if key.is_path() {
+                let mut v = if key.is_path() {
                     sys::expand_home(&v)
                 } else {
                     v
                 };
+                if key.is_file() && !v.is_empty() && !v.starts_with('/') {
+                    v = format!("{}/{v}", sys::parent(self.file));
+                }
                 self.out.values.insert(id, v);
             }
         }
@@ -608,6 +655,10 @@ fn body(scope: Scope, values: &Values) -> String {
                             out += "#mounts = [\".claude:/home/vscode/.claude\"]\n";
                             continue;
                         }
+                        "allowed_hosts" => {
+                            out += &hosts_comment();
+                            continue;
+                        }
                         _ => k.default_text(),
                     };
                     out += &format!("#{} = \"{def}\"\n", k.name);
@@ -616,6 +667,19 @@ fn body(scope: Scope, values: &Values) -> String {
         }
     }
     out
+}
+
+/// The list of the proxy image as a comment, ready to be changed
+fn hosts_comment() -> String {
+    let version = include_str!("../images/proxy/VERSION").trim();
+    let mut out = format!(
+        "# without this key, the list of your proxy image applies; this is the one of version {version}\n\
+         #allowed_hosts = [\n"
+    );
+    for h in crate::hosts::default_hosts() {
+        out += &format!("#  \"{h}\",\n");
+    }
+    out + "#]\n"
 }
 
 pub fn user_template() -> String {

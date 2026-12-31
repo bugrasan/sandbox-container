@@ -498,13 +498,13 @@ proxy Up to date $(image_version proxy)" ] || { echo "$output" >&2; return 1; }
 }
 
 @test "OUT-10 CM-05 update: the Outdated line, one Changed line per changed base file, then the Updated line" {
-  release_v9_squid
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_status_order "sbx-base/ Fetching $BASE_REPO at v9" "sbx-base/ Outdated v8 -> v9" \
-    "squid.conf Changed" "sbx-base/ Updated v8 -> v9"
+    "other.conf Changed" "sbx-base/ Updated v8 -> v9"
   # the report comes once, and only what changed is written
-  [ "$(grep -c 'squid.conf Changed' <<<"$output")" -eq 1 ]
+  [ "$(grep -c 'other.conf Changed' <<<"$output")" -eq 1 ]
   [[ $output != *Written* ]]
   no_prog_prefix
   [[ $output != *"changed:"* ]]
@@ -585,12 +585,12 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 }
 
 @test "CM-05 update never touches sbx-local/, mnt-home/, or mnt-workspaces/" {
-  make_shadow squid.conf
-  printf '# mine\n' >>"$LOCAL/squid.conf"
+  make_shadow other.conf
+  printf '# mine\n' >>"$LOCAL/other.conf"
   : >"$DEMO/mnt-home/data"
   local before
   before=$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )
-  release_v9_squid
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ]
   output_has_status "sbx-base/ Updated v8 -> v9"
@@ -598,38 +598,38 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 }
 
 @test "CM-05 update warns about edited, missing, and extra base files" {
-  edit_base squid.conf '# mine'
+  edit_base other.conf '# mine'
   remove_base acceptance.sh
   base_unlock
   printf 'x\n' >"$BASE/extra.txt"
   base_lock
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/squid.conf was edited; update replaces it" \
-    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow squid.conf', and reapply them"
+  warned "sbx-base/other.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow other.conf', and reapply them"
   warned "sbx-base/acceptance.sh is missing; update restores it" \
     "to change a base file, run '$RUN_HINT shadow <file>' instead of removing it"
   warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
     "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
   # one line per file, in name order
-  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' acceptance.sh extra.txt squid.conf)" ]
+  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' acceptance.sh extra.txt other.conf)" ]
   output_has_status "sbx-base/ Edited v8"
   output_has_status "sbx-base/ Updated v8"
   # the update still replaces sbx-base/
-  [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
+  [ "$(sha_of "$BASE/other.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "other.conf" { print $2 }' "$BASE/MANIFEST")" ]
   [ -f "$BASE/acceptance.sh" ]
   [ ! -e "$BASE/extra.txt" ]
 }
 
 @test "CM-05 a base file that cannot be read counts as edited: the warning only" {
   base_unlock
-  chmod 0000 "$BASE/squid.conf"
+  chmod 0000 "$BASE/other.conf"
   chmod 0555 "$BASE"
-  [ ! -r "$BASE/squid.conf" ] || skip "running as root: every file is readable"
+  [ ! -r "$BASE/other.conf" ] || skip "running as root: every file is readable"
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/squid.conf was edited; update replaces it" \
-    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow squid.conf', and reapply them"
+  warned "sbx-base/other.conf was edited; update replaces it" \
+    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow other.conf', and reapply them"
   [[ $stderr != *error* ]]
 }
 
@@ -642,7 +642,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 
 @test "CM-05 CMD-33 update fails while another lifecycle command holds the lock" {
   local lock pid before
-  release_v9_squid
+  release_v9_base
   start_held create pm up
   lock=$(held_lock_dir)
   pid=$(<"$lock/pid")
@@ -664,7 +664,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 
 @test "CM-05 CMD-33 update releases its lock, also after a failed fetch" {
   local lock=$LOCAL/.lifecycle.lock
-  release_v9_squid
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ ! -e "$lock" ]
@@ -765,7 +765,7 @@ first_line() {
 
 @test "UP-09 V7-16 --rebuild runs after an update that changes the base" {
   was_up
-  release_v9_squid
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ]
   output_has_status "sbx-base/ Updated v8 -> v9"
@@ -792,7 +792,7 @@ first_line() {
 
 @test "CM-05 OUT-01 a failing pm down of --rebuild prints no Updated line and keeps the old base" {
   was_up
-  release_v9_squid
+  release_v9_base
   STUB_FAIL=stop run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 1 ]
   grep -q '^podman stop ' "$STUB_LOG"
@@ -805,7 +805,7 @@ first_line() {
 }
 
 @test "CM-05 OUT-03 --rebuild --console tty: the warning never lands in the working line" {
-  release_v9_squid
+  release_v9_base
   # stdout and stderr in one stream, as on a terminal
   run "$SCRIPT" update --rebuild --yes --console tty
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
@@ -833,12 +833,12 @@ first_line() {
 }
 
 @test "CM-05 ST-03 --rebuild with a stale shadow updates, then stops before pm down" {
-  make_shadow squid.conf
-  release_v9_squid
+  make_shadow other.conf
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 1 ]
   output_has_status "sbx-base/ Updated v8 -> v9"
-  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: other.conf (base changed since the shadow)"
   [ "$(manifest_value version)" = v9 ]
   # only the image check
   no_change
@@ -846,15 +846,15 @@ first_line() {
 }
 
 @test "CM-05 ST-03 --rebuild --images with a stale shadow writes the lock, then stops before pm down" {
-  make_shadow squid.conf
-  change_base squid.conf '# newer'
+  make_shadow other.conf
+  change_base other.conf '# newer'
   lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
   run --separate-stderr "$SCRIPT" update --rebuild --images --yes
   [ "$status" -eq 1 ] || { echo "$output$stderr" >&2; return 1; }
-  output_has_status 'squid.conf Stale base changed since the shadow' "run '$RUN_HINT diff squid.conf'"
+  output_has_status 'other.conf Stale base changed since the shadow' "run '$RUN_HINT diff other.conf'"
   output_has_status 'IMAGES.lock Written'
   output_has_line "${UP_IMAGES}proxy"
-  stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
+  stderr_has_line "sbxctr.sh: error: stale shadow: other.conf (base changed since the shadow)"
   [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
   grep -qxF "$(lock_line proxy)" "$LOCAL/IMAGES.lock"
   no_change
@@ -900,7 +900,7 @@ first_line() {
 }
 
 @test "CM-05 --rebuild checks a build folder below sbx-base/ in the fetched base before pm down" {
-  release_v9_squid
+  release_v9_base
   set_key agent build sbx-base/images/nope
   tree_sum "$BASE" >"$TMP/before"
   run --separate-stderr "$SCRIPT" update --rebuild --yes
@@ -929,7 +929,7 @@ rebuild_no_change() {
 
 @test "CM-05 WS-04 --rebuild checks relative_worktrees, the working_dir folder, and the settings of up before pm down" {
   local kv want
-  release_v9_squid
+  release_v9_base
   for kv in "RELATIVE_WORKTREES=false=[project] relative_worktrees is 'false'" \
     "AGENT_WORKING_DIR=/workspaces/nope=mnt-workspaces/nope missing" \
     "PROXY_TIMEOUT=5=proxy_timeout '5' is invalid"; do
@@ -947,7 +947,7 @@ rebuild_no_change() {
   printf 'FROM scratch\n' >"$BASE/Dockerfile"
   base_lock
   # v9 has no sbx-base/Dockerfile
-  release_v9_squid
+  release_v9_base
   tree_sum "$BASE" >"$TMP/before"
   for b in sbx-base ./sbx-base sbx-base/ "$BASE"; do
     : >"$STUB_LOG"
@@ -1028,7 +1028,7 @@ UP_AGENT="With the next 'sbxctr.sh up', the agent may be recreated; its files ou
 
 # An old proxy image and an older base: both have changes
 both_change() {
-  release_v9_squid
+  release_v9_base
   lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
 }
 
@@ -1041,7 +1041,7 @@ both_change() {
   v=$(image_version proxy)
   t=$(tty_lines)
   grep -Eq '^ ! sbx-base/ +Outdated +v8 -> v9$' <<<"$t" || { echo "$t" >&2; return 1; }
-  grep -Eq '^ ! squid\.conf +Changed$' <<<"$t"
+  grep -Eq '^ ! other\.conf +Changed$' <<<"$t"
   grep -Eq "^ ! proxy +Rebuilt +$v \($(short proxy "$v" old)\) -> $v \($(short proxy "$v")\)\$" <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ✔ agent +Up to date +[0-9.]+$' <<<"$t"
   # nothing in the change touches the agent
@@ -1147,8 +1147,8 @@ both_change() {
   assert_status_order 'sbx-base/ Updated v8 -> v9' 'IMAGES.lock Written'
 }
 
-@test "UQ-05 a new agent image adds the loss of files in the agent, a changed squid.conf does not" {
-  release_v9_squid
+@test "UQ-05 a new agent image adds the loss of files in the agent, a changed other.conf does not" {
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --dry-run
   [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
   lock_images "$(lock_line agent '' old)" "$(lock_line proxy)"
@@ -1193,13 +1193,13 @@ both_change() {
 
 @test "UQ-06 the warning about an edited file comes before the question, which restores it" {
   command -v script >/dev/null || skip "script not installed"
-  edit_base squid.conf '# mine'
+  edit_base other.conf '# mine'
   at_question '' 'echo y'
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   t=$(sed '/^Apply/,$d' <<<"$(tty_lines)" | tr '\n' ' ')
-  [[ $t == *'sbx-base/squid.conf was edited; update replaces it'*' ! sbx-base/ '*Edited*v8* ]] || { echo "$t" >&2; return 1; }
-  file_lacks "$BASE/squid.conf" '# mine'
+  [[ $t == *'sbx-base/other.conf was edited; update replaces it'*' ! sbx-base/ '*Edited*v8* ]] || { echo "$t" >&2; return 1; }
+  file_lacks "$BASE/other.conf" '# mine'
 }
 
 @test "UQ-08 a failed image check changes nothing, exits 1, and names update --base" {
@@ -1230,7 +1230,7 @@ both_change() {
   local c
   lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
   cp "$LOCAL/IMAGES.lock" "$TMP/lock"
-  release_v9_squid
+  release_v9_base
   hide_command podman
   run --separate-stderr "$SCRIPT" update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -1389,7 +1389,7 @@ both_change() {
 
 @test "UQ-10 --rebuild repairs a malformed lock; with --base the lock stops it before any change" {
   lock_images 'SBX_AGENT_IMAGE x'
-  release_v9_squid
+  release_v9_base
   run --separate-stderr "$SCRIPT" update --rebuild --base --yes
   rebuild_no_change 'sbx-local/IMAGES.lock:2: malformed record'
   run --separate-stderr "$SCRIPT" update --rebuild --yes

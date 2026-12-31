@@ -1771,7 +1771,12 @@ Context:
 
 Decision:
 - `/config/squid.conf` and `/config/allowed-hosts` are part of the image from 2.2.1 on (2.2.0 cannot start: its folder `/config` is not readable for Squid); without a mount except the CA at `/ca/ca-key.pem`, the image is a complete setup. `IMAGES.lock` pins them together with Squid
-- `sbxctr` fetches neither; it mounts a file over them, read-only, only when the user changes something. The keys of `[proxy]` for that come with the next change
+- `sbxctr` fetches neither; it mounts a file over them, read-only, only when the user changes something:
+  - `allowed_hosts` in `[proxy]` replaces the list of the image, and `allowed_hosts_file` takes it from a file; `sbxctr` writes `sbx-local/allowed-hosts`
+  - `squid_file` replaces `squid.conf`; the user is responsible for its rules. The proxy gets a copy, `sbx-local/squid-in-use.conf`: a restart reads a mounted file again, and would use an edit that nobody checked
+- A wrong value of these keys, or one of them in the wrong section, stops `up`, as the list of the image can be wider than what the user wrote. An empty list is a value, and allows no host
+- The agent must not be able to write the user's files, also not through a symlink on the way, and also not the agent of another project
+- Before the running proxy changes, Squid reads the new files in a container without network. The hash of the container covers their contents, so a changed host makes a new proxy
 - A file to mount over holds only names, never Squid rules: a rule at the wrong place can open the sandbox. Who needs other rules replaces the whole `squid.conf`
 - Another path or format of these files needs a new major version of the image: a mount that misses its place would leave the default hosts in use without a message
 - `squid.conf` ends the TLS connection of the agent and opens a new one that is checked with the public CAs. It refuses, in this order: ports other than 443, requests without TLS, hosts that are not in the list, and private addresses, also for an allowed name. A comment marks the place for the token rules
@@ -1788,9 +1793,9 @@ Consequences:
 - `update` shows a new version of the image, not the changed rules; `CHANGELOG.md` names a change of the rules or of the default hosts
 - A project without its own list gets the default hosts of its image, so a new image can change them
 - Tools that accept only the certificate of their vendor, or that need HTTP/2, fail, as the proxy decrypts every connection
-- A host in the LAN needs an own `squid.conf`
+- A host in the LAN, or an open proxy, needs an own `squid.conf`; the examples for both in `sbx-base/squid.conf` are gone with that file
 - `tests/live/squid-conf.bats` checks the rules with stub servers
-- `sbxctr` does not use the files of the image yet: it still mounts `sbx-base/squid.conf` over them until it brings the CA and the network
+- An image without these files, such as 2.1.0 in an old `IMAGES.lock`, stops `up` with the hint to update the images
 
 ## AD-100 – an internal network connects each agent to its proxy
 

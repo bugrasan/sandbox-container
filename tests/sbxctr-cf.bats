@@ -88,6 +88,9 @@ KEY_TABLE=(
   'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
+  'allowed_hosts|none|user,project|proxy|the list of the proxy image|hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none'
+  'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
+  'squid_file|SBXCTR_SQUID_FILE|user,project|proxy||own squid.conf that replaces the one of the proxy image; you are responsible for its rules'
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table
@@ -133,6 +136,16 @@ gen_body() {
       printf '# %s\n#mounts = [".claude:/home/vscode/.claude"]\n' "$help"
       continue
     fi
+    # AD-99: the list of the proxy image, ready to be changed
+    if [ "$name" = allowed_hosts ]; then
+      local image=$BATS_TEST_DIRNAME/../images/proxy
+      printf '# %s\n# without this key, the list of your proxy image applies; this is the one of version %s\n' \
+        "$help" "$(cat "$image/VERSION")"
+      echo '#allowed_hosts = ['
+      sed -n 's/^[^#].*/#  "&",/p' "$image/allowed-hosts"
+      echo '#]'
+      continue
+    fi
     printf '# %s\n#%s = "%s"\n' "$help" "$name" "$def"
   done
 }
@@ -141,7 +154,7 @@ gen_body() {
 # then the base version
 base_lines() {
   local f
-  for f in acceptance.sh squid.conf; do
+  for f in acceptance.sh other.conf; do
     printf '%-15s%s\n' "$f:" "sbx-base/$f"
   done
   printf '%-15s%s\n' base: "v8 ($(manifest_value source), ${FIX_COMMIT:0:7})"
@@ -540,7 +553,7 @@ multiline_detail() {
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   output_has_line "$(printf '%-13s%s' 'project:' '(none)')"
-  [[ "$output" != *"squid.conf:"* ]]
+  [[ "$output" != *"other.conf:"* ]]
 }
 
 @test "CM-08 show without sbx-base/ omits the base lines and creates nothing" {
@@ -550,7 +563,7 @@ multiline_detail() {
   before=$(tree_sum "$DEMO")
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [[ "$output" != *"squid.conf:"* && "$output" != *"base:"* ]]
+  [[ "$output" != *"other.conf:"* && "$output" != *"base:"* ]]
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
@@ -925,7 +938,7 @@ hint: put the value in double quotes" ]
     # no key line with a blank after '#'
     lacks_line_re '^# [a-z][a-z0-9_]* = "'
     # no other line than a key, a '# ' text, a section, a name, or a blank
-    lacks_line_re '^#([^a-z ]|$)|^#[a-z][a-z0-9_]*( [^=]|$)|^[^#[n]'
+    lacks_line_re '^#([^]a-z ]|$)|^#[a-z][a-z0-9_]*( [^=]|$)|^[^#[n]'
   done
 }
 
@@ -1212,7 +1225,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   [ "$output" = "$USER_CFG Skipped not found" ]
   cd "$DEMO"
-  remove_base squid.conf
+  remove_base other.conf
   set_mounts .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1401,7 +1414,7 @@ proj_line_error() {
 @test "CF-53 CM-09 validate: counts the enabled mounts and the shadows" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   set_mounts .claude .copilot
-  make_shadow squid.conf
+  make_shadow other.conf
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   output_has_status "local files OK 2 mounts, 1 shadows"

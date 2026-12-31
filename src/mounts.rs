@@ -199,7 +199,7 @@ impl App {
     /// Step 5 of CM-09: the mounts and mnt-home/; returns the number of entries
     pub fn check_mounts(&mut self) -> Result<usize> {
         // config validate has a line for it already
-        if !self.ui.report && self.broken.iter().any(|b| b == "agent.mounts") {
+        if !self.ui.report && self.broken.iter().any(|(_, b)| b == "agent.mounts") {
             self.ui.problem(
                 format!(
                     "mounts in [agent] of {} is not a valid list",

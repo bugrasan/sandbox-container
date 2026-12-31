@@ -350,6 +350,7 @@ impl App {
         // step 6: the settings of up that belong to no file
         self.ui.subject = "settings".into();
         self.check_proxy_timeout()?;
+        self.check_proxy_files()?;
         self.check_protected()?;
         // WS-08: warns about missing values of host and app, unless the user's own
         // Git config is mounted

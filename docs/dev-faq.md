@@ -106,7 +106,6 @@ Statements marked "unverified" or "untested" have not been run.
 - `sbxctr diff <f>` prints a 3-way merge of `sbx-local/<f>`, its ancestor in `sbx-local/.ancestor/`, and the new `sbx-base/<f>`, with `git merge-file`; it works offline
 - Merge by hand, then run `sbxctr shadow --ack <f>`, which records the current base file as the new ancestor
 - This replaces the template version lines and `config policy` of version 6 (AD-63)
-- Run `sbxctr proxy-restart` after a change to `sbx-local/squid.conf`
 
 **How is the Git version checked?**
 - Relative worktrees need Git 2.48 or later on the host and in the agent image
@@ -157,19 +156,9 @@ Statements marked "unverified" or "untested" have not been run.
 **What do I do after I deleted the folder of the CA (`~/.config/sbxctr/ca/`)?**
 - Run `sbxctr down` and `sbxctr up` in each project: the next `up` makes a new CA, but a running container still has the deleted files (AD-98)
 
-**Why are the placeholder ACLs in `sbx-base/squid.conf` commented out together with their references?**
-- `acl project` and `acl lan` are examples; the base file must parse as is, and with all examples enabled
-- Squid 6.13 stops when a line names an ACL that has no active `acl` line: `squid -k parse` prints `ERROR: ACL not found: project` and `FATAL: Bungled ... line <n>` (checked locally with Squid 6.13)
-- So the base file comments out each placeholder together with every line that names it: the long `acl allowlist` line and `http_access allow lan`
-- When you enable an example, enable or remove its references in the same edit; `pm proxy-restart` parses the file first and restarts nothing on an error
-
 **How do I open up the proxy, and what does it cost?**
-- `squid.conf` has two commented examples: "Open up the proxy (a)" allows all hosts except a deny list, and "(b)" disables filtering
-- Both need `http_access deny !allowlist` and `http_access allow allowlist` commented out, and both keep `http_access deny private`
-- Both still allow only CONNECT to port 443; a comment below (b) names the two lines to comment out for other ports and plain HTTP
-- The file and both examples parse with `squid -k parse` (checked locally with Squid 6.13; AD-18)
-- Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets; the private-range deny still blocks the local network
-- Edit a shadow (`sbxctr shadow squid.conf`), then run `sbxctr proxy-restart`
+- There is no key for it: write an own `squid_file` (`INSTRUCTIONS.md`, section 9) and remove `http_access deny !allowed`; keep `http_access deny private`
+- Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets
 
 **Why do diffs go from the current file to the new result?**
 - `-` lines show what the new result removes from your file, and `+` lines show what it adds; that is the question before you write (AD-31)
@@ -191,13 +180,9 @@ Statements marked "unverified" or "untested" have not been run.
 - Other messages of the script (`no differences`, label lines, command blocks) never get color; `hint:` is cyan under the same test for its stream
 - To see the color in a script run, use a terminal; to test it, use a pseudo-terminal such as `script` (the `run_in_tty` helper in `tests/sbxctr-helpers.bash`)
 
-**Can I reload Squid with a HUP instead of restarting?**
-- Not with `kill -HUP 1` (OPS-01): PID 1 is `bash -c`, not Squid
-- Not with `squid -k reconfigure`: `sbx-base/squid.conf` sets `pid_filename none`
-- Possible, untested: run `squid -k parse` first, then `exec` into the container and send `kill -HUP` to the PID whose `/proc/<pid>/comm` is `squid`
-- Do not use `docker kill --signal`; it counts as a user stop (PIT-17)
-- Risk: if an editor replaces `sbx-local/squid.conf` with a new file, the single-file bind mount may keep the old content; a restart avoids it
-- Restarting is the supported path: `sbxctr proxy-restart` checks the file, then restarts only the proxy
+**Can I reload Squid instead of making the proxy new?**
+- No: a mounted file that was replaced keeps its old content in a running container, and `squid.conf` sets `pid_filename none`
+- `sbxctr up` and `sbxctr proxy-restart` check the files, then make only the proxy new
 
 **Why does `keep` not pause or stop the container?**
 - A pause gives no consistent copy: a program that is in the middle of a write stays there, with half of its data in the file
@@ -350,9 +335,9 @@ Statements marked "unverified" or "untested" have not been run.
 ## Shutdown time
 
 **Why does `pm down` take about 16 seconds, and what does `--now` change?**
-- Squid waits for `shutdown_lifetime`; `sbx-base/squid.conf` sets 15 seconds (Squid's default is 30), so `down` takes about 16 seconds for the proxy, plus the other services
+- Squid waits for `shutdown_lifetime`; the `squid.conf` of the image sets 15 seconds (Squid's default is 30), so `down` takes about 16 seconds for the proxy, plus the other services
 - The proxy `stop_grace_period` (45 s) must stay above the lifetime, or the engine kills Squid first
-- A shadow `sbx-local/squid.conf` keeps its own value; after a change, run `sbxctr proxy-restart`
+- An own `squid_file` has its own value
 - `pm down --now` runs `down -v --timeout <n>` (`down_now_timeout`, default 3); the timeout is per container and replaces every stop grace period, including the broker's, so token revocation and a graceful Squid exit are not guaranteed
 
 ## Releases and images

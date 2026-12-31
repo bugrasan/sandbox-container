@@ -168,7 +168,7 @@ ps_name() {
   local before cmd
   before=$(tree_sum "$DEMO")
   for cmd in "config show --project" "config mounts" "pm up" "ps" "update" \
-    "shadow squid.conf" "diff squid.conf"; do
+    "shadow other.conf" "diff other.conf"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "no project root found: no sbxctr.toml in $DEMO or above" \
@@ -214,7 +214,7 @@ ps_name() {
   cd "$TMP/_My..App-"
   : >sbxctr.toml
   local cmd
-  for cmd in up ps down "exec" "shadow squid.conf" "diff squid.conf"; do
+  for cmd in up ps down "exec" "shadow other.conf" "diff other.conf"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
@@ -347,12 +347,12 @@ installed_copy() {
 
 @test "V7-20 context: hints name the invoked command" {
   installed_copy
-  remove_base squid.conf
+  remove_base acceptance.sh
   cd "$LOCAL"
-  run --separate-stderr "$INSTALLED" pm up
-  assert_runtime_error "squid.conf missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update --base'"
-  run --separate-stderr "$SCRIPT" pm up
-  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
+  run --separate-stderr "$INSTALLED" pm test
+  assert_runtime_error "acceptance.sh missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update --base'"
+  run --separate-stderr "$SCRIPT" pm test
+  assert_error_hint "acceptance.sh missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
   [[ "$stderr" != *"./sbxctr.sh"* ]]
 }
 
@@ -401,7 +401,8 @@ calls() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(calls)" = 'create,stop agent,rm agent,start agent' ] || { calls >&2; return 1; }
   created_opt agent mount | grep -q "source=$DEMO/mnt-home/.claude,"
-  make_shadow squid.conf
+  echo a.org >hosts.txt
+  set_key proxy allowed_hosts_file hosts.txt
   : >"$STUB_LOG"
   run "$SCRIPT" up
   [ "$(calls)" = 'create,stop proxy,rm proxy,start proxy' ] || { calls >&2; return 1; }
@@ -568,29 +569,22 @@ calls() {
 
 # --- pm proxy-restart ---
 
-@test "V7-17 pm: proxy-restart checks the effective squid.conf, then makes only the proxy new" {
+@test "V7-17 pm: proxy-restart checks the Squid files, then makes only the proxy new" {
   "$SCRIPT" up
   : >"$STUB_LOG"
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_order "^podman run .*--network=none .*--mount=type=bind,source=$BASE/squid.conf,target=/c.conf,ro .* squid -k parse -f /c.conf\$" \
+  assert_order '^podman run .*--network=none .*target=/ca/ca-key.pem,ro .* squid -k parse -f /config/squid.conf$' \
     '^podman create --name=demo.proxy.new ' '^podman stop demo.proxy$' '^podman start demo.proxy$'
   log_lacks 'demo.agent'
-  # a new shadow changes the mount source: restart would keep the old one
-  make_shadow squid.conf
-  : >"$STUB_LOG"
-  run "$SCRIPT" pm proxy-restart
-  [ "$status" -eq 0 ]
-  grep -q "^podman run .*source=$LOCAL/squid.conf,target=/c.conf" "$STUB_LOG"
-  created_opt proxy mount | grep -q "source=$LOCAL/squid.conf,"
 }
 
 @test "pm: proxy-restart with a failing check exits 1 without restart" {
   "$SCRIPT" up
   : >"$STUB_LOG"
-  STUB_PARSE_RC=1 run "$SCRIPT" pm proxy-restart
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"squid.conf check failed; proxy not restarted"* ]]
+  STUB_PARSE_RC=1 run --separate-stderr "$SCRIPT" pm proxy-restart
+  assert_error_hint 'Squid cannot use the files of the proxy image; the proxy is not changed' \
+    "run '$RUN_HINT update --images' to get a newer image"
   no_change
 }
 
@@ -606,14 +600,6 @@ calls() {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
   [[ "$output" == *podman* ]]
-  no_change
-}
-
-@test "RS-03 pm: proxy-restart without any squid.conf exits 1 without podman" {
-  remove_base squid.conf
-  run --separate-stderr "$SCRIPT" pm proxy-restart
-  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
-  log_lacks 'podman run'
   no_change
 }
 
@@ -1676,48 +1662,12 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 }
 
 @test "LY-02 LY-03 repo: sbx-base/ holds the base files and no MANIFEST" {
-  [ "$(entries "$REPO_ROOT/sbx-base")" = "acceptance.sh squid.conf " ]
+  [ "$(entries "$REPO_ROOT/sbx-base")" = "acceptance.sh " ]
   [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
   local d
   for d in templates local squid.conf cfg-01-compose.yaml; do
     [ ! -e "$REPO_ROOT/$d" ] || { echo "still there: $d" >&2; return 1; }
   done
-}
-
-# --- base files ---
-
-@test "base: squid.conf sets shutdown_lifetime to 15 seconds" {
-  [ "$(grep -c '^shutdown_lifetime ' "$BASE/squid.conf")" -eq 1 ]
-  grep -qx 'shutdown_lifetime 15 seconds' "$BASE/squid.conf"
-}
-
-@test "base: squid.conf has a comment above every directive and open-up examples" {
-  local t=$BASE/squid.conf prev="" line
-  while IFS= read -r line; do
-    if [[ $line =~ ^(acl|http_access|http_port|cache|pid_filename|hosts_file|pinger_enable|access_log|cache_log|coredump_dir)\  ]] \
-      && [[ $prev != "#"* ]]; then
-      echo "no comment above: $line" >&2; return 1
-    fi
-    prev=$line
-  done <"$t"
-  run grep -c 'Open up the proxy' "$t"
-  [ "$output" -eq 2 ]
-  file_has_line "$t" '# acl denylist dstdomain -n .example.net'
-}
-
-@test "base: squid.conf keeps project and lan as commented examples" {
-  local t=$BASE/squid.conf
-  file_has_line "$t" 'acl allowlist any-of vscode claude copilot github harness'
-  file_has_line "$t" '# acl allowlist any-of vscode claude copilot github harness project lan'
-  file_has_line "$t" '# acl project   dstdomain -n .example.org'
-  file_has_line "$t" '# acl lan       dst -n 192.168.1.10'
-  file_has_line "$t" '# http_access allow lan'
-  run grep -nE '^[[:space:]]*[^#[:space:]].*\b(project|lan)\b' "$t"
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
-  file_lacks "$t" codeberg
-  file_lacks "$t" 192.168.1.67
-  grep -q 'proxy-restart' "$t"
 }
 
 # --- user and project file names (S1) ---

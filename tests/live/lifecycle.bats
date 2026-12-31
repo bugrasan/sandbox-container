@@ -115,7 +115,7 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(field proxy "$nets")" = "$P.agent $P.proxy " ]
   local mounts='{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}'
   [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/etc/ssl/certs/ca-certificates.crt false\n/home/vscode/.claude false\n/workspaces true' ]
-  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = $'/ca/ca-key.pem false\n/config/squid.conf false' ]
+  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = '/ca/ca-key.pem false' ]
 }
 
 @test "the walls hold inside the containers" {
@@ -157,16 +157,17 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   run -0 "$SBXCTR" exec test -d /home/vscode/new
 }
 
-@test "proxy-restart checks squid.conf first, and leaves the agent alone" {
+@test "proxy-restart checks squid_file first, and leaves the agent alone" {
+  podman run --rm "$PROXY_IMAGE" cat /config/squid.conf >my.conf
+  echo 'squid_file = "my.conf"' >>sbxctr.toml
   "$SBXCTR" up
   local before ip
   before=$(ids) ip=$(address proxy agent)
-  "$SBXCTR" shadow squid.conf
-  echo 'no_such_directive on' >>sbx-local/squid.conf
+  echo 'no_such_directive on' >>my.conf
   run -1 "$SBXCTR" proxy-restart
-  [[ $output == *'sbx-local/squid.conf check failed; proxy not restarted'* ]]
+  [[ $output == *no_such_directive*"Squid cannot use squid_file $DIR/my.conf; the proxy is not changed"* ]]
   [ "$(ids)" = "$before" ]
-  sed -i.bak '$d' sbx-local/squid.conf
+  sed -i.bak '$d' my.conf
   run -0 "$SBXCTR" proxy-restart
   [ "$(ids | head -n 1)" = "$(head -n 1 <<<"$before")" ]
   [ "$(ids | tail -n 1)" != "$(tail -n 1 <<<"$before")" ]
@@ -174,11 +175,22 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(address proxy agent)" = "$ip" ]
 }
 
-# Status of a CONNECT to $1 from the agent through its proxy variable
+# s_client <host>:<port> [option]...: a TLS connection from the network of the
+# agent through its proxy, which must have a certificate of the CA of sbxctr. The
+# test image of the agent has no TLS client, that of the proxy has one
+s_client() {
+  local to=$1
+  shift
+  podman run --rm -i --network "container:$P.agent" --user 13:13 \
+    -v "${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/ca/ca.pem:/ca.pem:ro" "$PROXY_IMAGE" \
+    timeout 20 openssl s_client -verify_return_error -CAfile /ca.pem \
+    -proxy "$(address proxy agent):3128" -connect "$to" -servername "${to%:*}" "$@" 2>&1
+}
+
+# Status of a request to <host>:<port> $1 from the agent; a refused CONNECT counts
 ask() {
-  "$SBXCTR" exec timeout 20 bash -c '
-    p=${HTTPS_PROXY#http://}; exec 3<>"/dev/tcp/${p%:*}/${p#*:}" || { echo unreachable; exit; }
-    printf "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" "$1" "$1" >&3; read -r _ status _ <&3; echo "$status"' - "$1"
+  printf 'GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "${1%:*}" |
+    s_client "$1" -quiet | sed -nE 's/.*(HTTP\/1\.[01]|CONNECT failed:) ([0-9]{3}).*/\2/p' | head -n 1
 }
 
 # Prints open or closed: whether container $1 connects to address $2, port $3
@@ -189,6 +201,9 @@ reach() {
 @test "AD-100 the agent reaches an allowed host through the proxy, and nothing else" {
   "$SBXCTR" up
   [ "$(ask github.com:443)" = 200 ]
+  # the proxy decrypts: it made the certificate that the agent gets
+  run -0 s_client github.com:443 </dev/null
+  [[ $output == *'issuer=CN = sbxctr CA'* || $output == *'issuer=CN=sbxctr CA'* ]]
   # not allowed, another port, the host, and a private address
   local to
   for to in example.com:443 github.com:22 host.containers.internal:443 169.254.1.2:443 192.168.1.1:443; do
@@ -268,8 +283,9 @@ reach() {
 }
 
 @test "a squid.conf that the agent cannot reach fails at up" {
-  "$SBXCTR" shadow squid.conf
-  sed -i.bak 's/^http_port 0.0.0.0:3128/http_port 127.0.0.1:3128/' sbx-local/squid.conf
+  podman run --rm "$PROXY_IMAGE" cat /config/squid.conf >my.conf
+  echo 'squid_file = "my.conf"' >>sbxctr.toml
+  sed -i.bak 's/^http_port 0.0.0.0:3128/http_port 127.0.0.1:3128/' my.conf
   echo 'proxy_timeout = "10"' >timeout
   sed -i.bak '/^\[proxy\]/r timeout' sbxctr.toml
   run -1 "$SBXCTR" up
@@ -297,4 +313,25 @@ reach() {
   [[ $output == *"the name '$P' is in use by $DIR"* ]]
   [ "$(ids)" = "$before" ]
   cd "$DIR"
+}
+
+@test "AD-99 allowed_hosts opens and closes a host, and only the proxy becomes new" {
+  "$SBXCTR" up
+  local agent
+  agent=$(field agent '{{.Id}}')
+  [ "$(ask example.com:443)" = 403 ]
+  echo 'allowed_hosts = [".example.com"]' >>sbxctr.toml
+  run -0 "$SBXCTR" up
+  [ "$(ask example.com:443)" = 200 ]
+  [ "$(ask github.com:443)" = 403 ]
+  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = []/' sbxctr.toml
+  run -0 "$SBXCTR" up
+  [ "$(ask example.com:443)" = 403 ]
+  # a wrong entry leaves the running proxy as it is
+  local proxy
+  proxy=$(field proxy '{{.Id}}')
+  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = ["https:\/\/github.com"]/' sbxctr.toml
+  run -1 "$SBXCTR" up
+  [ "$(field proxy '{{.Id}} {{.State.Status}}')" = "$proxy running" ]
+  [ "$(field agent '{{.Id}}')" = "$agent" ]
 }

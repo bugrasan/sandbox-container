@@ -58,7 +58,7 @@ fn nearest_project(dir: &str) -> Option<String> {
 
 /// AD-93: the project above folder `dir` that mounts it into its agent, with the
 /// name of the mounted folder
-fn agent_folder(dir: &str) -> Option<(String, &'static str)> {
+pub fn agent_folder(dir: &str) -> Option<(String, &'static str)> {
     let mut above = sys::parent(dir);
     while let Some(outer) = nearest_project(&above) {
         let mounts = ["mnt-workspaces", "mnt-home"];
@@ -90,8 +90,8 @@ pub struct App {
     /// The values of the user file and the project file, once loaded
     pub user: Option<Values>,
     pub project: Option<Values>,
-    /// The lists of the project file that are none
-    pub broken: Vec<String>,
+    /// The config file and the name of each strict key with a wrong value
+    pub broken: Vec<(String, String)>,
     /// The project folder, once found
     pub root: String,
     /// The valid project name
@@ -125,9 +125,9 @@ impl App {
         let mut warnings = Vec::new();
         let values = match config::parse(file, scope) {
             Ok(p) => {
-                if scope == Scope::Project {
-                    self.broken = p.broken;
-                }
+                self.broken.retain(|(f, _)| f != file);
+                let broken = p.broken.into_iter().map(|id| (file.to_string(), id));
+                self.broken.extend(broken);
                 warnings = p.warnings;
                 p.values
             }
@@ -401,9 +401,12 @@ impl App {
     }
 }
 
-/// The value of key `id` in a config file; empty counts as unset
+/// The value of key `id` in a config file; empty counts as unset, but an empty
+/// list is a value
 pub fn file_value(v: &Option<Values>, id: &str) -> Option<String> {
-    v.as_ref()?.get(id).filter(|v| !v.is_empty()).cloned()
+    let list = |k: &config::Key| k.is_list() && id == format!("{}.{}", k.section, k.name);
+    let v = v.as_ref()?.get(id)?;
+    (!v.is_empty() || config::KEYS.iter().any(list)).then(|| v.clone())
 }
 
 /// The default image reference of service `section`

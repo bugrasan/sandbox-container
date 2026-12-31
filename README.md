@@ -10,10 +10,9 @@ Runs a coding agent in a container whose only way out is a Squid proxy sidecar, 
 | `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (needs Podman 6.2 or later and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy`); `pm` (`podman`) runs the containers with rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbxctr.sh` | The Bash script that `sbxctr` was until version 8; kept as the reference of the port (AD-88) |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
-| `sbx-base/squid.conf` | Egress allowlist (CFG-00-squid), with a comment above every directive, the `github` group, a listener on port 3129 that nothing uses, `shutdown_lifetime 15 seconds`, and commented examples to open up the proxy |
 | `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (unused, AD-97); `sudo` removed |
-| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; the token helper `proxy-token` is not used yet (AD-95), and neither are its `squid.conf` and the default hosts in `allowed-hosts` (AD-99) |
+| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; the token helper `proxy-token` is not used yet (AD-95), with the rules of the proxy in `squid.conf` and the default hosts in `allowed-hosts` (AD-99) |
 | `images/broker/` | The GitHub token broker of version 10; `sbxctr` does not start it any more (AD-97) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `rust.yaml` (format, lints, unit tests, and crate checks), `release.yaml` (release of a tag such as `10.0.0`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
@@ -41,12 +40,13 @@ The folder name does not have to match it, so you can move or rename the folder.
 ├── sbx-base/                  # read-only base snapshot; replaced by update
 │   ├── MANIFEST               # version, source, ref, commit, and sha256 of each file
 │   ├── acceptance.sh
-│   ├── squid.conf
 │   └── images/<image>/        # build trees of the repo's images/
 ├── sbx-keep/                  # copies of keep; created by the first keep
 └── sbx-local/                 # your changes
     ├── SHADOWS                # one record per shadowed base file
     ├── IMAGES.lock            # image digests
+    ├── allowed-hosts          # made from allowed_hosts for the proxy
+    ├── squid-in-use.conf      # copy of squid_file for the proxy
     ├── .ancestor/<f>          # the base file at shadow time, one per shadow
     ├── images/<image>/        # optional custom Dockerfile
     └── <f>                    # shadows and extra files
@@ -75,7 +75,8 @@ sandbox-container/
 |---|---|
 | `<project folder>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir`, or the image default `/home/vscode` when it is unset |
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
-| effective `squid.conf` (`sbx-local/` or `sbx-base/`) | `/config/squid.conf` in `proxy`, read-only |
+| `sbx-local/allowed-hosts`, only with your own list | `/config/allowed-hosts` in `proxy`, read-only |
+| `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
 
 The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, `sbx-keep/`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4); `up` refuses a `mnt-home/` or `mnt-workspaces/` that leads to one of them.
@@ -181,7 +182,7 @@ The section of a key says its scope:
 - `[agent] mounts` is a list of `"<source>:<target>[:<mode>]"`: a path in `mnt-home/`, a path below `/home/vscode`, and optionally `ro`, `z`, or `Z`
 - `[agent] git_author` (`none`, `host`, or `app`; default `none`) sets the Git identity of the agent (`INSTRUCTIONS.md`, "Git identity of the agent")
 - Every key lives in exactly one section; `[general]` and the container sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
-- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_BASE_REF`; a key in several sections, and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD` and `SBXCTR_AGENT_WORKING_DIR`; `name` and `mounts` have none
+- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_BASE_REF`; a key in several sections, and `working_dir`, add the section, for example `SBXCTR_AGENT_BUILD` and `SBXCTR_AGENT_WORKING_DIR`; `name`, `mounts`, and `allowed_hosts` have none
 - `runtime` (`podman` or `docker`, default `podman`) picks the runtime of the top-level commands; `docker` is not implemented yet
 
 `sbxctr config gen --user` writes the user file with every section and key commented out, its default, and a one-line explanation; add `--dry-run` to print it, `--diff` to compare, or `--force` to replace an existing file and keep a backup `<file>.bak-<UTC time>`.
@@ -196,12 +197,10 @@ Change a base file with a shadow:
 - After `sbxctr update`, a shadow is stale when its base file changed; `up` refuses to start until you merge (`sbxctr diff <file>`, edit, then `sbxctr shadow --ack <file>`), unless `[project] stale_shadow = "warn"`
 - Details: `INSTRUCTIONS.md`, section 4 and "Update the sandbox"
 
-Edit the egress allowlist:
-- Run `sbxctr shadow squid.conf` once, then edit `sbx-local/squid.conf`
-- Add your project hosts: uncomment `acl project`, comment out the short `acl allowlist` line, and uncomment the long one below it
-- Remove `lan` from the long line unless you also uncomment `acl lan` and `http_access allow lan`; Squid stops on a name it cannot find (`ACL not found: lan`)
-- After a change, run `sbxctr proxy-restart`; it checks the file and restarts only the proxy
-- To allow all hosts except a deny list, or to disable filtering, enable an "Open up the proxy" example in `sbx-local/squid.conf` (see `INSTRUCTIONS.md`, "Open up the proxy"); the agent can then reach any public host
+Change the hosts that the agent may reach:
+- Set `allowed_hosts = ["github.com", ".example.org"]` in `[proxy]` of `sbxctr.toml`, then run `sbxctr up`; the list replaces the one of the proxy image
+- For own Squid rules, set `squid_file` to a `squid.conf` of your own
+- Details: `INSTRUCTIONS.md`, section 9
 
 Start and stop:
 
@@ -275,7 +274,6 @@ Docker: the `dk` group of `sbxctr` is not implemented; version 11 is for Podman 
 
 - `sbxctr` is tested with stubbed tools (`bats tests`) and with real containers on Linux with rootless Podman (`bats tests/live`)
 - The containers of version 11 have not run on macOS yet
-- The `project` and `lan` ACLs in `sbx-base/squid.conf` are commented examples; shadow the file and add real hosts in `sbx-local/squid.conf`
 
 ## Todo
 

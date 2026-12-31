@@ -289,6 +289,11 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `hints` is allowed in `[general]` of both files; env `SBXCTR_HINTS` (`docs/spec-layout-v2.md`, HN-02)
 - `base_image` is allowed in `[container.agent]` of both files; env `SBXCTR_BASE_IMAGE`; only `build` reads it
 - The project template writes `primary` as `# primary = "<name>"` with the real project name
+- `allowed_hosts`, `allowed_hosts_file`, and `squid_file` (AD-99):
+  - the project file wins over the user file for the hosts, whichever of the two keys it has; in one file, `allowed_hosts_file` wins with a warning
+  - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
+  - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the list of the image can be wider
+  - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check
@@ -335,6 +340,9 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `build` | agent, proxy, broker | user, project | empty | folder with a Dockerfile; set, the service is built (Compose `build`) |
 | `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
+| `allowed_hosts` | proxy | user, project | the list of the proxy image | list of the hosts that the agent may reach; `[]` allows none (AD-99) |
+| `allowed_hosts_file` | proxy | user, project | empty | file with the allowed hosts, one per line |
+| `squid_file` | proxy | user, project | empty | own `squid.conf` |
 | `enabled` | broker | user, project | `off` | GitHub token broker: on or off |
 | `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
 | `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |

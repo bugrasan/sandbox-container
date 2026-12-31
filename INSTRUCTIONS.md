@@ -17,23 +17,13 @@ Run `sbxctr help` for all commands, and `sbxctr help <group>` or `sbxctr <group>
 Examples use `sbxctr`, the link that `install` makes; it runs from any folder inside the project.
 Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.toml` (section 7).
 
-## Open up the proxy
+## Allow more hosts, or open up the proxy
 
-By default the proxy allows only the hosts of the allowlist in the effective `squid.conf` (section 9).
-Pick one of three ways, then restart the proxy:
-- Allow more hosts: uncomment `acl project` and its lines as described in section 9
-- Allow all hosts except a deny list: enable example (a), "Open up the proxy (a)"
-- Disable filtering: enable example (b), "Open up the proxy (b)"; use either (a) or (b), not both
+By default the agent reaches only the hosts of the list in the proxy image: Claude, GitHub and Copilot, npm, and the VS Code marketplace.
+To change the list, set `allowed_hosts` in `[proxy]` of `sbxctr.toml`, or of the user file for all your projects, and run `sbxctr up` (section 9).
 
-Steps:
-1. Run `sbxctr shadow squid.conf`, unless `sbx-local/squid.conf` is already a shadow (section 4).
-2. Open `sbx-local/squid.conf` and follow the comment above the example: comment out `http_access deny !allowlist` and `http_access allow allowlist`, then uncomment the lines of the example.
-3. Run `sbxctr proxy-restart`; it parses the file first and restarts nothing on an error.
-
-- Both examples keep `http_access deny private`, so private, loopback, and link-local ranges stay blocked
-- Only CONNECT to port 443 stays allowed; a comment below example (b) names the two lines to comment out for other ports and plain HTTP
-- A deny list of host names does not block a CONNECT to the IP address of that host
-- Security impact: with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets
+There is no setting that allows every host.
+Who needs that writes an own Squid file (section 9, "Own Squid file"); with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets.
 
 ## 1. Set defaults (optional)
 
@@ -88,15 +78,18 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `base_image` | `agent` | user, project | empty | Base image for an agent build; empty means the Dockerfile default (section 7) |
 | `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
+| `allowed_hosts` | `proxy` | user, project | the list of the proxy image | List of the hosts that the agent may reach (section 9) |
+| `allowed_hosts_file` | `proxy` | user, project | empty | File with the allowed hosts, instead of `allowed_hosts` (section 9) |
+| `squid_file` | `proxy` | user, project | empty | Own `squid.conf` instead of the one of the proxy image (section 9) |
 
 File scope:
 - A `[user]` key reads from the user file only
 - `[project] name`, `[agent] working_dir`, and `[agent] mounts` read only from `sbxctr.toml`
 - Every other key reads from both files
 - A project-only key in the user file prints `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- An environment variable overrides a key in both files; `name` and `mounts` have none
+- An environment variable overrides a key in both files; `name`, `mounts`, and `allowed_hosts` have none
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
-- `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`; `mounts` is a TOML list
+- `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`; `mounts` and `allowed_hosts` are TOML lists
 
 Example user file:
 
@@ -130,7 +123,7 @@ mounts = [
 
 - The files are [TOML](https://toml.io); everything that TOML allows is accepted, for example `agent.image = "..."` instead of a line below `[agent]`
 - A file that is not valid TOML stops every command that reads it, also `down`: `<file>:<n>: invalid TOML: <reason>`. The most common cause is text without quotes, such as `runtime = podman`
-- Only `mounts` takes a list of strings; any other key with a list gives the warning `value must not be a list`
+- Only `mounts` and `allowed_hosts` take a list of strings; any other key with a list gives the warning `value must not be a list`
 - Whole numbers and the booleans `true` and `false` are stored as their text; a value of another type gives a warning, and the key is skipped
 - A value of `code_dir` or `install_dir` that starts with `~/` (or is exactly `~`) starts at your home folder, in a config file and in the environment
 - `sbxctr` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
@@ -192,10 +185,10 @@ These commands are `init`, `update`, `shadow`, `keep`, `config mounts`, `config 
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
- ✔ sbx-base/   Updated   v8 -> 10.0.0
- ✔ squid.conf  Changed
- ! squid.conf  Stale     base changed since the shadow
-                         hint: run 'sbxctr diff squid.conf'
+ ✔ sbx-base/      Updated   v8 -> 10.0.0
+ ✔ acceptance.sh  Changed
+ ! acceptance.sh  Stale     base changed since the shadow
+                            hint: run 'sbxctr diff acceptance.sh'
 ```
 
 | Glyph | Meaning | Color |
@@ -216,9 +209,9 @@ In a pipe or a file, the plain form prints the same lines with single spaces, no
 ```text
 sbx-base/ Fetching bugrasan/sandbox-container at 10.0.0
 sbx-base/ Updated v8 -> 10.0.0
-squid.conf Changed
-squid.conf Stale base changed since the shadow
-hint: run 'sbxctr diff squid.conf'
+acceptance.sh Changed
+acceptance.sh Stale base changed since the shadow
+hint: run 'sbxctr diff acceptance.sh'
 ```
 
 `--console <form>` or `SBXCTR_CONSOLE` picks the form of all output, also of errors, warnings, and hints:
@@ -612,7 +605,6 @@ Never edit a file in `sbx-base/`; `config validate` reports it as `sbx-base/<f> 
 
 | Base file | Use |
 |---|---|
-| `squid.conf` | Egress allowlist of the proxy, mounted read-only (section 9) |
 | `acceptance.sh` | Acceptance tests that `test` runs |
 | `images/<image>/` | Build trees of the images; not a base file, never shadowed (section 7, "Local builds") |
 
@@ -653,7 +645,7 @@ To bring a stale shadow up to date:
    When `diff` exits with code 0, its output is the merged file: save it to a file outside `sbx-local/` first, check it, then move it over `sbx-local/<f>`.
 3. Run `sbxctr shadow --ack <f>`.
    When the base no longer has `<f>`, `--ack` removes the record and the ancestor, and `sbx-local/<f>` stays as an extra file (`! <f>  Extra  no longer in the base`).
-4. Run `sbxctr config validate`, then apply the change: `sbxctr proxy-restart` for `squid.conf`.
+4. Run `sbxctr config validate`.
 
 `config gen --diff` and `config mounts --diff` print a unified diff: `-` lines come from your current file and `+` lines from the new result.
 A missing file compares as empty, so the whole result shows as `+` lines.
@@ -762,7 +754,7 @@ When no error is found, the config files, the local files (base, shadows, keys, 
 - a missing name or email for `git_author`, as a warning (`git identity  Warning`), unless you mount your own Git config
 - every entry of `[agent] mounts` and the sources in `mnt-home/`, then the relative worktree setting of each repo in `mnt-workspaces/` (`Missing`, a warning)
 - then it prints `local files  OK  <n> mounts, <k> shadows` when these checks pass
-- last, `proxy_timeout`, and that `mnt-home/` and `mnt-workspaces/` do not lead to the config of the sandbox (section 7, "Walls")
+- last, `proxy_timeout`, the allowed hosts and the own Squid file (section 9), and that `mnt-home/` and `mnt-workspaces/` do not lead to the config of the sandbox (section 7, "Walls")
 - it exits with code 1 when it printed an `Error` line; warnings never change the exit code
 - a hint with the fix follows each `✘` and `!` line (section 1, "Hints")
 - `--user` or `--project` limits it to one scope; `--user` needs no project and reads no project files
@@ -773,8 +765,8 @@ For example, with no user file, a stale shadow, and a missing working folder (ex
 ```text
  - /home/u/.config/sbxctr/config.toml  Skipped  not found
  ✔ /home/u/code/demo/sbxctr.toml       OK
- ! squid.conf                          Stale    base changed since the shadow
-                                                hint: run 'sbxctr diff squid.conf'
+ ! acceptance.sh                       Stale    base changed since the shadow
+                                                hint: run 'sbxctr diff acceptance.sh'
  ✘ settings                            Error    mnt-workspaces/demo missing
                                                 hint: clone the repo there, or set [agent] working_dir in sbxctr.toml
 ```
@@ -784,8 +776,7 @@ For example, with no user file, a stale shadow, and a missing working folder (ex
 `sbxctr config show` prints the paths of both TOML files and, in a project, one line per base file with its effective file, then the base version; for example (shortened):
 
 ```text
-acceptance.sh: sbx-base/acceptance.sh
-squid.conf:    sbx-local/squid.conf   [shadow, stale]
+acceptance.sh: sbx-local/acceptance.sh   [shadow, stale]
 base:          v8 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
 ```
 
@@ -807,7 +798,7 @@ It writes nothing.
 | `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
 | `sbxctr pm down` | Stop and remove the containers and their networks |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
-| `sbxctr pm proxy-restart` | Check the effective `squid.conf` with Squid in the proxy image, then make only the proxy new |
+| `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
 
 - `sbxctr` runs the program `podman` and finds the containers of a project by their label `sbxctr.project`
@@ -835,7 +826,7 @@ The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 | Linux capabilities, new privileges | none | none |
 | Network | `<name>.agent`, which has no way out and resolves no names | `<name>.agent` and `<name>.proxy`, the way out; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
-| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | the effective `squid.conf`, read-only |
+| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, if set, read-only |
 
 After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
@@ -1093,9 +1084,9 @@ It changes files only; the next `sbxctr up` changes the containers.
 
 ```text
  ! sbx-base/     Outdated    v8 -> 10.0.0
- ! squid.conf    Changed
- ! squid.conf    Stale       base changed since the shadow
-                             hint: run 'sbxctr diff squid.conf'
+ ! acceptance.sh Changed
+ ! acceptance.sh Stale       base changed since the shadow
+                             hint: run 'sbxctr diff acceptance.sh'
  ✔ agent         Up to date  1.0.0
  ! proxy         Outdated    1.0.0 (2026-12-23) -> 1.1.0 (2026-12-25)
 
@@ -1118,7 +1109,6 @@ Base files:
 - It warns about each edited, missing, or extra file in `sbx-base/` before the question, because the update drops these changes
 - It builds the new snapshot in a temporary folder and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
 - It never edits your files in `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
-- Apply the new files afterwards: `sbxctr proxy-restart` for `squid.conf`
 
 Images:
 - `update` reads the digests from the registry and downloads no image; it needs Podman 6.2 or later and its API socket
@@ -1142,40 +1132,53 @@ The program itself does not change: a new `sbxctr` comes from a release (section
 - When `sbx-base/` is newer, the hint says to install a newer `sbxctr`
 - A snapshot from a branch, a commit hash, or a fork has no comparable version, so there is no warning
 
-## 9. Change the allowlist (`squid.conf`)
+## 9. Change the allowed hosts
 
-The proxy reads the effective `squid.conf`, mounted read-only at `/config/squid.conf`.
-`sbx-base/squid.conf` is read-only; shadow it once, then edit your copy on the host; no rebuild is needed:
+### The list
 
-```bash
-sbxctr shadow squid.conf
+```toml
+[proxy]
+allowed_hosts = [
+  "api.anthropic.com",
+  "github.com",
+  "api.github.com",
+  ".example.org",     # example.org and all its subdomains
+]
 ```
 
-Every directive has a one-line comment above it.
-For an open proxy, see "Open up the proxy" at the top.
+- The list **replaces** the one of the proxy image; `sbxctr config gen --project --dry-run` prints that one as a comment, ready to copy
+- The key can also be in the user file, for all projects; a project with its own list does not get the hosts of the user file
+- `allowed_hosts = []` allows no host at all
+- An entry is only the name of a host: no `https://`, path, port, `*`, or IP address
+- `allowed_hosts_file = "<file>"` takes the list from a file instead, with one host per line and `#` comments; if one config file has both keys, the file wins
 
-The base file keeps the project-specific ACLs as commented examples:
-- `acl project`: your project hosts; a leading `.` matches the domain and all subdomains
-- `acl lan`: LAN hosts the agent may reach; they bypass the deny rule for private ranges
-- `http_access allow lan`: uncomment it together with `acl lan`
-- Only port 443 and `CONNECT` are allowed
+Apply a change with `sbxctr up`, which makes only the proxy new; the agent keeps running, and its connections end for a moment.
+`sbxctr` first checks each entry, then lets Squid check its files in a container without network; on an error, the running proxy stays as it is.
 
-Steps:
-1. Edit `sbx-local/squid.conf`.
-   To add project hosts, uncomment `acl project`, comment out the short `acl allowlist` line, and uncomment the long one below it.
-   Remove `lan` from the long line if you do not use `acl lan`.
-2. Check and restart the proxy:
-   ```bash
-   sbxctr proxy-restart
-   ```
-   It parses the file in a temporary container of the proxy image first and restarts nothing on a broken file.
-   Squid is not PID 1 here, so `kill -HUP 1` does not reload it.
-   Egress stops for a moment; the agent container keeps running.
-3. Check the new rule, for example with `sbxctr test`.
+What the proxy refuses, also for an allowed host:
+- ports other than 443, and requests without TLS
+- private, loopback, and link-local addresses, so the agent does not reach your computer or your LAN; for a host in the LAN you need an own Squid file
 
-Squid stops on a line that names an ACL without an active `acl` line.
-Uncomment or comment out an ACL together with every line that names it.
-After an `update` that changes `sbx-base/squid.conf`, merge the change into your shadow (section 4, "Stale shadows").
+The proxy decrypts the traffic with the CA of `sbxctr`.
+A tool that accepts only the certificate of its vendor, or that needs HTTP/2, fails.
+
+### Own Squid file
+
+`squid_file = "<file>"` in `[proxy]` replaces the whole `squid.conf` of the image.
+You are then responsible for the rules; `sbxctr` only checks that Squid can read the file.
+
+```bash
+podman run --rm ghcr.io/bugrasan/sbx-proxy:2 cat /config/squid.conf >my-squid.conf   # start from the file of the image
+sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
+```
+
+- The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, `allowed_hosts` has no effect, and `up` warns
+- It must listen on `0.0.0.0:3128`, and use the CA at `/ca/ca-key.pem` to decrypt
+- A new proxy image can bring new rules; compare your file with it after an `update`
+
+A relative path starts at the folder of the config file.
+Both files must be outside of every `mnt-home/` and `mnt-workspaces/`, because an agent can write there.
+`up` and `proxy-restart` check your files and give the proxy a copy in `sbx-local/`, so an edit has no effect before the next `up`.
 
 ## 10. Shell completion
 
@@ -1384,8 +1387,8 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `sbxctr pm ps`
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
-- `pm proxy-restart` fails with `ERROR: ACL not found: <acl>` and `FATAL: Bungled ...`: a line names an ACL whose `acl` line is commented out; see "Change the allowlist"
-- A site is blocked (403): add its hostname to `sbx-local/squid.conf` as described in "Change the allowlist"
-- The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; check the effective `squid.conf` with `pm proxy-restart`; a shadow must listen on all addresses (`http_port 0.0.0.0:3128`), not only on `127.0.0.1`
+- `up` or `proxy-restart` fails with `FATAL: Bungled ...`: Squid cannot use your `squid_file`; the lines above name the reason (section 9)
+- A site is blocked (403): add its host to `allowed_hosts` (section 9)
+- The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; with an own `squid_file`, check that it listens on `0.0.0.0:3128`
 - A command fails because another one holds the project lock: wait for the other command; when none runs, follow the hint of the message
 - `sbxctr doctor` shows `Missing`: install the named tool; on macOS, also start the Podman machine

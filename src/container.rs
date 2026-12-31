@@ -13,6 +13,7 @@ use crate::ca;
 use crate::error::{Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
+use crate::proxy::ProxyFiles;
 use crate::sys::{self, env, re, real};
 use crate::ui::Kind;
 
@@ -84,6 +85,9 @@ pub struct Spec {
     memory: &'static [&'static str],
     env: Vec<(&'static str, String)>,
     binds: Vec<Bind>,
+    /// A hash of the mounted files that the container reads only at its start; the
+    /// mounts themselves name only the paths
+    contents: String,
     /// Empty: that of the image
     workdir: String,
     stop_timeout: u32,
@@ -139,6 +143,7 @@ impl Spec {
     fn hash(&self) -> String {
         let mut parts = self.options();
         parts.push(self.image.clone());
+        parts.push(self.contents.clone());
         parts.extend(self.command.iter().map(|c| c.to_string()));
         sys::sha256_text(&parts.join("\0"))
     }
@@ -480,6 +485,7 @@ impl App {
             memory: &[],
             env,
             binds,
+            contents: String::new(),
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
             health: None,
@@ -487,7 +493,9 @@ impl App {
         })
     }
 
-    fn proxy_spec(&self, image: String, at: &Addresses) -> Result<Spec> {
+    fn proxy_spec(&self, image: String, at: &Addresses, files: &ProxyFiles) -> Result<Spec> {
+        let mut binds = vec![ca::proxy_bind()];
+        binds.extend(files.binds(&self.root, ""));
         Ok(Spec {
             role: PROXY,
             image,
@@ -499,16 +507,11 @@ impl App {
                 (self.container(AGENT), Some(at.proxy)),
             ],
             // Squid does not start without a writable /dev/shm (AD-95)
-            memory: &["/tmp", "/dev/shm:size=64m"],
+            // a full log leaves the space of /tmp for the certificates (AD-99)
+            memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
-            binds: vec![
-                Bind {
-                    source: format!("{}/{}", self.root, self.resolve("squid.conf")?),
-                    target: "/config/squid.conf".into(),
-                    mode: "ro".into(),
-                },
-                ca::proxy_bind(),
-            ],
+            binds,
+            contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
             // Squid first
@@ -716,16 +719,55 @@ impl App {
         }
     }
 
+    /// Lets Squid read its files in a container without network, with the walls and
+    /// mounts of `spec`; `files` are mounted instead of the files at their places.
+    /// Returns what Squid refuses
+    pub fn squid_problems(&self, spec: &Spec, files: &[Bind]) -> Result<Option<String>> {
+        let mut c = podman([
+            "run",
+            "--rm",
+            "--network=none",
+            "--http-proxy=false",
+            "--pull=never",
+            "--cap-drop=all",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+        ]);
+        c.arg(format!("--user={0}:{0}", spec.uid));
+        for b in &spec.binds {
+            let b = files.iter().find(|f| f.target == b.target).unwrap_or(b);
+            c.arg(format!("--mount={}", b.option()));
+        }
+        c.args([
+            &spec.image,
+            "squid",
+            "-k",
+            "parse",
+            "-f",
+            "/config/squid.conf",
+        ]);
+        let o = sys::capture(c)?;
+        Ok((o.code != 0).then_some(o.err))
+    }
+
     // --- commands ---
 
-    pub fn containers_up(&mut self, build: bool) -> Result<()> {
+    pub fn containers_up(&mut self, build: bool, files: &ProxyFiles) -> Result<()> {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
         let at = self.networks()?;
-        let (proxy, agent) = (self.proxy_spec(proxy, &at)?, self.agent_spec(agent, &at)?);
+        let proxy = self.proxy_spec(proxy, &at, files)?;
+        let agent = self.agent_spec(agent, &at)?;
         let found = self.containers()?;
-        self.ensure(&proxy, found.get(PROXY), false)?;
+        // the mounted files are read at each start of the container, so other files
+        // on the disk can be in use although the settings are the same
+        let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
+            && files.in_place(&self.root);
+        if !same {
+            self.ready_proxy_files(files, &proxy)?;
+        }
+        self.ensure(&proxy, found.get(PROXY), !same)?;
         self.wait_proxy()?;
         self.ensure(&agent, found.get(AGENT), false)
     }
@@ -776,28 +818,8 @@ impl App {
         sys::must(podman(["ps", "-a", &self.filter(), &form]))
     }
 
-    /// Checks the effective squid.conf with squid in the proxy image, then makes
-    /// the proxy new: a restart would keep the old file (a new or removed shadow)
-    pub fn proxy_restart(&mut self) -> Result<()> {
-        let image = self.ready_image(self.image_of(PROXY), false)?;
-        let file = self.resolve("squid.conf")?;
-        let mount = Bind {
-            source: format!("{}/{file}", self.root),
-            target: "/c.conf".into(),
-            mode: "ro".into(),
-        };
-        let mut c = podman(["run", "--rm", "--user=13:13", "--cap-drop=all"]);
-        c.args([
-            "--security-opt=no-new-privileges",
-            "--network=none",
-            "--http-proxy=false",
-            "--pull=never",
-        ])
-        .arg(format!("--mount={}", mount.option()))
-        .args([&image, "squid", "-k", "parse", "-f", "/c.conf"]);
-        if sys::run(c)? != 0 {
-            return Err(fail(format!("{file} check failed; proxy not restarted")));
-        }
+    /// Checks the files of the proxy with Squid, then makes the proxy new
+    pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
         let found = self.containers()?;
         if found.is_empty() {
             return Err(fail_hint(
@@ -805,7 +827,9 @@ impl App {
                 format!("run '{} up'", prog()),
             ));
         }
-        let spec = self.proxy_spec(image, &self.networks()?)?;
+        let image = self.ready_image(self.image_of(PROXY), false)?;
+        let spec = self.proxy_spec(image, &self.networks()?, files)?;
+        self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
         self.wait_proxy()
     }
@@ -874,6 +898,7 @@ mod tests {
             memory: &[],
             env: vec![("A", "b c".into())],
             binds: Vec::new(),
+            contents: String::new(),
             workdir: String::new(),
             stop_timeout: 10,
             health: None,
@@ -910,7 +935,8 @@ mod tests {
     fn every_setting_changes_the_hash() {
         let first = spec().hash();
         assert_eq!(first, spec().hash());
-        let changes: [fn(&mut Spec); 7] = [
+        let changes: [fn(&mut Spec); 8] = [
+            |s| s.contents = "other".into(),
             |s| s.networks[0].1 = None,
             |s| s.keep_id = false,
             |s| s.image = "other".into(),

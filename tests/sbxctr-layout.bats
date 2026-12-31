@@ -21,9 +21,9 @@ teardown() {
   teardown_fixture
 }
 
-BASE_FILES="acceptance.sh squid.conf"
+BASE_FILES="acceptance.sh other.conf"
 # Top-level entries of a fetched sbx-base/ in LC_ALL=C order (entries output)
-BASE_ENTRIES="MANIFEST acceptance.sh images squid.conf "
+BASE_ENTRIES="MANIFEST acceptance.sh images other.conf "
 
 # Fails unless folder $1 holds the LY-01 layout of a fresh project; $2 is
 # the name of a repo folder that must exist in mnt-workspaces/ (optional)
@@ -442,7 +442,7 @@ log_git() {
 }
 
 @test "SY-03 MF-03 a tag ref fetches the tag and records version, ref, and commit" {
-  release_v9_squid
+  release_v9_base
   set_key project base_ref v9
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -450,7 +450,7 @@ log_git() {
   [ "$(manifest_value ref)" = v9 ]
   [ "$(manifest_value source)" = "$BASE_REPO" ]
   [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(tail -n 1 "$BASE/squid.conf")" = '# v9' ]
+  [ "$(tail -n 1 "$BASE/other.conf")" = '# v9' ]
 }
 
 @test "SY-03 an annotated tag is peeled to its commit" {
@@ -463,7 +463,7 @@ log_git() {
 }
 
 @test "SY-03 MF-03 a branch ref gives <branch>+<short> and keeps the branch as ref" {
-  base_change dev 'printf "# dev\n" >>sbx-base/squid.conf'
+  base_change dev 'printf "# dev\n" >>sbx-base/other.conf'
   set_key project base_ref dev
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -473,12 +473,12 @@ log_git() {
 }
 
 @test "SY-03 CM-05 update follows a branch to its new head" {
-  base_change dev 'printf "# one\n" >>sbx-base/squid.conf'
+  base_change dev 'printf "# one\n" >>sbx-base/other.conf'
   set_key project base_ref dev
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local first=$NEW_SHA
-  base_change dev 'printf "# two\n" >>sbx-base/squid.conf'
+  base_change dev 'printf "# two\n" >>sbx-base/other.conf'
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "sbx-base/ Updated dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
@@ -486,20 +486,20 @@ log_git() {
 }
 
 @test "SY-03 a branch wins over a tag of the same name" {
-  base_change main 'printf "# tag\n" >>sbx-base/squid.conf'
+  base_change main 'printf "# tag\n" >>sbx-base/other.conf'
   base_tag both
-  base_change both 'printf "# branch\n" >>sbx-base/squid.conf'
+  base_change both 'printf "# branch\n" >>sbx-base/other.conf'
   set_key project base_ref both
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(tail -n 1 "$BASE/squid.conf")" = '# branch' ]
+  [ "$(tail -n 1 "$BASE/other.conf")" = '# branch' ]
 }
 
 @test "SY-03 MF-03 a full commit hash gives <short> and keeps the hash as ref" {
-  base_change main 'printf "# one\n" >>sbx-base/squid.conf'
+  base_change main 'printf "# one\n" >>sbx-base/other.conf'
   local first=$NEW_SHA
-  base_change main 'printf "# two\n" >>sbx-base/squid.conf'
+  base_change main 'printf "# two\n" >>sbx-base/other.conf'
   # first is no longer the tip of any ref: SY-03 step 2 fetches it anyway
   set_key project base_ref "$first"
   sbx update --base --yes
@@ -507,11 +507,11 @@ log_git() {
   [ "$(manifest_value version)" = "${first:0:7}" ]
   [ "$(manifest_value ref)" = "$first" ]
   [ "$(manifest_value commit)" = "$first" ]
-  [ "$(tail -n 1 "$BASE/squid.conf")" = '# one' ]
+  [ "$(tail -n 1 "$BASE/other.conf")" = '# one' ]
 }
 
 @test "SY-01 SY-03 a full ref such as refs/heads/dev fetches that ref" {
-  base_change dev 'printf "# dev\n" >>sbx-base/squid.conf'
+  base_change dev 'printf "# dev\n" >>sbx-base/other.conf'
   set_key project base_ref refs/heads/dev
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -523,7 +523,7 @@ log_git() {
   local w=$TMP/base-work pr next real
   real=$(command -v git)
   # the commit of refs/pull/1/head is on no branch or tag
-  base_change pr 'printf "# pr\n" >>sbx-base/squid.conf'
+  base_change pr 'printf "# pr\n" >>sbx-base/other.conf'
   pr=$NEW_SHA
   git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m next
   next=$(git -C "$w" rev-parse HEAD)
@@ -549,7 +549,7 @@ log_git() {
   [ "$(head -n 1 "$TMP/fetches")" != "fetch 0" ] || { cat "$TMP/fetches" >&2; return 1; }
   [ "$(manifest_value commit)" = "$pr" ]
   [ "$(manifest_value ref)" = refs/pull/1/head ]
-  [ "$(tail -n 1 "$BASE/squid.conf")" = '# pr' ]
+  [ "$(tail -n 1 "$BASE/other.conf")" = '# pr' ]
 }
 
 @test "SY-01 a partial commit hash is refused" {
@@ -758,7 +758,7 @@ refused_writable() {
 }
 
 @test "SY-03 every host Git call of a fetch disables core.fsmonitor" {
-  release_v9_squid
+  release_v9_base
   set_key project base_ref v9
   log_git
   sbx update --base --yes
@@ -797,10 +797,10 @@ refused_writable() {
   base_unlock
   sed -i 's/^format\t1$/format\t2/' "$BASE/MANIFEST"
   base_lock
-  sbx shadow squid.conf
+  sbx shadow other.conf
   assert_error_hint "sbx-base/MANIFEST has format 2; this sbxctr.sh supports 1" \
     "install a newer sbxctr.sh"
-  [ ! -e "$LOCAL/squid.conf" ]
+  [ ! -e "$LOCAL/other.conf" ]
 }
 
 @test "MF-01 unknown record names in MANIFEST are ignored" {
@@ -1032,20 +1032,20 @@ no_container_action() {
 }
 
 @test "CM-05 update lists changed, added, and removed base files" {
-  base_change main 'printf "# v9\n" >>sbx-base/squid.conf; git rm -q sbx-base/acceptance.sh; printf "x\n" >sbx-base/extra.conf'
+  base_change main 'printf "# v9\n" >>sbx-base/other.conf; git rm -q sbx-base/acceptance.sh; printf "x\n" >sbx-base/extra.conf'
   base_tag v9
   set_key project base_ref v9
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # OUT-10 CM-05: the Outdated line, then one Changed line per changed file;
   # the Updated line comes after the swap
-  assert_status_order "sbx-base/ Outdated v8 -> v9" "squid.conf Changed" "sbx-base/ Updated v8 -> v9"
+  assert_status_order "sbx-base/ Outdated v8 -> v9" "other.conf Changed" "sbx-base/ Updated v8 -> v9"
   [[ $output != *"updated sbx-base"* ]]
   grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Eq '^extra\.conf Changed( |$)' <<<"$output"
-  output_has_line "squid.conf Changed"
+  output_has_line "other.conf Changed"
   [[ $output != *"changed:"* ]]
-  lacks_line_re '^  (acceptance\.sh|extra\.conf|squid\.conf)'
+  lacks_line_re '^  (acceptance\.sh|extra\.conf|other\.conf)'
   [ "$(manifest_value version)" = v9 ]
   [ -f "$BASE/extra.conf" ]
   [ ! -e "$BASE/acceptance.sh" ]
@@ -1062,46 +1062,46 @@ no_container_action() {
 }
 
 @test "CM-05 SH-04 update lists the shadows that became stale" {
-  make_shadow squid.conf
+  make_shadow other.conf
   make_shadow acceptance.sh
-  release_v9_squid
+  release_v9_base
   set_key project base_ref v9
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "sbx-base/ Updated v8 -> v9"
-  output_has_line "squid.conf Changed"
+  output_has_line "other.conf Changed"
   [[ $output != *"changed:"* ]]
   # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
-  output_has_status "squid.conf Stale base changed since the shadow" "run '$RUN_HINT diff squid.conf'"
+  output_has_status "other.conf Stale base changed since the shadow" "run '$RUN_HINT diff other.conf'"
   lacks_line_re '^acceptance\.sh Stale'
   [[ $output != *"stale shadows:"* ]]
 }
 
 @test "CM-05 OUT-01 the Stale line of update has the warning glyph in the tty form" {
-  make_shadow squid.conf
-  release_v9_squid
+  make_shadow other.conf
+  release_v9_base
   set_key project base_ref v9
   sbx update --base --yes --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -A1 -E '^ ! squid\.conf +Stale +base changed since the shadow$' <<<"$(tty_lines)" |
-    grep -Eq "^ +hint: run '$RUN_HINT diff squid\.conf'\$" ||
+  grep -A1 -E '^ ! other\.conf +Stale +base changed since the shadow$' <<<"$(tty_lines)" |
+    grep -Eq "^ +hint: run '$RUN_HINT diff other\.conf'\$" ||
     { echo "$output" >&2; return 1; }
   grep -Eq '^ ✔ sbx-base/ +Updated +v8 -> v9$' <<<"$(tty_lines)"
 }
 
 @test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
-  make_shadow squid.conf
-  release_v9_squid
+  make_shadow other.conf
+  release_v9_base
   set_key project base_ref v9
   tree_sum "$DEMO" >"$TMP/before"
   sbx update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "DRY-RUN MODE - sbx-base/ Outdated v8 -> v9"
-  output_has_line "DRY-RUN MODE - squid.conf Changed"
-  output_has_status "DRY-RUN MODE - squid.conf Stale base changed since the shadow" \
-    "run '$RUN_HINT diff squid.conf'"
+  output_has_line "DRY-RUN MODE - other.conf Changed"
+  output_has_status "DRY-RUN MODE - other.conf Stale base changed since the shadow" \
+    "run '$RUN_HINT diff other.conf'"
   # no status line without the prefix, and no old words
-  lacks_line_re '^(DRY-RUN MODE - )?sbx-base/ (Updated|Fetched|Up to date)|^(sbx-base/ Outdated|squid\.conf (Changed|Stale))'
+  lacks_line_re '^(DRY-RUN MODE - )?sbx-base/ (Updated|Fetched|Up to date)|^(sbx-base/ Outdated|other\.conf (Changed|Stale))'
   [[ $output != *"would update"* && $output != *"changed:"* && $output != *"stale shadows:"* ]]
   tree_sum "$DEMO" | diff "$TMP/before" -
 }
@@ -1129,7 +1129,7 @@ no_container_action() {
 }
 
 @test "LY-06 SY-06 update leaves the new base read-only and no temp folder" {
-  release_v9_squid
+  release_v9_base
   set_key project base_ref v9
   sbx update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
@@ -1141,23 +1141,20 @@ no_container_action() {
 
 # --- resolution (RS) ---
 
-@test "RS-01 RS-05 AC4 the proxy gets the shadow of squid.conf, and the base file after its removal" {
-  sbx up
-  created_opt proxy mount | grep -q "source=$BASE/squid.conf,"
-  make_shadow squid.conf
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  created_opt proxy mount | grep -q "source=$LOCAL/squid.conf,"
-  rm "$LOCAL/squid.conf"
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  created_opt proxy mount | grep -q "source=$BASE/squid.conf,"
+@test "RS-01 AC4 test runs the shadow of acceptance.sh, and the base file after its removal" {
+  make_shadow acceptance.sh
+  echo 'echo shadow' >"$LOCAL/acceptance.sh"
+  sbx test
+  [ "$output" = shadow ]
+  rm "$LOCAL/acceptance.sh"
+  sbx test
+  [[ $output != shadow ]]
 }
 
 @test "RS-03 HN-03 a base file missing in sbx-base/ and sbx-local/ dies" {
-  remove_base squid.conf
-  sbx up
-  assert_error_hint "squid.conf missing in sbx-base/ and sbx-local/" "run '$RUN_HINT update --base'"
+  remove_base acceptance.sh
+  sbx test
+  assert_error_hint "acceptance.sh missing in sbx-base/ and sbx-local/" "run '$RUN_HINT update --base'"
   no_change
 }
 
@@ -1696,12 +1693,12 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 }
 
 @test "CM-08 config show marks shadows, stale shadows, and untracked overrides" {
-  make_shadow squid.conf
+  make_shadow other.conf
   make_shadow acceptance.sh
   edit_base acceptance.sh '# changed'
   sbx config show
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq '^squid\.conf: *sbx-local/squid\.conf   \[shadow\]$' <<<"$output"
+  grep -Eq '^other\.conf: *sbx-local/other\.conf   \[shadow\]$' <<<"$output"
   grep -Eq '^acceptance\.sh: *sbx-local/acceptance\.sh   \[shadow, stale\]$' <<<"$output"
   printf '# sbxctr shadows\n' >"$LOCAL/SHADOWS"
   sbx config show
@@ -1715,7 +1712,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   # line numbers in stdout (bats drops empty lines from $lines)
   proj=$(grep -n '^project:' <<<"$output" | cut -d: -f1)
   base=$(grep -n '^base:' <<<"$output" | cut -d: -f1)
-  sq=$(grep -n '^squid\.conf:' <<<"$output" | cut -d: -f1)
+  sq=$(grep -n '^other\.conf:' <<<"$output" | cut -d: -f1)
   blank=$(grep -n '^$' <<<"$output" | head -n 1 | cut -d: -f1)
   ((proj > 0 && sq > proj && base > proj && sq < blank && base < blank))
 }
@@ -1956,7 +1953,7 @@ EOF
   for c in shadow diff; do
     sbx "$c"
     assert_usage_error "$c: file required" "$c" || return 1
-    sbx "$c" squid.conf acceptance.sh
+    sbx "$c" other.conf acceptance.sh
     assert_usage_error "$c: unexpected argument 'acceptance.sh'" "$c" || return 1
   done
 }
@@ -1977,9 +1974,9 @@ EOF
 }
 
 @test "V7-15 completion: diff offers --help and the shadowed file names" {
-  make_shadow squid.conf
+  make_shadow other.conf
   gen_completion
-  [ "$(bash_complete sbxctr diff '')" = "$(words --help squid.conf)" ]
+  [ "$(bash_complete sbxctr diff '')" = "$(words --help other.conf)" ]
 }
 
 @test "V7-15 completion: up offers --build; init offers --base-repo and --base-ref" {
@@ -2192,12 +2189,12 @@ EOF2
 }
 
 @test "HN-01 a warning is followed by its hint line" {
-  make_shadow squid.conf
-  change_base squid.conf '# changed'
+  make_shadow other.conf
+  change_base other.conf '# changed'
   set_key project stale_shadow warn
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned 'stale shadow: squid.conf' "run '$RUN_HINT diff squid.conf'"
+  warned 'stale shadow: other.conf' "run '$RUN_HINT diff other.conf'"
   # the general hint of HN-04 is never the hint of a warning
   [[ $stderr != *'to check the project'* ]]
 }
@@ -2421,11 +2418,11 @@ EOF3
 @test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
   command -v script >/dev/null || skip "script not installed"
   local cmd f files=(a-new-file.yaml another-file.conf)
-  make_shadow squid.conf
+  make_shadow other.conf
   make_shadow acceptance.sh
   base_change main "printf '# v9\n' >>sbx-base/acceptance.sh"
   for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
-  release_v9_squid
+  release_v9_base
   set_key project base_ref v9
   printf -v cmd 'cd %q && NO_COLOR=1 %q update --dry-run' "$DEMO" "$SCRIPT"
   run run_in_cols 80 "$cmd"
@@ -2434,7 +2431,7 @@ EOF3
   for f in "${files[@]}"; do
     tty_lines | grep -Eq "^ ! DRY-RUN MODE - ${f//./\\.} +Changed( |\$)" || { echo "$output" >&2; return 1; }
   done
-  tty_lines | grep -Eq '^ ! DRY-RUN MODE - squid\.conf +Stale ' || { echo "$output" >&2; return 1; }
+  tty_lines | grep -Eq '^ ! DRY-RUN MODE - other\.conf +Stale ' || { echo "$output" >&2; return 1; }
   tty_lines | grep -Eq "^ +'$RUN_HINT diff acceptance\.sh'\$" || { echo "$output" >&2; return 1; }
   [[ $output != *"--console plain"* ]]
 }
@@ -2475,12 +2472,12 @@ EOF3
 
 @test "HN-06 OUT-08 the hint of a status line is cyan on a terminal" {
   command -v script >/dev/null || skip "script not installed"
-  make_shadow squid.conf
-  change_base squid.conf '# changed'
+  make_shadow other.conf
+  change_base other.conf '# changed'
   local cmd
   printf -v cmd 'cd %q && env -u NO_COLOR %q config validate' "$DEMO" "$SCRIPT"
   run run_in_tty "$cmd"
-  [[ $output =~ $'\e[36m'\ +"hint: run '$RUN_HINT diff squid.conf'"$'\e[0m' ]] || { echo "$output" | od -c | head -40 >&2; return 1; }
+  [[ $output =~ $'\e[36m'\ +"hint: run '$RUN_HINT diff other.conf'"$'\e[0m' ]] || { echo "$output" | od -c | head -40 >&2; return 1; }
 }
 
 @test "HN-06 hint: is cyan on a terminal without NO_COLOR, plain when captured" {
