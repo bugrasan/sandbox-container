@@ -272,7 +272,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ## IM – images
 
 - IM-01 The image variables are `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, and `SBX_BROKER_IMAGE` (F8); `AGENT_IMAGE`, `SQUID_IMAGE`, and `BROKER_IMAGE` are gone (O9)
-- IM-02 `sbx-base/compose.yaml` and `compose.broker.yaml` reference the floating major through a default (D23): `${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}`, `${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}`, `${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}`
+- IM-02 `sbx-base/compose.yaml` and `compose.broker.yaml` reference the floating major through a default (D23): `${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}`, `${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}`, `${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}`
   - the `socket` service keeps `docker.io/library/debian:trixie-slim` (no section, no image keys)
   - no base compose file has a `build:` section (F9); builds come only from the generated override of BI-03
 - IM-03 Each of the sections `[agent]`, `[proxy]`, and `[broker]` takes the Compose fields `image`, `build`, and `pull_policy` for its service (T7, AD-72; [Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [build](https://raw.githubusercontent.com/compose-spec/compose-spec/main/build.md)):

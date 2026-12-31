@@ -11,7 +11,7 @@ There is no single industry standard for threat models; the cheat sheet says so 
 Components:
 - the host: you, the `sbxctr` binary and the programs it runs (`git`, `docker-compose`, `age`), Podman or Docker, and the project folder (`docs/spec-layout-v2.md`, LY)
 - `agent`: the container the AI agent works in
-- `proxy`: Squid with an allowlist, the only way out to the network
+- `proxy`: Squid with an allowlist, the only way out to the network; its image can also intercept TLS and add tokens (AD-95), but no `squid.conf` of the sandbox uses that yet, and nothing sends it a token
 - `broker`: mints short-lived GitHub App tokens, when `[broker] enabled = "on"` (`docs/spec-gh-token-broker.md`)
 - `socket`: a one-shot helper that sets the owner of the proxy socket volume
 
@@ -52,6 +52,8 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B3 | Information disclosure: `keep --service broker` copies a live token to the host | Mitigate: only on your command, with a warning; `sbx-keep/` has mode `0700` | KP-09, KP-12 |
 | B1 | Information disclosure: the agent learns your Git name and email | Mitigate: they are shared only with `[agent] git_author = "host"`, which you choose; the default is `none` | WS-08 |
 | B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config; `sbxctr test` runs `acceptance.sh` with bash on the host, and `docker-compose` reads the compose files on the host, so a tampered base can run code as you | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir the agent can write is refused; invariant checks run before every `up`; a project that the agent writes in `mnt-workspaces/` or `mnt-home/` is refused | SH-01 to SH-07, MF-01, CM-01, CM-09, SY-02, IV-01, AD-93 |
+| B2 | Spoofing: a forged server gets a token, or answers the agent, once the proxy opens the TLS connection itself | Mitigate: the image has `squid-openssl`, which refuses a certificate of an unknown CA or for another host name; a live test checks both | AD-95, `tests/live/proxy-image.bats` |
+| B3 | Information disclosure: the agent gets a token that the proxy holds, or gets it sent to another host, once tokens are in use | Mitigate: the tokens reach the proxy through a pipe into a volume in memory, which only the proxy mounts, read-only; the helper gives a token only for the exact host name, refuses a file with a bad line, and never prints a value; a `squid.conf` with tokens refuses requests without TLS first | AD-95 |
 | B4 | Tampering: a tag in the registry moves, so a container starts another image without notice | Mitigate: `IMAGES.lock` pins each published image to a digest, except a service whose `pull_policy` asks for a moving tag (IL-03); `update` reports a new one and asks before it writes it; the registry itself stays trusted (TM-05) | IM-05, CM-05, AD-85 |
 | B4 | Tampering: names, paths, and TOML values that the agent wrote become part of a command on the host | Mitigate: `sbxctr` runs every program with an argument list, never through a shell, and puts `--` or a fixed prefix before names (AD-88); a printed command to paste quotes them; `unsafe` Rust is forbidden | AD-88, AD-70 |
 | B4 | Tampering: names that the agent chose send escape sequences to the host terminal | Mitigate: messages and status lines print `?` for a control character | WS-04 |

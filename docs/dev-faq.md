@@ -343,7 +343,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Check a manifest locally: `.github/scripts/gh-test-deps.sh tests/deps.tsv apt`
 
 **Why did a cell time out, and where are the limits?**
-- `gh-test-run.sh` gives each cell a budget: Linux unit 9 min, macOS 16 min, podman 4 min (a floor), docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
+- `gh-test-run.sh` gives each cell a budget: Linux unit 9 min, macOS 16 min, podman 6 min (an estimate until the first run with the tests of the proxy image), docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
 - A timeout fails the cell and adds a `gh-test: ... timed out` line to `bats.tap` or `e2e.log`; the meta key `timeout` names the phase
 - The meta keys `bats_seconds` and `e2e_seconds` hold the durations; recompute the limits from them as average plus 20 %, rounded up (AD-46)
 - Override for one run with `GH_TEST_RUN_MINUTES`, or the parallel jobs with `GH_TEST_BATS_JOBS`
@@ -358,7 +358,8 @@ Statements marked "unverified" or "untested" have not been run.
 - `tests/live/` runs `sbxctr` with a real Podman; `bats tests` does not include this folder, because a machine without Podman cannot run it
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
-- All tests of `keep` are there
+- All tests of `keep` are there, and those of the proxy image (`proxy-image.bats`, AD-95): it builds the image, or tests the one that `SBX_PROXY_IMAGE` names, and needs `curl`, `openssl`, `python3`, and network for the images
+- Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
 - macOS is exempt in `gh-test`; `docs/spec-gh-test.md` (G9) has the list and the reason
 

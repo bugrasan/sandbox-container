@@ -1,0 +1,21 @@
+#!/bin/sh
+# proxy-start – main process of the proxy container (AD-95): prepares /tmp,
+# then runs Squid with /config/squid.conf.
+# Works with a read-only root file system and without capabilities; only /tmp
+# and /dev/shm must be writable. It creates in /tmp:
+#   ssl_db  certificates that Squid makes per host; sslcrtd_program in
+#           squid.conf must name this folder and the same size
+#   log     folder for the log files that squid.conf names
+set -eu
+umask 077
+
+# New at every start: a restart keeps no certificate of an earlier CA, and
+# security_file_certgen refuses a folder that exists
+rm -rf /tmp/ssl_db
+/usr/lib/squid/security_file_certgen -c -s /tmp/ssl_db -M 4MB
+mkdir -p /tmp/log
+
+# -N: Squid stays the main process and gets the stop signal
+# -d 1: the messages of cache_log also go to stderr, for `podman logs`; Squid
+# takes only one cache_log, and cannot open /dev/stderr in krun
+exec squid -N -d 1 -f /config/squid.conf

@@ -41,7 +41,7 @@ timed_out=""
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
   macos*) budget_minutes=16 ;;
-  *:podman) budget_minutes=4 ;;
+  *:podman) budget_minutes=6 ;;
   *:docker) budget_minutes=1 ;;
   *) budget_minutes=9 ;;
 esac
@@ -214,6 +214,24 @@ e2e_keep() {
   fi
 }
 
+# True when the only error of init is that the registry does not have the
+# version of the agent or proxy image that <src> names: a PR that raises it is
+# published after the merge, and the cell builds these two itself
+unpublished_image() {
+  local errors image version
+  [[ -z $timed_out ]] || return 1
+  errors=$(grep -E '^(error:|[^ ]+ Error( |$))' "$out/e2e.log") || return 1
+  for image in agent proxy; do
+    version=$(head -n 1 "$src/images/$image/VERSION" 2>/dev/null) || continue
+    # One line only: the pattern has no newline
+    [[ $errors != *$'\n'* && $errors == "sbx-local/IMAGES.lock Error "*"/sbx-$image:$version: "*"manifest unknown" ]] || continue
+    echo "gh-test: sbx-$image:$version is not published yet; the cell builds it" \
+      >>"$out/e2e.log"
+    return 0
+  done
+  return 1
+}
+
 # Step 2: end-to-end test in a throwaway project whose base snapshot and
 # local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
@@ -246,7 +264,7 @@ run_e2e() {
   # SY-02: the checkout is a local base_repo; the fetch reads its commits
   e2e_step "$sbxctr" init --name demo --repo "$repo" \
     --code-dir "$e2e/code" --base-repo "$src" \
-    --base-ref "$(git -C "$src" rev-parse HEAD)" || {
+    --base-ref "$(git -C "$src" rev-parse HEAD)" || unpublished_image || {
     [[ $e2e_status == not-implemented || -n $timed_out ]] || e2e_status=error
     return 0
   }

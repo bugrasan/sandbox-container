@@ -1,0 +1,58 @@
+#!/bin/sh
+# proxy-token [<folder>] – gives Squid the login header of a host (AD-95).
+# Helper for external_acl_type with the format %DST. It knows only the host:
+# squid.conf must refuse requests without TLS before it asks for a token.
+# Reads one host name per line, and answers
+#   OK sbxauth_="<value>"   for an Authorization header
+#   OK sbxkey_="<value>"    for an X-Api-Key header
+#   ERR                     without a token, so that Squid refuses the request
+# <folder>: default /run/tokens, a volume in memory that sbxctr fills through
+# a pipe. Its file `tokens` holds one line per host, and `end` as last line:
+#   <host> Authorization: <value>
+#   <host> X-Api-Key: <value>
+#   end
+# The file is read again for each question, so a new one needs no restart.
+# A file without `end` is not complete yet; one with a bad line gives no
+# token at all. Messages name the line, never its content.
+set -u
+export LC_ALL=C
+file=${1:-/run/tokens}/tokens
+
+# Prints the answer for host $1
+answer() {
+  n=0 complete='' found=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ -z "$complete" ] || { bad 'is after "end"'; return; }
+    [ "$line" != end ] || { complete=1; continue; }
+    host=${line%% *} header=${line#* }
+    case $host in
+      '' | *[!a-z0-9.-]*) bad 'has no valid host name'; return ;;
+    esac
+    case $header in
+      'Authorization: '?*) note=sbxauth_ ;;
+      'X-Api-Key: '?*) note=sbxkey_ ;;
+      *) bad 'has no Authorization or X-Api-Key header'; return ;;
+    esac
+    value=${header#*: }
+    # Squid reads the value in double quotes; the rest is no header text
+    case $value in
+      *[!\ -~]* | *[\"\\]*) bad 'has a character that is not allowed'; return ;;
+    esac
+    [ "$host" = "$1" ] || continue
+    [ -z "$found" ] || { bad 'names a host again'; return; }
+    found="OK $note=\"$value\""
+  done <"$file"
+  [ -n "$complete" ] || found=''
+  printf '%s\n' "${found:-ERR}"
+}
+
+bad() {
+  echo "proxy-token: line $n of $file $1; no token is used" >&2
+  echo ERR
+}
+
+# Squid appends a second word when the ACL has arguments
+while read -r name _; do
+  if [ -r "$file" ]; then answer "$name"; else echo ERR; fi
+done

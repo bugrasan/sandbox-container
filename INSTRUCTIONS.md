@@ -889,7 +889,7 @@ By default, the sandbox runs the images that CI builds from `images/<image>/` an
 | Variable | Service | Default in the compose file |
 |---|---|---|
 | `SBX_AGENT_IMAGE` | `agent` | `ghcr.io/bugrasan/sbx-agent:1` |
-| `SBX_PROXY_IMAGE` | `proxy` | `ghcr.io/bugrasan/sbx-proxy:1` |
+| `SBX_PROXY_IMAGE` | `proxy` | `ghcr.io/bugrasan/sbx-proxy:2` |
 | `SBX_BROKER_IMAGE` | `broker` | `ghcr.io/bugrasan/sbx-broker:1` |
 
 - Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; the compose files name only the major tag, such as `:1`
@@ -911,7 +911,7 @@ For example, a fork's proxy image, pulled once a day:
 
 ```toml
 [proxy]
-image = "ghcr.io/<owner>/sbx-proxy:1"
+image = "ghcr.io/<owner>/sbx-proxy:2"
 pull_policy = "daily"
 ```
 
@@ -933,7 +933,7 @@ The file lives in a temporary folder for the run of one command.
 `init` writes it, and `sbxctr update` changes it after a question (section "Update the sandbox").
 
 - One record per image: `<variable><TAB><reference><TAB><repo>@sha256:<digest>`
-- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:1.1.0`; with the `image` key, it is that image
+- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:2.0.0`; with the `image` key, it is that image
 - The broker image is locked also while the broker is off
 - Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, and the `socket` image
 - `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
@@ -1316,7 +1316,7 @@ The compose files need these variables; `sbxctr` exports them for you (section 7
 |---|---|
 | `SBXI_NAME` | The project name, the value of `[project] name` |
 | `SBX_SQUID_CONF` | The absolute path of the effective `squid.conf` |
-| `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, `SBX_BROKER_IMAGE` | Optional; unset, the compose files use `ghcr.io/bugrasan/sbx-agent:1`, `sbx-proxy:1`, and `sbx-broker:1` |
+| `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, `SBX_BROKER_IMAGE` | Optional; unset, the compose files use `ghcr.io/bugrasan/sbx-agent:1`, `sbx-proxy:2`, and `sbx-broker:1` |
 | `AGENT_UID`, `AGENT_GID` | The user of the agent; `1000` for the published image |
 | `COMPOSE_FILE` | The absolute paths of the effective compose files, joined by `:` |
 
@@ -1462,14 +1462,14 @@ After you edit `sbx-local/squid.conf` (section 9):
    Docker:
    ```bash
    docker run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
-     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}" \
+     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}" \
      squid -k parse -f /c.conf
    ```
    Podman, as `pm proxy-restart` runs it:
    ```bash
    podman run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
      --network=none --http-proxy=false \
-     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:1}" \
+     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}" \
      squid -k parse -f /c.conf
    ```
 2. Recreate only the proxy with `up -d --no-deps --force-recreate proxy` in place of `up -d`.

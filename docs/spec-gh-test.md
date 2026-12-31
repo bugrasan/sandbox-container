@@ -137,7 +137,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
 
 - `<src>`: the PR head checkout; `<out>`: the folder for the cell result (it may already hold the doctor files of G7)
 - Time limits (`docs/arch-decisions.md`, AD-46): the recent average of the "Run tests" step plus 20 %, rounded up to full minutes
-  - run budget per cell: 16 min for macOS and 9 min for the Linux unit cell (from runs 51699853107, 51702357950, and 51703909674; the Linux value is an estimate, because two of its runs were cut off at 7 min), 4 min for podman (at least 4 min; average plus 20 % is 3 min, too close to the 165 s measured), 1 min for docker (podman and docker from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
+  - run budget per cell: 16 min for macOS and 9 min for the Linux unit cell (from runs 51699853107, 51702357950, and 51703909674; the Linux value is an estimate, because two of its runs were cut off at 7 min), 6 min for podman (an estimate: 147 to 174 s in runs 51893815345, 51895738837, and 51897181378, before the live tests of the proxy image), 1 min for docker (from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
   - each phase runs under `timeout -k 30s <seconds left of the budget>`; `down` runs under `timeout -k 10s 120s`, so cleanup still runs after a timeout
   - `BATS_TEST_TIMEOUT=60` (unless set) limits each test to 60 s; the slowest test took 24 s
   - a timeout (exit 124, or 137 after the KILL) fails the phase and appends `gh-test: ... timed out` to `bats.tap` or `e2e.log`; a phase that cannot start because the budget is used up fails the same way
@@ -149,6 +149,7 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
      - `<sbxctr>` is `<src>/target/release/sbxctr`, which the workflow built (G7), or `<src>/sbxctr.sh` when the PR has no `Cargo.toml`; a missing program is an e2e `error`
      - `<sbxctr> init --name demo --repo <repo> --code-dir $RUNNER_TEMP/e2e/code --base-repo "$src" --base-ref "$(git -C "$src" rev-parse HEAD)"`: the PR checkout is a local `base_repo`, so the base snapshot and its `images/` come from the PR head commit (`docs/spec-layout-v2.md`, SY-02, SY-03)
+       - a failed `init` does not fail the cell when its only error is that the registry does not have the agent or proxy version of `<src>` (`manifest unknown`): a PR that raises it is published after the merge, and the cell builds both images
      - set `build = "sbx-base/images/agent"` under `[agent]` and `build = "sbx-base/images/proxy"` under `[proxy]` in `$RUNNER_TEMP/e2e/code/demo/sbxctr.toml` (an active `build` line of those sections is replaced; a missing section is appended), so `build` and `up` use the images built from the fetched snapshot (BI-01)
      - in the project root `$RUNNER_TEMP/e2e/code/demo` (the project holds no `sbxctr` and no `sandbox/` folder): `<sbxctr> <group> build`, `up`, `test`, the `keep` check, the live tests, then always `down`
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
@@ -232,7 +233,7 @@ These tests need containers, so they are exempt on the `macos` cell:
 
 | exempt on `macos` | what stays unverified on macOS |
 |---|---|
-| `tests/live` | `keep` with real containers |
+| `tests/live` | `keep` with real containers, and the proxy image: certificate checks, rights, tokens, logs |
 | the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
 
 - Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
