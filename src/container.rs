@@ -24,6 +24,8 @@ const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
 const CONFIG: &str = "sbxctr.config";
+/// What the container was made for in [tokens] (Tokens::label)
+const TOKENS: &str = "sbxctr.tokens";
 /// The folder of the CA that the container uses
 const CA: &str = "sbxctr.ca";
 
@@ -88,6 +90,8 @@ pub struct Spec {
     binds: Vec<Bind>,
     /// The name of a volume, mounted read-only, and its place
     volume: Option<(String, &'static str)>,
+    /// The label TOKENS
+    tokens: String,
     /// A hash of the mounted files that the container reads only at its start; the
     /// mounts themselves name only the paths
     contents: String,
@@ -161,6 +165,7 @@ impl Spec {
 pub struct Found {
     running: bool,
     config: String,
+    tokens: String,
 }
 
 /// What podman inspect says about the walls of a container
@@ -506,6 +511,7 @@ impl App {
             env,
             binds,
             volume: None,
+            tokens: t.label(AGENT),
             contents: String::new(),
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
@@ -514,8 +520,13 @@ impl App {
         })
     }
 
-    fn proxy_spec(&self, image: String, at: &Addresses, files: &ProxyFiles) -> Result<Spec> {
-        let tokens = files.token_hosts.is_some();
+    fn proxy_spec(
+        &self,
+        image: String,
+        at: &Addresses,
+        files: &ProxyFiles,
+        t: &Tokens,
+    ) -> Result<Spec> {
         let mut binds = vec![ca::proxy_bind()];
         binds.extend(files.binds(&self.root, ""));
         Ok(Spec {
@@ -533,7 +544,8 @@ impl App {
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
-            volume: tokens.then(|| (self.token_volume(), tokens::TARGET)),
+            volume: (!t.is_empty()).then(|| (self.token_volume(), tokens::TARGET)),
+            tokens: t.label(PROXY),
             contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
@@ -558,14 +570,16 @@ impl App {
     /// The containers of the project by role. One with another name, such as that of
     /// a `create` that did not end, does not count
     fn containers(&self) -> Result<BTreeMap<String, Found>> {
-        let form = format!("--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}");
+        let form = format!(
+            "--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}|{{{{.Label \"{TOKENS}\"}}}}"
+        );
         let out = podman_out(
             ["ps", "-a", &self.filter(), &form],
             &format!("cannot list the containers of '{}'", self.name),
         )?;
         let mut all = BTreeMap::new();
         for l in out.lines() {
-            if let [name, state, config] = l.split('|').collect::<Vec<_>>()[..]
+            if let [name, state, config, tokens] = l.split('|').collect::<Vec<_>>()[..]
                 && let Some(role) = [AGENT, PROXY]
                     .into_iter()
                     .find(|r| self.container(r) == name)
@@ -573,6 +587,7 @@ impl App {
                 let f = Found {
                     running: state == "running",
                     config: config.into(),
+                    tokens: tokens.into(),
                 };
                 all.insert(role.into(), f);
             }
@@ -653,6 +668,7 @@ impl App {
             (CONFIG, &spec.hash()),
             ("sbxctr.image", &spec.reference),
             (CA, &ca::dir()),
+            (TOKENS, &spec.tokens),
         ] {
             args.push(format!("--label={label}={value}"));
         }
@@ -786,7 +802,7 @@ impl App {
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
         let at = self.networks()?;
-        let proxy = self.proxy_spec(proxy, &at, files)?;
+        let proxy = self.proxy_spec(proxy, &at, files, t)?;
         let agent = self.agent_spec(agent, &at, t)?;
         if !t.is_empty() {
             self.ready_token_volume()?;
@@ -807,12 +823,15 @@ impl App {
     pub fn containers_start(&mut self, t: &Tokens) -> Result<()> {
         let found = self.containers()?;
         for role in [PROXY, AGENT] {
-            if !found.contains_key(role) {
-                return Err(fail_hint(
-                    format!("container {} does not exist", self.container(role)),
-                    format!("run '{} up'", prog()),
-                ));
-            }
+            let problem = match found.get(role) {
+                None => format!("container {} does not exist", self.container(role)),
+                Some(f) if f.tokens != t.label(role) => format!(
+                    "container {} was made for other services of [tokens]",
+                    self.container(role)
+                ),
+                Some(_) => continue,
+            };
+            return Err(fail_hint(problem, format!("run '{} up'", prog())));
         }
         self.start_one(PROXY)?;
         self.proxy_started(t)?;
@@ -861,7 +880,7 @@ impl App {
             ));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
-        let spec = self.proxy_spec(image, &self.networks()?, files)?;
+        let spec = self.proxy_spec(image, &self.networks()?, files, t)?;
         if !t.is_empty() {
             self.ready_token_volume()?;
         }
@@ -935,6 +954,7 @@ mod tests {
             env: vec![("A".into(), "b c".into())],
             binds: Vec::new(),
             volume: None,
+            tokens: String::new(),
             contents: String::new(),
             workdir: String::new(),
             stop_timeout: 10,

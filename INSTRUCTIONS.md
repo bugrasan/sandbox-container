@@ -1115,7 +1115,7 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 
 - **Do not log in inside the agent** (`/login`): the proxy removes that login, and its token would be in a file that the agent can read
 - The agent cannot read the token, but it can use it for everything that the token allows
-- To use your `age` key instead of a passphrase, set `identity = "<file>"` in `[tokens]`; `config tokens` then encrypts for this key. A key of a YubiKey needs `age-plugin-yubikey`
+- To use your `age` key instead of a passphrase, set `identity = "<file>"` in `[tokens]`; `config tokens` then encrypts for this key; it asks for the old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
 - To edit the file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/tokens.age >"$XDG_RUNTIME_DIR/t"`, edit it, `age -p -o ~/.config/sbxctr/tokens.age "$XDG_RUNTIME_DIR/t"`, and remove it. Each service is a section such as `[claude]` with `token = "..."`
 
 ### Own services
@@ -1255,7 +1255,7 @@ sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
 ```
 
 - The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, `allowed_hosts` has no effect, and `up` warns
-- With `[tokens] use`, it needs the token rules of the image too, all lines with `token`, `has_auth`, `has_key`, and `connect_`; `up` stops when it does not read `/config/token-hosts`
+- With `[tokens] use`, start again from the file of the image 2.3.0 or later, and make your changes there. The rules for tokens are in several places, and a missing one lets a login of the agent pass, or refuses every token. `up` stops only when the file does not read `/config/token-hosts`
 - It must listen on `0.0.0.0:3128`, and use the CA at `/ca/ca-key.pem` to decrypt
 - A new proxy image can bring new rules; compare your file with it after an `update`
 

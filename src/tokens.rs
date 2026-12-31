@@ -171,6 +171,19 @@ impl Tokens {
         self.services.iter().flat_map(|s| &s.env)
     }
 
+    /// What the container of `role` was made for: another value needs up, as start
+    /// takes the container as it is
+    pub fn label(&self, role: &str) -> String {
+        let parts: Vec<String> = match role {
+            PROXY => self.hosts().unwrap_or_default(),
+            _ => self.env().map(|(k, v)| format!("{k}={v}")).collect(),
+        };
+        match parts.is_empty() {
+            true => String::new(),
+            false => sys::sha256_text(&parts.join("\0")),
+        }
+    }
+
     /// A hash of all that decides about the tokens in the proxy: the encrypted file
     /// and the definitions
     fn source(&self) -> Result<String> {
@@ -271,19 +284,9 @@ impl App {
         }
         let (mut found, mut problems) = (Vec::new(), Vec::new());
         for n in &names {
-            match services::find(n) {
+            match services::find(&self.root, n) {
                 Ok(s) => found.push(s),
                 Err(p) => problems.push(p),
-            }
-        }
-        let own: Vec<&Service> = found.iter().filter(|s| s.file.is_some()).collect();
-        for s in own {
-            let file = s.file.as_deref().unwrap_or_default();
-            if agent_can_write(&self.root, file) {
-                problems.push((
-                    format!("the definition {file} is writable by the agent"),
-                    "move it out of mnt-workspaces/ and mnt-home/".into(),
-                ));
             }
         }
         let reserved: Vec<String> = agent_env("").into_iter().map(|(k, _)| k).collect();
@@ -442,7 +445,7 @@ impl App {
             [] => return Err(usage("service required")),
             [_, extra, ..] => return Err(usage(format!("unexpected argument '{extra}'"))),
         };
-        let s = services::find(name)?;
+        let s = services::find(&self.root, name)?;
         let (file, identity) = self.token_files()?;
         let identity = identity.as_deref();
         let old = match sys::exists(&file) {

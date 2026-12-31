@@ -66,7 +66,7 @@ refused() {
   "$SCRIPT" up
   [ "$(asked)" = 0 ]
   [ ! -e "$VOLUME" ]
-  run ! grep -E 'token|volume create|exec -i' "$STUB_LOG"
+  run ! grep -E 'token-hosts|podman volume create|exec -i' "$STUB_LOG"
   run ! grep TOKEN <<<"$(created_opt agent env)"
 }
 
@@ -282,6 +282,48 @@ refused() {
   own claude .example.org
   write_proj '[tokens]' 'use = ["claude"]'
   refused "$SERVICES/claude.toml: host '.example.org' has a leading dot"
+}
+
+@test "TK-02 a definition or a tool that the agent can write is refused, also behind a link" {
+  own mine a.example.org 'tool = true'
+  write_proj '[tokens]' 'use = ["mine"]'
+  echo '#!/bin/sh' >mnt-home/tool
+  ln -s "$DEMO/mnt-home/tool" "$SERVICES/mine"
+  refused "$SERVICES/mine is writable by the agent"
+  # the agent makes a link to a file of the host
+  ln -sf "$AGE" mnt-home/tool
+  refused "$SERVICES/mine is writable by the agent"
+  mv "$SERVICES/mine.toml" mnt-home/
+  ln -s "$DEMO/mnt-home/mine.toml" "$SERVICES/mine.toml"
+  refused "$SERVICES/mine.toml is writable by the agent"
+}
+
+@test "TK-02 a relative path of a variable starts where the command was called" {
+  SBXCTR_TOKENS_FILE=mnt-home/t.age run --separate-stderr "$SCRIPT" up
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"error: [tokens] file $DEMO/mnt-home/t.age is in a folder of the agent"* ]]
+  mkdir sub
+  cd sub
+  SBXCTR_TOKENS_FILE=t.age "$SCRIPT" config tokens claude <<<new
+  [ -e "$DEMO/sub/t.age" ]
+  SBXCTR_TOKENS_FILE=t.age "$SCRIPT" up
+  grep -q 'Bearer new' "$VOLUME/files/tokens"
+}
+
+@test "TK-07 start refuses containers that were made for other services, before age asks" {
+  write_proj
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  write_proj '[tokens]' 'use = ["claude"]'
+  : >"$STUB_LOG"
+  run --separate-stderr "$SCRIPT" start
+  [ "$status" -eq 1 ]
+  assert_error_hint 'container demo.proxy was made for other services of [tokens]' "run 'sbxctr.sh up'"
+  no_change
+  [ "$(asked)" = 0 ]
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  "$SCRIPT" start
 }
 
 # --- config tokens ---

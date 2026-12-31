@@ -84,6 +84,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
 
 fn main() -> ExitCode {
     sys::catch_signals();
+    std::sync::LazyLock::force(&sys::START_DIR);
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let argv: Vec<String> = raw
         .iter()

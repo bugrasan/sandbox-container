@@ -835,7 +835,7 @@ case $sub in
       case $form in
         table) basename "$d" ;;
         *root*) cat "$d/label.sbxctr.root"; echo ;;
-        *) printf '%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" ;;
+        *) printf '%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.tokens")" ;;
       esac
     done ;;
   start)

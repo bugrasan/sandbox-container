@@ -446,6 +446,9 @@ pub fn same_file(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
     }
 }
 
+/// The folder where the command was called; main reads it before any change
+pub static START_DIR: LazyLock<String> = LazyLock::new(cwd);
+
 /// The current folder without symlinks
 pub fn cwd() -> String {
     let d = std::env::current_dir()

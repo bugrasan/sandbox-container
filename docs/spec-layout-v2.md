@@ -244,7 +244,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 - CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
 - CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08)
-- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), and `sbxctr.ca` (the folder of the CA, CF-78 of `docs/spec-cli.md`); a command finds the containers of a project by `sbxctr.project`
+- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), `sbxctr.tokens` (a hash of the services, TK-07 of `docs/spec-cli.md`), and `sbxctr.ca` (the folder of the CA, CF-78 there); a command finds the containers of a project by `sbxctr.project`
 - CT-04 `up`: checks, then the CA (CF-80 of `docs/spec-cli.md`), then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), its tokens (TK-04 of `docs/spec-cli.md`), and the agent
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running

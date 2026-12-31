@@ -92,9 +92,19 @@ fn run(args: &[&str], input: Option<&str>) -> Result<Option<Vec<u8>>> {
     })
 }
 
+/// Whether the header of an age file asks for a passphrase
+fn has_passphrase(file: &str) -> bool {
+    let mut head = Vec::new();
+    let read = File::open(file).and_then(|f| f.take(64).read_to_end(&mut head));
+    read.is_ok() && head.starts_with(b"age-encryption.org/v1\n-> scrypt ")
+}
+
 /// The text in the age file `file`
 pub fn decrypt(file: &str, identity: Option<&str>) -> Result<String> {
     errln(&format!("Decrypting {file}"));
+    // age refuses a key for a file with a passphrase; this is the way from one to
+    // the other
+    let identity = identity.filter(|_| !has_passphrase(file));
     let mut args = vec!["-d"];
     args.extend(identity.iter().flat_map(|i| ["-i", i]));
     args.push(file);

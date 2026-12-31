@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use serde::Deserialize;
 
 use crate::hosts;
+use crate::proxy::agent_can_write;
 use crate::sys::{self, quoted, re};
 use crate::ui::Message;
 
@@ -91,8 +92,9 @@ fn names() -> Vec<String> {
     all
 }
 
-/// The service `name`: the user's own definition wins over one of sbxctr
-pub fn find(name: &str) -> Result<Service, Message> {
+/// The service `name`: the user's own definition wins over one of sbxctr. A file that
+/// an agent can write is refused before it is read: `root` is the project, if any
+pub fn find(root: &str, name: &str) -> Result<Service, Message> {
     let unknown = || {
         (
             format!("unknown service {}", quoted(name)),
@@ -121,8 +123,20 @@ pub fn find(name: &str) -> Result<Service, Message> {
         )
         .map(|s| Service { file: None, ..s });
     }
+    let safe = |path: &str| match agent_can_write(root, path) {
+        true => Err((
+            format!("{path} is writable by the agent"),
+            "move the file out of mnt-workspaces/ and mnt-home/, also where a link leads"
+                .to_string(),
+        )),
+        false => Ok(()),
+    };
+    safe(&file)?;
     let text = sys::read(&file).map_err(|e| (e.to_string(), "make it readable".to_string()))?;
-    parse(name, &file, &text, || own_tool(&base))
+    parse(name, &file, &text, || {
+        safe(&base)?;
+        own_tool(&base)
+    })
 }
 
 /// The tool of an own definition. It is for the agent only: without the mode of a

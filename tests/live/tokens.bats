@@ -231,3 +231,32 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
   cp "$BATS_TEST_TMPDIR/right" "$XDG_CONFIG_HOME/sbxctr/key.txt"
   run -0 "$SBXCTR" up
 }
+
+@test "AD-102 a file with a passphrase can change to a key" {
+  # with a passphrase, as age itself makes it; it asks on a terminal
+  local age=$XDG_CONFIG_HOME/sbxctr/tokens.age
+  printf '[claude]\ntoken = "old"\n' >"$BATS_TEST_TMPDIR/plain"
+  cat >"$BATS_TEST_TMPDIR/term.py" <<'PY'
+import os, pty, select, sys, time
+# answers each question for a passphrase, and one for a token
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+out, end = b"", time.time() + 30
+while time.time() < end:
+    try:
+        if select.select([fd], [], [], 0.2)[0]:
+            out += os.read(fd, 4096)
+    except OSError:
+        break
+    if b"assphrase" in out or b"not shown" in out:
+        time.sleep(0.3)
+        os.write(fd, b"tok-new\n" if b"not shown" in out else b"pass\n")
+        out = b""
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+  python3 -I "$BATS_TEST_TMPDIR/term.py" age -p -o "$age" "$BATS_TEST_TMPDIR/plain"
+  grep -aq '^-> scrypt' "$age"
+  python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" config tokens claude
+  [ "$(age -d -i "$XDG_CONFIG_HOME/sbxctr/key.txt" "$age")" = $'[claude]\ntoken = "tok-new"' ]
+}

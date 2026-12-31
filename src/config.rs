@@ -333,10 +333,15 @@ impl Key {
 
     pub fn env_value(&self) -> Option<String> {
         let v = env(&self.env_name()?)?;
-        Some(if self.is_path() {
+        let v = if self.is_path() {
             sys::expand_home(&v)
         } else {
             v
+        };
+        // where the command was called, as up goes to the project folder
+        Some(match self.is_file() && !v.starts_with('/') {
+            true => format!("{}/{v}", *sys::START_DIR),
+            false => v,
         })
     }
 }
