@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::app::{App, prog};
+use crate::app::{App, agent_folder, prog};
 use crate::config::DEFAULT_BASE_REPO;
 use crate::error::{Error, IoContext, Result, fail, fail_hint};
 use crate::sys::{self, VERSION, overlaps, re, real};
@@ -210,8 +210,9 @@ fn repo_git_dirs(repo: &str) -> Vec<String> {
     dirs
 }
 
-/// The AD-75 problem of base URL `url`, if any: a local repo that the agent can
-/// write in project `root`, by its path or by a folder that Git reads for it
+/// The AD-75 problem of base URL `url`, if any: a local repo that the agent of
+/// project `root` or of another project can write, by its path or by a folder that
+/// Git reads for it
 pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
     if !url.starts_with('/') {
         return None;
@@ -222,7 +223,7 @@ pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
     ];
     repo_git_dirs(url)
         .iter()
-        .any(|d| mounts.iter().any(|m| overlaps(d, m)))
+        .any(|d| mounts.iter().any(|m| overlaps(d, m)) || agent_folder(d).is_some())
         .then(|| {
             (
                 format!("base_repo {url} is writable by the agent"),

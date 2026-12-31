@@ -652,6 +652,25 @@ log_git() {
   done
 }
 
+@test "SY-02 AD-75 a base_repo that the agent of another project can write is refused" {
+  local other=$TMP/other dir
+  for dir in mnt-workspaces mnt-home; do
+    mkdir -p "$other/$dir"
+    touch "$other/sbxctr.toml"
+    git clone -q "$BASE_REPO" "$other/$dir/sbx"
+    export SBXCTR_BASE_REPO=$other/$dir/sbx
+    sbx update --base --yes
+    assert_error_hint "base_repo $SBXCTR_BASE_REPO is writable by the agent" \
+      'use a checkout outside mnt-workspaces/ and mnt-home/'
+  done
+  # a worktree outside, whose Git folder is in there
+  git -C "$other/mnt-home/sbx" worktree add -q "$TMP/tree" HEAD
+  export SBXCTR_BASE_REPO=$TMP/tree
+  sbx update --base --yes
+  assert_error_hint "base_repo $TMP/tree is writable by the agent" \
+    'use a checkout outside mnt-workspaces/ and mnt-home/'
+}
+
 @test "SY-02 AD-75 the agent-writable check compares after realpath" {
   cp -a "$BASE_REPO" "$WS/sbx.git"
   ln -s "$WS" "$TMP/ws-link"

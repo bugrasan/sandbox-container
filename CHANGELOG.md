@@ -49,6 +49,10 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
 - The base file `squid.conf`, with its examples for LAN hosts and an open proxy: set `allowed_hosts`, or `squid_file` for own rules; a shadow `sbx-local/squid.conf` has no effect any more
 - The base files `compose*.yaml`, and `up --unsafe`, which skipped the check of these files
 
+### Security
+
+- A `base_repo` in `mnt-workspaces/` or `mnt-home/` of another project is refused, because the agent there could change `acceptance.sh`, which `sbxctr test` runs on the host
+
 ## [10.0.0] - 2026-12-30
 
 Version 10.0.0: a static binary instead of a Bash script, one option for the output form, a maximum width, a hint for every warning, `update` with a question, and an image lock by default; the decisions are AD-82 to AD-94 in `docs/arch-decisions.md`.
