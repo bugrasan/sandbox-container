@@ -38,7 +38,6 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   ├── sbx-base/                  # read-only snapshot; replaced by update
   │   ├── MANIFEST
   │   ├── acceptance.sh
-  │   ├── squid.conf
   │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
   ├── sbx-keep/                  # copies of keep (KP), mode 0700; never mounted
   │   └── <service>.<yyyymmdd-hhmmss>/
@@ -54,7 +53,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `sbx-base/images/` is not a base file: it is never shadowed and never resolved by RS-01; its files are hashed in `MANIFEST` (MF-01)
 - LY-03 `tests/acceptance.sh` moves to `sbx-base/acceptance.sh`: `test` runs the copy that matches the compose files of the snapshot (AD-60)
 - LY-04 Reserved names, never shadowable and never base files: `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images`
-- LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts the resolved `squid.conf` read-only
+- LY-05 `sbx-base/` and `sbx-local/` are never mounted into the `agent` service (D6); the `proxy` service mounts only `sbx-local/allowed-hosts`, read-only (RS-05)
 - LY-06 Write protection: after a fetch, every file in `sbx-base/` has mode `0444` and the folder `0555`
   - `update` gives the folder `u+w` back only to remove it (SY-06)
 - LY-07 `.hidden` lists `mnt-home`, `sbx-base`, `sbx-keep`, and `sbx-local`, one per line
@@ -67,7 +66,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Removed: `COMPOSE_FILE` (AD-97)
-- RS-05 The proxy gets the effective `squid.conf` (RS-01) read-only at `/config/squid.conf`
+- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it mounts that file at `/config/squid.conf`; both read-only
 - RS-06 Removed: relative paths in compose files (AD-97)
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
@@ -250,7 +249,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
 - CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the network
-- CT-06 `proxy-restart` checks the effective `squid.conf` with `squid -k parse` in the proxy image, then makes the proxy new, never the agent
+- CT-06 `up` and `proxy-restart` check the files of RS-05 with `squid -k parse` in the proxy image, without network, before they change a container; `proxy-restart` makes the proxy new, never the agent
 - CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
 - CT-08 The agent has no network until Isolation 03
 
@@ -264,7 +263,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
   | network | `none` | `<name>.proxy` |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
-  | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the effective `squid.conf` and `ca-key.pem`, both read-only |
+  | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the files of RS-05 and `ca-key.pem`, all read-only |
   | certificates | trusts only the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
 
 - IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
