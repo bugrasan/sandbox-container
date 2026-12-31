@@ -32,7 +32,9 @@ setup_file() {
     export IMAGE=localhost/$ID:test
     podman build -q -t "$IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   fi
-  podman image exists "$STUB_IMAGE" || podman pull -q "$STUB_IMAGE"
+  # another test file can pull the same image, which makes one of the two fail
+  podman image exists "$STUB_IMAGE" || podman pull -q "$STUB_IMAGE" ||
+    { sleep 10; podman pull -q "$STUB_IMAGE"; }
 
   # proxy: the CA of Squid; known, unknown: CAs of servers
   mkdir "$CERTS"

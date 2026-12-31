@@ -154,6 +154,9 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Operations
 
+**What do I do after I deleted the folder of the CA (`~/.config/sbxctr/ca/`)?**
+- Run `sbxctr down` and `sbxctr up` in each project: the next `up` makes a new CA, but a running container still has the deleted files (AD-98)
+
 **Why are the placeholder ACLs in `sbx-base/squid.conf` commented out together with their references?**
 - `acl project` and `acl lan` are examples; the base file must parse as is, and with all examples enabled
 - Squid 6.13 stops when a line names an ACL that has no active `acl` line: `squid -k parse` prints `ERROR: ACL not found: project` and `FATAL: Bungled ... line <n>` (checked locally with Squid 6.13)

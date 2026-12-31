@@ -25,7 +25,8 @@ setup_file() {
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   local i
   for i in "$PROXY_IMAGE" "$AGENT_IMAGE" "$PYTHON_IMAGE" "$REDHAT_IMAGE"; do
-    podman image exists "$i" || podman pull -q "$i"
+    # another test file can pull the same image, which makes one of the two fail
+    podman image exists "$i" || podman pull -q "$i" || { sleep 10; podman pull -q "$i"; }
   done
 
   # the CA of the stub, and its certificate. Squid copies the key identifier of
