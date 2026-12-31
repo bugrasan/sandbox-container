@@ -1758,7 +1758,7 @@ echo "\$*" >>"$TMP/agent.log"
 exec "\${@/#\/workspaces/$WS}"
 STUB
   chmod +x "$TMP/stubs/podman"
-  run env SBXI_NAME=demo SBX_WORKING_DIR="$1" \
+  run env SBXI_NAME=demo SBXI_PROXY=demo.proxy SBX_WORKING_DIR="$1" \
     bash "$BASE/acceptance.sh"
 }
 

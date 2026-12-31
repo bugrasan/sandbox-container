@@ -1810,7 +1810,7 @@ Decision:
 - Both containers have a fixed address in `<name>.agent`, the second and the third of the subnet, so none takes that of the other
 - Podman chooses the subnets; `sbxctr` reads them back, and has no setting for them
 - `podman network inspect` must show these settings before a container uses a network, as with the containers (IV-07)
-- The health check asks the address that the agent uses
+- The health check asks the name of the proxy, which stands for its addresses in the networks, never for the loopback address
 
 Rejected:
 - `isolate=true`: a network without this option still reaches the proxy (tested)
@@ -1837,3 +1837,34 @@ Consequences:
 - A section or key that appears twice is an error, no longer a warning
 - `config validate` reports only the first syntax error of a file, and skips the project checks for a broken `sbxctr.toml`
 - Replaces the subset of AD-20, and amends AD-08 for malformed lines
+
+## AD-103 – all projects share one proxy
+
+Context:
+- From Isolation 06 on, the proxy holds the tokens of the user; with a proxy per project, each `up` would ask for the passphrase
+- Agents on one network reach each other, so each agent keeps a network of its own (AD-100)
+
+Decision:
+- `mode` in `[proxy]` is `shared` (default) or `dedicated`, in both config files; the project wins
+- The container and its way out are `sbxctr.shared.proxy`; no project can have this name, because of the dot. The proxy joins the network of each agent, at the address that this agent knows
+- Its settings come only from the user file. A project or a variable of the environment that sets one is an error that names `mode = "dedicated"`; else the projects would change the proxy in turns, and one could open it for all. It cannot be built
+- `up` and `start` start it or connect it. `stop` and `down` stop it when no agent that is connected runs any more, so the tokens leave the memory; `down` removes it when no project is connected any more. Podman knows both, so `sbxctr` keeps no list
+- A lock over all projects (`flock` on `~/.config/sbxctr/proxy/`) protects the container, its networks, and its files. `up` and `start` hold it until the agent runs, so that no other command stops the proxy in between. It comes after the lock of the project, and is never held during a question or a pull
+- The networks of the agents are not in the hash of the settings, so a new project never makes the proxy new
+- Other settings, or another image, need a new container. While agents of other projects run, `up` asks first; without a terminal, or with "no", the old proxy stays, with a warning. `proxy-restart` does it without a question
+- No `IMAGES.lock` pins its image, as this file belongs to one project. The image on this machine applies; `update`, and an `up` that starts the proxy, look for a newer one with the same tag and ask before they pull it
+- The proxy does not forward packets between its networks: `net.ipv4.ip_forward=0` is set, not assumed
+
+Rejected:
+- An image lock for the shared proxy: a second file with its own rules, for an image that changes only after a question
+- To make the proxy new without a question: `up` in one project would end the requests of the others
+- A list of the projects that use the proxy: after a crash it would be wrong
+
+Consequences:
+- Two projects come and go without an effect on the open connections of a third (tested with a running download)
+- Making the proxy new takes up to 20 seconds, as Squid waits 15 seconds for open connections; the agents keep running, and use the same address afterwards
+- After "no", a host that was removed from the list stays reachable until `proxy-restart`
+- All agents of the shared proxy can use the same hosts and, later, the same tokens; who needs others takes `mode = "dedicated"`
+- They also share its speed, and its log, which only you can read
+- The limit of TD-26 affects all projects together
+- `tests/live/shared-proxy.bats` checks this with real containers; only a build with `test-hooks` can use another name for the proxy, so that a test never touches yours

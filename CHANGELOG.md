@@ -13,6 +13,12 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
 ### Added
 
 - `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
+- All projects share one proxy, `sbxctr.shared.proxy`; `[proxy] mode = "dedicated"`, in the user file or in `sbxctr.toml`, gives a project its own (AD-103)
+  - The settings of the shared proxy come only from the user file; a project that sets one gets an error
+  - `up` asks before it makes the shared proxy new while agents of other projects run; `proxy-restart` does it at once
+  - It ends with the last agent; `IMAGES.lock` does not pin it, and `update` and `up` ask before they pull a newer image
+  - All agents that use it reach the same hosts and, later, use the same tokens
+- `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
 - `[proxy] allowed_hosts` sets the hosts that the agent may reach, as a list that replaces the default one; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
@@ -26,7 +32,7 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy does not ad
 - The agent reaches the proxy over an internal network of its own instead of a Unix socket and `socat`; the variables such as `HTTPS_PROXY` name the address of the proxy (AD-100)
   - An own `squid.conf` that listens only on `127.0.0.1` makes `up` fail
   - No other container of the host reaches the proxy
-  - Known limit of Podman: after a change of the host's network, stop and start all containers (INSTRUCTIONS.md, section 11)
+  - Known limit of Podman: after a change of the host's network, stop and start the containers of all projects (INSTRUCTIONS.md, section 11)
 - The image digests for `IMAGES.lock` come from Podman directly
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)

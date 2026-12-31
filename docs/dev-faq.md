@@ -146,6 +146,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The proxy writes no file on the host; its UID 13 is a UID on the host without any rights, so a way out of the proxy gives nothing
 
 **How are the containers named, and why?**
+- Since version 11, all projects use `sbxctr.shared.proxy` unless `mode = "dedicated"` is set (AD-103)
 - `<name>.agent`, `<name>.proxy`, and `<name>.socket`, set with `container_name` in `compose.yaml` (AD-17, AD-21)
 - A stable name lets you run `podman exec -it <name>.agent claude` and `podman logs <name>.proxy` without `docker-compose` (both untested)
 - The network and the volume keep the compose names: `<name>_default` and `<name>_egress`; `container_name` does not rename them
@@ -198,7 +199,7 @@ Statements marked "unverified" or "untested" have not been run.
 
 **Why does `up` wait for the proxy?**
 - Without the wait, `up` returned when the containers started, and the first request of the agent could reach a proxy that does not listen yet; curl then reports `000` (issue #37)
-- The health check of the proxy passes when port 3128 accepts a connection at the address that the agent uses (CT-10)
+- The health check of the proxy passes when port 3128 accepts a connection at an address that is not the loopback one (CT-10)
 - `up` and `start` poll it for at most `proxy_timeout` seconds (default 60)
 - Open point: the wait uses `podman healthcheck run`; a Docker runtime needs its own variant, for example `docker inspect --format '{{.State.Health.Status}}'` (unverified)
 
@@ -280,6 +281,7 @@ Statements marked "unverified" or "untested" have not been run.
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
+- `shared-proxy.bats` (AD-103) uses two projects with one proxy, the published agent image, and the internet; each test has a config folder and a proxy name of its own (`SBX_TEST_SHARED`, only in a build with `test-hooks`), so yours stays as it is
 - `ca.bats` (AD-98) checks the CA of `config ca` with the published agent image and a build of the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells

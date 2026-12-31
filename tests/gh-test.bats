@@ -703,7 +703,8 @@ build = "elsewhere"
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
-  [ "$(sed -n '/^\[proxy\]$/{n;p}' "$f")" = 'build = "sbx-base/images/proxy"' ]
+  # the shared proxy cannot be built
+  [ "$(sed -n '/^\[proxy\]$/{n;p;n;p}' "$f")" = $'mode = "dedicated"\nbuild = "sbx-base/images/proxy"' ]
   [ "$(head -n 2 "$f")" = $'[project]\nfoo = "x"' ]
 }
 

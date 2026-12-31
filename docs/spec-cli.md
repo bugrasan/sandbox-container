@@ -700,7 +700,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - EX-05 The project is found like other commands (ER-07); the folder may be any folder inside the project
   - the name is `[project] name`, checked as in WS-07 of `docs/spec-layout-v2.md`
   - exec does not need `sandbox/` and reads no compose file
-- EX-06 Container name: `<name>.<service>`
+- EX-06 Container name: `<name>.<service>`; for the shared proxy `sbxctr.shared.proxy` (SP-06 of `docs/spec-layout-v2.md`)
 - EX-07 The script requires `podman` (`podman not found`, exit 1, unchanged text) and runs `exec podman exec -i[t] <name>.<service> <command>...`
   - `-i` is always passed
   - `-t` is added only when stdin and stdout are both terminals (`[ -t 0 ] && [ -t 1 ]`)
@@ -717,7 +717,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - KP-01 Syntax: `keep [--service agent|proxy|broker] [--force] [--console <form>] <path>...`
   - without a path it prints its command help on stdout and exits 0, before any project lookup
   - it exists at top level only; `pm keep` is unknown
-- KP-02 `--service` follows EX-02, also with its error text; the container is `<name>.<service>`
+- KP-02 `--service` follows EX-02, also with its error text; the container is that of EX-06
   - `broker` with the broker off fails as in `exec`
 - KP-03 With `runtime = "docker"` it ends with the message of `dk` (IM-03); it needs no `docker-compose` and no `sbx-base/`
 - KP-04 Paths of the agent: `~`, `~/<p>`, `<p>`, and `$HOME` or `$HOME/<p>` of the host stand for `/home/vscode` and `/home/vscode/<p>`
