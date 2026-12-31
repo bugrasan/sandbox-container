@@ -11,11 +11,11 @@ use crate::ui::{Message, errln};
 
 /// Where the file of the image reads the allowed hosts
 const HOSTS_TARGET: &str = "/config/allowed-hosts";
-/// The files that sbxctr makes for Squid, below the project folder. The second is
+/// The files that sbxctr makes for Squid, in the folder of the owner. The second is
 /// a copy of squid_file: a restart of the proxy reads the mounted files again, and
 /// must not find an edit that nobody checked
-const HOSTS_FILE: &str = "sbx-local/allowed-hosts";
-const SQUID_FILE: &str = "sbx-local/squid-in-use.conf";
+const HOSTS_FILE: &str = "allowed-hosts";
+const SQUID_FILE: &str = "squid-in-use.conf";
 
 /// What replaces the files of the proxy image
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -27,8 +27,8 @@ pub struct ProxyFiles {
 }
 
 impl ProxyFiles {
-    /// The files that sbxctr makes, below the project folder: their name, the place
-    /// in the proxy, and their text
+    /// The files that sbxctr makes: their name, the place in the proxy, and their
+    /// text
     fn made(&self) -> Vec<(&'static str, &'static str, String)> {
         let hosts = self.hosts.as_deref().map(hosts::file_text);
         let squid = self.squid.as_ref().map(|(_, text)| text.clone());
@@ -39,11 +39,11 @@ impl ProxyFiles {
         all.into_iter().flatten().collect()
     }
 
-    /// The mounts over the files of the image, for project `root`; the name of each
+    /// The mounts over the files of the image, from folder `dir`; the name of each
     /// file ends with `suffix`
-    pub fn binds(&self, root: &str, suffix: &str) -> Vec<Bind> {
+    pub fn binds(&self, dir: &str, suffix: &str) -> Vec<Bind> {
         let bind = |(file, target, _): (&str, &str, String)| Bind {
-            source: format!("{root}/{file}{suffix}"),
+            source: format!("{dir}/{file}{suffix}"),
             target: target.into(),
             mode: "ro".into(),
         };
@@ -56,10 +56,10 @@ impl ProxyFiles {
         sys::sha256_text(&texts.join("\0"))
     }
 
-    /// Whether the files on the disk are those that the proxy should have
-    pub fn in_place(&self, root: &str) -> bool {
+    /// Whether the files in folder `dir` are those that the proxy should have
+    pub fn in_place(&self, dir: &str) -> bool {
         self.made().iter().all(|(file, _, text)| {
-            std::fs::read_to_string(format!("{root}/{file}")).is_ok_and(|t| t == *text)
+            std::fs::read_to_string(format!("{dir}/{file}")).is_ok_and(|t| t == *text)
         })
     }
 }
@@ -188,7 +188,7 @@ impl App {
 
     /// A setting must not name a file that sbxctr overwrites
     fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
-        let made = [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.root)));
+        let made = [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.owner().files)));
         made.contains(&real(path)).then(|| {
             (
                 format!("{key} {path} is a file that sbxctr writes for Squid"),
@@ -245,7 +245,7 @@ impl App {
         let paths: Vec<(String, String)> = files
             .made()
             .into_iter()
-            .map(|(file, _, text)| (format!("{}/{file}", self.root), text))
+            .map(|(file, _, text)| (format!("{}/{file}", spec.owner.files), text))
             .collect();
         for (file, text) in &paths {
             let new = format!("{file}.new");
@@ -254,7 +254,7 @@ impl App {
             // Squid does not run as you
             sys::chmod(&new, 0o644).or_fail(format!("cannot set the mode of {new}"))?;
         }
-        if let Some(why) = self.squid_problems(spec, &files.binds(&self.root, ".new"))? {
+        if let Some(why) = self.squid_problems(spec, &files.binds(&spec.owner.files, ".new"))? {
             for (file, _) in &paths {
                 let _ = std::fs::remove_file(format!("{file}.new"));
             }

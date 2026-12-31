@@ -739,6 +739,19 @@ case $sub in
           [ ! -e "$f" ] || ! grep -q -- "--label=${last#--filter=label=} " "$f" || echo "${f##*/net.}"
         done ;;
       rm) rm "$ctr/net.$last" ;;
+      connect | disconnect)
+        known
+        cmd=$1 ip=''
+        [[ $2 != --ip=* ]] || { ip=:ip=${2#*=}; shift; }
+        [ -e "$ctr/net.$2" ] || fail "unable to find network with name or ID $2: network not found"
+        ! failing "$cmd" || fail "stub: network $cmd failed"
+        f=$ctr/c/$last/args
+        if [ "$cmd" = connect ]; then
+          ! grep -q "^--network=$2\(:\|$\)" "$f" || fail "container is already connected to network $2"
+          echo "--network=$2$ip" >>"$f"
+        else
+          sed -i "/^--network=$2\(:\|$\)/d" "$f"
+        fi ;;
     esac ;;
   create)
     stub_hold create
@@ -769,7 +782,8 @@ case $sub in
       jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
-      --argjson nets "$(sed -n 's/^--network=\([^:]*\).*/\1/p' "$f" | jq -Rn '[inputs | {(.): {}}] | add')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+      --argjson nets "$(sed -n 's/^--network=//p' "$f" |
+        jq -Rn '[inputs | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
       '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
         NetworkSettings: {Networks: $nets},

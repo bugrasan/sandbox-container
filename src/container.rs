@@ -68,8 +68,26 @@ impl Bind {
     }
 }
 
+/// Whom a container or network belongs to: a project, or all of them (AD-103)
+#[derive(Clone)]
+pub struct Owner {
+    /// The name of the project; the first part of the container names
+    pub name: String,
+    /// The project folder
+    pub root: String,
+    /// The folder with the files that sbxctr makes for the proxy
+    pub files: String,
+}
+
+impl Owner {
+    pub fn container(&self, role: &str) -> String {
+        format!("{}.{role}", self.name)
+    }
+}
+
 /// The settings of a container
 pub struct Spec {
+    pub owner: Owner,
     role: &'static str,
     /// The ID of the image that is on this machine
     image: String,
@@ -81,6 +99,9 @@ pub struct Spec {
     keep_id: bool,
     /// Its networks, with the address in those where it is fixed
     networks: Vec<(String, Option<Ipv4Addr>)>,
+    /// The networks of agents that a proxy joins. They can change while it runs, so
+    /// the hash leaves them out
+    pub joined: Vec<(String, Ipv4Addr)>,
     /// A read-only root file system with these folders in memory
     memory: &'static [&'static str],
     env: Vec<(&'static str, String)>,
@@ -97,6 +118,10 @@ pub struct Spec {
 }
 
 impl Spec {
+    pub fn name(&self) -> String {
+        self.owner.container(self.role)
+    }
+
     /// The options of podman create that decide about the hash
     fn options(&self) -> Vec<String> {
         let id = self.uid;
@@ -119,6 +144,10 @@ impl Spec {
             Some(ip) => format!("--network={name}:ip={ip}"),
             None => format!("--network={name}"),
         }));
+        if self.role == PROXY {
+            // it is in the networks of several agents, and must not connect them
+            o.push("--sysctl=net.ipv4.ip_forward=0".into());
+        }
         o.push(format!("--stop-timeout={}", self.stop_timeout));
         if !self.memory.is_empty() {
             o.push("--read-only".into());
@@ -140,7 +169,7 @@ impl Spec {
         o
     }
 
-    fn hash(&self) -> String {
+    pub fn hash(&self) -> String {
         let mut parts = self.options();
         parts.push(self.image.clone());
         parts.push(self.contents.clone());
@@ -151,8 +180,8 @@ impl Spec {
 
 /// A container that Podman lists for the project
 pub struct Found {
-    running: bool,
-    config: String,
+    pub running: bool,
+    pub config: String,
 }
 
 /// What podman inspect says about the walls of a container
@@ -172,7 +201,14 @@ struct Inspect {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct NetworkSettings {
-    networks: Option<BTreeMap<String, serde_json::Value>>,
+    networks: Option<BTreeMap<String, Joined>>,
+}
+
+#[derive(Deserialize)]
+struct Joined {
+    /// Empty while the container is stopped
+    #[serde(rename = "IPAddress", default)]
+    address: String,
 }
 
 #[derive(Deserialize)]
@@ -240,7 +276,9 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     }
     let networks = i.network_settings.networks.iter().flatten();
     let networks: BTreeSet<&str> = networks.map(|(name, _)| name.as_str()).collect();
-    if networks != spec.networks.iter().map(|(n, _)| n.as_str()).collect() {
+    let asked = spec.networks.iter().map(|(n, _)| n);
+    let asked = asked.chain(spec.joined.iter().map(|(n, _)| n));
+    if networks != asked.map(String::as_str).collect() {
         let list: Vec<&str> = networks.into_iter().collect();
         out.push(format!("its networks are '{}'", list.join(", ")));
     }
@@ -278,8 +316,13 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     out
 }
 
+/// The name of a container that is not checked yet
+fn unchecked(name: &str) -> String {
+    format!("{name}.new")
+}
+
 /// podman with these arguments and without input
-fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Command {
+pub fn podman<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(args: I) -> Command {
     let mut c = Command::new("podman");
     c.args(args).stdin(Stdio::null());
     c
@@ -300,6 +343,16 @@ pub fn podman_out<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(
         )));
     }
     Ok(o.out)
+}
+
+/// The networks of a container, with its addresses while it runs
+pub fn networks_of(name: &str) -> Result<BTreeMap<String, String>> {
+    let what = format!("cannot read the networks of {name}");
+    let text = podman_out(["inspect", "--type=container", name], &what)?;
+    let all: Vec<Inspect> =
+        serde_json::from_str(&text).map_err(|e| fail(format!("{what}: {e}")))?;
+    let networks = all.into_iter().filter_map(|i| i.network_settings.networks);
+    Ok(networks.flatten().map(|(n, j)| (n, j.address)).collect())
 }
 
 /// The path of the socket of the running Podman machine (macOS); untested on
@@ -389,8 +442,17 @@ fn image_id(reference: &str) -> Result<Option<String>> {
 }
 
 impl App {
+    /// The project as the owner of its containers
+    pub fn owner(&self) -> Owner {
+        Owner {
+            name: self.name.clone(),
+            root: self.root.clone(),
+            files: self.local_dir(),
+        }
+    }
+
     pub fn container(&self, role: &str) -> String {
-        format!("{}.{role}", self.name)
+        self.owner().container(role)
     }
 
     // --- images ---
@@ -416,7 +478,7 @@ impl App {
     }
 
     /// Builds or pulls an image as its pull policy says (IM-03), and returns its ID
-    fn ready_image(&self, i: &Image, build: bool) -> Result<String> {
+    pub fn ready_image(&self, i: &Image, build: bool) -> Result<String> {
         let here = image_id(&i.image)?;
         if i.step == Step::Build {
             if build || i.pull == "build" || here.is_none() {
@@ -441,7 +503,7 @@ impl App {
 
     // --- the settings of the containers ---
 
-    fn image_of(&self, role: &str) -> &Image {
+    pub fn image_of(&self, role: &str) -> &Image {
         let mut images = self.rt.images.iter();
         images.find(|i| i.name == role).expect("resolved images")
     }
@@ -475,6 +537,7 @@ impl App {
         );
         env.extend(ca::AGENT_ENV.map(|(k, v)| (k, v.into())));
         Ok(Spec {
+            owner: self.owner(),
             role: AGENT,
             image,
             reference: self.image_of(AGENT).image.clone(),
@@ -482,6 +545,7 @@ impl App {
             keep_id: true,
             // the only way out is the proxy
             networks: vec![(self.container(AGENT), Some(at.agent))],
+            joined: Vec::new(),
             memory: &[],
             env,
             binds,
@@ -493,19 +557,18 @@ impl App {
         })
     }
 
-    fn proxy_spec(&self, image: String, at: &Addresses, files: &ProxyFiles) -> Result<Spec> {
+    pub fn proxy_spec(&self, owner: Owner, image: String, files: &ProxyFiles) -> Spec {
         let mut binds = vec![ca::proxy_bind()];
-        binds.extend(files.binds(&self.root, ""));
-        Ok(Spec {
+        binds.extend(files.binds(&owner.files, ""));
+        Spec {
             role: PROXY,
             image,
             reference: self.image_of(PROXY).image.clone(),
             uid: 13,
             keep_id: false,
-            networks: vec![
-                (self.container(PROXY), None),
-                (self.container(AGENT), Some(at.proxy)),
-            ],
+            networks: vec![(owner.container(PROXY), None)],
+            joined: Vec::new(),
+            owner,
             // Squid does not start without a writable /dev/shm (AD-95)
             // a full log leaves the space of /tmp for the certificates (AD-99)
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
@@ -516,14 +579,13 @@ impl App {
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
             // Squid first
             stop_timeout: 45,
-            // where the agent connects, so that a squid.conf that listens only on
-            // the loopback address does not count as healthy
+            // its name stands for its addresses in the networks, so a squid.conf that
+            // listens only on the loopback address does not count as healthy
             health: Some(format!(
-                r#"["bash","-c",": </dev/tcp/{}/{PROXY_PORT}"]"#,
-                at.proxy
+                r#"["bash","-c",": </dev/tcp/$HOSTNAME/{PROXY_PORT}"]"#
             )),
             command: &[],
-        })
+        }
     }
 
     // --- the state of the containers ---
@@ -532,20 +594,25 @@ impl App {
         format!("--filter=label={PROJECT}={}", self.name)
     }
 
-    /// The containers of the project by role. One with another name, such as that of
+    /// The containers of an owner by role. One with another name, such as that of
     /// a `create` that did not end, does not count
-    fn containers(&self) -> Result<BTreeMap<String, Found>> {
+    pub fn containers(&self, owner: &Owner) -> Result<BTreeMap<String, Found>> {
         let form = format!("--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}");
         let out = podman_out(
-            ["ps", "-a", &self.filter(), &form],
-            &format!("cannot list the containers of '{}'", self.name),
+            [
+                "ps",
+                "-a",
+                &format!("--filter=label={PROJECT}={}", owner.name),
+                &form,
+            ],
+            &format!("cannot list the containers of '{}'", owner.name),
         )?;
         let mut all = BTreeMap::new();
         for l in out.lines() {
             if let [name, state, config] = l.split('|').collect::<Vec<_>>()[..]
                 && let Some(role) = [AGENT, PROXY]
                     .into_iter()
-                    .find(|r| self.container(r) == name)
+                    .find(|r| owner.container(r) == name)
             {
                 let f = Found {
                     running: state == "running",
@@ -587,14 +654,10 @@ impl App {
 
     // --- steps ---
 
-    /// The name of a container that is not checked yet
-    fn unchecked(&self, role: &str) -> String {
-        format!("{}.new", self.container(role))
-    }
-
-    /// Removes what a `create` left that a signal or a crash ended
-    fn remove_unchecked(&self, role: &str) -> Result<()> {
-        let new = self.unchecked(role);
+    /// Removes what a `create` of container `name` left that a signal or a crash
+    /// ended: a container that is not checked yet
+    pub fn remove_unchecked(&self, name: &str) -> Result<()> {
+        let new = unchecked(name);
         let what = format!("cannot remove {new}");
         podman_out(["rm", "--force", "--volumes", "--ignore", &new], &what).map(|_| ())
     }
@@ -604,29 +667,33 @@ impl App {
     /// `old`, the container with that name, stays until then, so that a failure
     /// costs nothing
     fn create(&mut self, spec: &Spec, old: bool) -> Result<()> {
-        self.remove_unchecked(spec.role)?;
+        let name = spec.name();
+        self.remove_unchecked(&name)?;
         let made = self.create_checked(spec);
         if made.is_err() {
             // the error of the creation says more than one of this
-            let _ = self.remove_unchecked(spec.role);
+            let _ = self.remove_unchecked(&name);
         }
         made?;
         if old {
-            self.remove(spec.role, None)?;
+            self.remove(&name, None)?;
         }
-        let (name, new) = (self.container(spec.role), self.unchecked(spec.role));
-        podman_out(["rename", &new, &name], &format!("cannot create {name}"))?;
+        podman_out(
+            ["rename", &unchecked(&name), &name],
+            &format!("cannot create {name}"),
+        )?;
         self.ui.ok(&name, "Created", "");
         Ok(())
     }
 
     fn create_checked(&self, spec: &Spec) -> Result<()> {
-        let (name, new) = (self.container(spec.role), self.unchecked(spec.role));
+        let name = spec.name();
+        let new = unchecked(&name);
         let mut args: Vec<String> = vec!["create".into(), format!("--name={new}")];
         for (label, value) in [
-            (PROJECT, self.name.as_str()),
+            (PROJECT, spec.owner.name.as_str()),
             (ROLE, spec.role),
-            (ROOT, &self.root),
+            (ROOT, &spec.owner.root),
             (CONFIG, &spec.hash()),
             ("sbxctr.image", &spec.reference),
             (CA, &ca::dir()),
@@ -634,6 +701,8 @@ impl App {
             args.push(format!("--label={label}={value}"));
         }
         args.extend(spec.options());
+        let joined = spec.joined.iter();
+        args.extend(joined.map(|(net, ip)| format!("--network={net}:ip={ip}")));
         // the reference keeps the name of the image in ps; the check compares its ID
         args.push("--".into());
         args.push(spec.reference.clone());
@@ -656,30 +725,27 @@ impl App {
         Ok(())
     }
 
-    fn remove(&mut self, role: &str, timeout: Option<u64>) -> Result<()> {
-        let name = self.container(role);
-        self.stop_one(role, timeout)?;
+    pub fn remove(&mut self, name: &str, timeout: Option<u64>) -> Result<()> {
+        self.stop_one(name, timeout)?;
         podman_out(
-            ["rm", "--force", "--volumes", &name],
+            ["rm", "--force", "--volumes", name],
             &format!("cannot remove {name}"),
         )?;
-        self.ui.ok(&name, "Removed", "");
+        self.ui.ok(name, "Removed", "");
         Ok(())
     }
 
-    fn stop_one(&mut self, role: &str, timeout: Option<u64>) -> Result<()> {
-        let name = self.container(role);
-        self.ui.working(&name, "Stopping", "");
+    pub fn stop_one(&mut self, name: &str, timeout: Option<u64>) -> Result<()> {
+        self.ui.working(name, "Stopping", "");
         let mut args = vec!["stop".to_string()];
         args.extend(timeout.map(|t| format!("--time={t}")));
-        args.push(name.clone());
+        args.push(name.into());
         podman_out(&args, &format!("cannot stop {name}")).map(|_| ())
     }
 
-    fn start_one(&mut self, role: &str) -> Result<()> {
-        let name = self.container(role);
-        podman_out(["start", &name], &format!("cannot start {name}"))?;
-        self.ui.ok(&name, "Started", "");
+    pub fn start_one(&mut self, name: &str) -> Result<()> {
+        podman_out(["start", name], &format!("cannot start {name}"))?;
+        self.ui.ok(name, "Started", "");
         Ok(())
     }
 
@@ -688,25 +754,24 @@ impl App {
         match found {
             Some(f) if f.config == spec.hash() && !force => {
                 if f.running {
-                    self.ui.ok(&self.container(spec.role), "Running", "");
+                    self.ui.ok(&spec.name(), "Running", "");
                     return Ok(());
                 }
             }
             _ => self.create(spec, found.is_some())?,
         }
-        self.start_one(spec.role)
+        self.start_one(&spec.name())
     }
 
     /// Polls the health of the proxy before the agent is used, for at most
     /// proxy_timeout seconds
-    fn wait_proxy(&mut self) -> Result<()> {
+    pub fn wait_proxy(&mut self, name: &str) -> Result<()> {
         let limit = self.rt.proxy_timeout;
         let deadline = sys::now() + limit as i64;
-        let name = self.container(PROXY);
-        self.ui.working(&name, "Waiting", "until it is healthy");
+        self.ui.working(name, "Waiting", "until it is healthy");
         loop {
-            if sys::capture(podman(["healthcheck", "run", &name]))?.code == 0 {
-                self.ui.ok(&name, "Healthy", "");
+            if sys::capture(podman(["healthcheck", "run", name]))?.code == 0 {
+                self.ui.ok(name, "Healthy", "");
                 return Ok(());
             }
             if sys::now() >= deadline {
@@ -756,24 +821,28 @@ impl App {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
-        let at = self.networks()?;
-        let proxy = self.proxy_spec(proxy, &at, files)?;
+        let owner = self.owner();
+        self.network(&owner, PROXY)?;
+        let at = self.network(&owner, AGENT)?;
         let agent = self.agent_spec(agent, &at)?;
-        let found = self.containers()?;
+        let mut proxy = self.proxy_spec(owner.clone(), proxy, files);
+        proxy.joined = vec![(owner.container(AGENT), at.proxy)];
+        let found = self.containers(&owner)?;
         // the mounted files are read at each start of the container, so other files
         // on the disk can be in use although the settings are the same
         let same = found.get(PROXY).is_some_and(|f| f.config == proxy.hash())
-            && files.in_place(&self.root);
+            && files.in_place(&owner.files);
         if !same {
             self.ready_proxy_files(files, &proxy)?;
         }
         self.ensure(&proxy, found.get(PROXY), !same)?;
-        self.wait_proxy()?;
+        self.wait_proxy(&proxy.name())?;
+        self.join(&proxy.name(), &owner.container(AGENT), at.proxy)?;
         self.ensure(&agent, found.get(AGENT), false)
     }
 
     pub fn containers_start(&mut self) -> Result<()> {
-        let found = self.containers()?;
+        let found = self.containers(&self.owner())?;
         for role in [PROXY, AGENT] {
             if !found.contains_key(role) {
                 return Err(fail_hint(
@@ -782,20 +851,22 @@ impl App {
                 ));
             }
         }
-        self.start_one(PROXY)?;
-        self.wait_proxy()?;
-        self.start_one(AGENT)
+        let proxy = self.container(PROXY);
+        self.start_one(&proxy)?;
+        self.wait_proxy(&proxy)?;
+        self.start_one(&self.container(AGENT))
     }
 
     /// The agent ends first, so that its last requests still reach the proxy
     pub fn containers_stop(&mut self) -> Result<()> {
-        let found = self.containers()?;
+        let found = self.containers(&self.owner())?;
         for role in [AGENT, PROXY] {
             // also one that Podman lists as exited: it can be between two restarts
             if let Some(f) = found.get(role) {
-                self.stop_one(role, None)?;
+                let name = self.container(role);
+                self.stop_one(&name, None)?;
                 if f.running {
-                    self.ui.ok(&self.container(role), "Stopped", "");
+                    self.ui.ok(&name, "Stopped", "");
                 }
             }
         }
@@ -803,14 +874,16 @@ impl App {
     }
 
     pub fn containers_down(&mut self, timeout: Option<u64>) -> Result<()> {
-        let found = self.containers()?;
+        let owner = self.owner();
+        let found = self.containers(&owner)?;
         for role in [AGENT, PROXY] {
+            let name = owner.container(role);
             if found.contains_key(role) {
-                self.remove(role, timeout)?;
+                self.remove(&name, timeout)?;
             }
-            self.remove_unchecked(role)?;
+            self.remove_unchecked(&name)?;
         }
-        self.remove_networks()
+        self.remove_networks(&owner)
     }
 
     pub fn containers_ps(&self) -> Result<()> {
@@ -820,7 +893,8 @@ impl App {
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
     pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
-        let found = self.containers()?;
+        let owner = self.owner();
+        let found = self.containers(&owner)?;
         if found.is_empty() {
             return Err(fail_hint(
                 format!("container {} does not exist", self.container(PROXY)),
@@ -828,10 +902,14 @@ impl App {
             ));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
-        let spec = self.proxy_spec(image, &self.networks()?, files)?;
+        self.network(&owner, PROXY)?;
+        let at = self.network(&owner, AGENT)?;
+        let mut spec = self.proxy_spec(owner.clone(), image, files);
+        spec.joined = vec![(owner.container(AGENT), at.proxy)];
         self.ready_proxy_files(files, &spec)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.wait_proxy()
+        self.wait_proxy(&spec.name())?;
+        self.join(&spec.name(), &owner.container(AGENT), at.proxy)
     }
 
     /// Restarts the running proxies that use this CA, of all projects, which keeps the containers and
@@ -889,12 +967,18 @@ mod tests {
 
     fn spec() -> Spec {
         Spec {
+            owner: Owner {
+                name: "d".into(),
+                root: "/d".into(),
+                files: "/d/sbx-local".into(),
+            },
             role: AGENT,
             image: "id".into(),
             reference: "r:1".into(),
             uid: 1000,
             keep_id: true,
             networks: vec![("d.agent".into(), Some(Ipv4Addr::new(10, 89, 1, 3)))],
+            joined: Vec::new(),
             memory: &[],
             env: vec![("A", "b c".into())],
             binds: Vec::new(),
@@ -960,6 +1044,13 @@ mod tests {
         let mut s = spec();
         s.reference = "r:2".into();
         assert_eq!(first, s.hash());
+        // nor does another agent that uses the proxy
+        s.joined
+            .push(("e.agent".into(), Ipv4Addr::new(10, 89, 2, 2)));
+        assert_eq!(first, s.hash());
+        let two = GOOD.replace(r#""d.agent":{}"#, r#""d.agent":{},"e.agent":{}"#);
+        assert!(broken_walls(&s, &two).is_empty());
+        assert_eq!(broken_walls(&s, GOOD), ["its networks are 'd.agent'"]);
     }
 
     #[test]
