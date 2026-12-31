@@ -125,23 +125,37 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
 @test "AD-102 claude works with a token that the agent does not have" {
   "$SBXCTR" up
   start_stub
-  run ! grep -r "$SECRET" "$XDG_CONFIG_HOME" .
-  # the stub is no API, so only the request counts
-  run agent claude -p hi
+  # the stub is no API, so only the first request counts; claude would try again
+  podman exec -d "$P.agent" timeout 50 claude -p hi
+  local i
+  for ((i = 0; i < 80; i++)); do
+    [ -z "$(logins /v1/messages)" ] || break
+    sleep 0.5
+  done
   [ "$(logins /v1/messages)" = "[\"Authorization\", \"Bearer $SECRET\"]" ]
   # another allowed host gets no login at all
   agent curl -sS -m 20 -H 'Authorization: Bearer own' https://github.com/other >/dev/null
   podman logs "$P.stub" 2>/dev/null | grep -qF '"path": "/other"'
   [ -z "$(logins /other)" ]
+}
 
+@test "AD-102 the token is nowhere in the agent, nor on the disk or in a log" {
+  "$SBXCTR" up
+  run ! grep -r "$SECRET" "$XDG_CONFIG_HOME" .
   # neither in the environment, nor in a command line, nor in a file
   run -0 agent printenv CLAUDE_CODE_OAUTH_TOKEN
   [ "$output" = sk-ant-oat01-sbxctr-dummy ]
   podman exec -d "$P.agent" sleep 300
   run -0 agent sh -c 'cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" "\n"'
   [[ $output == *sbxctr-dummy* && $output != *"$SECRET"* ]]
-  run podman exec "$P.agent" grep -rlsF "$SECRET" / --exclude-dir=proc --exclude-dir=sys
-  [ -z "$output" ]
+  # the files of the image are older than the token; the key of the tool is there
+  # to show that the search finds something
+  local find='find / \( -path /proc -o -path /sys \) -prune -o -type f -mmin -10 -exec grep -lsF -- "$1" {} +'
+  run podman exec "$P.agent" sh -c "$find" - hasCompletedOnboarding
+  [[ $output == */home/vscode/.claude.json* ]]
+  # stdout has the files, stderr the folders that the agent cannot open
+  run --separate-stderr podman exec "$P.agent" sh -c "$find" - "$SECRET"
+  [ -z "$output" ] || { echo "found in: $output" >&2; return 1; }
   [[ $(podman inspect "$P.agent") != *"$SECRET"* && $(podman inspect "$P.agent") != */run/tokens* ]]
   [[ $(podman inspect "$P.proxy") != *"$SECRET"* ]]
   run ! grep -F "$SECRET" <<<"$(podman logs "$P.proxy" 2>&1)"
@@ -165,24 +179,38 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
   [ "$output" = 0 ]
 }
 
-@test "AD-102 the tokens stay over a restart, and come back after stop, start, and proxy-restart" {
+# The proxy waits up to 15 s for open connections when it stops, so these tests
+# have few requests before a stop, and one stop each
+
+@test "AD-102 the tokens stay over a restart of the proxy" {
   "$SBXCTR" up
-  start_stub
   [ "$(asked)" = 1 ]
   "$SBXCTR" up
   [ "$(asked)" = 1 ]
   podman restart "$P.proxy" >/dev/null
   timeout 30 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$P.proxy"
+  start_stub
   [[ $(ask /restart) == *200 ]]
+  [ "$(logins /)" = "[\"Authorization\", \"Bearer $SECRET\"]" ]
   "$SBXCTR" up
   [ "$(asked)" = 1 ]
+}
 
+@test "AD-102 the tokens come back after stop and start" {
+  "$SBXCTR" up
   "$SBXCTR" stop
   "$SBXCTR" start
   [ "$(asked)" = 2 ]
+  start_stub
   [[ $(ask /start) == *200 ]]
+  [ "$(logins /)" = "[\"Authorization\", \"Bearer $SECRET\"]" ]
+}
+
+@test "AD-102 the tokens come back after proxy-restart" {
+  "$SBXCTR" up
   "$SBXCTR" proxy-restart
-  [ "$(asked)" = 3 ]
+  [ "$(asked)" = 2 ]
+  start_stub
   [[ $(ask /new) == *200 ]]
   [ "$(logins /)" = "[\"Authorization\", \"Bearer $SECRET\"]" ]
 }

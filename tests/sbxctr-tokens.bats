@@ -405,11 +405,13 @@ refused() {
 @test "TK-14 on a terminal, the token is not shown, and Ctrl-C leaves a usable terminal" {
   local py=$TMP/term.py
   cat >"$py" <<'PY'
-import fcntl, os, pty, select, subprocess, sys, termios, time
+import fcntl, os, pty, select, signal, subprocess, sys, termios, time
 hang, keys = sys.argv[1], sys.argv[2].encode().decode("unicode_escape").encode()
 main, term = pty.openpty()
 def own_terminal():
     os.setsid()
+    # a job in the background, as in CI, ignores INT, and its children too
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 env = dict(os.environ, **({"STUB_AGE_HANG": "1"} if hang == "hang" else {}))
 p = subprocess.Popen([os.environ["SCRIPT"], "config", "tokens", "claude"],

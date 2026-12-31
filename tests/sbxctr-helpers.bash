@@ -965,9 +965,11 @@ STUB
   # its "encrypted" file is a first line with the key, then the text
   cat >"$1/age" <<'STUB'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "${BASH_SOURCE[0]%/*}/_stublib.bash"
 [ "${1-}" != --version ] || { echo v1.2.1; exit 0; }
 echo "age $*" >>"$STUB_LOG"
-[ -z "${STUB_AGE_HANG-}" ] || { stty -echo </dev/tty; echo 'Enter passphrase:' >/dev/tty; exec sleep 60; }
+[ -z "${STUB_AGE_HANG-}" ] || { stty -echo </dev/tty; echo 'Enter passphrase:' >/dev/tty; exec "$REAL_SLEEP" 60; }
 key=passphrase
 all="$* "
 [[ $all != *" -i "* ]] || { key=${all#*-i }; key=$(<"${key%% *}"); }
