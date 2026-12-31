@@ -429,7 +429,7 @@ refused() {
   # a path does not lead out of the folder
   ln -s nowhere "$USERDIR/x.toml"
   run -2 --separate-stderr "$SCRIPT" cred disable ../x
-  [[ $stderr == *'error: a credential is a name, not a path'* ]]
+  [[ $stderr == *'error: cred disable: a credential is a name, not a path'* ]]
   [ -L "$USERDIR/x.toml" ]
   own mine a.example.org
   cp "$AVAILABLE/mine.toml" "$ENABLED/"
