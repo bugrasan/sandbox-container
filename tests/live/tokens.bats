@@ -36,7 +36,7 @@ setup_file() {
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CERTS/ca.key" -out "$CERTS/ca.pem" \
     -days 2 -config "$CERTS/ca.cnf" -extensions ca 2>/dev/null
   openssl req -new -newkey rsa:2048 -nodes -keyout "$CERTS/stub.key" \
-    -out "$CERTS/stub.csr" -subj /CN=stub -config "$CERTS/ca.cnf" 2>/dev/null
+    -out "$CERTS/stub.csr" -subj "/CN=$API" -config "$CERTS/ca.cnf" 2>/dev/null
   openssl x509 -req -in "$CERTS/stub.csr" -CA "$CERTS/ca.pem" -CAkey "$CERTS/ca.key" \
     -CAcreateserial -out "$CERTS/stub.pem" -days 2 -extfile "$CERTS/stub.ext" 2>/dev/null
   chmod 644 "$CERTS"/*
@@ -69,9 +69,12 @@ teardown_file() {
 setup() {
   P=${NAME}x$BATS_TEST_NUMBER SECRET=sk-ant-oat01-secret$RANDOM$RANDOM
   export AGE_LOG=$BATS_TEST_TMPDIR/age.log PATH=$BATS_FILE_TMPDIR/bin:$PATH
+  # Podman reads its own config from there too
+  local config=${XDG_CONFIG_HOME:-$HOME/.config}/containers
   export XDG_CONFIG_HOME=$BATS_TEST_TMPDIR/xdg
   : >"$AGE_LOG"
   mkdir -p "$XDG_CONFIG_HOME/sbxctr"
+  [ ! -e "$config" ] || ln -s "$config" "$XDG_CONFIG_HOME/containers"
   cp -R "$BATS_FILE_TMPDIR/project" "$BATS_TEST_TMPDIR/project"
   cd "$BATS_TEST_TMPDIR/project" || return
   printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n[tokens]\nuse = ["claude"]\nidentity = "%s"\n' \

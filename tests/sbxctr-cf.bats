@@ -91,6 +91,9 @@ KEY_TABLE=(
   'allowed_hosts|none|user,project|proxy|the list of the proxy image|hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none'
   'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
   'squid_file|SBXCTR_SQUID_FILE|user,project|proxy||own squid.conf that replaces the one of the proxy image; you are responsible for its rules'
+  'use|none|user,project|tokens||services that get a login of yours from the proxy, as a list: "claude", or a file services/<name>.toml next to the user config'
+  "file|SBXCTR_TOKENS_FILE|user,project|tokens|~/.config/sbxctr/tokens.age|age file with the tokens; 'config tokens <service>' writes it"
+  'identity|SBXCTR_TOKENS_IDENTITY|user,project|tokens||file with your age key for the token file (empty: a passphrase)'
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table
@@ -136,6 +139,10 @@ gen_body() {
       printf '# %s\n#mounts = [".claude:/home/vscode/.claude"]\n' "$help"
       continue
     fi
+    if [ "$name" = use ]; then
+      printf '# %s\n#use = ["claude"]\n' "$help"
+      continue
+    fi
     # AD-99: the list of the proxy image, ready to be changed
     if [ "$name" = allowed_hosts ]; then
       local image=$BATS_TEST_DIRNAME/../images/proxy
@@ -179,7 +186,7 @@ expected_gen() {
       "# The folder that holds this file is the project root; the key name in [project] is the project name" \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
-  local sec secs=(project agent proxy)
+  local sec secs=(project agent proxy tokens)
   [ "$1" != user ] || secs=(user "${secs[@]}")
   for sec in "${secs[@]}"; do
     printf '\n[%s]\n' "$sec"
@@ -302,7 +309,7 @@ expected_gen() {
   write_proj '[project]' 'runtime = podman'
   cd "$TMP"
   local v
-  for v in show path gen keys validate mounts ca; do
+  for v in show path gen keys validate mounts ca tokens; do
     run --separate-stderr "$SCRIPT" config "$v" --bogus -h
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
@@ -326,6 +333,7 @@ expected_gen() {
     'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
     'mounts|config mounts [--update|--force] [--diff]|Merge the folders of mnt-home/ into mounts of sbxctr.toml.'
     'ca|config ca [--replace]|Show the CA of the proxy, and create a missing one.'
+    'tokens|config tokens <service>|Set the token of a service in the age file of [tokens].'
   )
   for row in "${rows[@]}"; do
     # the usage text of gen holds '|', so split off verb and description
@@ -364,7 +372,7 @@ expected_gen() {
 
 @test "OUT-04 H-10 every config command lists --console" {
   local v
-  for v in show path gen keys validate mounts ca; do
+  for v in show path gen keys validate mounts ca tokens; do
     run "$SCRIPT" config "$v" -h
     output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')" ||
       { echo "config $v: $output" >&2; return 1; }
@@ -470,7 +478,7 @@ multiline_detail() {
 
 @test "H-03 config help lines have at most 80 columns" {
   local v line
-  for v in "" show path gen keys validate mounts ca; do
+  for v in "" show path gen keys validate mounts ca tokens; do
     run "$SCRIPT" config $v -h
     while IFS= read -r line; do
       # the two path lines of the group help may be longer

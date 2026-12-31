@@ -507,7 +507,7 @@ plain_installed() {
   before=$(tree_sum "$TMP")
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
-    "config validate -h" "config mounts -h" "config ca -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
+    "config validate -h" "config mounts -h" "config ca -h" "config tokens -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
     "dk -h" "docker -h" "shadow -h" "diff -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
@@ -665,6 +665,7 @@ Commands:
   validate  check the config, base, shadows, and mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
+  tokens    set the token of a service, such as claude, in the age file
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -884,12 +885,14 @@ EOF
   check_cmd_help 'config ca' 'config ca [--replace]' \
     'Show the CA of the proxy, and create a missing one.' \
     '--replace|make a new CA, valid for 100 days' "$CONSOLE_OPT"
+  check_cmd_help 'config tokens' 'config tokens <service>' \
+    'Set the token of a service in the age file of [tokens].' "$CONSOLE_OPT"
 }
 
 @test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow keep "config mounts" "config ca" "config gen" "config validate" \
+  for words in init update shadow keep "config mounts" "config ca" "config tokens" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
     "pm test" "pm up"; do
@@ -910,7 +913,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow keep "config mounts" "config ca" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update shadow keep "config mounts" "config ca" "config tokens" "config validate" install doctor "config show" "config path" "config keys" \
     build up ps stop start down proxy-restart test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
     "pm test"; do
@@ -1015,7 +1018,7 @@ all_help_calls() {
   for c in build up ps stop start down proxy-restart test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
-  for c in show path gen keys validate mounts ca; do
+  for c in show path gen keys validate mounts ca tokens; do
     printf '%s\n' "config $c -h" "cf $c --help" "help config $c" "help cf $c"
   done
 }
