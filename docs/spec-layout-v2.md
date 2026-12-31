@@ -450,14 +450,14 @@ The minimum version of Podman:
     | step 5: duplicate or nested entries | `remove one of them` |
     | step 6: a permission is listed twice | `remove one of them` |
     | the config file: an unknown section or key | HN-08 |
-    | the config file: a duplicate section or key | `remove one of them` |
+    | the config file: not valid TOML | `correct this line; text is in double quotes, and a file has each section and each key once` |
     | the config file: `[user]` in the project file, or a key of the other file | `move it to <user file>`; `put it in <user file>`, `put it in the sbxctr.toml of the project` |
     | the config file: a key in a wrong section | `move it to [<section>]` |
     | step 5: a source or target that is no plain relative path | `correct the <source or target> path of this entry` |
     | step 5: a line that is not checked | `write it as '- "../mnt-home/<path>:/home/vscode/<path>"', or check it by hand` |
     | step 6: IV-03 | `make it a folder of its own` |
 
-  - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`
+  - an error text that only states the rule it breaks, such as `value must not be a list`, has a hint too, such as `write one value in double quotes`
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
 - CM-10 `doctor` warns when the host Git is older than 2.48 (`worktree.useRelativePaths` needs 2.48; WS-04)
 - CM-11 A project name belongs to one folder at a time (O93, O94, AD-78). Before a command acts on containers, `sbxctr` checks that the containers of `<name>` were started from `<root>`:

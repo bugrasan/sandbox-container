@@ -61,7 +61,7 @@ The section of a key says its scope (`docs/spec-toml-config.md`, S13):
 - `[user]` in the project file prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
 - An unknown section prints a warning and skips every key until the next valid header; several in one file share one warning, and so do unknown keys; the sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
 - A key before the first section header prints a warning and is skipped
-- A section that appears twice in one file prints a warning; its keys are still read
+- A section or key that appears twice in one file is a syntax error
 
 ### Keys
 
@@ -126,17 +126,12 @@ mounts = [
 ]
 ```
 
-### TOML subset
+### TOML syntax
 
-- Blank lines and full-line `#` comments; a trailing `# comment` after a value, outside quotes
-- Headers `[name]` and `[name.sub]`, with optional spaces inside the brackets
-- `key = value` with optional spaces around `=`; bare keys `[a-z][a-z0-9_]*`
-- Basic strings `"..."` with the escapes `\\`, `\"`, `\t`, `\n`, and `\r`
-- Literal strings `'...'`, no escapes
-- Integers and the booleans `true` and `false`; they are stored as their text
-- Lists of strings for the key `mounts`, on one or several lines; any other key with a list gives the warning `value must not be a list`
-- Not supported, with a warning `<file>:<n>: <reason>`: inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
-- A key repeated in the same section of the same file keeps the first value and prints a warning
+- The files are [TOML](https://toml.io); everything that TOML allows is accepted, for example `agent.image = "..."` instead of a line below `[agent]`
+- A file that is not valid TOML stops every command that reads it, also `down`: `<file>:<n>: invalid TOML: <reason>`. The most common cause is text without quotes, such as `runtime = podman`
+- Only `mounts` takes a list of strings; any other key with a list gives the warning `value must not be a list`
+- Whole numbers and the booleans `true` and `false` are stored as their text; a value of another type gives a warning, and the key is skipped
 - A value of `code_dir` or `install_dir` that starts with `~/` (or is exactly `~`) starts at your home folder, in a config file and in the environment
 - `sbxctr` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine

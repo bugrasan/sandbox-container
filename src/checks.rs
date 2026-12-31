@@ -388,7 +388,8 @@ impl App {
             }
         }
         // without the values of sbxctr.toml the checks would report wrong problems
-        if !a.user && !self.root.is_empty() && sys::is_readable(self.project_file()) {
+        let usable = |f: &str| config::parse(f, Scope::Project).is_ok();
+        if !a.user && !self.root.is_empty() && usable(&self.project_file()) {
             self.enter_project()?;
             self.need_base()?;
             self.validate_project()?;

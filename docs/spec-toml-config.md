@@ -35,7 +35,7 @@ The parser accepts exactly these sections:
 - Both files may hold every section; the file scope of a key (S3) decides which file may hold the key
 - Any other section name prints a warning and skips every key until the next valid header; all unknown sections of a file are one warning (HN-08 of `docs/spec-layout-v2.md`)
 - A key before the first section header prints a warning and is skipped
-- A section that appears twice in one file prints a warning; keys in the repeated section are still read, and a key repeated in the same section and file is a duplicate (S4)
+- A section or key that appears twice in one file is a syntax error (S4)
 
 ## S3 – keys
 
@@ -102,27 +102,21 @@ Names follow the subject (`docs/spec-gh-token-broker.md` CFG-24, AD-38): `broker
 - The key table in `sbxctr.sh` holds name, file scope, allowed sections, default, and explanation in one place; `config gen`, `config keys`, `config show`, `config validate`, the project file template, and the parser all read it
 - List-like values (`aliases`) stay strings with comma-separated items (`aliases = "sc,sbx"`; item rules in `docs/spec-cli.md`, OP-12 and IM-06); a code comment at the value parser marks where TOML arrays go when a key needs them
 
-## S4 – TOML subset
+## S4 – TOML
 
-Accepted:
-- blank lines and full-line `#` comments
-- trailing `# comment` after a value, outside quotes
-- headers `[name]` and `[name.sub]`, with optional spaces inside the brackets
-- `key = value` with optional spaces around `=`; bare keys `[a-z][a-z0-9_]*`
-- values:
-  - basic strings `"…"` with the escapes `\\`, `\"`, `\t`, `\n`, `\r`
-  - literal strings `'…'`, no escapes
-  - integers `[+-]?[0-9]+` (stored as their text)
-  - booleans `true` and `false` (stored as their text)
+The crate `toml_edit` reads the whole file (AD-101), so everything that TOML allows is accepted: for example dotted and quoted keys, inline tables, and strings of several lines.
 
-Rejected with a warning `<file>:<n>: <reason>` and a hint that says how to write it; the line is skipped:
-- arrays `[…]`, with the reason `arrays are not supported yet`
-- inline tables `{…}`
-- multiline strings `"""` and `'''`
-- dotted or quoted keys
-- unquoted values other than integers and booleans (for example `runtime = podman`), with the reason `value must be quoted` and the hint `put the value in double quotes`
-- unterminated strings and any other text that does not match
-- a key repeated in the same section of the same file (the first value stays)
+A file that is not valid TOML gives no value at all, for example with `runtime = podman`, a string without its end, or a section or key that appears twice:
+
+- a command that needs its values stops with `<file>:<n>: invalid TOML: <reason of the crate>`, because it would run with wrong settings; this holds for `down` too
+- `config validate` reports it as an `Error` line, and skips the project checks when it is `sbxctr.toml`
+- the hint says to correct the line
+
+Valid TOML with a wrong meaning gives a warning `<file>:<n>: <reason>` with a hint; the key is skipped, and the others stay (AD-08):
+
+- an unknown section or key, or a key in a wrong section or file (S13)
+- a value that is no string, whole number, or boolean: `value must be text, a whole number, true, or false`; whole numbers and booleans are stored as their text
+- a list for a key that takes none (`value must not be a list`), another value for a key that takes a list (`value must be a list`), or a list with other items than strings of one line
 
 A config file that the user cannot read is an error with the hint `make it readable for your user, for example 'chmod u+r <file>'`:
 
@@ -187,14 +181,14 @@ Both have a header, then a body; the bodies differ by file scope (S3).
 User file header (two lines):
 
 ```toml
-# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
+# sbxctr config file (user); parsed, never sourced; TOML (see INSTRUCTIONS.md)
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default
 ```
 
 Project file header (three lines):
 
 ```toml
-# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
+# sbxctr project root marker and project config; parsed, never sourced; TOML (see INSTRUCTIONS.md)
 # The folder that holds this file is the project root; the key name in [project] is the project name
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default
 ```

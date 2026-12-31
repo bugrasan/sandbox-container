@@ -407,10 +407,6 @@ pub fn overlaps(a: &str, b: &str) -> bool {
     within(a, b) || within(b, a)
 }
 
-pub fn is_readable(p: impl AsRef<Path>) -> bool {
-    fs::File::open(p).is_ok()
-}
-
 /// True when both paths are the same folder or file
 pub fn same_file(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
     match (fs::metadata(a), fs::metadata(b)) {

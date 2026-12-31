@@ -2,11 +2,12 @@
 //! reader, and the generated templates
 
 use std::collections::HashMap;
+use std::ops::Range;
 
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{Document, Item, TableLike, Value};
 use toml_writer::{ToTomlValue, TomlStringBuilder};
 
-use crate::sys::{self, VERSION, env, home, re};
+use crate::sys::{self, VERSION, env, home};
 
 pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
 /// S13.1: [user] only in the user file, the others in both files
@@ -316,44 +317,68 @@ pub struct Parsed {
     pub warnings: Vec<Warning>,
 }
 
-/// S13.1: the user cannot read the file; the hint of the error
-pub struct Unreadable(pub String);
+/// Why nothing of a file can be used
+pub enum Problem {
+    /// S13.1: the user cannot read it; the hint of the error
+    Unreadable(String),
+    /// S4: it is not valid TOML
+    Syntax(Warning),
+}
 
-/// Reads config file `file`. toml_edit parses each statement on its own, so one
-/// wrong line gives a warning and the other settings stay (AD-08); only a list
-/// can take several lines
-pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Unreadable> {
+/// Reads config file `file` (S4). A file that is not valid TOML gives no value at
+/// all; an unknown key or a value of a wrong type gives a warning, and the others
+/// stay (AD-08)
+pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Problem> {
     if !sys::is_file(file) {
         return Ok(Parsed::default());
     }
     let text = sys::read(file).map_err(|_| {
-        Unreadable(format!(
+        Problem::Unreadable(format!(
             "make it readable for your user, for example 'chmod u+r {file}'"
         ))
     })?;
     let mut r = Reader {
         file,
+        text: &text,
         scope,
         out: Parsed::default(),
-        section: Section::None,
     };
-    let mut seen = Vec::new();
+    let doc = Document::parse(text.as_str()).map_err(|e| {
+        let reasons: Vec<&str> = e.message().lines().collect();
+        Problem::Syntax(Warning {
+            place: format!("{file}:{}", r.line(e.span())),
+            text: format!("invalid TOML: {}", reasons.join(", ")),
+            hint: "correct this line; text is in double quotes, and a file has each section and each key once".into(),
+        })
+    })?;
     // each kind is one warning at the place of its first (HN-08)
     let (mut bad_sections, mut bad_keys) = (Unknown::default(), Unknown::default());
-    let lines: Vec<&str> = text.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let n = statement_lines(&lines[i..]);
-        r.statement(
-            i + 1,
-            lines[i..i + n].join("\n").trim_start(),
-            &mut seen,
-            &mut bad_sections,
-            &mut bad_keys,
-        );
-        i += n;
-    }
     let run = crate::app::prog();
+    for (name, item) in doc.iter() {
+        let n = r.line_of(doc.as_table(), name);
+        let known = SECTIONS.into_iter().find(|s| *s == name);
+        match (item.as_table_like(), known) {
+            (Some(_), Some("user")) if scope == Scope::Project => r.warn(
+                n,
+                "[user] is allowed in the user file only",
+                format!("move it to {}", user_file()),
+            ),
+            (Some(keys), Some(section)) => {
+                for (name, item) in keys.iter() {
+                    r.key(r.line_of(keys, name), section, name, item, &mut bad_keys);
+                }
+            }
+            (Some(_), None) => bad_sections.add(&mut r, n, format!("[{name}]")),
+            _ if item.is_array_of_tables() => {
+                bad_sections.add(&mut r, n, format!("[[{name}]]"));
+            }
+            _ => r.warn(
+                n,
+                format!("key '{name}' before the first section header"),
+                format!("move it below the header of its section; see '{run} config keys'"),
+            ),
+        }
+    }
     bad_sections.fill(
         &mut r,
         "sections",
@@ -369,30 +394,6 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Unreadable> {
         &format!("see '{run} config keys' for the valid keys, or remove the unknown key"),
     );
     Ok(r.out)
-}
-
-/// The number of lines of the statement that starts at the first line: more than
-/// one for a list that ends on a later line. A list without an end is one line, so
-/// that the lines below it still count
-fn statement_lines(lines: &[&str]) -> usize {
-    let first = lines[0].trim_start();
-    let list = !first.starts_with(['#', '['])
-        && first
-            .split_once('=')
-            .is_some_and(|(_, v)| v.trim_start().starts_with('['));
-    if !list {
-        return 1;
-    }
-    let ends = |n: &usize| lines[..*n].join("\n").parse::<DocumentMut>().is_ok();
-    (1..=lines.len()).find(ends).unwrap_or(1)
-}
-
-enum Section {
-    /// Before the first header
-    None,
-    Known(&'static str),
-    /// The keys of an unknown section, or of [user] in a project file
-    Skip,
 }
 
 /// The unknown sections or keys of a file with their lines
@@ -438,9 +439,9 @@ impl Unknown {
 
 struct Reader<'a> {
     file: &'a str,
+    text: &'a str,
     scope: Scope,
     out: Parsed,
-    section: Section,
 }
 
 impl Reader<'_> {
@@ -453,89 +454,26 @@ impl Reader<'_> {
         });
     }
 
-    fn statement(
+    /// The line where a part of the file starts
+    fn line(&self, span: Option<Range<usize>>) -> usize {
+        let start = span.map_or(0, |s| s.start).min(self.text.len());
+        let before = &self.text.as_bytes()[..start];
+        before.iter().filter(|b| **b == b'\n').count() + 1
+    }
+
+    fn line_of(&self, table: &dyn TableLike, name: &str) -> usize {
+        self.line(table.get_key_value(name).and_then(|(k, _)| k.span()))
+    }
+
+    /// Takes the key `name` of a known section
+    fn key(
         &mut self,
         n: usize,
-        line: &str,
-        seen: &mut Vec<&'static str>,
-        bad_sections: &mut Unknown,
+        section: &'static str,
+        name: &str,
+        item: &Item,
         bad_keys: &mut Unknown,
     ) {
-        if line.is_empty() || line.starts_with('#') {
-            return;
-        }
-        if line.starts_with('[') {
-            let Some(sec) = header(line) else {
-                // the header without a comment behind it
-                let shown = re!(r"^\[[^\]#]*\]+")
-                    .find(line)
-                    .map_or(line.trim_end(), |m| m.as_str());
-                bad_sections.add(self, n, shown.to_string());
-                self.section = Section::Skip;
-                return;
-            };
-            if self.scope == Scope::Project && sec == "user" {
-                self.warn(
-                    n,
-                    "[user] is allowed in the user file only",
-                    format!("move it to {}", user_file()),
-                );
-                self.section = Section::Skip;
-                return;
-            }
-            if seen.contains(&sec) {
-                self.warn(
-                    n,
-                    format!("section [{sec}] appears twice"),
-                    "remove one of them",
-                );
-            }
-            seen.push(sec);
-            self.section = Section::Known(sec);
-            return;
-        }
-        let Some((name, rest)) = line
-            .split_once('=')
-            .map(|(k, v)| (k.trim_end(), v))
-            .filter(|(k, _)| !k.is_empty())
-        else {
-            self.warn(
-                n,
-                "expected 'key = value' or a section header",
-                "correct the line, or put a # in front to make it a comment",
-            );
-            return;
-        };
-        let section = match self.section {
-            Section::Skip => return,
-            Section::Known(s) => Some(s),
-            Section::None => None,
-        };
-        let run = crate::app::prog();
-        if !re!("^[a-z][a-z0-9_]*$").is_match(name) {
-            if name.contains(['.', '"', '\'']) {
-                self.warn(
-                    n,
-                    "dotted or quoted keys are not supported",
-                    "write the plain key below the header of its section",
-                );
-            } else {
-                self.warn(
-                    n,
-                    format!("invalid key '{name}'"),
-                    format!("see '{run} config keys' for the valid keys, or remove the line"),
-                );
-            }
-            return;
-        }
-        let Some(section) = section else {
-            self.warn(
-                n,
-                format!("key '{name}' before the first section header"),
-                format!("move it below the header of its section; see '{run} config keys'"),
-            );
-            return;
-        };
         let rows: Vec<&Key> = KEYS.iter().filter(|k| k.name == name).collect();
         let Some(first) = rows.first() else {
             bad_keys.add(self, n, format!("'{name}'"));
@@ -572,15 +510,7 @@ impl Reader<'_> {
             return;
         };
         let id = format!("{section}.{name}");
-        if self.out.values.contains_key(&id) {
-            self.warn(
-                n,
-                format!("duplicate key '{name}' in [{section}]; the first value stays"),
-                "remove one of them",
-            );
-            return;
-        }
-        match value(rest, key.is_list()) {
+        match value(item, key.is_list()) {
             Err((text, hint)) => {
                 if key.is_list() {
                     self.out.broken.push(id);
@@ -603,51 +533,11 @@ fn user_file() -> String {
     sys::real(&user_config_path())
 }
 
-/// The known section that header line `line` names
-fn header(line: &str) -> Option<&'static str> {
-    let doc: DocumentMut = line.parse().ok()?;
-    let (name, item) = doc.iter().next()?;
-    // [a.b] has a subtable, and [[a]] is an array
-    item.as_table().filter(|t| t.is_empty())?;
-    SECTIONS.into_iter().find(|s| *s == name)
-}
-
-/// The value from the text after '=', or the problem with its hint. A list
-/// becomes one item per line
-fn value(text: &str, list: bool) -> Result<String, (&'static str, &'static str)> {
-    let t = text.trim_start();
-    if list != t.starts_with('[') && !t.is_empty() && !t.starts_with('#') {
-        return Err(match list {
-            true => (
-                "value must be a list",
-                "write the items in double quotes between [ and ], separated by commas",
-            ),
-            false => (
-                "value must not be a list",
-                "write one value in double quotes",
-            ),
-        });
-    }
-    if t.starts_with("\"\"\"") || t.starts_with("'''") {
-        return Err((
-            "multiline strings are not supported",
-            "write the value in one line, in double quotes",
-        ));
-    }
-    if t.starts_with('{') {
-        return Err((
-            "inline tables are not supported",
-            "write each key on its own line below a section header",
-        ));
-    }
-    let doc = format!("v = {t}").parse::<DocumentMut>();
-    match doc
-        .as_ref()
-        .ok()
-        .and_then(|d| d.get("v"))
-        .and_then(Item::as_value)
-    {
-        Some(Value::Array(a)) => {
+/// The value of a key as text, or the problem with its hint. A list becomes one
+/// item per line
+fn value(item: &Item, list: bool) -> Result<String, (&'static str, &'static str)> {
+    match item.as_value() {
+        Some(Value::Array(a)) if list => {
             let items: Option<Vec<&str>> = a.iter().map(Value::as_str).collect();
             match items {
                 Some(v) if !v.iter().any(|s| s.contains('\n')) => Ok(v.join("\n")),
@@ -657,41 +547,21 @@ fn value(text: &str, list: bool) -> Result<String, (&'static str, &'static str)>
                 )),
             }
         }
-        _ if list && t.starts_with('[') => Err((
-            "the list is not valid",
-            "put each item in double quotes, separate them by commas, and end the list with ]",
+        _ if list => Err((
+            "value must be a list",
+            "write the items in double quotes between [ and ], separated by commas",
+        )),
+        Some(Value::Array(_)) => Err((
+            "value must not be a list",
+            "write one value in double quotes",
         )),
         Some(Value::String(s)) => Ok(s.value().clone()),
         Some(Value::Integer(i)) => Ok(i.value().to_string()),
         Some(Value::Boolean(b)) => Ok(b.value().to_string()),
-        _ => Err(string_problem(t)),
-    }
-}
-
-/// Says what is wrong with a value that toml_edit refuses or that is no string,
-/// whole number, or boolean
-fn string_problem(t: &str) -> (&'static str, &'static str) {
-    let Some(quote) = t.chars().next().filter(|c| "'\"".contains(*c)) else {
-        return match t.is_empty() || t.starts_with('#') {
-            true => ("missing value", "add a value, or remove the line"),
-            false => ("value must be quoted", "put the value in double quotes"),
-        };
-    };
-    let whole = if quote == '"' {
-        re!(r#"^"(?:[^"\\]|\\.)*""#)
-    } else {
-        re!("^'[^']*'")
-    };
-    match whole.find(t) {
-        None => ("unterminated string", "add the closing quote"),
-        Some(m) if !re!(r"^\s*(#.*)?$").is_match(&t[m.end()..]) => (
-            "unexpected text after the string",
-            "remove the text behind the closing quote, or start it with #",
-        ),
-        Some(_) => (
-            "invalid escape in string",
-            r"use \\ for a backslash, or put the value in single quotes",
-        ),
+        _ => Err((
+            "value must be text, a whole number, true, or false",
+            "put the value in double quotes",
+        )),
     }
 }
 
@@ -740,7 +610,7 @@ fn body(scope: Scope, values: &Values) -> String {
 }
 
 pub fn user_template() -> String {
-    "# sbxctr config file (user); parsed, never sourced; TOML subset (see INSTRUCTIONS.md)\n\
+    "# sbxctr config file (user); parsed, never sourced; TOML (see INSTRUCTIONS.md)\n\
      # Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default\n"
         .to_string()
         + &body(Scope::User, &Values::new())
@@ -748,7 +618,7 @@ pub fn user_template() -> String {
 
 /// The project file with `values` as active lines
 pub fn project_template(values: &Values) -> String {
-    "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)\n\
+    "# sbxctr project root marker and project config; parsed, never sourced; TOML (see INSTRUCTIONS.md)\n\
      # The folder that holds this file is the project root; the key name in [project] is the project name\n\
      # Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default\n"
         .to_string()
@@ -766,73 +636,116 @@ mod tests {
         parse(f.to_str().unwrap(), scope).ok().unwrap()
     }
 
+    /// The line and the text of the error of a file that is not valid TOML
+    fn broken(text: &str) -> (String, String) {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("f");
+        std::fs::write(&f, text).unwrap();
+        match parse(f.to_str().unwrap(), Scope::Project) {
+            Err(Problem::Syntax(w)) => (line_in(&w).into(), w.text),
+            _ => panic!("not an error: {text}"),
+        }
+    }
+
+    fn line_in(w: &Warning) -> &str {
+        w.place.rsplit(':').next().unwrap()
+    }
+
     #[test]
-    fn values_of_the_subset() {
-        assert_eq!(value(r#" "a\"b\\c" # x"#, false), Ok(r#"a"b\c"#.into()));
-        assert_eq!(value(" 'C:\\x'", false), Ok("C:\\x".into()));
-        assert_eq!(value(" 42", false), Ok("42".into()));
-        assert_eq!(value("true", false), Ok("true".into()));
-        for (text, problem) in [
-            ("podman", "value must be quoted"),
-            ("1.5", "value must be quoted"),
-            ("", "missing value"),
-            ("# x", "missing value"),
-            ("\"a", "unterminated string"),
-            ("'a' b", "unexpected text after the string"),
-            (r#""a\q""#, "invalid escape in string"),
-            ("[1]", "value must not be a list"),
-            ("{a=1}", "inline tables are not supported"),
+    fn every_way_to_write_a_key_is_the_same() {
+        for text in [
+            "[agent]\nimage = \"i\" # x\nmounts = [\"a\", 'b']\n",
+            "[agent]\n\"image\" = '''i'''\nmounts = [\n  \"a\", # x\n  'b',\n]\n",
+            "agent.image = \"\"\"\ni\"\"\"\nagent.mounts = [\"a\", \"b\"]\n",
+            "agent = { image = \"i\", mounts = [\"a\", \"b\"] }\n",
+            "\u{feff}[ agent ]\r\nimage = \"\\u0069\"\r\nmounts = [\"a\", \"b\"]\r\n",
         ] {
-            assert_eq!(value(text, false).unwrap_err().0, problem, "{text}");
+            let p = parsed(text, Scope::Project);
+            assert!(p.warnings.is_empty(), "{text}");
+            assert_eq!(p.values["agent.image"], "i", "{text}");
+            assert_eq!(p.values["agent.mounts"], "a\nb", "{text}");
+        }
+        let p = parsed(
+            "[proxy]\nproxy_timeout = 1_00\npull_policy = true\n",
+            Scope::Project,
+        );
+        assert_eq!(p.values["proxy.proxy_timeout"], "100");
+        assert_eq!(p.values["proxy.pull_policy"], "true");
+    }
+
+    #[test]
+    fn a_file_that_is_not_toml_gives_no_value() {
+        for (text, line) in [
+            ("[project]\n\nruntime = podman\n", "3"),
+            ("[agent]\nimage = \"a\nmounts = []\n", "2"),
+            ("[agent]\nimage =\n", "2"),
+            ("[agent]\nimage = \"a\" b\n", "2"),
+            ("[agent]\nimage = \"a\\q\"\n", "2"),
+            ("[agent]\nimage = \"a\"\nimage = \"b\"\n", "3"),
+            ("[agent]\n[proxy]\n[agent]\n", "3"),
+            ("[agent]\nnonsense\n", "2"),
+            ("[agent\n", "1"),
+        ] {
+            let (place, reason) = broken(text);
+            println!("{text:?} -> {place}: {reason}");
+            assert_eq!(place, line, "{text}");
+            assert!(reason.starts_with("invalid TOML: "), "{reason}");
+            assert!(!reason.contains('\n'), "{reason}");
         }
     }
 
     #[test]
-    fn a_list_can_take_several_lines() {
-        let p = parsed(
-            "[agent]\nmounts = [\n  \"a:b\", # x\n  'c',\n]\ngit_author = \"host\"\n",
-            Scope::Project,
-        );
-        assert!(p.warnings.is_empty());
-        assert_eq!(p.values["agent.mounts"], "a:b\nc");
-        assert_eq!(p.values["agent.git_author"], "host");
-        for (text, problem) in [
-            ("mounts = \"a\"", "value must be a list"),
-            (
-                "mounts = [1]",
-                "the items of the list must be strings of one line",
-            ),
-            ("mounts = [\"a\"", "the list is not valid"),
-            ("mounts =", "missing value"),
-        ] {
-            // the settings below a wrong list stay
-            let p = parsed(
-                &format!("[agent]\n{text}\ngit_author = \"host\"\n"),
-                Scope::Project,
-            );
-            assert_eq!(p.warnings[0].text, problem, "{text}");
-            assert_eq!(p.values["agent.git_author"], "host");
-            assert_eq!(p.broken, ["agent.mounts"]);
-        }
-    }
-
-    #[test]
-    fn a_wrong_line_keeps_the_other_settings() {
-        let p = parsed(
-            "[project]\nname = demo\nruntime = \"docker\"\nruntime = \"x\"\n[nope]\na = 1\n",
-            Scope::Project,
-        );
-        assert_eq!(p.values.get("project.runtime").unwrap(), "docker");
-        let texts: Vec<&str> = p.warnings.iter().map(|w| w.text.as_str()).collect();
+    fn a_wrong_key_or_value_keeps_the_other_settings() {
+        let text = r#"stray = 1
+[project]
+bogus = 1
+runtime = 1.5
+"base_ref" = ["x"]
+image = "i"
+[nope]
+a = 1
+[[many]]
+[agent]
+mounts = "a"
+git_author = "host"
+[agent.sub]
+x = 1
+[user]
+hints = "off"
+"#;
+        let p = parsed(text, Scope::Project);
+        let good = Values::from([("agent.git_author".into(), "host".into())]);
+        assert_eq!(p.values, good);
+        assert_eq!(p.broken, ["agent.mounts"]);
+        let all: Vec<(&str, &str)> = p
+            .warnings
+            .iter()
+            .map(|w| (line_in(w), w.text.as_str()))
+            .collect();
+        // a warning about several lines names them itself
+        let file = p.warnings[1].place.as_str();
         assert_eq!(
-            texts,
+            all,
             [
-                "value must be quoted",
-                "duplicate key 'runtime' in [project]; the first value stays",
-                "unknown section [nope]; skipping its keys"
+                ("1", "key 'stray' before the first section header"),
+                (file, "unknown keys 'bogus' (line 3), 'sub' (line 13)"),
+                ("4", "value must be text, a whole number, true, or false"),
+                ("5", "value must not be a list"),
+                ("6", "'image' is not a key of [project]"),
+                (
+                    file,
+                    "unknown sections [nope] (line 7), [[many]] (line 9); skipping their keys"
+                ),
+                ("11", "value must be a list"),
+                ("15", "[user] is allowed in the user file only"),
             ]
         );
-        assert!(p.warnings[2].place.ends_with(":5"));
+        let p = parsed("[agent]\nmounts = [1]\n", Scope::Project);
+        assert_eq!(
+            p.warnings[0].text,
+            "the items of the list must be strings of one line"
+        );
+        assert_eq!(p.broken, ["agent.mounts"]);
     }
 
     #[test]

@@ -81,7 +81,7 @@ opt_line() {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] " ]
-  file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
+  file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
   file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
@@ -1012,12 +1012,13 @@ active_once() {
   [ -f "$TMP/quoted dir/demo/sbx-base/MANIFEST" ]
 }
 
-@test "S4 an unquoted string value warns and is skipped" {
+@test "S4 init stops before any change when the user file is not valid TOML" {
   unset SBXCTR_CODE_DIR
   write_conf '[user]' "code_dir = $TMP/fromfile"
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
-  [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: "*"value must be quoted"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "sbxctr.sh: error: $CONF:2: invalid TOML: "* ]]
+  [ ! -e "$TMP/c" ]
 }
 
 @test "S4 ~/ and ~ expand to HOME" {
@@ -1064,10 +1065,10 @@ active_once() {
   stderr_has_line '  # a local checkout works as well:'
 }
 
-@test "S4 CF-07 unknown keys and malformed lines warn on stderr and are skipped" {
+@test "S4 CF-07 unknown keys and values of a wrong type warn on stderr and are skipped" {
   unset SBXCTR_CODE_DIR
   write_conf '# comment' '   # indented comment' '' '[user]' \
-    "code_dir = \"$TMP/fromfile\"" 'bogus = 1' 'not a pair' \
+    "code_dir = \"$TMP/fromfile\"" 'bogus = 1' 'aliases = 1.5' \
     '[bogus]' 'code_dir = "/elsewhere"'
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
