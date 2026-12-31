@@ -19,7 +19,7 @@ TD-10 is a workaround for an upstream defect and links it.
 - Untested: no container engine was available
 - Decision: [AD-05](arch-decisions.md#ad-05--docker-uid-mapping-via-build-arguments-that-remap-vscode)
 
-## TD-02 – the mounts parser checks only one-line short-syntax entries
+## TD-02 – the mounts parser checks only one-line short-syntax entries (resolved)
 
 - `sbxctr` reads the effective `compose.mounts.yaml` (`sbx-local/` or `sbx-base/`) line by line, without a YAML parser, so that `config mounts` keeps your comments and the commented examples
 - It checks only lines of the form `- "../mnt-home/<S>:/home/vscode/<T>"`, with an optional mode and trailing comment
@@ -27,6 +27,7 @@ TD-10 is a workaround for an upstream defect and links it.
 - In those lines it only finds `../mnt-home/<X>` and `/home/vscode/<Y>` by pattern: `--update` adds no duplicate of `X`, and a repeated or nested `Y` is an error
 - The checks ignore commented entry lines; `config mounts` uses them only to find a line to uncomment
 - Decision: [AD-02](arch-decisions.md#ad-02--localcomposemountsyaml-as-a-compose-override-with-one-line-entries)
+- Resolved in version 11: the mounts are a TOML list, and an entry of another form is an error (AD-97)
 
 ## TD-03 – local copies of templates need a manual merge (resolved)
 
@@ -44,12 +45,13 @@ TD-10 is a workaround for an upstream defect and links it.
 - Workaround for the user: give the second project another name (`init --name`)
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
 
-## TD-05 – `socket` uses an unpinned image tag
+## TD-05 – `socket` uses an unpinned image tag (resolved)
 
 - `sbx-base/compose.yaml` pulls `docker.io/library/debian:trixie-slim` by tag at `pm up`, without the proxy; `IMAGES.lock` never holds it
 - The container runs as root with `CHOWN`, so a changed image runs with those rights
 - Fix: pin a digest (`debian:trixie-slim@sha256:<digest>`) and update it on purpose
 - Decision: [AD-17](arch-decisions.md#ad-17--containers-named-nameservice-and-a-minimal-socket-owner-image)
+- Resolved in version 11: there is no `socket` container (AD-97)
 
 ## TD-06 – `gh-test-install.sh` runs the unpinned Homebrew installer
 
@@ -106,29 +108,32 @@ TD-10 is a workaround for an upstream defect and links it.
 - Fix: add a `linux-arm64:unit` cell when an arm64-only defect shows up
 - Decision: [AD-51](arch-decisions.md#ad-51--gh-test-splits-cells-into-unit-and-e2e-cells)
 
-## TD-12 – the invariant check misses bind-backed named volumes (F5)
+## TD-12 – the invariant check misses bind-backed named volumes (F5) (resolved)
 
 - `up` and `config validate` check only `services.agent.volumes[]` entries of type `bind` against `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config (IV-01 in `spec-layout-v2.md`)
 - A named volume whose `driver_opts` bind a host path (`type: none`, `o: bind`, `device: <path>`) mounts that path too, and the check does not follow it
 - Why accepted: only a shadow that you write yourself can add such a volume; the agent can never write a shadow (LY-05), so the check guards against mistakes, not against the agent
 - Fix: resolve the named volumes of the agent and check their `device` as a bind source
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+- Resolved in version 11: there are no compose files, and no file can add a mount, a volume, or an image (AD-97)
 
-## TD-13 – the invariant check ignores `volumes_from` (F6)
+## TD-13 – the invariant check ignores `volumes_from` (F6) (resolved)
 
 - `volumes_from` gives the agent every mount of another service or container, but the check reads only the agent's own `volumes[]`
 - A self-written shadow could so mount `sbx-local/` into the agent through another service
 - Why accepted: the same reason as TD-12; no base compose file uses `volumes_from`
 - Fix: fail the check when `services.agent.volumes_from` is set, or check the mounts of the named services
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+- Resolved in version 11: there are no compose files, and no file can add a mount, a volume, or an image (AD-97)
 
-## TD-14 – `IMAGES.lock` ignores a literal image in a shadowed `compose.yaml` (F7)
+## TD-14 – `IMAGES.lock` ignores a literal image in a shadowed `compose.yaml` (F7) (resolved)
 
 - `init` and `update` take each image from the `image` key or the published default, not from the compose files (IM-04 and IL-01 in `spec-layout-v2.md`)
 - A shadowed `compose.yaml` that names a literal image in place of `${SBX_<IMAGE>_IMAGE:-...}` is not seen by them, so the lock pins the default image, not the literal one
 - Why accepted: the generated override sets the image of each service as the last file of `COMPOSE_FILE` (BI-03), so the `image` key, not a literal in a shadow, is the way to change an image
 - Workaround: set `image` in `[agent]`, `[proxy]`, or `[broker]` instead of a literal in the shadow
 - Decision: [AD-75](arch-decisions.md#ad-75--copilot-review-findings-on-pr-52-second-round)
+- Resolved in version 11: there are no compose files, and no file can add a mount, a volume, or an image (AD-97)
 
 ## TD-15 – `images.yaml` falls back to the parent of head on an API error (F8)
 

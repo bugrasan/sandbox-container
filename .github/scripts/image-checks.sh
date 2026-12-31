@@ -62,13 +62,10 @@ version_gt() {
   return 1
 }
 
-# The major that the compose file at head references for image $1 (IM-02),
-# from the default of ${SBX_<IMAGE>_IMAGE:-<repo>/sbx-<image>:<major>}
-compose_major() {
-  local f=sbx-base/compose.yaml
-  [[ $1 != broker ]] || f=sbx-base/compose.broker.yaml
-  git show "$head:$f" 2>/dev/null |
-    sed -n "s|.*/sbx-$1:\\([0-9][0-9]*\\)}.*|\\1|p" | head -n 1
+# The major that src/config.rs at head names as the default of image $1 (IM-02)
+default_major() {
+  git show "$head:src/config.rs" 2>/dev/null |
+    sed -n "s|.*\"ghcr.io/[^\"]*/sbx-$1:\\([0-9][0-9]*\\)\".*|\\1|p" | head -n 1
 }
 
 if [[ $list_changed == true ]]; then
@@ -87,8 +84,6 @@ error() {
 for img in "${images[@]}"; do
   new=$(version_at "$img" "$head")
   old=$(version_at "$img" "$base")
-  cf=sbx-base/compose.yaml
-  [[ $img != broker ]] || cf=sbx-base/compose.broker.yaml
   if [[ -z $new ]]; then
     error "$img: images/$img/VERSION is missing or empty"
     continue
@@ -106,13 +101,15 @@ for img in "${images[@]}"; do
       echo "$img: VERSION ${old:-none} -> $new"
     fi
   fi
-  # AC8: the compose default must name the major of the VERSION at head
-  major=$(compose_major "$img")
+  # nothing starts the broker any more (AD-97)
+  [[ $img != broker ]] || continue
+  # AC8: the default of sbxctr must name the major of the VERSION at head
+  major=$(default_major "$img")
   if [[ -z $major ]]; then
-    error "$img: $cf has no reference sbx-$img:<major>}"
+    error "$img: src/config.rs has no default sbx-$img:<major>"
   elif [[ $major != "${new%%.*}" ]]; then
     error "$img: VERSION $new has major ${new%%.*}," \
-      "but $cf references sbx-$img:$major"
+      "but src/config.rs names sbx-$img:$major"
   fi
 done
 

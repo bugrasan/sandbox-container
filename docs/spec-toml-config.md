@@ -1,5 +1,7 @@
 # Spec – TOML config files (sbxctr.sh version `5-toml_conf`)
 
+> **Version 11 (AD-97):** `sbxctr` makes the containers itself. Rules here about compose files, `COMPOSE_FILE`, the `socket` container, the token broker (`[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, `--revoke-grace`), `sbx-local/compose.mounts.yaml`, and `--unsafe` describe version 10 and no longer hold. The rules that replace them are CT, WS-06, and IV in `docs/spec-layout-v2.md`. Isolation 13 removes the old text.
+
 This spec is the single source of truth for the switch from `KEY=value` config files to TOML.
 For version 8, section S13 replaces the sections, keys, env names, precedence, and generated bodies of S2, S3, S5, S6, S9, and S12; the parser rules of S1, S4, S7, and S8 stay.
 It is a hard break: there is no migration and no support for the old format or the old file names.
@@ -329,6 +331,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `relative_worktrees` | project | user, project | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
 | `down_now_timeout` | project | user, project | `3` | seconds per container for `down --now`, 1 to 3600 |
 | `working_dir` | agent | project | empty | the agent's working directory, inside /workspaces (empty: the image default) |
+| `mounts` | agent | project | empty | files and folders of `mnt-home/` in the agent: a list of `"<source>:/home/vscode/<target>[:<mode>]"` (WS-06) |
 | `git_author` | agent | user, project | `none` | git identity in the agent: none, host (your global git identity), or app |
 | `git_app_name` | agent | user, project | empty | git author name when `git_author` is app |
 | `git_app_email` | agent | user, project | empty | git author email when `git_author` is app |

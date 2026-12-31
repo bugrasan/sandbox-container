@@ -68,8 +68,6 @@ Sandbox (see '$p help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs [broker] enabled)
-  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Config (see '$p help config'):
@@ -178,7 +176,7 @@ assert_getopt_failure() {
     assert_getopt_failure sbxctr.sh || { echo "args: $args" >&2; return 1; }
   done
   [ ! -e "$HOME/code" ]
-  no_compose_call
+  no_change
 }
 
 @test "PR-03 the script runs 'getopt -T' first and passes on exit status 4" {
@@ -282,7 +280,7 @@ assert_getopt_failure() {
   assert_usage_error "unknown command 'bogus'" ""
   run --separate-stderr "$SCRIPT" bogus -h
   assert_usage_error "unknown command 'bogus'" ""
-  no_compose_call
+  no_change
 }
 
 @test "OP-09 the removed names are plain unknown commands" {
@@ -313,7 +311,7 @@ assert_getopt_failure() {
 @test "V7-01 every dispatch word is accepted" {
   local w
   for w in help init update shadow diff exec keep doctor completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart broker-restart broker-check test; do
+    build up ps stop start down proxy-restart test; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -323,13 +321,13 @@ assert_getopt_failure() {
   write_conf '[user]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
+  for c in build up ps stop start down proxy-restart test; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
     [[ "$output" == "Usage: sbxctr.sh $c"* ]]
   done
-  no_compose_call
+  no_change
 }
 
 # --- ER: messages ---
@@ -516,7 +514,7 @@ plain_installed() {
     [ -z "$stderr" ]
   done
   [ "$(tree_sum "$TMP")" = "$before" ]
-  no_compose_call
+  no_change
 }
 
 @test "OP-06 EX-03 -h after the first operand of exec belongs to the command" {
@@ -577,7 +575,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" "pm broker-restart" "pm broker-check" doctor \
+  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" doctor \
     "config keys" "config show" "config path" "config validate" "config mounts" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -586,7 +584,7 @@ plain_installed() {
       { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$output" ]
   done
-  no_compose_call
+  no_change
 }
 
 @test "OP-11 exclusive options fail together and name both" {
@@ -622,7 +620,7 @@ plain_installed() {
     assert_output_is <<'EOF'
 Usage: sbxctr pm <command> [options]            alias: podman
 
-Run the sandbox with rootless Podman and docker-compose.
+Run the sandbox with rootless Podman.
 Each command also works at top level: sbxctr up, sbxctr ps, ...
 The top-level form follows the runtime key (podman or docker).
 
@@ -634,15 +632,10 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs [broker] enabled)
-  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
-  --unsafe       up: start despite failed invariant checks
-  --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
-  --revoke-grace up, start, broker-restart: old-token grace, seconds
   --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
@@ -669,8 +662,8 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, shadows, mounts, and broker settings
-  mounts    generate or merge sbx-local/compose.mounts.yaml
+  validate  check the config, base, shadows, and mounts
+  mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -678,7 +671,7 @@ Options:
   --dry-run    gen: print the template to stdout; write nothing
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
-  --update     mounts: merge new mount folders into the file (default)
+  --update     mounts: add new sources, and remove missing ones (default)
   -h, --help   show this help
 
 Read commands (show, path, validate) default to both scopes.
@@ -768,21 +761,21 @@ CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
     '--images|only sbx-local/IMAGES.lock, for the installed base' \
     '-y, --yes|apply the changes without the question' \
     '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
-  check_cmd_help exec 'exec [--service agent|proxy|broker] [--] [<command>...]' \
+  check_cmd_help exec 'exec [--service agent|proxy] [--] [<command>...]' \
     'Run a command in a running container of this project (default: bash).' \
-    '--service <name>|service: agent (default), proxy, or broker' \
+    '--service <name>|service: agent (default) or proxy' \
     '--|end of options; the rest is the command'
 }
 
 @test "H-08 the exec help matches the spec example word for word" {
   run_help exec -h
   assert_output_is <<'EOF'
-Usage: sbxctr exec [--service agent|proxy|broker] [--] [<command>...]
+Usage: sbxctr exec [--service agent|proxy] [--] [<command>...]
 
 Run a command in a running container of this project (default: bash).
 
 Options:
-  --service <name>          service: agent (default), proxy, or broker
+  --service <name>          service: agent (default) or proxy
   --                        end of options; the rest is the command
   -h, --help                show this help
 
@@ -882,9 +875,9 @@ EOF
     'Check the config files; in a project also base, shadows, and mounts.' \
     "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
-    'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
-    '--update|merge new mount folders into the file (default)' \
-    '--force|overwrite an existing target; keep a backup' \
+    'Merge the folders of mnt-home/ into mounts of sbxctr.toml.' \
+    '--update|add new sources, and remove missing ones (default)' \
+    '--force|make the list new; keep a backup' \
     '--diff|print a diff; write nothing' "$CONSOLE_OPT"
 }
 
@@ -894,7 +887,7 @@ EOF
   for words in init update shadow keep "config mounts" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" build up ps stop start down proxy-restart \
-    broker-restart broker-check "pm test" "pm up"; do
+    "pm test" "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
@@ -913,9 +906,9 @@ EOF
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
   for words in init update shadow keep "config mounts" "config validate" install doctor "config show" "config path" "config keys" \
-    build up ps stop start down proxy-restart broker-restart broker-check test \
+    build up ps stop start down proxy-restart test \
     "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
-    "pm broker-restart" "pm broker-check" "pm test"; do
+    "pm test"; do
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
@@ -955,73 +948,39 @@ hint: see 'sbxctr.sh help'" ]
 hint: set SBXCTR_CONSOLE to auto, tty, or plain" ]
 }
 
-# Option lines of H-10 for the broker run options
-RT_OPT='--max-runtime <dur>|broker run time, this run only (e.g. 2h)'
-GRACE_OPT='--revoke-grace <sec>|seconds to keep the old token, this run only'
+# Option line of --now (V7-07)
 NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
-
-# Checks the help of broker-check (H-08, H-09): usage $2, two description
-# lines, no option but --console and -h, and the exit code footer; $1: the typed words
-check_broker_check_help() {
-  local form
-  for form in "$1 -h" "$1 --help" "help $1"; do
-    run_help $form
-    [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr $2" ] || { echo "$form: $output" >&2; return 1; }
-    output_has_line 'Check the broker, the token, and gh in the agent (needs [broker] enabled).'
-    output_has_line 'Report only; exit 1 if a check fails.'
-    [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | grep -c '^  ')" -eq 2 ]
-    output_has_line '  --console <form>          output form: auto, tty, or plain'
-    output_has_line '  -h, --help                show this help'
-    [ "$(tail -n 1 <<<"$output")" = 'Exit codes: 0 ok, 1 error, 2 usage' ]
-  done
-}
-
-@test "H-08 H-09 H-10 help of broker-check and pm broker-check" {
-  check_broker_check_help 'pm broker-check' 'pm broker-check'
-  check_broker_check_help broker-check broker-check
-}
-
-# Option line of --unsafe (V7-07)
-UNSAFE_OPT='--unsafe|start despite failed invariant checks'
 
 @test "H-08 H-09 H-10 V7-06 help of the pm commands" {
   # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
   check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
     '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help 'pm up' 'pm up [--build] [--unsafe] [options]' 'Start the sandbox.' \
-    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help 'pm up' 'pm up [--build]' 'Start the sandbox.' \
+    '--build|build the images first' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.' "$CONSOLE_OPT"
-  check_cmd_help 'pm start' 'pm start [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help 'pm start' 'pm start' \
+    'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help 'pm broker-restart' \
-    'pm broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
-    "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
   check_cmd_help build 'build [--pull]' 'Build the local images.' \
     '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help up 'up [--build] [--unsafe] [options]' 'Start the sandbox.' \
-    '--build|build the images first' "$UNSAFE_OPT" "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help up 'up [--build]' 'Start the sandbox.' \
+    '--build|build the images first' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
   check_cmd_help stop stop 'Stop the containers.' "$CONSOLE_OPT"
-  check_cmd_help start 'start [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Start stopped containers.' "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
+  check_cmd_help start 'start' \
+    'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help proxy-restart proxy-restart \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help broker-restart \
-    'broker-restart [--max-runtime <dur>] [--revoke-grace <sec>]' \
-    'Restart the token broker and load the GitHub App key (needs [broker] enabled).' \
-    "$RT_OPT" "$GRACE_OPT" "$CONSOLE_OPT"
   check_cmd_help test test 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
@@ -1031,11 +990,11 @@ UNSAFE_OPT='--unsafe|start despite failed invariant checks'
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--unsafe] [options]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
@@ -1048,7 +1007,7 @@ all_help_calls() {
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
     'help shadow' 'help diff' 'shadow -h' 'diff -h'
-  for c in build up ps stop start down proxy-restart broker-restart broker-check test; do
+  for c in build up ps stop start down proxy-restart test; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate mounts; do
@@ -1119,7 +1078,7 @@ CHILD
   run_help config
   run_help config mounts -h
   run_help pm up -h
-  no_compose_call
+  no_change
 }
 
 # --- H-11: help topics ---

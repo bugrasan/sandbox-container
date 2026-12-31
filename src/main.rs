@@ -1,13 +1,12 @@
-//! sbxctr manages sandbox projects: a hardened agent container with a proxy and
-//! an optional GitHub token broker. See docs/port-map.md for the modules
+//! sbxctr manages sandbox projects: a hardened agent container with a proxy. See
+//! docs/port-map.md for the modules
 
 mod app;
 mod base;
-mod broker;
 mod checks;
 mod cli;
-mod compose;
 mod config;
+mod container;
 mod doctor;
 mod error;
 mod images;

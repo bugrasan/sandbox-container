@@ -80,7 +80,7 @@ opt_line() {
 @test "V7-14 S13.5 the project file has the header, four sections, and loads cleanly" {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] [broker] " ]
+  [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] " ]
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
   file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
@@ -123,7 +123,6 @@ opt_line() {
 }
 
 @test "V7-14 CM-09 a new project passes config validate" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$PROJ"
@@ -958,7 +957,7 @@ active_once() {
   active_once name 'name = "demo"'
   # each active key stays in its section, below its explanation
   [ "$(grep -E '^(\[|[a-z])' "$PROJ/sbxctr.toml" | sed 's/ = .*//' | tr '\n' ' ')" = \
-    "[project] name base_repo base_ref relative_worktrees [agent] working_dir [proxy] [broker] " ]
+    "[project] name base_repo base_ref relative_worktrees [agent] working_dir [proxy] " ]
   [ "$(grep -B1 '^base_ref = ' "$PROJ/sbxctr.toml" | head -n 1)" = '# branch, tag, or full commit hash of base_repo' ]
 }
 
@@ -1639,7 +1638,6 @@ Next steps:
 }
 
 @test "V7-14 S1 a project made by --here is found from its folders" {
-  [ -n "$REAL_COMPOSE" ] || skip "docker-compose not installed"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$HERE/mnt-workspaces/project"
@@ -1663,7 +1661,7 @@ Next steps:
   local img ref
   {
     echo '# sbxctr image lock'
-    for img in agent proxy broker; do
+    for img in agent proxy; do
       ref=ghcr.io/bugrasan/sbx-$img:$(head -n 1 "$HERE/sbx-base/images/$img/VERSION")
       printf 'SBX_%s_IMAGE\t%s\t%s@%s\n' "${img^^}" "$ref" "${ref%:*}" "$(stub_digest "$ref")"
     done
@@ -1711,7 +1709,7 @@ Next steps:
   output_has_status "sbx-base/ Exists v8"
   [[ $output != *IMAGES.lock* ]]
   [ ! -e "$HERE/sbx-local/IMAGES.lock" ]
-  no_compose_call
+  no_change
   # a lock without its base stays as it is
   chmod -R u+w "$HERE/sbx-base"
   rm -r "$HERE/sbxctr.toml" "$HERE/sbx-base"

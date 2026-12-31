@@ -1665,7 +1665,7 @@ Consequences:
 - The tokens survive a restart of the proxy; after a stop they are gone. An import while the proxy is stopped has no effect and reports no error, so the proxy must run first
 - The helper knows only the host, so a `squid.conf` with tokens must first refuse requests without TLS (`http_access deny !CONNECT !https`); else `http://<host>/` would send the token unencrypted
 - Besides `/tmp`, `/dev/shm` must be writable: without it, Squid does not start
-- With `--userns keep-id:uid=13,gid=13`, the file in the archive belongs to user 0 of Podman's namespace, which is user 13 in the proxy
+- The file in the archive belongs to user 13; with `--userns keep-id:uid=13,gid=13`, which only krun needs, to user 0 of Podman's namespace
 - While a new file arrives, a request can be refused for a moment
 - In krun, the token helper needs `--annotation krun.use_passt=1` and `passt` on the host: Squid connects to such a helper over TCP on the loopback address, which fails with the default network of krun. A new token is seen there after up to 5 seconds
 - The three runtimes container, gVisor, and krun were checked by hand with this image; `tests/live/proxy-image.bats` covers the normal container
@@ -1689,3 +1689,31 @@ Consequences:
 - A comment `/gh-test` still runs the scripts of `main` (GitHub rule)
 - The weekly rebuild runs only on the default branch (GitHub rule), so the images of `feat/rust-port` get fixes of their base images only by a dispatch: `gh workflow run images.yaml --ref feat/rust-port`
 - Amends G7 of AD-26
+
+## AD-97 – `sbxctr` makes the containers itself, with the Podman CLI
+
+Context:
+- Version 11 runs the agent in a container, in gVisor, or in a microVM; the API that compose uses ignores the runtime, the CLI honors it
+- Compose files that a user can shadow needed a check of the merged result, a way around that check (`--unsafe`), and an entry format that compose applied unchecked
+
+Decision:
+- `src/container.rs` holds the settings of both containers, and `podman create` gets them as arguments; no file can change them (IV-01)
+- `podman inspect` must show these settings before a container gets its name; else it is removed (IV-02)
+- Labels name the project, the role, and a hash of the settings and the image ID; `up` makes a container new only when the hash changed
+- The home mounts are the list `[agent] mounts` in `sbxctr.toml`, with source and target; `config mounts` maintains it
+- The proxy keeps an unprivileged UID on the host; only the agent is mapped to the user
+- The digest of an image comes from Podman's API socket, asked with a few lines of Rust instead of a new host program or a crate with an async runtime
+- The token broker is switched off: its Rust code and its tests are gone, and tokens come back as a function of the proxy (AD-95)
+- There is no migration: old compose files, `[broker]`, and containers of version 10 get no special treatment
+
+Rejected:
+- Docker-compatible API: ignores the runtime
+- A temporary link between agent and proxy until Isolation 03: work for a state that is never released
+
+Consequences:
+- The host needs neither `docker-compose` nor `age`
+- Between Isolation 02 and 03 the agent has no network, so this state is not for use
+- `up --unsafe` is gone, as there is nothing left to skip
+- A container of another tool with the name `<name>.agent` or `<name>.proxy` makes `podman create` fail; `sbxctr` does not touch it
+- `socat` leaves the proxy image (2.1.0); the agent image keeps it and the client of the broker until its next version, because `main` owns the tags of its major version 1 (AD-96)
+- Replaces AD-02, AD-17, AD-21, AD-33 to AD-39, AD-56, and AD-72 as far as they concern compose and the broker

@@ -9,11 +9,8 @@ use toml_writer::{ToTomlValue, TomlStringBuilder};
 use crate::sys::{self, VERSION, env, home, re};
 
 pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
-const DEFAULT_GH_PERMS: &str =
-    "contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read";
-
 /// S13.1: [user] only in the user file, the others in both files
-pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "broker"];
+pub const SECTIONS: [&str; 4] = ["user", "project", "agent", "proxy"];
 
 /// The default column of a key without a default that must be set
 const REQUIRED: &str = "none, required";
@@ -168,6 +165,13 @@ pub const KEYS: &[Key] = {
             "the agent's working directory, inside /workspaces (empty: the image default)",
         ),
         key(
+            "mounts",
+            Project,
+            "agent",
+            "",
+            "files and folders of mnt-home/ in the agent: a list of \"<source>:/home/vscode/<target>[:<mode>]\"",
+        ),
+        key(
             "git_author",
             Both,
             "agent",
@@ -220,92 +224,6 @@ pub const KEYS: &[Key] = {
             "60",
             "seconds up and start wait for a healthy proxy, 10 to 600",
         ),
-        key(
-            "enabled",
-            Both,
-            "broker",
-            "off",
-            "GitHub token broker: on or off",
-        ),
-        key(
-            "gh_apps_client_id",
-            Both,
-            "broker",
-            "",
-            "client ID of the GitHub App",
-        ),
-        key(
-            "gh_apps_installation_id",
-            Both,
-            "broker",
-            "",
-            "installation ID of the GitHub App",
-        ),
-        key(
-            "gh_apps_token_repos",
-            Project,
-            "broker",
-            "",
-            "repos the broker token may use, separated by ','; required when the broker is on",
-        ),
-        key(
-            "gh_apps_key_file",
-            Both,
-            "broker",
-            "~/.config/sbxctr/gh-app.pem.age",
-            "age-encrypted private key of the GitHub App",
-        ),
-        key(
-            "age_identity",
-            Both,
-            "broker",
-            "",
-            "age identity file for the key (empty: passphrase)",
-        ),
-        key(
-            "image",
-            Both,
-            "broker",
-            "ghcr.io/bugrasan/sbx-broker:1",
-            IMAGE,
-        ),
-        key("build", Both, "broker", "", BUILD),
-        key("pull_policy", Both, "broker", "missing", PULL),
-        key(
-            "gh_apps_token_perms",
-            Both,
-            "broker",
-            DEFAULT_GH_PERMS,
-            "broker token permissions as name:level pairs",
-        ),
-        key(
-            "broker_refresh",
-            Both,
-            "broker",
-            "2700",
-            "seconds before the broker mints a new token, 300 to 3300",
-        ),
-        key(
-            "broker_max_runtime",
-            Both,
-            "broker",
-            "4h",
-            "longest broker run, a whole number with optional s, m, h, or d; 0 for no limit",
-        ),
-        key(
-            "broker_revoke_grace",
-            Both,
-            "broker",
-            "600",
-            "seconds the broker keeps the old token valid after a refresh, 60 to 3600 − broker_refresh − 60",
-        ),
-        key(
-            "broker_key_timeout",
-            Both,
-            "broker",
-            "120",
-            "seconds the broker waits for the key, 10 to 600",
-        ),
     ]
 };
 
@@ -330,18 +248,12 @@ impl Key {
 
     /// Keys whose value starts with ~ or ~/ for $HOME
     fn is_path(&self) -> bool {
-        [
-            "code_dir",
-            "install_dir",
-            "gh_apps_key_file",
-            "age_identity",
-        ]
-        .contains(&self.name)
+        ["code_dir", "install_dir"].contains(&self.name)
     }
 
-    /// Keys whose relative value resolves against ~ (user file) or the root
-    fn is_relative_path(&self) -> bool {
-        ["gh_apps_key_file", "age_identity"].contains(&self.name)
+    /// Keys that hold a list; its value is one item per line
+    pub fn is_list(&self) -> bool {
+        self.name == "mounts"
     }
 
     /// The env name (S13.3); none for a key that belongs to one project. It
@@ -349,11 +261,9 @@ impl Key {
     pub fn env_name(&self) -> Option<String> {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
-            "name" | "gh_apps_token_repos" => None,
+            "name" | "mounts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "enabled" | "working_dir" => {
-                Some(format!("SBXCTR_{sec}_{name}"))
-            }
+            "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
             _ => Some(format!("SBXCTR_{name}")),
         }
     }
@@ -400,6 +310,9 @@ pub struct Warning {
 #[derive(Default)]
 pub struct Parsed {
     pub values: Values,
+    /// The lists that are set to a value that is none: dropping one of them would
+    /// change the containers without a word (WS-06)
+    pub broken: Vec<String>,
     pub warnings: Vec<Warning>,
 }
 
@@ -407,8 +320,8 @@ pub struct Parsed {
 pub struct Unreadable(pub String);
 
 /// Reads config file `file`. toml_edit parses each statement on its own, so one
-/// wrong line gives a warning and the other settings stay (AD-08); the TOML
-/// subset has no statement of several lines
+/// wrong line gives a warning and the other settings stay (AD-08); only a list
+/// can take several lines
 pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Unreadable> {
     if !sys::is_file(file) {
         return Ok(Parsed::default());
@@ -427,14 +340,18 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Unreadable> {
     let mut seen = Vec::new();
     // each kind is one warning at the place of its first (HN-08)
     let (mut bad_sections, mut bad_keys) = (Unknown::default(), Unknown::default());
-    for (i, line) in text.lines().enumerate() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let n = statement_lines(&lines[i..]);
         r.statement(
             i + 1,
-            line.trim_start(),
+            lines[i..i + n].join("\n").trim_start(),
             &mut seen,
             &mut bad_sections,
             &mut bad_keys,
         );
+        i += n;
     }
     let run = crate::app::prog();
     bad_sections.fill(
@@ -452,6 +369,22 @@ pub fn parse(file: &str, scope: Scope) -> Result<Parsed, Unreadable> {
         &format!("see '{run} config keys' for the valid keys, or remove the unknown key"),
     );
     Ok(r.out)
+}
+
+/// The number of lines of the statement that starts at the first line: more than
+/// one for a list that ends on a later line. A list without an end is one line, so
+/// that the lines below it still count
+fn statement_lines(lines: &[&str]) -> usize {
+    let first = lines[0].trim_start();
+    let list = !first.starts_with(['#', '['])
+        && first
+            .split_once('=')
+            .is_some_and(|(_, v)| v.trim_start().starts_with('['));
+    if !list {
+        return 1;
+    }
+    let ends = |n: &usize| lines[..*n].join("\n").parse::<DocumentMut>().is_ok();
+    (1..=lines.len()).find(ends).unwrap_or(1)
 }
 
 enum Section {
@@ -628,7 +561,7 @@ impl Reader<'_> {
         let Some(key) = rows.iter().find(|k| k.section == section) else {
             let secs: Vec<String> = rows.iter().map(|k| format!("[{}]", k.section)).collect();
             let list = match secs.as_slice() {
-                [a, b, c] => format!("{a}, {b}, or {c}"),
+                [a, b] => format!("{a} or {b}"),
                 _ => secs.join(", "),
             };
             self.warn(
@@ -647,28 +580,21 @@ impl Reader<'_> {
             );
             return;
         }
-        match value(rest) {
-            Err((text, hint)) => self.warn(n, text, hint),
+        match value(rest, key.is_list()) {
+            Err((text, hint)) => {
+                if key.is_list() {
+                    self.out.broken.push(id);
+                }
+                self.warn(n, text, hint);
+            }
             Ok(v) => {
-                let v = self.resolve(key, v);
+                let v = if key.is_path() {
+                    sys::expand_home(&v)
+                } else {
+                    v
+                };
                 self.out.values.insert(id, v);
             }
-        }
-    }
-
-    /// The value of a path key as an absolute path
-    fn resolve(&self, key: &Key, v: String) -> String {
-        let v = if key.is_path() {
-            sys::expand_home(&v)
-        } else {
-            v
-        };
-        if !key.is_relative_path() || v.is_empty() || v.starts_with('/') {
-            return v;
-        }
-        match self.scope {
-            Scope::Project => format!("{}/{v}", sys::parent(self.file)),
-            Scope::User => format!("{}/{v}", home()),
         }
     }
 }
@@ -686,20 +612,26 @@ fn header(line: &str) -> Option<&'static str> {
     SECTIONS.into_iter().find(|s| *s == name)
 }
 
-/// The value from the text after '=', or the problem with its hint. Arrays are
-/// for a later version; no key takes one yet
-fn value(text: &str) -> Result<String, (&'static str, &'static str)> {
+/// The value from the text after '=', or the problem with its hint. A list
+/// becomes one item per line
+fn value(text: &str, list: bool) -> Result<String, (&'static str, &'static str)> {
     let t = text.trim_start();
+    if list != t.starts_with('[') && !t.is_empty() && !t.starts_with('#') {
+        return Err(match list {
+            true => (
+                "value must be a list",
+                "write the items in double quotes between [ and ], separated by commas",
+            ),
+            false => (
+                "value must not be a list",
+                "write one value in double quotes",
+            ),
+        });
+    }
     if t.starts_with("\"\"\"") || t.starts_with("'''") {
         return Err((
             "multiline strings are not supported",
             "write the value in one line, in double quotes",
-        ));
-    }
-    if t.starts_with('[') {
-        return Err((
-            "arrays are not supported yet",
-            "write the items in one string, separated by commas",
         ));
     }
     if t.starts_with('{') {
@@ -715,6 +647,20 @@ fn value(text: &str) -> Result<String, (&'static str, &'static str)> {
         .and_then(|d| d.get("v"))
         .and_then(Item::as_value)
     {
+        Some(Value::Array(a)) => {
+            let items: Option<Vec<&str>> = a.iter().map(Value::as_str).collect();
+            match items {
+                Some(v) if !v.iter().any(|s| s.contains('\n')) => Ok(v.join("\n")),
+                _ => Err((
+                    "the items of the list must be strings of one line",
+                    "put each item in double quotes",
+                )),
+            }
+        }
+        _ if list && t.starts_with('[') => Err((
+            "the list is not valid",
+            "put each item in double quotes, separate them by commas, and end the list with ]",
+        )),
         Some(Value::String(s)) => Ok(s.value().clone()),
         Some(Value::Integer(i)) => Ok(i.value().to_string()),
         Some(Value::Boolean(b)) => Ok(b.value().to_string()),
@@ -779,6 +725,10 @@ fn body(scope: Scope, values: &Values) -> String {
                     let def = match k.name {
                         "working_dir" => "/workspaces/<repo>".into(),
                         "name" => String::new(),
+                        "mounts" => {
+                            out += "#mounts = [\".claude:/home/vscode/.claude\"]\n";
+                            continue;
+                        }
                         _ => k.default_text(),
                     };
                     out += &format!("#{} = \"{def}\"\n", k.name);
@@ -818,10 +768,10 @@ mod tests {
 
     #[test]
     fn values_of_the_subset() {
-        assert_eq!(value(r#" "a\"b\\c" # x"#), Ok(r#"a"b\c"#.into()));
-        assert_eq!(value(" 'C:\\x'"), Ok("C:\\x".into()));
-        assert_eq!(value(" 42"), Ok("42".into()));
-        assert_eq!(value("true"), Ok("true".into()));
+        assert_eq!(value(r#" "a\"b\\c" # x"#, false), Ok(r#"a"b\c"#.into()));
+        assert_eq!(value(" 'C:\\x'", false), Ok("C:\\x".into()));
+        assert_eq!(value(" 42", false), Ok("42".into()));
+        assert_eq!(value("true", false), Ok("true".into()));
         for (text, problem) in [
             ("podman", "value must be quoted"),
             ("1.5", "value must be quoted"),
@@ -830,10 +780,39 @@ mod tests {
             ("\"a", "unterminated string"),
             ("'a' b", "unexpected text after the string"),
             (r#""a\q""#, "invalid escape in string"),
-            ("[1]", "arrays are not supported yet"),
+            ("[1]", "value must not be a list"),
             ("{a=1}", "inline tables are not supported"),
         ] {
-            assert_eq!(value(text).unwrap_err().0, problem, "{text}");
+            assert_eq!(value(text, false).unwrap_err().0, problem, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_list_can_take_several_lines() {
+        let p = parsed(
+            "[agent]\nmounts = [\n  \"a:b\", # x\n  'c',\n]\ngit_author = \"host\"\n",
+            Scope::Project,
+        );
+        assert!(p.warnings.is_empty());
+        assert_eq!(p.values["agent.mounts"], "a:b\nc");
+        assert_eq!(p.values["agent.git_author"], "host");
+        for (text, problem) in [
+            ("mounts = \"a\"", "value must be a list"),
+            (
+                "mounts = [1]",
+                "the items of the list must be strings of one line",
+            ),
+            ("mounts = [\"a\"", "the list is not valid"),
+            ("mounts =", "missing value"),
+        ] {
+            // the settings below a wrong list stay
+            let p = parsed(
+                &format!("[agent]\n{text}\ngit_author = \"host\"\n"),
+                Scope::Project,
+            );
+            assert_eq!(p.warnings[0].text, problem, "{text}");
+            assert_eq!(p.values["agent.git_author"], "host");
+            assert_eq!(p.broken, ["agent.mounts"]);
         }
     }
 

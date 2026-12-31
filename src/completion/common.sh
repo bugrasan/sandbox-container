@@ -40,7 +40,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart broker-restart broker-check test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff exec keep completion config cf pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -85,11 +85,11 @@ _sbxctr_pick() {
     diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
     exec)
       _sbxctr_K=words
-      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
+      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy'; return 0; fi
       _sbxctr_opt --service; _sbxctr_opt --help ;;
     keep)
       _sbxctr_K=words
-      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy broker'; return 0; fi
+      if [[ $prev == --service ]]; then _sbxctr_R='agent proxy'; return 0; fi
       _sbxctr_opt --service; _sbxctr_opt --force; _sbxctr_opt --console; _sbxctr_opt --help ;;
     completion)
       _sbxctr_K=words
@@ -114,28 +114,21 @@ _sbxctr_pick() {
       _sbxctr_opt --force
       _sbxctr_opt --console
       _sbxctr_opt --help ;;
-    up|start|broker-restart)
-      case $prev in --max-runtime|--revoke-grace) return 0 ;; esac
-      _sbxctr_K=words
-      if [[ $sub == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
-      _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --console; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    ps|stop|proxy-restart|broker-check|test)
+    ps|stop|start|proxy-restart|test)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
-        up|start|broker-restart)
-          case $prev in --max-runtime|--revoke-grace) _sbxctr_K=none; return 0 ;; esac
-          if [[ $verb == up ]]; then _sbxctr_opt --build; _sbxctr_opt --unsafe; fi
-          _sbxctr_opt --max-runtime; _sbxctr_opt --revoke-grace; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        up) _sbxctr_opt --build; _sbxctr_opt --console; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
         build) _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        ps|stop|proxy-restart|broker-check|test) _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|stop|start|proxy-restart|test) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test --help'
+             _sbxctr_R='build up ps stop start down proxy-restart test --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cf|config)
@@ -163,11 +156,11 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart broker-restart broker-check test'
+        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf pm podman build up ps stop start down proxy-restart test'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts' ;;
-          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart broker-restart broker-check test' ;;
+          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
         esac
       fi ;;
   esac

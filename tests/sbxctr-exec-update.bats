@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh exec and update; rule IDs in the test names come from
 # docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05);
-# fake podman and docker-compose on PATH, the local base repo of the fixture
+# a fake podman on PATH, the local base repo of the fixture
 # as base_repo, no containers, no network. The fetch itself is tested in
 # tests/sbxctr-layout.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
@@ -24,10 +24,9 @@ setup() {
 #!/usr/bin/env bash
 { printf 'podman'; printf '|%s' "$@"; printf '\n'; } >>"$STUB_LOG"
 case ${1-} in
-  ps) exit 0 ;;
-  version | --version | manifest) exec "${0%/*}/podman-orig" "$@" ;;
+  exec) [[ $* == *" git --version" ]] || exit "${PODMAN_RC:-0}" ;;
 esac
-exit "${PODMAN_RC:-0}"
+exec "${0%/*}/podman-orig" "$@"
 STUB
   chmod +x "$TMP/stubs/podman"
   lock_images
@@ -60,7 +59,7 @@ lock_line() {
 
 # Writes an IMAGES.lock that is up to date, or one with the lines $@
 lock_images() {
-  (($#)) || set -- "$(lock_line agent)" "$(lock_line proxy)" "$(lock_line broker)"
+  (($#)) || set -- "$(lock_line agent)" "$(lock_line proxy)"
   printf '%s\n' '# sbxctr image lock' "$@" >"$LOCAL/IMAGES.lock"
 }
 
@@ -133,18 +132,20 @@ opt_line() {
   printf '  %-26s%s\n' "$1" "$2"
 }
 
-# docker-compose that fails for `down`; the log format of the helper stub,
-# which still answers the image check (RD-01)
-stub_failing_down() {
-  mv "$TMP/stubs/docker-compose" "$TMP/stubs/dc-orig"
-  cat >"$TMP/stubs/docker-compose" <<'STUB'
-#!/usr/bin/env bash
-[[ $* != *--resolve-image-digests* ]] || exec "${0%/*}/dc-orig" "$@"
-echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-}" >>"$STUB_LOG"
-[ "${1-}" != down ] || exit 1
-[ "${1-}" != exec ] || { echo "git version 2.53.0"; exit 0; }
-STUB
-  chmod +x "$TMP/stubs/docker-compose"
+# Starts the sandbox, so that --rebuild has containers to remove
+was_up() {
+  "$SCRIPT" up >/dev/null || return 1
+  : >"$STUB_LOG"
+}
+
+# Fails unless the log has a line that starts with each argument, in this order
+in_order() {
+  local a n last=0
+  for a in "$@"; do
+    n=$(first_line "$a")
+    [ -n "$n" ] && [ "$n" -gt "$last" ] || { echo "not in order: $a" >&2; cat "$STUB_LOG" >&2; return 1; }
+    last=$n
+  done
 }
 
 WARNING='sbxctr.sh: warning: rebuilding removes the containers and volumes; uncommitted work in them can be lost
@@ -358,22 +359,13 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
 }
 
-@test "EX-02 ER-02 a service other than agent, proxy, or broker exits 2" {
+@test "EX-02 ER-02 a service other than agent or proxy exits 2" {
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --service bogus </dev/null
   [ "$status" -eq 2 ]
-  assert_usage_output "exec: unknown service 'bogus'" exec 'use agent, proxy, or broker'
+  assert_usage_output "exec: unknown service 'bogus'" exec 'use agent or proxy'
   no_podman_call
-}
-
-@test "EX-02 --service broker selects <name>.broker" {
-  make_project "$TMP/p/_proj"
-  cd "$TMP/p/_proj"
-  printf '[broker]\nenabled = "on"\n' | with_name proj >sbxctr.toml
-  run "$SCRIPT" exec --service broker </dev/null
-  [ "$status" -eq 0 ]
-  assert_podman_call 'podman|exec|-i|proj.broker|bash'
 }
 
 @test "OP-07 ER-02 --service without a value exits 2" {
@@ -416,12 +408,12 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   local want
-  want="Usage: sbxctr.sh exec [--service agent|proxy|broker] [--] [<command>...]
+  want="Usage: sbxctr.sh exec [--service agent|proxy] [--] [<command>...]
 
 Run a command in a running container of this project (default: bash).
 
 Options:
-$(opt_line '--service <name>' 'service: agent (default), proxy, or broker')
+$(opt_line '--service <name>' 'service: agent (default) or proxy')
 $(opt_line '--' 'end of options; the rest is the command')
 $(opt_line '-h, --help' 'show this help')
 
@@ -460,7 +452,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   run --separate-stderr "$SCRIPT" update --rebuild
   assert_error_hint "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
   [ "$(tree_sum "$DEMO")" = "$before" ]
-  no_compose_call
+  no_change
 }
 
 @test "H-08 V7-06 update -h prints the command help without --rebuild" {
@@ -493,8 +485,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
 sbx-base/ Up to date v8
 images Checking the registry for new versions and rebuilds
 agent Up to date $(image_version agent)
-proxy Up to date $(image_version proxy)
-broker Up to date $(image_version broker)" ] || { echo "$output" >&2; return 1; }
+proxy Up to date $(image_version proxy)" ] || { echo "$output" >&2; return 1; }
 }
 
 @test "OUT-01 OUT-04 update --console tty: the done glyph, and the working line erased" {
@@ -608,7 +599,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 
 @test "CM-05 update warns about edited, missing, and extra base files" {
   edit_base squid.conf '# mine'
-  remove_base compose.podman.yaml
+  remove_base acceptance.sh
   base_unlock
   printf 'x\n' >"$BASE/extra.txt"
   base_lock
@@ -616,17 +607,17 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "sbx-base/squid.conf was edited; update replaces it" \
     "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow squid.conf', and reapply them"
-  warned "sbx-base/compose.podman.yaml is missing; update restores it" \
+  warned "sbx-base/acceptance.sh is missing; update restores it" \
     "to change a base file, run '$RUN_HINT shadow <file>' instead of removing it"
   warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
     "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
   # one line per file, in name order
-  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' compose.podman.yaml extra.txt squid.conf)" ]
+  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' acceptance.sh extra.txt squid.conf)" ]
   output_has_status "sbx-base/ Edited v8"
   output_has_status "sbx-base/ Updated v8"
   # the update still replaces sbx-base/
   [ "$(sha_of "$BASE/squid.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "squid.conf" { print $2 }' "$BASE/MANIFEST")" ]
-  [ -f "$BASE/compose.podman.yaml" ]
+  [ -f "$BASE/acceptance.sh" ]
   [ ! -e "$BASE/extra.txt" ]
 }
 
@@ -652,7 +643,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 @test "CM-05 CMD-33 update fails while another lifecycle command holds the lock" {
   local lock pid before
   release_v9_squid
-  start_held up pm up
+  start_held create pm up
   lock=$(held_lock_dir)
   pid=$(<"$lock/pid")
   before=$(tree_sum "$BASE")
@@ -697,23 +688,20 @@ first_line() {
   run "$SCRIPT" update --dry-run --rebuild
   [ "$status" -eq 2 ]
   assert_usage_output 'update: --dry-run and --rebuild exclude each other' update
-  no_compose_call
+  no_change
 }
 
 @test "UP-09 V7-16 --rebuild runs pm down, pulls the published images, then pm up" {
+  was_up
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   # pm up prints its own lines after the update message
   output_has_status "sbx-base/ Up to date v8"
   [ "$stderr" = "$WARNING" ]
-  local d p u
-  d=$(first_line 'docker-compose down -v ')
-  p=$(first_line 'docker-compose pull socket agent proxy ')
-  u=$(first_line 'docker-compose up -d ')
-  [ -n "$d" ] && [ -n "$p" ] && [ -n "$u" ] && [ "$d" -lt "$p" ] && [ "$p" -lt "$u" ] ||
-    { cat "$STUB_LOG" >&2; return 1; }
-  run ! grep -q '^podman|build' "$STUB_LOG"
-  run ! grep -q '^docker-compose up .*--build' "$STUB_LOG"
+  in_order 'podman stop demo.agent' 'podman rm ' 'podman pull -- ' 'podman create --name=demo.proxy.new ' \
+    'podman create --name=demo.agent.new '
+  [ "$(grep -c '^podman pull ' "$STUB_LOG")" -eq 2 ]
+  log_lacks 'podman build'
 }
 
 @test "UP-09 OUT-04 --rebuild passes an explicit --console on to pm down and pm up" {
@@ -728,30 +716,32 @@ first_line() {
 }
 
 @test "UP-09 V7-16 CM-05 --rebuild builds the services with a build key and pulls the others" {
+  was_up
   mkdir -p "$LOCAL/images/agent"
   printf 'FROM scratch\n' >"$LOCAL/images/agent/Dockerfile"
   set_key agent build sbx-local/images/agent
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local d b p u
-  d=$(first_line 'docker-compose down -v ')
-  b=$(first_line 'docker-compose build agent ')
-  p=$(first_line 'docker-compose pull socket proxy ')
-  u=$(first_line 'docker-compose up -d ')
-  [ -n "$d" ] && [ -n "$b" ] && [ -n "$p" ] && [ -n "$u" ] &&
-    [ "$d" -lt "$b" ] && [ "$b" -lt "$p" ] && [ "$p" -lt "$u" ] ||
-    { cat "$STUB_LOG" >&2; return 1; }
-  run ! grep -q '^podman|build' "$STUB_LOG"
+  in_order 'podman stop demo.agent' 'podman build --tag localhost/sbx-agent:' 'podman create '
+  [ "$(grep '^podman pull ' "$STUB_LOG")" = "podman pull -- $(lock_line proxy | cut -f3)" ]
 }
 
 @test "CM-05 IM-04 --rebuild does not pull a localhost image set in the environment" {
   export SBX_AGENT_IMAGE=localhost/my-agent:dev
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^docker-compose pull socket proxy ' "$STUB_LOG" ||
-    { cat "$STUB_LOG" >&2; return 1; }
-  run ! grep -q '^docker-compose pull [^|]*agent' "$STUB_LOG"
-  run ! grep -q '^podman|build' "$STUB_LOG"
+  [ "$(grep '^podman pull ' "$STUB_LOG")" = "podman pull -- $(lock_line proxy | cut -f3)" ]
+  log_lacks 'podman build'
+}
+
+@test "CM-05 IM-03 --rebuild pulls no localhost image of the key image, and none with pull_policy never" {
+  was_up
+  set_key agent image localhost/my-agent:dev
+  set_key proxy pull_policy never
+  run --separate-stderr "$SCRIPT" update --rebuild --yes
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  log_lacks 'podman pull'
+  in_order 'podman stop ' 'podman create '
 }
 
 @test "CM-05 IM-04 --rebuild neither builds nor pulls a service set to a localhost image in the environment" {
@@ -759,30 +749,28 @@ first_line() {
   export SBX_AGENT_IMAGE=localhost/my-agent:dev
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  run ! grep -q '^docker-compose build ' "$STUB_LOG"
-  run ! grep -q '^docker-compose pull [^|]*agent' "$STUB_LOG"
+  log_lacks 'podman build'
+  log_lacks 'podman pull .*agent'
 }
 
 @test "CM-05 IM-05 --rebuild pulls a locked service without a build key" {
   # UQ-10: the pull gets the digest that this run locked
-  lock_images "$(lock_line agent '' old)" "$(lock_line proxy)" "$(lock_line broker)"
+  lock_images "$(lock_line agent '' old)" "$(lock_line proxy)"
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep '^docker-compose pull socket agent proxy ' "$STUB_LOG" |
-    grep -qF "SBX_AGENT_IMAGE=$(lock_line agent | cut -f3) " ||
-    { cat "$STUB_LOG" >&2; return 1; }
+  grep -qxF "podman pull -- $(lock_line agent | cut -f3)" "$STUB_LOG"
   output_has_status 'IMAGES.lock Written'
-  run ! grep -q '^docker-compose build ' "$STUB_LOG"
+  log_lacks 'podman build'
 }
 
 @test "UP-09 V7-16 --rebuild runs after an update that changes the base" {
+  was_up
   release_v9_squid
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ]
   output_has_status "sbx-base/ Updated v8 -> v9"
   [[ "$stderr" == *"$WARNING"* ]]
-  grep -q '^docker-compose down -v ' "$STUB_LOG"
-  grep -q '^docker-compose up -d ' "$STUB_LOG"
+  in_order 'podman stop ' 'podman create '
 }
 
 @test "UP-09 --rebuild does nothing when the update fails" {
@@ -791,24 +779,23 @@ first_line() {
   [ "$status" -eq 1 ]
   [[ "$stderr" == "sbxctr.sh: error: ref 'v99' not found in "* ]]
   [[ "$stderr" != *rebuilding* ]]
-  no_compose_call
+  no_change
 }
 
 @test "UP-09 a failing pm down stops the rebuild with exit 1" {
-  stub_failing_down
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
+  was_up
+  STUB_FAIL=stop run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 1 ]
-  grep -q '^docker-compose down ' "$STUB_LOG"
-  run ! grep -q '^docker-compose up ' "$STUB_LOG"
-  run ! grep -q '^docker-compose pull ' "$STUB_LOG"
+  grep -q '^podman stop ' "$STUB_LOG"
+  log_lacks 'podman \(create\|pull\|rm\) '
 }
 
 @test "CM-05 OUT-01 a failing pm down of --rebuild prints no Updated line and keeps the old base" {
+  was_up
   release_v9_squid
-  stub_failing_down
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
+  STUB_FAIL=stop run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 1 ]
-  grep -q '^docker-compose down ' "$STUB_LOG"
+  grep -q '^podman stop ' "$STUB_LOG"
   # the output claims no update that did not happen; the report is no claim
   lacks_line_re '^sbx-base/ (Updated|Fetched|Up to date)( |$)'
   output_has_status "sbx-base/ Outdated v8 -> v9"
@@ -824,40 +811,15 @@ first_line() {
   [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
   # the report ends with a newline, then the warning; the Updated line comes
   # after pm down and the swap
-  local re=" ✔ broker +Up to date +[0-9.]+"$'\n'"$WARNING"$'\n'
+  local re=" ✔ proxy +Up to date +[0-9.]+"$'\n'"$WARNING"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   grep -Eq "^ ✔ sbx-base/ +Updated +v8 -> v9\$" <<<"$(tty_lines)" ||
     { printf '%q\n' "$output" >&2; return 1; }
 }
 
-# Wraps the docker-compose stub: a down call also logs the base version it
-# sees, "down sees <version>"
-stub_down_version() {
-  mv "$TMP/stubs/docker-compose" "$TMP/stubs/dc-orig"
-  cat >"$TMP/stubs/docker-compose" <<'STUB'
-#!/usr/bin/env bash
-if [ "${1-}" = down ]; then
-  echo "down sees $(awk -F '\t' '$1 == "version" { print $2 }' sbx-base/MANIFEST)" >>"$STUB_LOG"
-fi
-exec "${0%/*}/dc-orig" "$@"
-STUB
-  chmod +x "$TMP/stubs/docker-compose"
-}
-
-@test "CM-05 --rebuild runs pm down with the old compose files" {
-  release_v9_squid
-  stub_down_version
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -qx 'down sees v8' "$STUB_LOG" || { cat "$STUB_LOG" >&2; return 1; }
-  [ "$(manifest_value version)" = v9 ]
-  grep -q '^docker-compose up -d ' "$STUB_LOG"
-}
-
-@test "CM-05 --rebuild checks working_dir, [broker] enabled, the image keys, and stale_shadow before pm down" {
+@test "CM-05 --rebuild checks working_dir, the image keys, and stale_shadow before pm down" {
   local kv want
   for kv in "AGENT_WORKING_DIR=Bad=[agent] working_dir 'Bad' is invalid" \
-    "BROKER_ENABLED=maybe='maybe'" \
     "AGENT_PULL_POLICY=bogus=[agent] pull_policy 'bogus' is invalid" \
     "STALE_SHADOW=never=stale_shadow 'never' is invalid"; do
     want=${kv#*=*=}
@@ -866,7 +828,7 @@ STUB
     run --separate-stderr env "SBXCTR_$kv" "$SCRIPT" update --rebuild --yes
     [ "$status" -eq 1 ] || { echo "$kv: status $status" >&2; return 1; }
     [[ $stderr == *"$want"* ]] || { echo "$kv: $stderr" >&2; return 1; }
-    no_compose_call
+    no_change
   done
 }
 
@@ -879,14 +841,14 @@ STUB
   stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   [ "$(manifest_value version)" = v9 ]
   # only the image check
-  log_lacks 'docker-compose \(down\|pull\|up\) '
+  no_change
   [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
 @test "CM-05 ST-03 --rebuild --images with a stale shadow writes the lock, then stops before pm down" {
   make_shadow squid.conf
   change_base squid.conf '# newer'
-  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)" "$(lock_line broker)"
+  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
   run --separate-stderr "$SCRIPT" update --rebuild --images --yes
   [ "$status" -eq 1 ] || { echo "$output$stderr" >&2; return 1; }
   output_has_status 'squid.conf Stale base changed since the shadow' "run '$RUN_HINT diff squid.conf'"
@@ -895,27 +857,26 @@ STUB
   stderr_has_line "sbxctr.sh: error: stale shadow: squid.conf (base changed since the shadow)"
   [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
   grep -qxF "$(lock_line proxy)" "$LOCAL/IMAGES.lock"
-  log_lacks 'docker-compose \(down\|pull\|up\) '
+  no_change
   [ ! -e "$LOCAL/.lifecycle.lock" ]
   # the same without a change of the lock
   run --separate-stderr "$SCRIPT" update --rebuild --images --yes
   [ "$status" -eq 1 ]
-  log_lacks 'docker-compose \(down\|pull\|up\) '
+  no_change
   # warn lets up run, so the rebuild runs too
+  SBXCTR_STALE_SHADOW=warn was_up
   SBXCTR_STALE_SHADOW=warn run --separate-stderr "$SCRIPT" update --rebuild --images --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(first_line 'docker-compose down -v ')" -lt "$(first_line 'docker-compose up -d ')" ]
+  in_order 'podman stop ' 'podman create '
 }
 
-@test "CM-05 --rebuild builds every service with a build key, the broker only when on" {
+@test "CM-05 --rebuild builds every service with a build key" {
   set_key agent build sbx-base/images/agent
   set_key proxy build sbx-base/images/proxy
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^docker-compose build agent proxy ' "$STUB_LOG" ||
-    { cat "$STUB_LOG" >&2; return 1; }
-  grep -q '^docker-compose pull socket ' "$STUB_LOG"
-  run ! grep -q '^docker-compose pull [^|]*\(agent\|proxy\)' "$STUB_LOG"
+  in_order 'podman build --tag localhost/sbx-agent:' 'podman build --tag localhost/sbx-proxy:' 'podman create '
+  log_lacks 'podman pull'
 }
 
 @test "CM-05 --rebuild accepts a build folder below sbx-base/ that only the new base provides" {
@@ -926,8 +887,7 @@ STUB
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -f "$BASE/images/extra/Dockerfile" ]
-  grep -q '^docker-compose build agent ' "$STUB_LOG" ||
-    { cat "$STUB_LOG" >&2; return 1; }
+  grep -q '^podman build --tag localhost/sbx-agent:' "$STUB_LOG"
 }
 
 @test "CM-05 --rebuild still refuses a missing build folder outside sbx-base/ before pm down" {
@@ -936,7 +896,7 @@ STUB
   [ "$status" -eq 1 ]
   [[ $stderr == *"sbx-local/images/nope/Dockerfile missing"* ]] || { echo "$stderr" >&2; return 1; }
   hint_after "sbx-local/images/nope/Dockerfile missing" 'add it, or change build in [agent]'
-  no_compose_call
+  no_change
 }
 
 @test "CM-05 --rebuild checks a build folder below sbx-base/ in the fetched base before pm down" {
@@ -949,7 +909,7 @@ STUB
   # O99: the same step as in config validate
   hint_after "sbx-base/images/nope/Dockerfile missing" 'add it, or change build in [agent]'
   [[ $stderr != *rebuilding* ]] || { echo "$stderr" >&2; return 1; }
-  no_compose_call
+  no_change
   # no change: sbx-base/ as it was, no temp folder of the fetch, no lock
   tree_sum "$BASE" | diff "$TMP/before" -
   [ -z "$(find "$DEMO" -maxdepth 1 -name '.sbx-*')" ] || { ls -a "$DEMO" >&2; return 1; }
@@ -957,12 +917,12 @@ STUB
 }
 
 # Fails unless the last run of update --rebuild changed nothing: status 1,
-# stderr with $1, no compose call, sbx-base/ still v8, and no lock left;
+# stderr with $1, no change of a container, sbx-base/ still v8, and no lock left;
 # explicit returns, as set -e is off in a function called before ||
 rebuild_no_change() {
   [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
   [[ $stderr == *"$1"* ]] || { echo "stderr: $stderr" >&2; return 1; }
-  no_compose_call || return 1
+  no_change || return 1
   [ "$(manifest_value version)" = v8 ] || { echo "base swapped" >&2; return 1; }
   [ ! -e "$LOCAL/.lifecycle.lock" ] || { echo "lock left" >&2; return 1; }
 }
@@ -972,37 +932,13 @@ rebuild_no_change() {
   release_v9_squid
   for kv in "RELATIVE_WORKTREES=false=[project] relative_worktrees is 'false'" \
     "AGENT_WORKING_DIR=/workspaces/nope=mnt-workspaces/nope missing" \
-    "PROXY_TIMEOUT=5=proxy_timeout '5' is invalid" \
-    "BROKER_ENABLED=on=gh_apps_client_id is not set"; do
+    "PROXY_TIMEOUT=5=proxy_timeout '5' is invalid"; do
     want=${kv#*=*=}
     kv=${kv%="$want"}
     : >"$STUB_LOG"
     run --separate-stderr env "SBXCTR_$kv" "$SCRIPT" update --rebuild --yes
     rebuild_no_change "$want" || { echo "case $kv" >&2; return 1; }
   done
-}
-
-@test "CM-05 CFG-21 --rebuild with the broker on checks the key file before pm down" {
-  broker_fixture
-  rm "$HOME/.config/sbxctr/gh-app.pem.age"
-  release_v9_squid
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
-  rebuild_no_change "gh-app.pem.age is not a readable file"
-}
-
-@test "CM-05 BI-03 --rebuild without jq fails before pm down" {
-  script_only 'jq'
-  release_v9_squid
-  hide_command jq
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
-  rebuild_no_change "jq not found"
-}
-
-@test "CM-05 BI-03 --rebuild without a temp folder for the override fails before pm down" {
-  release_v9_squid
-  export TMPDIR=$TMP/no-such-dir
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
-  rebuild_no_change "cannot create a temp folder for the compose override"
 }
 
 @test "CM-05 BI-01 --rebuild checks a build folder equal to sbx-base/ in the fetched base before pm down" {
@@ -1030,11 +966,9 @@ rebuild_no_change() {
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -f "$BASE/Dockerfile" ]
-  grep -q '^docker-compose build agent ' "$STUB_LOG" ||
-    { cat "$STUB_LOG" >&2; return 1; }
+  grep -q '^podman build --tag localhost/sbx-agent:' "$STUB_LOG"
   # BI-01: sbx-base/ is the build folder, not below sbx-base/images/
-  [ "$(ovr .services.agent.build.context build)" = "$DEMO/sbx-base" ]
-  [ "$(ovr .services.agent.build.dockerfile build)" = "$DEMO/sbx-base/Dockerfile" ]
+  grep -q "^podman build .*--file $DEMO/sbx-base/Dockerfile .* $DEMO/sbx-base\$" "$STUB_LOG"
 }
 
 @test "UP-09 --rebuild --yes asks no question" {
@@ -1095,7 +1029,7 @@ UP_AGENT="With the next 'sbxctr.sh up', the agent may be recreated; its files ou
 # An old proxy image and an older base: both have changes
 both_change() {
   release_v9_squid
-  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)" "$(lock_line broker)"
+  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
 }
 
 @test "UQ-01 UQ-05 update reports base and images, asks, and y applies both" {
@@ -1119,7 +1053,7 @@ both_change() {
   sed '1,/^Apply/d' <<<"$t" | grep -Eq '^ ✔ IMAGES\.lock +Written$'
   [ "$(manifest_value version)" = v9 ]
   grep -qxF "$(lock_line proxy)" "$LOCAL/IMAGES.lock"
-  log_lacks 'docker-compose \(up\|pull\|down\) '
+  no_change
 }
 
 @test "UQ-01 n, an empty answer, and the end of input change nothing and exit 0" {
@@ -1213,19 +1147,11 @@ both_change() {
   assert_status_order 'sbx-base/ Updated v8 -> v9' 'IMAGES.lock Written'
 }
 
-@test "UQ-05 a changed compose file or agent image adds the loss of files in the agent" {
-  local f
-  for f in compose.yaml compose.podman.yaml compose.mounts.yaml; do
-    base_change "b-${f//./-}" "printf '# x\n' >>sbx-base/$f"
-    SBXCTR_BASE_REF=b-${f//./-} run --separate-stderr "$SCRIPT" update --dry-run
-    output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$f: $output" >&2; return 1; }
-    [[ $output != *"$UP_IMAGES"* ]]
-  done
-  # the shadow applies, so the new base file has no effect
-  make_shadow compose.mounts.yaml
-  SBXCTR_BASE_REF=b-compose-mounts-yaml run --separate-stderr "$SCRIPT" update --dry-run
-  [[ $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
-  lock_images "$(lock_line agent '' old)" "$(lock_line proxy)" "$(lock_line broker)"
+@test "UQ-05 a new agent image adds the loss of files in the agent, a changed squid.conf does not" {
+  release_v9_squid
+  run --separate-stderr "$SCRIPT" update --dry-run
+  [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
+  lock_images "$(lock_line agent '' old)" "$(lock_line proxy)"
   run --separate-stderr "$SCRIPT" update --dry-run
   output_has_line "DRY-RUN MODE - ${UP_IMAGES}agent"
   output_has_line "DRY-RUN MODE - $UP_AGENT"
@@ -1236,7 +1162,7 @@ both_change() {
   base_change b-file 'printf "# x\n" >>images/agent/Dockerfile'
   set_key agent build sbx-base/images/agent/
   # no record of the agent, as removing one recreates it as well
-  lock_images "$(lock_line proxy)" "$(lock_line broker)"
+  lock_images "$(lock_line proxy)"
   SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
@@ -1265,24 +1191,15 @@ both_change() {
   done
 }
 
-@test "UQ-05 the text names the broker only while it is on" {
-  lock_images "$(lock_line agent)" "$(lock_line proxy)" "$(lock_line broker '' old)"
-  run --separate-stderr "$SCRIPT" update --dry-run
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $output == *'broker Rebuilt '* && $output != *"$UP_IMAGES"* ]] || { echo "$output" >&2; return 1; }
-  SBXCTR_BROKER_ENABLED=on run --separate-stderr "$SCRIPT" update --dry-run
-  output_has_line "DRY-RUN MODE - ${UP_IMAGES}broker"
-}
-
 @test "UQ-06 the warning about an edited file comes before the question, which restores it" {
   command -v script >/dev/null || skip "script not installed"
-  edit_base compose.yaml '# mine'
+  edit_base squid.conf '# mine'
   at_question '' 'echo y'
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t
   t=$(sed '/^Apply/,$d' <<<"$(tty_lines)" | tr '\n' ' ')
-  [[ $t == *'sbx-base/compose.yaml was edited; update replaces it'*' ! sbx-base/ '*Edited*v8*'may be recreated'* ]] || { echo "$t" >&2; return 1; }
-  file_lacks "$BASE/compose.yaml" '# mine'
+  [[ $t == *'sbx-base/squid.conf was edited; update replaces it'*' ! sbx-base/ '*Edited*v8* ]] || { echo "$t" >&2; return 1; }
+  file_lacks "$BASE/squid.conf" '# mine'
 }
 
 @test "UQ-08 a failed image check changes nothing, exits 1, and names update --base" {
@@ -1309,46 +1226,44 @@ both_change() {
   diff <(echo "$before") <(project_sum) >&2
 }
 
-@test "UQ-09 PV-03 update --base needs no Podman, docker-compose, or jq, and names the images left behind" {
+@test "UQ-09 PV-03 update --base needs no Podman, and names the images left behind" {
   local c
-  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)" "$(lock_line broker)"
+  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
   cp "$LOCAL/IMAGES.lock" "$TMP/lock"
   release_v9_squid
-  for c in podman docker-compose jq; do hide_command "$c"; done
+  hide_command podman
   run --separate-stderr "$SCRIPT" update --base --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "proxy Outdated locked at 0.0.9, the base has $(image_version proxy)" \
     "run '$RUN_HINT update --images'"
-  lacks_line_re '^(agent|broker|images) '
+  lacks_line_re '^(agent|images) '
   output_has_status 'sbx-base/ Updated v8 -> v9'
   cmp "$TMP/lock" "$LOCAL/IMAGES.lock"
 }
 
 @test "UQ-09 update --base names the default images without a record, needs no registry, and exits 0" {
   local c hint="run '$RUN_HINT update --images'"
-  for c in podman docker-compose jq; do hide_command "$c"; done
-  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
-  run --separate-stderr "$SCRIPT" update --base
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "broker Not locked the base has $(image_version broker)" "$hint"
-  # one hint for the lines in a row
-  [ "$(grep -cxF "hint: $hint" <<<"$output")" -eq 1 ] || { echo "$output" >&2; return 1; }
-  lacks_line_re '^agent '
+  hide_command podman
   rm "$LOCAL/IMAGES.lock"
-  # Skipped images and an own image have no line
-  set_key proxy pull_policy always
-  set_key broker image ghcr.io/me/broker:5
   run --separate-stderr "$SCRIPT" update --base
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "agent Not locked the base has $(image_version agent)" "$hint"
-  lacks_line_re '^(proxy|broker) '
+  output_has_status "proxy Not locked the base has $(image_version proxy)" "$hint"
+  # one hint for the lines in a row
+  [ "$(grep -cxF "hint: $hint" <<<"$output")" -eq 1 ] || { echo "$output" >&2; return 1; }
+  # Skipped images and an own image have no line
+  set_key proxy pull_policy always
+  run --separate-stderr "$SCRIPT" update --base
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_status "agent Not locked the base has $(image_version agent)" "$hint"
+  lacks_line_re '^proxy '
   [ ! -e "$LOCAL/IMAGES.lock" ]
 }
 
 @test "UQ-09 update --base shows full references when the lock names another repository" {
   local ref=docker.io/library/debian:trixie
   lock_images "$(printf 'SBX_AGENT_IMAGE\t%s\t%s@%s' "$ref" "${ref%:*}" "$(stub_digest "$ref")")" \
-    "$(lock_line proxy)" "$(lock_line broker)"
+    "$(lock_line proxy)"
   run --separate-stderr "$SCRIPT" update --base
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "agent Outdated locked at $ref, the base has ghcr.io/bugrasan/sbx-agent:$(image_version agent)" \
@@ -1384,7 +1299,7 @@ both_change() {
   local v o n
   v=$(image_version proxy)
   o=$(lock_line proxy '' old | cut -f3) n=$(lock_line proxy | cut -f3)
-  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)" "$(lock_line broker)"
+  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
   STUB_CREATED="${o#*@}=2026-12-23T01:02:03Z ${n#*@}=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --dry-run
   output_has_status "DRY-RUN MODE - proxy Rebuilt $v (2026-12-23) -> $v (2026-12-25)"
   STUB_CREATED="${n#*@}=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --dry-run
@@ -1421,7 +1336,7 @@ both_change() {
   output_has_status 'IMAGES.lock Written'
   # the base did not change, so it is not written
   lacks_line_re '^sbx-base/ (Updated|Fetched)'
-  { echo '# sbxctr image lock'; lock_line agent; lock_line proxy; lock_line broker; } >"$TMP/want"
+  { echo '# sbxctr image lock'; lock_line agent; lock_line proxy; } >"$TMP/want"
   assert_file_is "$TMP/want" <"$LOCAL/IMAGES.lock"
 }
 
@@ -1429,7 +1344,6 @@ both_change() {
   rm "$LOCAL/IMAGES.lock"
   set_key agent build sbx-base/images/agent
   set_key proxy image localhost/p:1
-  set_key broker image localhost/b:1
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'agent Skipped built locally'
@@ -1444,9 +1358,8 @@ both_change() {
   [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent)" ]
 }
 
-@test "UQ-05 removing the lock of the agent warns about its files; a broker that is off is not named" {
+@test "UQ-05 removing the lock of the agent warns about its files" {
   set_key agent pull_policy daily
-  set_key broker pull_policy daily
   run --separate-stderr "$SCRIPT" update --images --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output == *"recreates: agent"$'\n'* ]]
@@ -1460,14 +1373,14 @@ both_change() {
   output_has_status 'proxy Skipped pull_policy is daily; its lock is removed'
   # another image name recreates the service
   [[ $output == *"recreates: proxy"* ]]
-  [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent; lock_line broker)" ]
+  [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent)" ]
   run --separate-stderr "$SCRIPT" update --images
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'proxy Skipped pull_policy is daily'
 }
 
 @test "IM-05 a malformed lock record is a change that update --images repairs" {
-  lock_images "$(lock_line agent)" "$(lock_line proxy)" "$(lock_line broker)" 'SBX_PROXY_IMAGE x'
+  lock_images "$(lock_line agent)" "$(lock_line proxy)" 'SBX_PROXY_IMAGE x'
   run --separate-stderr "$SCRIPT" update --images --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'IMAGES.lock Malformed its unusable lines are dropped'
@@ -1482,29 +1395,28 @@ both_change() {
   run --separate-stderr "$SCRIPT" update --rebuild --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'IMAGES.lock Written'
-  grep '^docker-compose pull socket agent proxy ' "$STUB_LOG" |
-    grep -qF "SBX_AGENT_IMAGE=$(lock_line agent | cut -f3) "
+  grep -qxF "podman pull -- $(lock_line agent | cut -f3)" "$STUB_LOG"
 }
 
 @test "UQ-10 --rebuild asks after its warning; n runs no command, y runs down, pull, and up" {
   command -v script >/dev/null || skip "script not installed"
+  was_up
   both_change
   at_question --rebuild 'echo n'
   [ "$status" -eq 0 ]
   [[ $(tty_lines | tr '\n' ' ') == *'sbxctr.sh: warning: rebuilding removes the containers'*'Apply? [y/N]'* ]]
-  log_lacks 'docker-compose \(down\|pull\|up\) '
+  no_change
   [ "$(manifest_value version)" = v8 ]
   at_question --rebuild 'echo y'
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ "$(first_line 'docker-compose down -v ')" -lt "$(first_line 'docker-compose pull socket ')" ]
-  [ "$(first_line 'docker-compose pull socket ')" -lt "$(first_line 'docker-compose up -d ')" ]
+  in_order 'podman stop ' 'podman pull ' 'podman create '
 }
 
 @test "UQ-10 --rebuild --images runs without a fetch" {
   export SBXCTR_BASE_REPO=/nonexistent
   run --separate-stderr "$SCRIPT" update --rebuild --images --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^docker-compose up -d ' "$STUB_LOG"
+  grep -q '^podman create ' "$STUB_LOG"
 }
 
 @test "LF-03 a failed write of the lock says that sbx-base/ is updated" {

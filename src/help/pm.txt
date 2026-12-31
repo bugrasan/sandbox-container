@@ -1,6 +1,6 @@
 Usage: {prog} pm <command> [options]            alias: podman
 
-Run the sandbox with rootless Podman and docker-compose.
+Run the sandbox with rootless Podman.
 Each command also works at top level: {prog} up, {prog} ps, ...
 The top-level form follows the runtime key (podman or docker).
 
@@ -12,15 +12,10 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  broker-restart restart the GitHub token broker (needs [broker] enabled)
-  broker-check   check the broker and gh in the agent (needs [broker] enabled)
   test           run the acceptance tests
 
 Options:
   --build        up: build the images first
-  --unsafe       up: start despite failed invariant checks
-  --max-runtime  up, start, broker-restart: broker run time (e.g. 2h)
-  --revoke-grace up, start, broker-restart: old-token grace, seconds
   --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 

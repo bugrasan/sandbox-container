@@ -101,7 +101,6 @@ setup_fixture() {
     echo "setup_fixture: setup_file must call fixture_template" >&2
     return 1
   }
-  REAL_COMPOSE=$(command -v docker-compose || true)
   REAL_GIT=$(command -v git)
   TMP=$(readlink -f "$BATS_TEST_TMPDIR")
   export HOME=$TMP/home NO_COLOR=1
@@ -115,33 +114,13 @@ setup_fixture() {
   export SHELL=/bin/sh
   # OUT-04: auto takes the plain form on a dumb terminal
   export TERM=xterm
-  unset COMPOSE_FILE COMPOSE_PROJECT_NAME SBX_NAME SBX_SQUID_CONF \
-    SBX_MOUNT_TARGETS SBXI_NAME SBXI_MOUNT_TARGETS SBXCTR_CODE_DIR \
-    SBXCTR_SANDBOX_URL SBXCTR_COMPLETE_NAMES SBXCTR_ALIASES SBXCTR_RUNTIME SBXCTR_INSTALL_DIR BASH_COMPLETION_USER_DIR \
-    AGENT_UID AGENT_GID DOCKER_HOST PODMAN_RC SQUID_IMAGE STUB_EXEC_OUT \
-    STUB_EXEC_RC SBXCTR_BROKER SBXCTR_GH_APPS_TOKEN_REPOS SBXCTR_GH_APPS_TOKEN_PERMS \
-    SBXCTR_BROKER_REFRESH SBXCTR_BROKER_MAX_RUNTIME SBXCTR_GIT_AUTHOR \
-    SBXCTR_GH_APPS_CLIENT_ID SBXCTR_GH_APPS_INSTALLATION_ID SBXCTR_GH_APPS_KEY_FILE \
-    SBXCTR_AGE_IDENTITY SBXCTR_BROKER_KEY_TIMEOUT SBXCTR_GIT_APP_NAME \
-    SBXCTR_GIT_APP_EMAIL STUB_UNAME STUB_MACHINE_STATE STUB_MACHINE_SOCK \
-    STUB_BROKER_RC STUB_AGE_RC SBXCTR_ROOT STUB_BROKER_RUNNING \
-    STUB_BROKER_EXISTS STUB_BROKER_STATE STUB_BROKER_FRESH STUB_BROKER_AFTER_KEY \
-    STUB_BROKER_ADVANCE STUB_BROKER_UP_RECREATES STUB_UP_BROKER_RC \
-    STUB_PROBE_FAIL STUB_PROXY_HEALTH STUB_AGENT_RUNNING STUB_CHECK_OUT \
-    STUB_CHECK_RC STUB_HOLD SBXCTR_BROKER_REVOKE_GRACE SBXI_BROKER_MAX_RUNTIME \
-    SBXI_BROKER_REVOKE_GRACE SBXCTR_DOWN_NOW_TIMEOUT STUB_OLD_CONTAINERS \
-    SBXCTR_PROXY_TIMEOUT AGENT_IMAGE BROKER_IMAGE DOCKER_BUILDKIT \
-    SBX_PRIMARY SBX_WORKING_DIR SBX_AGENT_IMAGE SBX_PROXY_IMAGE SBX_BROKER_IMAGE \
-    SBXCTR_BASE_SOURCE SBXCTR_PRIMARY SBXCTR_STALE_SHADOW SBXCTR_IMAGES \
-    SBXCTR_BASE_REPO SBXCTR_BASE_REF SBXCTR_BASE_IMAGE SBXCTR_GITHUB_URL \
-    SBXCTR_RELATIVE_WORKTREES SBXCTR_HINTS SBXCTR_BROKER_ENABLED \
-    SBXCTR_AGENT_WORKING_DIR SBXCTR_AGENT_BUILD SBXCTR_PROXY_BUILD \
-    SBXCTR_BROKER_BUILD SBXCTR_AGENT_PULL_POLICY SBXCTR_PROXY_PULL_POLICY \
-    SBXCTR_BROKER_PULL_POLICY SBXCTR_IMAGE SBXCTR_BUILD SBXCTR_PULL_POLICY \
-    SBXCTR_ENABLED SBXCTR_WORKING_DIR STUB_CONFIG_RC STUB_BUILD_RC \
-    STUB_COMPOSE_PULL_RC STUB_IMAGES STUB_DIGEST_SALT \
-    SBXCTR_CONSOLE STUB_CONFIG_ERR STUB_PS_DIRS STUB_PS_RC \
-    STUB_PODMAN_CLIENT STUB_PODMAN_SERVER STUB_RESOLVE_ERR STUB_CREATED
+  # nothing of the caller's environment may reach a test
+  local v
+  for v in $(compgen -e | grep -E '^(SBX|STUB_|COMPOSE_|AGENT_|DOCKER_)' |
+    grep -vx SBXCTR_BIN); do
+    unset "$v"
+  done
+  unset BASH_COMPLETION_USER_DIR
 
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
@@ -157,12 +136,12 @@ setup_fixture() {
   LOCAL=$DEMO/sbx-local
   WS=$DEMO/mnt-workspaces
   PROJFILE=$DEMO/sbxctr.toml
-  MOUNTS_FILE=$LOCAL/compose.mounts.yaml
   cp -a "$FIXTURE/project" "$DEMO"
   base_lock
   export SCRIPT DEMO BASE LOCAL WS
 
-  export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$TMP/xdg
+  # short, as macOS allows only 104 bytes for the path of a socket
+  export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$BATS_RUN_TMPDIR/$BATS_SUITE_TEST_NUMBER.r
   : >"$STUB_LOG"
   mkdir -p "$XDG_RUNTIME_DIR" "$TMP/stubs"
   cp -a "$FIXTURE/stubs/." "$TMP/stubs/"
@@ -615,110 +594,49 @@ assert_tty_columns() {
 
 # --- stubs ---
 
-# The stubs emulate the broker container as a state machine (CMD-31); the
-# state lives in $STUB_LOG.ctr/logical and persists across commands of a test:
-#   STUB_BROKER_STATE   initial state: none (default), init, waiting, minting,
-#                       serving, stale, or serving-nosock (state file says
-#                       serving, socket missing); STUB_BROKER_RUNNING=1 means
-#                       serving; set_broker_state changes it mid-test
-#   STUB_BROKER_FRESH   state of a started or recreated broker (default waiting)
-#   STUB_BROKER_AFTER_KEY  state after a successful key load (default serving)
-#   STUB_BROKER_ADVANCE "<state>:<n>[:<next>]" words; the probe after the first
-#                       n probes in <state> sees <next> (default: init to
-#                       waiting, minting to serving); a state without a word
-#                       never advances
-#   STUB_BROKER_UP_RECREATES=1  `up ... broker` recreates a running
-#                       broker, as compose does after a configuration change
-#   STUB_UP_BROKER_RC   `up` that includes the broker fails with this status
-#   STUB_BROKER_RC      status of `exec -T broker broker-load-key`
-#   STUB_PROBE_FAIL     number of state probes that fail with exit 1, or
-#                       "always"; a probe is any other `exec -T broker`
-#   STUB_PROXY_HEALTH   words consumed one per proxy health check (starting,
-#                       unhealthy, healthy); the last one repeats; default
-#                       healthy; checks: `podman healthcheck run|inspect
-#                       <name>.proxy` and `docker-compose exec -T proxy ...`
-#   STUB_AGENT_RUNNING  0: the agent is not running (ps -q is empty, exec fails)
-#   STUB_CHECK_OUT, STUB_CHECK_RC  output and status of
-#                       `exec -T agent gh-token-client check ...`
-#   STUB_HOLD           words of hold points (up, start, stop, probe, age); the
-#                       stub touches $TMP/held and waits for $TMP/release
-# A probe runs its command with /tmp/broker, /tmp/key, and /run/broker mapped
-# to a fake folder that shows the state, and with a stub broker-health on PATH,
-# so any probe made of sh, cat, test, and broker-health works. Waits use sleep
-# and `date +%s`, both stubbed with a fake clock ($STUB_LOG.sleep lists the
-# sleeps); loops must not use $SECONDS. docker-compose logs its arguments,
-# COMPOSE_FILE, SBX_SQUID_CONF, the three image variables
-# (SBX_AGENT_IMAGE, SBX_PROXY_IMAGE, SBX_BROKER_IMAGE; "(unset)" when unset),
-# and more, plus the exported SBXI_G* and SBXI_BROKER* variables; `exec`
-# prints $STUB_EXEC_OUT (default: a current Git) and exits $STUB_EXEC_RC; the
-# key-load call logs its stdin; age logs its arguments and prints a fake key
-# (STUB_AGE_RC); uname prints $STUB_UNAME (default Linux); `podman machine
-# inspect` prints $STUB_MACHINE_STATE (default running) or $STUB_MACHINE_SOCK,
-# by its --format; brew and sysctl are stubbed on demand by the tests;
-# STUB_COMPOSE_GATE=1 makes `up` of the named broker, without --no-deps, wait
-# for a healthy proxy like compose does, and the key-load call writes its PID
-# to $STUB_LOG.ctr/load.pid; STUB_IGNORE_TERM=1 makes age and the key-load
-# call ignore TERM; STUB_STOP_PROBE_AGE=1 logs whether age still ran at `stop`;
-# STUB_STOP_RC makes a stop of the broker fail with that code;
-# STUB_STOP_INT_GROUP=1 sends INT to the process group of the caller at `stop`,
-# like a second Ctrl-C, and logs that the stop goes on
-#
-# Layout v2 additions:
-#   docker-compose config  runs the real docker-compose with the same
-#                       arguments and environment (IV-01, IM-05 read its
-#                       JSON); it writes the SBXI_* environment of the call to
-#                       $STUB_LOG.env.config; STUB_CONFIG_RC makes it fail
-#                       with that status and the error output
-#                       $STUB_CONFIG_ERR instead (IV-05)
-#   docker-compose build  logs like every call and exits $STUB_BUILD_RC
-#                       (default 0); `pull` exits $STUB_COMPOSE_PULL_RC
-#   override (BI-03)    every logged call copies the last file of
-#                       COMPOSE_FILE, the generated override, to
-#                       $STUB_LOG.override and $STUB_LOG.override.<subcommand>,
-#                       as the script removes it at exit (see ovr); the log
-#                       line also shows DOCKER_BUILDKIT
-#   podman ps           the lookup of CM-11: prints $STUB_PS_DIRS, the label
-#                       com.docker.compose.project.working_dir of each
-#                       container, one per line (default: no containers), and
-#                       exits $STUB_PS_RC (default 0)
-#   podman version      prints $STUB_PODMAN_SERVER (default 6.2.1; empty: it
-#                       fails); --version names $STUB_PODMAN_CLIENT
-#   podman manifest inspect <repo>@<digest>  an index with the build date that
-#                       $STUB_CREATED holds for the digest, if any
-#   docker-compose config --resolve-image-digests  adds the fake digest
-#                       sha256:<sha256 of <ref>$STUB_DIGEST_SALT> to each
-#                       image (see stub_digest); change STUB_DIGEST_SALT for
-#                       a rebuilt image; $STUB_RESOLVE_ERR is a failure
-# There is no curl stub: version 8 fetches with Git only (SY-03)
+# The podman stub keeps the containers of a test in $STUB_LOG.ctr/c/<name>/ with
+# the files args (the arguments of podman create, one per line), running, and one
+# label.<name> per label; they last across the commands of a test. Each call is
+# logged as "podman <arguments>" in $STUB_LOG. What a test can change:
+#   STUB_PROXY_HEALTH   words consumed one per health check of the proxy
+#                       (starting, unhealthy, healthy); the last one repeats;
+#                       default healthy
+#   STUB_NO_IMAGE       words: images that are not on this machine until a pull or
+#                       build; "*" for all
+#   STUB_IMAGE_SALT     changes the ID of every image, as a rebuild does
+#   STUB_PULLED         "<image>" words that podman events shows as pulled in time
+#   STUB_FAIL           words of subcommands that fail, for example "start"; the
+#                       word "create:agent" fails only for that container
+#   STUB_PS_DIRS        the project folders in the labels of the containers, one
+#                       per line, in place of the real ones (CM-11)
+#   STUB_WALLS          a jq filter over the output of podman inspect
+#   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
+#                       podman exec
+#   STUB_PARSE_RC       status of `squid -k parse`
+#   STUB_HOLD           words of hold points (create, start, stop); the stub
+#                       touches $TMP/held and waits for $TMP/release
+#   STUB_PODMAN_CLIENT, STUB_PODMAN_SERVER  versions, default 6.2.1; an empty
+#                       server does not answer
+#   STUB_CREATED        words "<digest>=<time>" for podman manifest inspect; other
+#                       images have no build date
+#   STUB_MACHINE_STATE, STUB_MACHINE_SOCK  podman machine inspect
+# `systemctl --user start podman.socket` starts a small server at the socket of
+# Podman (RD-01). Its digest of <ref> is sha256:<sha256 of <ref>$STUB_DIGEST_SALT>
+# (see stub_digest); $STUB_RESOLVE_ERR is its error instead. uname prints
+# $STUB_UNAME (default Linux). sleep and `date +%s` share a fake clock
+# ($STUB_LOG.sleep lists the sleeps), so loops must not use $SECONDS
 write_stubs() {
-  local real_sleep real_date real_compose
+  local real_sleep real_date
   real_sleep=$(command -v sleep)
   real_date=$(command -v date)
-  real_compose=$(command -v docker-compose || true)
   cat >"$1/_stublib.bash" <<STUB
 # shellcheck shell=bash
 REAL_SLEEP=$real_sleep
 REAL_DATE=$real_date
-REAL_COMPOSE=$real_compose
 STUB
   cat >>"$1/_stublib.bash" <<'STUB'
 ctr=$STUB_LOG.ctr
-mkdir -p "$ctr"
-
-ctr_state() {
-  if [ ! -f "$ctr/logical" ]; then
-    local s=${STUB_BROKER_STATE:-none}
-    [ -n "${STUB_BROKER_STATE-}" ] || [ "${STUB_BROKER_RUNNING:-0}" != 1 ] || s=serving
-    printf '%s\n' "$s" >"$ctr/logical"
-    echo 0 >"$ctr/seen"
-  fi
-  cat "$ctr/logical"
-}
-
-ctr_set() {
-  printf '%s\n' "$1" >"$ctr/logical"
-  echo 0 >"$ctr/seen"
-}
+mkdir -p "$ctr/c"
 
 # Blocks while the hold point $1 is named in STUB_HOLD; the signal that
 # interrupts a test's command kills this loop
@@ -743,257 +661,7 @@ proxy_health_next() {
   echo $((n + 1)) >"$ctr/proxy.n"
   ((n < 500)) || { echo "stub: too many proxy checks" >&2; exit 97; }
   echo "${w[n]:-${w[-1]}}"
-  echo "proxy-health: ${w[n]:-${w[-1]}}" >>"$STUB_LOG"
 }
-
-# Applies the STUB_BROKER_ADVANCE rule "state:n[:next]" of the current state
-# once n probes saw it; init and minting advance after one probe by default
-ctr_advance() {
-  local s seen rule st n next hit=0
-  s=$(ctr_state)
-  seen=$(<"$ctr/seen")
-  for rule in ${STUB_BROKER_ADVANCE-}; do
-    IFS=: read -r st n next <<<"$rule"
-    [ "$st" = "$s" ] || continue
-    hit=1
-    if [ -z "$next" ]; then
-      case $s in init) next=waiting ;; minting) next=serving ;; *) continue ;; esac
-    fi
-    if ((seen >= n)); then ctr_set "$next"; fi
-  done
-  ((hit)) || ((seen < 1)) || case $s in
-    init) ctr_set waiting ;;
-    minting) ctr_set serving ;;
-  esac
-}
-
-# Shows the container state as files below $ctr/fs
-ctr_materialize() {
-  local fs=$ctr/fs
-  rm -rf "$fs"
-  mkdir -p "$fs/tmp/broker" "$fs/tmp/key" "$fs/run/broker" "$ctr/bin"
-  case $1 in
-    init | waiting | minting) echo "$1" >"$fs/tmp/broker/state" ;;
-    *) echo serving >"$fs/tmp/broker/state" ;;
-  esac
-  [ "$1" != waiting ] || mkfifo "$fs/tmp/key/key.fifo"
-  case $1 in
-    serving | stale)
-      : >"$fs/tmp/broker/token"
-      (cd "$fs/run/broker" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("token.sock")') ;;
-  esac
-  [ "$1" != stale ] || : >"$fs/health_fail"
-  cat >"$ctr/bin/broker-health" <<'EOS'
-#!/bin/sh
-[ -S "$STUB_CTR_FS/run/broker/token.sock" ] && [ ! -e "$STUB_CTR_FS/health_fail" ]
-EOS
-  chmod +x "$ctr/bin/broker-health"
-}
-STUB
-  cat >"$1/docker-compose" <<'STUB'
-#!/usr/bin/env bash
-# shellcheck source=/dev/null
-. "${BASH_SOURCE[0]%/*}/_stublib.bash"
-sub=${1-}
-log_call() {
-  echo "docker-compose $* | COMPOSE_FILE=${COMPOSE_FILE-} SBXI_NAME=${SBXI_NAME-} SBX_NAME=${SBX_NAME-} SBX_SQUID_CONF=${SBX_SQUID_CONF-} SBX_AGENT_IMAGE=${SBX_AGENT_IMAGE-(unset)} SBX_PROXY_IMAGE=${SBX_PROXY_IMAGE-(unset)} SBX_BROKER_IMAGE=${SBX_BROKER_IMAGE-(unset)} AGENT_UID=${AGENT_UID-} AGENT_GID=${AGENT_GID-} DOCKER_HOST=${DOCKER_HOST-} DOCKER_BUILDKIT=${DOCKER_BUILDKIT-(unset)} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-}" >>"$STUB_LOG"
-  # The override is the last file, outside sbx-base/ and sbx-local/ (RS-04);
-  # cat, not cp, so the copies are writable; silent for read-only tests
-  local ovr=${COMPOSE_FILE##*:} f
-  case $ovr in */sbx-base/* | */sbx-local/*) ovr='' ;; esac
-  if [ -n "$ovr" ] && [ -f "$ovr" ]; then
-    for f in "$STUB_LOG.override" "$STUB_LOG.override.$1"; do
-      { rm -f "$f" && cat "$ovr" >"$f"; } 2>/dev/null || true
-    done
-  fi
-  echo "$PATH" >"$STUB_LOG.path"
-  { echo; env | grep -E '^SBXI_(G|BROKER)'; } >"$STUB_LOG.env"
-  echo "$* :: runtime=${SBXI_BROKER_MAX_RUNTIME-unset} grace=${SBXI_BROKER_REVOKE_GRACE-unset} refresh=${SBXI_BROKER_REFRESH-unset}" >>"$STUB_LOG.calls"
-}
-if [ "$sub" = ps ] && [[ " $* " == *" -q "* ]]; then
-  echo "docker-compose $*" >>"$STUB_LOG"
-  svc=${*: -1}
-  case $svc in
-    broker) [ "$(ctr_state)" = none ] || echo id1 ;;
-    agent) [ "${STUB_AGENT_RUNNING:-1}" = 0 ] || echo agent1 ;;
-    *) echo "$svc-1" ;;
-  esac
-  exit 0
-fi
-# The digest lookup (RD-01): the real docker-compose reads the file, and this
-# stub adds the digests in place of the engine and its registry
-if [[ $sub == config && " $* " == *" --resolve-image-digests "* ]]; then
-  echo "docker-compose $* | DOCKER_HOST=${DOCKER_HOST-(unset)} COMPOSE_FILE=${COMPOSE_FILE-}" >>"$STUB_LOG"
-  cat "$COMPOSE_FILE" >"$STUB_LOG.digests"
-  [ -z "${STUB_RESOLVE_ERR-}" ] || { printf '%s\n' "$STUB_RESOLVE_ERR" >&2; exit 1; }
-  json=$("$REAL_COMPOSE" config --format json) || exit 1
-  while read -r svc ref; do
-    d=$(printf '%s%s' "$ref" "${STUB_DIGEST_SALT-}" | sha256sum)
-    json=$(jq --arg s "$svc" --arg i "$ref@sha256:${d%% *}" '.services[$s].image = $i' <<<"$json")
-  done < <(jq -r '.services | to_entries[] | "\(.key) \(.value.image)"' <<<"$json")
-  printf '%s\n' "$json"
-  exit 0
-fi
-# The merged config comes from the real docker-compose, which needs no engine
-if [ "$sub" = config ]; then
-  log_call "$@"
-  { echo; env | grep -E '^SBXI_' | LC_ALL=C sort; } >"$STUB_LOG.env.config"
-  if [ "${STUB_CONFIG_RC:-0}" != 0 ]; then
-    printf '%s\n' "${STUB_CONFIG_ERR-stub: bad compose file}" >&2
-    exit "$STUB_CONFIG_RC"
-  fi
-  [ -n "$REAL_COMPOSE" ] || { echo 'stub: no real docker-compose' >&2; exit 98; }
-  exec "$REAL_COMPOSE" "$@"
-fi
-# Models the depends_on service_healthy wait of compose: 40 checks 2 s apart,
-# then the failure
-gate_proxy() {
-  local i
-  for ((i = 0; i < 40; i++)); do
-    [ "$(proxy_health_next)" != healthy ] || return 0
-    "${BASH_SOURCE[0]%/*}/sleep" 2
-  done
-  echo 'dependency failed to start: container proxy is unhealthy' >&2
-  return 1
-}
-targets=() force=0
-for a in "${@:2}"; do
-  case $a in
-    --force-recreate) force=1 ;;
-    -*) ;;
-    *) targets+=("$a") ;;
-  esac
-done
-broker_targeted() {
-  ((${#targets[@]} == 0)) || [[ " ${targets[*]} " == *" broker "* ]]
-}
-fresh=${STUB_BROKER_FRESH:-waiting}
-state=$(ctr_state)
-case $sub in
-  up)
-    log_call "$@"
-    stub_hold up
-    if broker_targeted; then
-      if [ "${STUB_COMPOSE_GATE:-0}" = 1 ] && ((${#targets[@]})) && [[ " $* " != *" --no-deps "* ]]; then
-        gate_proxy || exit 1
-      fi
-      [ "${STUB_UP_BROKER_RC:-0}" = 0 ] || {
-        echo 'dependency failed to start: container proxy is unhealthy' >&2
-        exit "$STUB_UP_BROKER_RC"
-      }
-      if [ "$state" = none ] || { ((${#targets[@]})) && [ $force = 1 ]; } ||
-        { [ "${STUB_BROKER_UP_RECREATES:-0}" = 1 ] && ((${#targets[@]})); }; then
-        ctr_set "$fresh"
-      fi
-    fi
-    exit 0 ;;
-  start)
-    log_call "$@"
-    stub_hold start
-    if broker_targeted && [ "$state" = none ]; then ctr_set "$fresh"; fi
-    exit 0 ;;
-  stop | down)
-    log_call "$@"
-    if [ "${STUB_STOP_RC:-0}" != 0 ] && broker_targeted; then
-      echo 'stop failed' >&2
-      exit "$STUB_STOP_RC"
-    fi
-    if [ "${STUB_STOP_PROBE_AGE:-0}" = 1 ] && read -r _ apid <"${STUB_LOG%/*}/held" 2>/dev/null; then
-      if kill -0 "$apid" 2>/dev/null; then echo "stop: age running" >>"$STUB_LOG"; else echo "stop: age gone" >>"$STUB_LOG"; fi
-    fi
-    if [ "${STUB_STOP_INT_GROUP:-0}" = 1 ]; then
-      kill -INT -- "-$PPID"
-      command -p sleep 0.3
-      echo "stop: not interrupted" >>"$STUB_LOG"
-    fi
-    stub_hold stop
-    if broker_targeted; then ctr_set none; fi
-    exit 0 ;;
-  exec) ;;
-  build)
-    log_call "$@"
-    exit "${STUB_BUILD_RC:-0}" ;;
-  pull)
-    log_call "$@"
-    exit "${STUB_COMPOSE_PULL_RC:-0}" ;;
-  *)
-    log_call "$@"
-    exit 0 ;;
-esac
-# exec: skip options, then the service, then the command
-shift
-while [[ ${1-} == -* ]]; do shift; done
-service=${1-}
-shift || true
-cmd=("$@")
-log_call exec -T "$service" "${cmd[@]}"
-case $service in
-  broker)
-    if [ "$state" = none ]; then
-      echo 'service "broker" is not running' >&2
-      exit 1
-    fi
-    if [ "${cmd[0]-}" = broker-load-key ]; then
-      echo "$$" >"$ctr/load.pid"
-      [ "${STUB_IGNORE_TERM:-0}" != 1 ] || trap '' TERM
-      key=$(cat)
-      echo "key-stdin: $key" >>"$STUB_LOG"
-      [ "${STUB_BROKER_RC:-0}" = 0 ] || exit "$STUB_BROKER_RC"
-      [ "$state" = waiting ] || { echo 'broker-load-key: no key FIFO' >&2; exit 3; }
-      ctr_set "${STUB_BROKER_AFTER_KEY:-serving}"
-      exit 0
-    fi
-    stub_hold probe
-    n=0
-    [ ! -f "$ctr/probes" ] || n=$(<"$ctr/probes")
-    echo $((n + 1)) >"$ctr/probes"
-    ((n < 500)) || { echo "stub: too many probes" >&2; exit 97; }
-    failed=0
-    [ ! -f "$ctr/failed" ] || failed=$(<"$ctr/failed")
-    if [ "${STUB_PROBE_FAIL-}" = always ] || ((failed < ${STUB_PROBE_FAIL:-0})); then
-      echo $((failed + 1)) >"$ctr/failed"
-      echo "broker-probe: error" >>"$STUB_LOG"
-      echo 'Error: exec failed' >&2
-      exit 1
-    fi
-    ctr_advance
-    state=$(ctr_state)
-    if [ "$state" = none ]; then
-      echo "broker-probe: none" >>"$STUB_LOG"
-      echo 'service "broker" is not running' >&2
-      exit 1
-    fi
-    echo $(($(<"$ctr/seen") + 1)) >"$ctr/seen"
-    echo "broker-probe: $state" >>"$STUB_LOG"
-    ctr_materialize "$state"
-    fs=$ctr/fs
-    out=()
-    for a in "${cmd[@]}"; do
-      for p in /tmp/broker /tmp/key /run/broker; do a=${a//"$p"/"$fs$p"}; done
-      out+=("$a")
-    done
-    ((${#out[@]})) || exit 0
-    PATH=$ctr/bin:$PATH STUB_CTR_FS=$fs exec "${out[@]}" ;;
-  proxy)
-    word=$(proxy_health_next)
-    [ "$word" = healthy ]
-    exit ;;
-  agent)
-    if [ "${STUB_AGENT_RUNNING:-1}" = 0 ]; then
-      echo 'service "agent" is not running' >&2
-      exit 1
-    fi
-    if [[ " ${cmd[*]} " == *" gh-token-client check "* ]]; then
-      printf '%s\n' "${STUB_CHECK_OUT-check ok}"
-      exit "${STUB_CHECK_RC:-0}"
-    fi ;;
-esac
-printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
-exit "${STUB_EXEC_RC:-0}"
-STUB
-  cat >"$1/systemctl" <<'STUB'
-#!/usr/bin/env bash
-echo "systemctl $*" >>"$STUB_LOG"
 STUB
   cat >"$1/podman" <<'STUB'
 #!/usr/bin/env bash
@@ -1001,61 +669,195 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version ${STUB_PODMAN_CLIENT:-6.2.1}"; exit 0; }
-case ${1-} in
+sub=${1-}
+shift || true
+last=${*: -1}
+fail() { echo "Error: $1" >&2; exit 125; }
+failing() { [[ " ${STUB_FAIL-} " == *" $1 "* ]]; }
+known() { [ -d "$ctr/c/$last" ] || fail "no container with name or ID \"$last\" found: no such container"; }
+image_id() { printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; }
+image_here() {
+  [ ! -e "$ctr/image.$(image_id "$1")" ] || return 0
+  [[ " ${STUB_NO_IMAGE-} " != *" $1 "* && ${STUB_NO_IMAGE-} != '*' ]]
+}
+! failing "$sub" || fail "stub: $sub failed"
+case $sub in
   version)
-    # an empty STUB_PODMAN_SERVER is a server that does not answer
-    [ -n "${STUB_PODMAN_SERVER-6.2.1}" ] || { echo 'Error: unable to connect' >&2; exit 125; }
-    echo "${STUB_PODMAN_SERVER-6.2.1}"
-    exit 0 ;;
+    [ -n "${STUB_PODMAN_SERVER-6.2.1}" ] || fail 'unable to connect'
+    echo "${STUB_PODMAN_SERVER-6.2.1}" ;;
   manifest)
-    # STUB_CREATED: words "<digest>=<time>"; other images have no build date
     created=''
     for a in ${STUB_CREATED-}; do
-      [[ ${*: -1} != *"@${a%%=*}" ]] || created=${a#*=}
+      [[ $last != *"@${a%%=*}" ]] || created=${a#*=}
     done
     jq -n --arg c "$created" '{manifests: [
       {platform: {os: "unknown", architecture: "unknown"},
         annotations: {"org.opencontainers.image.created": "1999-01-01T00:00:00Z"}},
       {platform: {os: "linux", architecture: "amd64"}} +
-        if $c == "" then {} else {annotations: {"org.opencontainers.image.created": $c}} end]}'
-    exit 0 ;;
+        if $c == "" then {} else {annotations: {"org.opencontainers.image.created": $c}} end]}' ;;
+  machine)
+    case $* in
+      *State*) printf '%s\n' "${STUB_MACHINE_STATE-running}" ;;
+      *PodmanSocket*) printf '%s\n' "${STUB_MACHINE_SOCK-/tmp/podman-machine.sock}" ;;
+    esac ;;
+  events)
+    for i in ${STUB_PULLED-}; do echo "$i"; done ;;
+  image)
+    image_here "$last" || fail "$last: image not known"
+    image_id "$last" ;;
+  pull) : >"$ctr/image.$(image_id "$last")" ;;
+  build)
+    while (($# > 1)); do
+      [ "$1" != --tag ] || : >"$ctr/image.$(image_id "$2")"
+      shift
+    done ;;
+  network)
+    case $1 in
+      exists) [ -e "$ctr/net.$last" ] || exit 1 ;;
+      create) : >"$ctr/net.$last" ;;
+      rm) rm "$ctr/net.$last" ;;
+    esac ;;
+  create)
+    stub_hold create
+    name='' image=''
+    for a in "$@"; do
+      case $a in --name=*) name=${a#*=} ;; esac
+    done
+    role=${name%.new} role=${role##*.}
+    ! failing "create:$role" || fail "stub: create failed"
+    [ ! -d "$ctr/c/$name" ] || fail "the container name \"$name\" is already in use"
+    mkdir "$ctr/c/$name"
+    printf '%s\n' "$@" >"$ctr/c/$name/args"
+    for a in "$@"; do
+      case $a in
+        --label=*) a=${a#*=}; printf '%s' "${a#*=}" >"$ctr/c/$name/label.${a%%=*}" ;;
+        --) image=next ;;
+        *) [ "$image" != next ] || image=$a ;;
+      esac
+    done
+    image_id "$image" >"$ctr/c/$name/image" ;;
+  inspect)
+    known
+    f=$ctr/c/$last/args
+    opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
+    has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
+    # the mounts as inspect shows them
+    mounts=$(sed -n 's/^--mount=type=bind,source=\([^,]*\),target=\([^,]*\)\(.*\)/\1\t\2\t\3/p' "$f" |
+      jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
+    [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
+    jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
+      --arg net "$(opt network)" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+      --argjson mounts "$mounts" --arg userns "$(opt userns)" \
+      '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
+        HostConfig: {NetworkMode: $net, Privileged: false, ReadonlyRootfs: $ro, SecurityOpt: [$sec],
+          PidMode: "private", IpcMode: "shareable", Devices: [],
+          UsernsMode: (if $userns == "host" then "" else "private" end)}}]' |
+      jq "${STUB_WALLS:-.}" ;;
   ps)
-    [ -z "${STUB_PS_DIRS-}" ] || printf '%s\n' "$STUB_PS_DIRS"
-    exit "${STUB_PS_RC:-0}" ;;
+    want=''
+    for a in "$@"; do
+      case $a in
+        --filter=label=sbxctr.project=*) want=${a##*=} ;;
+        --format=*) form=${a#*=} ;;
+      esac
+    done
+    [[ $form != table* ]] || { echo 'NAMES  IMAGE'; form=table; }
+    if [[ $form == *root* ]] && [ -n "${STUB_PS_DIRS-}" ]; then
+      printf '%s\n' "$STUB_PS_DIRS"
+      exit 0
+    fi
+    for d in "$ctr"/c/*/; do
+      [ -e "$d/args" ] && [ "$(cat "$d/label.sbxctr.project" 2>/dev/null)" = "$want" ] || continue
+      state=exited
+      [ ! -e "$d/running" ] || state=running
+      case $form in
+        table) basename "$d" ;;
+        *root*) cat "$d/label.sbxctr.root"; echo ;;
+        *) printf '%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" ;;
+      esac
+    done ;;
+  start)
+    known
+    stub_hold start
+    : >"$ctr/c/$last/running" ;;
+  stop)
+    known
+    stub_hold stop
+    rm -f "$ctr/c/$last/running" ;;
+  rm)
+    [[ " $* " != *" --ignore "* ]] || [ -d "$ctr/c/$last" ] || exit 0
+    known
+    rm -r "$ctr/c/$last" ;;
+  rename)
+    last=$1
+    known
+    [ ! -d "$ctr/c/$2" ] || fail "name \"$2\" is in use"
+    mv "$ctr/c/$1" "$ctr/c/$2" ;;
+  healthcheck)
+    word=$(proxy_health_next)
+    echo "proxy-health: $word" >>"$STUB_LOG"
+    [ "$word" = healthy ] ;;
+  container) [ -d "$ctr/c/$last" ] || exit 1 ;;
+  run) exit "${STUB_PARSE_RC:-0}" ;;
+  exec)
+    printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
+    exit "${STUB_EXEC_RC:-0}" ;;
+  *) echo "stub: podman $sub is not known" >&2; exit 98 ;;
 esac
-if [ "${1-} ${2-}" = "container exists" ]; then
-  name=${3-}
-  case "$name" in
-    *.socket-owner|*.token-broker) [ "${STUB_OLD_CONTAINERS:-0}" = 1 ] || exit 1 ;;
-    *.broker) [ "${STUB_BROKER_EXISTS:-0}" = 1 ] || exit 1 ;;
-  esac
-fi
-if [ "${1-} ${2-}" = "machine inspect" ]; then
-  case $* in
-    *State*) printf '%s\n' "${STUB_MACHINE_STATE-running}" ;;
-    *PodmanSocket*) printf '%s\n' "${STUB_MACHINE_SOCK-/tmp/podman-machine.sock}" ;;
-  esac
-  exit 0
-fi
-last=${*: -1}
-if [[ $last == *.proxy ]]; then
-  case "${1-} ${2-}" in
-    "healthcheck run") word=$(proxy_health_next); [ "$word" = healthy ]; exit ;;
-    "inspect "* | "container inspect") word=$(proxy_health_next); echo "$word"; exit 0 ;;
-  esac
-fi
-exit "${PODMAN_RC:-0}"
 STUB
-  cat >"$1/age" <<'STUB'
+  cat >"$1/podman-api.py" <<'STUB'
+"""The API of Podman for the lookup of digests; ends after 20 s without a call."""
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+
+path, salt, error = sys.argv[1:]
+s = socket.socket(socket.AF_UNIX)
+# a shorter name than the socket itself, which must fit as well
+new = os.path.dirname(path) + "/new"
+s.bind(new)
+s.listen(8)
+os.rename(new, path)
+s.settimeout(20)
+try:
+    while True:
+        c, _ = s.accept()
+        line = c.recv(4096).decode().split("\r\n")[0]
+        with open(os.environ["STUB_LOG"], "a") as log:
+            print("socket", line, file=log)
+        ref = re.fullmatch(r"GET /v1\.41/distribution/(.+)/json HTTP/1\.0", line)
+        if error or not ref:
+            code, body = "500 Error", {"message": error or "bad request"}
+        else:
+            digest = hashlib.sha256((ref[1] + salt).encode()).hexdigest()
+            code, body = "200 OK", {"Descriptor": {"digest": "sha256:" + digest}}
+        c.sendall(f"HTTP/1.0 {code}\r\n\r\n{json.dumps(body)}".encode())
+        c.close()
+except TimeoutError:
+    pass
+STUB
+  cat >"$1/systemctl" <<'STUB'
 #!/usr/bin/env bash
-# shellcheck source=/dev/null
-. "${BASH_SOURCE[0]%/*}/_stublib.bash"
-echo "age $*" >>"$STUB_LOG"
-[ "${1-}" != --version ] || { echo v1.2.1; exit 0; }
-[ "${STUB_IGNORE_TERM:-0}" != 1 ] || trap '' TERM
-stub_hold age
-echo FAKE-KEY
-exit "${STUB_AGE_RC:-0}"
+echo "systemctl $*" >>"$STUB_LOG"
+[[ $* == *"start podman.socket"* ]] || exit 0
+sock=$XDG_RUNTIME_DIR/podman/podman.sock
+mkdir -p "${sock%/*}"
+# a new server for each call, as the variables can change between them
+[ ! -f "$STUB_LOG.server" ] || kill "$(<"$STUB_LOG.server")" 2>/dev/null
+rm -f "$sock"
+python3 "${BASH_SOURCE[0]%/*}/podman-api.py" "$sock" "${STUB_DIGEST_SALT-}" "${STUB_RESOLVE_ERR-}" \
+  </dev/null >/dev/null 2>"$STUB_LOG.server-error" 3>&- 4>&- &
+echo $! >"$STUB_LOG.server"
+for ((i = 0; i < 500; i++)); do
+  [ ! -S "$sock" ] || exit 0
+  kill -0 $! 2>/dev/null || break
+  command -p sleep 0.02
+done
+echo "stub: no podman socket: $(tail -n 1 "$STUB_LOG.server-error")" >&2
+exit 1
 STUB
   cat >"$1/uname" <<'STUB'
 #!/usr/bin/env bash
@@ -1086,11 +888,12 @@ if [ "$*" = +%s ]; then
 fi
 exec "$REAL_DATE" "$@"
 STUB
-  chmod +x "$1/docker-compose" "$1/systemctl" "$1/podman" "$1/age" \
-    "$1/uname" "$1/sleep" "$1/date"
+  # doctor looks for it; nothing calls it
+  printf '#!/bin/sh\necho v1.2.1\n' >"$1/age"
+  chmod +x "$1/systemctl" "$1/podman" "$1/uname" "$1/sleep" "$1/date" "$1/age"
 }
 
-# The digest the docker-compose stub reports for reference $1 with the
+# The digest the stub of Podman's API reports for reference $1 with the
 # STUB_DIGEST_SALT $2
 stub_digest() {
   local d
@@ -1098,42 +901,32 @@ stub_digest() {
   echo "sha256:${d%% *}"
 }
 
-# jq filter $1 applied to the override of the last compose call (BI-03), or
-# of the last call of subcommand $2; the override is JSON, so jq reads it
-# directly; "null" when missing
-ovr() {
-  local f=$STUB_LOG.override
-  [ -z "${2-}" ] || f=$STUB_LOG.override.$2
-  [ -f "$f" ] || { echo "ovr: no override logged ($f)" >&2; return 1; }
-  jq -r "$1" "$f"
+# The arguments of podman create of the container for role $1, one per line
+created() {
+  cat "$STUB_LOG.ctr/c/${DEMO_NAME:-demo}.$1/args"
 }
 
-# Last docker-compose call in the stub log, except the image Git check (exec)
-compose_call() {
-  grep '^docker-compose ' "$STUB_LOG" |
-    grep -Ev '^docker-compose (exec |ps -q)' | tail -n 1
+# The values of option --$2 of that call
+created_opt() {
+  created "$1" | sed -n "s/^--$2=//p"
 }
 
-# Value of one exported variable in the last docker-compose call
-compose_var() {
-  compose_call | sed -n "s/.* $1=\([^ ]*\).*/\1/p"
+# The image of that call
+created_image() {
+  created "$1" | sed -n '/^--$/{n;p;q}'
 }
 
-# Arguments of docker-compose for ps: a table without the column COMMAND and
-# with a short image, so that it usually fits into 120 columns
-# shellcheck disable=SC2034 # used by the test files
-PS_ARGS='ps -a --format table {{.Name}}\t{{printf "%.36s" (join (split .Image "sha256:") "")}}\t{{.Service}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}'
-
-# Compose arguments of the last call, e.g. "up -d"
-compose_args() {
-  compose_call | sed -n 's/^docker-compose \(.*\) | COMPOSE_FILE=.*/\1/p'
+# The podman calls that change something, without their arguments but the last
+changes() {
+  # rm --ignore looks for a container that a create left behind
+  grep -v '^podman rm .*--ignore' "$STUB_LOG" |
+    sed -nE 's/^podman (create|start|stop|rm|pull|build)( .*)? ([^ ]+)$/\1 \3/p' |
+    sed -E 's/^create .*/create/'
 }
 
-no_compose_call() {
-  if grep -q '^docker-compose ' "$STUB_LOG"; then
-    echo "unexpected compose call: $(grep '^docker-compose ' "$STUB_LOG")" >&2
-    return 1
-  fi
+# Fails when a command changed a container or an image
+no_change() {
+  [ -z "$(changes)" ] || { echo "unexpected calls: $(changes)" >&2; return 1; }
 }
 
 output_has_line() {
@@ -1145,19 +938,6 @@ stderr_has_line() {
     printf 'stderr lacks the line: %s\nstderr:\n%s\n' "$1" "$stderr" >&2
     return 1
   }
-}
-
-# True if $output contains $1 as a whole word (not part of e.g. sh-file)
-output_has_word() {
-  local re="(^|[^[:alnum:]_.-])$1([^[:alnum:]_.-]|\$)"
-  [[ "$output" =~ $re ]]
-}
-
-assert_usage() {
-  local w
-  for w in init pm dk cf; do
-    output_has_word "$w" || { echo "usage lacks '$w': $output" >&2; return 1; }
-  done
 }
 
 # Asserts the usage error of spec-cli ER-01 after `run --separate-stderr`:
@@ -1247,34 +1027,22 @@ tree_sum() {
     find . -type f ! -name 'separate-stderr-*' -exec sha256sum {} + | LC_ALL=C sort)
 }
 
-# Entry line for source $1 and target $2 (default: same as source) (WS-06)
-entry() {
-  printf '      - "../mnt-home/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
-}
-
-# Commented entry line, as 'config mounts --update' disables an entry
-commented_entry() {
-  printf '      # - "../mnt-home/%s:/home/vscode/%s"\n' "$1" "${2:-$1}"
-}
-
-# Shadows compose.mounts.yaml and writes it with one entry per argument
-# (source = target)
-write_mounts_file() {
-  local p
-  [ -f "$MOUNTS_FILE" ] || make_shadow compose.mounts.yaml
-  {
-    printf 'services:\n  agent:\n    volumes:\n'
-    for p in "$@"; do entry "$p"; done
-  } >"$MOUNTS_FILE"
-}
-
-# Prints file $1 with the commented entry line of source $2 uncommented
-uncommented() {
-  awk -v p="# - \"../mnt-home/$2:" '{
-    i = index($0, p)
-    if (i && substr($0, 1, i - 1) ~ /^[ ]*$/) $0 = substr($0, 1, i - 1) substr($0, i + 2)
-    print
-  }' "$1"
+# Sets [agent] mounts in the project file to one entry per argument: a path that
+# is source and target, or a whole entry with a colon
+set_mounts() {
+  local p list=''
+  for p in "$@"; do
+    [[ $p == *:* ]] || p="$p:/home/vscode/$p"
+    list+="  \"$p\",\n"
+  done
+  awk -v list="$list" '
+    $0 == "[agent]" { print; printf "mounts = [\n%s]\n", list; done = 1; insec = 1; next }
+    /^\[/ { insec = 0 }
+    insec && /^mounts = / { skip = 1 }
+    skip { if (/\]$/) skip = 0; next }
+    { print }
+    END { if (!done) printf "[agent]\nmounts = [\n%s]\n", list }' "$PROJFILE" >"$PROJFILE.new"
+  mv "$PROJFILE.new" "$PROJFILE"
 }
 
 # Prints the one backup of file $1 made by --force (<file>.bak-<UTC time>)
@@ -1441,53 +1209,11 @@ max_columns() {
   done < <(tty_lines)
 }
 
-# Turns the broker on for the fixture (S13): app keys in [broker] of the
-# user file, the keys of write_broker_proj in the project file, and a key
-# file; the base squid.conf has the broker listener (PRX-07)
-broker_fixture() {
-  mkdir -p "$HOME/.config/sbxctr"
-  printf 'age-encrypted\n' >"$HOME/.config/sbxctr/gh-app.pem.age"
-  write_conf '[broker]' 'gh_apps_client_id = "Iv1.abc"' \
-    'gh_apps_installation_id = "12345"'
-  write_broker_proj ''
-}
-
-# Writes the project file with the broker on and gh_apps_token_repos, which
-# is required and allowed only there (CFG-10); the arguments are more lines
-# of [broker], then of other sections
-write_broker_proj() {
-  write_proj '[broker]' 'enabled = "on"' 'gh_apps_token_repos = "widgets"' "$@"
-}
-
-# Prints the stub log without the compose environment. load_broker_key runs
-# age and broker-load-key as two background processes, so their stub lines
-# come in either order; a load-key line right before an age line is swapped
 stub_log() {
-  sed 's/ | COMPOSE_FILE=.*//' "$STUB_LOG" | awk '
-    /^docker-compose exec -T broker broker-load-key$/ { held = $0; next }
-    held != "" && /^age / { print; print held; held = ""; next }
-    held != "" { print held; held = "" }
-    { print }
-    END { if (held != "") print held }'
+  cat "$STUB_LOG"
 }
 
-# Prints the stub log lines for docker-compose, age, without the Git check
-# and without the broker probes, proxy health checks, ps -q lookups, the
-# config call of the invariant checks, and the container lookup of CM-11
-call_log() {
-  stub_log | awk '
-    /^docker-compose (exec -T (agent|proxy) |exec -T broker true|ps -q)/ { next }
-    /^docker-compose config/ { next }
-    /^podman ps -a --filter label=com\.docker\.compose\.project=/ { next }
-    /^docker-compose exec -T broker/ && !/broker-load-key/ { next }
-    /^(broker-probe|proxy-health): / { next }
-    /^podman (healthcheck run|container inspect|inspect) .*\.proxy$/ { next }
-    /^podman container exists .*\.(socket-owner|token-broker)$/ { next }
-    /^podman (stop|rm)( --time 60)? .*\.(socket-owner|token-broker)$/ { next }
-    { print }'
-}
-
-# Number of the first line of the stripped stub log that matches the ERE $1,
+# Number of the first line of the stub log that matches the ERE $1,
 # at or after line $2 (default 1)
 log_line() {
   stub_log |
@@ -1506,42 +1232,6 @@ assert_order() {
     }
     from=$((n + 1))
   done
-}
-
-# Number of stub log lines that match the ERE $1
-log_count() {
-  stub_log | grep -Ec -- "$1" || true
-}
-
-# The states of the broker probes in order, as one line of words
-probe_states() {
-  sed -n 's/^broker-probe: //p' "$STUB_LOG" | tr '\n' ' '
-}
-
-# The SBXI_NAME of the last compose call
-sbxi_name() {
-  sed -n 's/.* SBXI_NAME=\([^ ]*\) .*/\1/p' "$STUB_LOG" | tail -n 1
-}
-
-# Number of broker state probes the stub answered
-probe_count() {
-  log_count '^broker-probe: '
-}
-
-# Seconds the script slept on the fake clock
-sleep_total() {
-  awk '{ s += $1 } END { print s + 0 }' "$STUB_LOG.sleep" 2>/dev/null || echo 0
-}
-
-# SBXI_BROKER_* values of the last compose call: "runtime grace"
-call_env() {
-  sed -n 's/.* :: runtime=\([^ ]*\) grace=\([^ ]*\) .*/\1 \2/p' "$STUB_LOG.calls" |
-    tail -n 1
-}
-
-# Runs the script bounded in real time; a hang shows as status 124
-run_sbx() {
-  run timeout -k 5 60 "$SCRIPT" "$@"
 }
 
 # --- held commands: lock, interrupt, and race tests ---

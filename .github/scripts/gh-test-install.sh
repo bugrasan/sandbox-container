@@ -10,9 +10,8 @@ case $runtime in
   *) echo "usage: gh-test-install.sh <podman|docker|none>" >&2; exit 2 ;;
 esac
 
-# The token reaches only the gh api call, not Homebrew or apt hooks
-api_token=${GH_TEST_API_TOKEN:-}
-unset GH_TOKEN GITHUB_TOKEN GH_TEST_API_TOKEN
+# No token reaches Homebrew or the hooks of apt
+unset GH_TOKEN GITHUB_TOKEN
 
 os=$(uname -s)
 arch=$(uname -m)
@@ -73,32 +72,6 @@ use_gnu_tools() {
     fi
     path_first "$dir"
   done
-}
-
-# Latest docker-compose standalone binary, verified against checksums.txt
-install_docker_compose() {
-  local asset name url want got dir
-  case $arch in
-    x86_64 | amd64) asset=docker-compose-linux-x86_64 ;;
-    aarch64 | arm64) asset=docker-compose-linux-aarch64 ;;
-    *) echo "unsupported arch: $arch" >&2; return 1 ;;
-  esac
-  dir=$(mktemp -d)
-  for name in "$asset" checksums.txt; do
-    url=$(GH_TOKEN=$api_token gh api repos/docker/compose/releases/latest \
-      --jq ".assets[] | select(.name == \"$name\") | .browser_download_url")
-    [[ -n $url ]] || { echo "asset $name not found" >&2; return 1; }
-    curl -fsSL -o "$dir/$name" "$url"
-  done
-  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' \
-    "$dir/checksums.txt")
-  got=$(sha256sum "$dir/$asset" | awk '{print $1}')
-  if [[ -z $want || $want != "$got" ]]; then
-    echo "docker-compose checksum mismatch for $asset" >&2
-    return 1
-  fi
-  sudo install -m 0755 "$dir/$asset" /usr/local/bin/docker-compose
-  rm -rf "$dir"
 }
 
 # Installs Homebrew on Linux when it is missing, then the latest podman
@@ -269,8 +242,6 @@ write_versions() {
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
     echo "bats: ${v:-unknown}"
-    v=$(docker-compose version --short 2>/dev/null) || true
-    echo "docker-compose: ${v:-unknown}"
     v=$(parallel --version 2>/dev/null | awk 'NR == 1 {print $3}') || true
     echo "parallel: ${v:-unknown}"
     if [[ $os == Linux ]]; then
@@ -303,7 +274,7 @@ install_all() {
     extra=$(extra_deps brew)
     find_brew || { echo "Homebrew not found" >&2; return 1; }
     brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
-      parallel docker-compose age socat jq openssl@3 python3
+      parallel age socat jq openssl@3 python3
     if [[ -n $extra ]]; then
       while IFS= read -r p; do pkgs+=("$p"); done <<<"$extra"
       brew install "${pkgs[@]}"
@@ -323,7 +294,6 @@ install_all() {
     while IFS= read -r p; do pkgs+=("$p"); done <<<"$extra"
     sudo apt-get install -y "${pkgs[@]}"
   fi
-  install_docker_compose
   case $runtime in
     podman) install_podman_linux && setup_podman_rootless ;;
     docker) install_docker_linux ;;
@@ -339,7 +309,7 @@ if [[ ${2:-} == --do ]]; then
   exit 0
 fi
 rc=0
-GH_TEST_API_TOKEN=$api_token "$BASH" "$0" "$runtime" --do || rc=$?
+"$BASH" "$0" "$runtime" --do || rc=$?
 # Homebrew is on PATH only for macOS and podman cells
 if [[ $os == Darwin || $runtime == podman ]]; then find_brew || true; fi
 if [[ $os == Darwin && $rc -eq 0 ]]; then use_gnu_tools || true; fi
