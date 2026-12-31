@@ -72,6 +72,12 @@ teardown_file() {
 teardown() {
   # shown only when the test failed
   podman exec "$ID.proxy" tail -n 20 /tmp/log/cache.log || true
+  if [ -n "${UP:-}" ]; then
+    (cd "$BATS_TEST_TMPDIR/project" && "$SBXCTR" down --now) >/dev/null 2>&1 ||
+      podman rm -f -t 0 "$UP.agent" "$UP.proxy" >/dev/null || true
+    # sbx-base/ is read-only, which would keep bats from removing it
+    chmod -R u+rwx "$BATS_TEST_TMPDIR"
+  fi
 }
 
 # wait_log <container> <pattern> <n>: waits up to 20 s for the nth such line
@@ -215,4 +221,48 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   podman restart "$ID.proxy2" >/dev/null
   wait_log "$ID.proxy2" "$READY" 2
   run -0 client python python3 -c "$GET" https://good.test/second
+}
+
+@test "AD-98 up gives the agent only the certificate, and --replace keeps the containers" {
+  local dir=$BATS_TEST_TMPDIR/project
+  # Podman reads its own settings there, too
+  mkdir "$BATS_TEST_TMPDIR/xdg"
+  ln -s "${XDG_CONFIG_HOME:-$HOME/.config}/containers" "$BATS_TEST_TMPDIR/xdg/containers"
+  export XDG_CONFIG_HOME=$BATS_TEST_TMPDIR/xdg UP=${ID}up
+  local ca=$XDG_CONFIG_HOME/sbxctr/ca
+  mkdir "$dir"
+  cd "$dir"
+  # init also locks the images, which this test does not use: only that may fail
+  "$SBXCTR" init --here --name "$UP" --base-repo "$SRC" \
+    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+    grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n' \
+    "$UP" "$PYTHON_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
+  # this agent has no Git, which is only a warning
+  "$SBXCTR" up
+
+  # a line of the key: the proxy has it, and the agent has it nowhere
+  local key
+  key=$(sed -n 2p "$ca/ca-key.pem")
+  [ "${#key}" -eq 64 ]
+  podman exec "$UP.proxy" grep -qF "$key" /ca/ca-key.pem
+  podman exec "$UP.agent" cat "$CERT" | cmp - "$ca/ca.pem"
+  run podman exec "$UP.agent" sh -c \
+    'grep -rlF "$1" /etc /home /root /run /tmp /var /workspaces /proc/1/environ 2>/dev/null; grep ca-key /proc/self/mountinfo; ls -d /ca' sh "$key"
+  [ "$output" = 'ls: /ca: No such file or directory' ]
+  run ! podman exec "$UP.agent" sh -c 'echo x >>"$1"' sh "$CERT"
+
+  local ids='{{.Id}}' start='{{.State.StartedAt}}' id agent proxy
+  id=$(podman inspect --format "$ids" "$UP.agent" "$UP.proxy")
+  agent=$(podman inspect --format "$start" "$UP.agent")
+  proxy=$(podman inspect --format "$start" "$UP.proxy")
+  run -0 "$SBXCTR" config ca --replace
+  [[ $output == *"$UP.proxy Restarted"* ]]
+  # of all proxies on this host, only the one with this CA
+  [ "$(grep -c Restarted <<<"$output")" -eq 1 ]
+  podman exec "$UP.agent" cat "$CERT" | cmp - "$ca/ca.pem"
+  podman exec "$UP.proxy" cat /ca/ca-key.pem | cmp - "$ca/ca-key.pem"
+  [ "$(podman inspect --format "$ids" "$UP.agent" "$UP.proxy")" = "$id" ]
+  [ "$(podman inspect --format "$start" "$UP.agent")" = "$agent" ]
+  [ "$(podman inspect --format "$start" "$UP.proxy")" != "$proxy" ]
 }
