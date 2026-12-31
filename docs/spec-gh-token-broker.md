@@ -1,5 +1,7 @@
 # Spec: GitHub token broker sidecar (phase A)
 
+> **Version 10 only:** `sbxctr` 11 does not start the broker (AD-97). Isolation 13 removes this file and `images/broker/`.
+
 Version 7 note: the broker switch is `[broker] enabled`, all broker keys live in the section `[broker]`, the `git_*` keys in `[agent]`, and `proxy_timeout` in `[proxy]`; there is no section fallback (`docs/spec-toml-config.md`, S13; AD-74).
 This spec uses the version 8 names; messages say `[broker] enabled = "on"`.
 

@@ -1,8 +1,9 @@
 # Run the agent sandbox: step by step
 
 Run all commands as your normal user, never with `sudo`.
-`sbxctr` is one static binary; it runs Podman 6.2 or newer, `docker-compose`, and Git, and `age` when the broker is on.
-Podman runs through its user API socket.
+`sbxctr` is one static binary; it runs Podman 6.2 or newer and Git.
+
+**This branch is on the way to version 11.0.0:** until Isolation 03 connects the two, the agent has no network at all and does not reach the proxy.
 
 Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
@@ -55,14 +56,12 @@ The section of a key says its scope (`docs/spec-toml-config.md`, S13):
 | `[project]` | both | Settings of a project; the user file holds defaults, and the project file overrides them |
 | `[agent]` | both, as `[project]` | The `agent` service |
 | `[proxy]` | both, as `[project]` | The `proxy` service |
-| `[broker]` | both, as `[project]` | The token broker service (section 12) |
 
 - Every key belongs to exactly one section; a key in another section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped
 - `[user]` in the project file prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
 - An unknown section prints a warning and skips every key until the next valid header; several in one file share one warning, and so do unknown keys; the sections of version 6 are unknown, and `CHANGELOG.md` lists where their keys moved
 - A key before the first section header prints a warning and is skipped
 - A section that appears twice in one file prints a warning; its keys are still read
-- The `socket` service has no section
 
 ### Keys
 
@@ -76,29 +75,28 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `aliases` | `user` | user | empty | Extra command names for `install` and `completion`, comma-separated |
 | `hints` | `user` | user | `on` | Print a `hint:` line after each error and warning: `on` or `off` (see "Hints") |
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
-| `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test`: `podman` or `docker` |
+| `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
 | `base_repo` | `project` | user, project | `bugrasan/sandbox-container` | Git repo of `sbx-base/` (section 2, "Base source") |
 | `base_ref` | `project` | user, project | `<VERSION>` | Branch, tag, full commit hash, or full ref of `base_repo` (section 2, "Base source") |
 | `stale_shadow` | `project` | user, project | `refuse` | What `up` does with a stale shadow: `refuse` or `warn` (section 4) |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
 | `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `down --now`, 1 to 3600 (section 7) |
 | `working_dir` | `agent` | project | empty | The agent's working directory, inside `/workspaces`; empty means the image default (section 2, "Working directory") |
+| `mounts` | `agent` | project | empty | List of the entries of `mnt-home/` that the agent gets (section 5) |
 | `git_author` | `agent` | user, project | `none` | Git identity in the agent: `none`, `host`, or `app` (section 2, "Git identity of the agent") |
 | `git_app_name`, `git_app_email` | `agent` | user, project | empty | Name and email for `git_author = "app"` |
 | `base_image` | `agent` | user, project | empty | Base image for an agent build; empty means the Dockerfile default (section 7) |
-| `image`, `build`, `pull_policy` | `agent`, `proxy`, `broker` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
+| `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
-
-The broker keys (`[broker]`) are in section 12.
 
 File scope:
 - A `[user]` key reads from the user file only
-- `[project] name`, `[agent] working_dir`, and `[broker] gh_apps_token_repos` read only from `sbxctr.toml`
+- `[project] name`, `[agent] working_dir`, and `[agent] mounts` read only from `sbxctr.toml`
 - Every other key reads from both files
 - A project-only key in the user file prints `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- An environment variable overrides a key in both files; `name` and `gh_apps_token_repos` have none
+- An environment variable overrides a key in both files; `name` and `mounts` have none
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
-- A list value such as `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`
+- `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`; `mounts` is a TOML list
 
 Example user file:
 
@@ -123,6 +121,9 @@ runtime = "docker"
 
 [agent]
 working_dir = "/workspaces/api"
+mounts = [
+  ".claude:/home/vscode/.claude",
+]
 ```
 
 ### TOML subset
@@ -133,9 +134,10 @@ working_dir = "/workspaces/api"
 - Basic strings `"..."` with the escapes `\\`, `\"`, `\t`, `\n`, and `\r`
 - Literal strings `'...'`, no escapes
 - Integers and the booleans `true` and `false`; they are stored as their text
-- Not supported, with a warning `<file>:<n>: <reason>`: arrays (`arrays are not supported yet`), inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
+- Lists of strings for the key `mounts`, on one or several lines; any other key with a list gives the warning `value must not be a list`
+- Not supported, with a warning `<file>:<n>: <reason>`: inline tables, multiline strings, dotted or quoted keys, unquoted strings (`value must be quoted`, for example `runtime = podman`), and unterminated strings
 - A key repeated in the same section of the same file keeps the first value and prints a warning
-- A value of `code_dir`, `install_dir`, `gh_apps_key_file`, or `age_identity` that starts with `~/` (or is exactly `~`) starts at your home folder, in a config file and in the environment
+- A value of `code_dir` or `install_dir` that starts with `~/` (or is exactly `~`) starts at your home folder, in a config file and in the environment
 - `sbxctr` parses the files and never sources them; `$`, backticks, and other shell syntax stay literal
 - A missing file is fine
 
@@ -155,12 +157,12 @@ Flags come after the command.
 | `sbxctr config gen --user --dry-run` | Print the template to stdout; write nothing |
 | `sbxctr config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
 | `sbxctr config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
-| `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the base snapshot, the shadows, the mounts, and the merged compose config (section 6) |
+| `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the base snapshot, the shadows, and the mounts (section 6) |
 
 `config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
 It prints the status line `<file>  Written`; with `--force`, the line `<file>.bak-<UTC time>  Saved  backup of <file>` comes first.
 `init` writes the project file with the same content as `config gen --project`.
-The two bodies differ: the user body holds `[user]` and the other four sections, without the three keys that only the project file may hold.
+The two bodies differ: the user body holds `[user]` and the other three sections, without the three keys that only the project file may hold.
 The project body has no `[user]` section, and its line `name = "<name>"` is active.
 `config gen --project` keeps the current valid name there, also with `--force`; without one, it suggests a name from the folder name.
 `--dry-run`, `--diff`, and `--force` exclude each other.
@@ -168,17 +170,16 @@ The project body has no `[user]` section, and its line `name = "<name>"` is acti
 ### Environment variables
 
 - The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR` and `base_ref` is `SBXCTR_BASE_REF`
-- A key that exists in more than one section, and the keys `enabled` and `working_dir`, add the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_PULL_POLICY`, `SBXCTR_BROKER_ENABLED`, and `SBXCTR_AGENT_WORKING_DIR`
-- `image` has no `SBXCTR_` name; its variable is `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, or `SBX_BROKER_IMAGE` (section 7, "Images")
-- `[project] name` and `[broker] gh_apps_token_repos` have no env name, because an exported variable would apply to every project
+- A key that exists in more than one section, and the key `working_dir`, add the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_PULL_POLICY`, and `SBXCTR_AGENT_WORKING_DIR`
+- `image` has no `SBXCTR_` name; its variable is `SBX_AGENT_IMAGE` or `SBX_PROXY_IMAGE` (section 7, "Images")
+- `[project] name` and `[agent] mounts` have no env name, because an exported variable would apply to every project
 - `config keys` prints the env name of each key, or `none`
-- `SBXI_` is the prefix of internal compose variables (`SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and with the broker on `SBXI_BROKER*` and `SBXI_GH_APPS_*`); they are not config keys
-- `SBX_SQUID_CONF` and the three image variables are compose variables too (sections 7 and 11); only the image variables are read from your environment
+- `SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and `SBX_WORKING_DIR` are what `test` passes to `acceptance.sh`; they are not config keys
 
 ### Precedence
 
 For a key, the first value that is set wins:
-1. Command-line option, where one exists (`--code-dir`, `--base-repo`, `--base-ref`, `--install-dir`, `--aliases`, and for one broker run `--max-runtime` and `--revoke-grace`)
+1. Command-line option, where one exists (`--code-dir`, `--base-repo`, `--base-ref`, `--install-dir`, `--aliases`)
 2. Environment variable (see above)
 3. Project file, in the section of the key; only for keys whose file scope includes the project file
 4. User file, in the section of the key
@@ -230,7 +231,7 @@ hint: run 'sbxctr diff squid.conf'
 - `auto` (default) picks one of the two: the terminal form when the stream is a terminal and `TERM` is not `dumb`, else the plain form; stdout and stderr pick for themselves
 - Every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the environment variable works for all commands
 - The option beats the environment variable; an invalid option value is a usage error (exit code 2), and an invalid `SBXCTR_CONSOLE` warns `SBXCTR_CONSOLE is '<v>'; using auto`
-- Output of other tools, such as `docker-compose`, `podman`, and `git diff`, passes through unchanged
+- Output of other tools, such as `podman` and `git diff`, passes through unchanged
 
 The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
 - A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr.sh`, other text at its end
@@ -523,7 +524,7 @@ With absolute links, the host paths do not exist in the container:
 
 `up` sets the value for you, inside the agent, after the agent has started.
 It does so for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and lacks the setting, and prints the status line `✔ mnt-workspaces/<repo>/  Set  worktree.useRelativePaths`.
-So a repo that you clone into `mnt-workspaces/` later gets it at the next `up`; it appears at `/workspaces/<repo>` with no compose change.
+So a repo that you clone into `mnt-workspaces/` later gets it at the next `up`; it appears at `/workspaces/<repo>` without any change.
 `init` never sets the value itself.
 
 Relative links need Git 2.48 or later on the host and in the agent image, because older Git refuses a repo with the setting.
@@ -570,7 +571,7 @@ working_dir = "/workspaces/api"
 
 ### Git identity of the agent
 
-`[agent] git_author` says which `user.name` and `user.email` the agent uses for commits, with or without the broker:
+`[agent] git_author` says which `user.name` and `user.email` the agent uses for commits:
 
 - `host` or `app`: `up` runs `git config --global` in the agent. `host` takes the values of your global Git config on the host, and `app` takes `git_app_name` and `git_app_email`.
 - You mount your own Git config: `sbxctr` leaves it alone and prints `Skipped`, because that file is then the place for your identity
@@ -597,20 +598,10 @@ cd <project folder>
 
 ## 3. Podman: one-time setup (rootless)
 
-1. Install Podman 6.2 or later and `docker-compose`, and enable Podman's API socket.
+1. Install Podman 6.2 or later.
    Many distributions ship an older Podman (Ubuntu 26.04 has 5.7.0); Homebrew has a newer one.
    `sbxctr doctor` checks the version.
-   ```bash
-   systemctl --user start podman.socket
-   export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
-   ```
-   `sbxctr pm` starts the socket and sets `DOCKER_HOST` itself; you need the export only for manual `docker-compose` calls.
-2. Stop Podman from copying host proxy variables into containers.
-   Add to `~/.config/containers/containers.conf`:
-   ```toml
-   [containers]
-   http_proxy = false
-   ```
+   `init` and `update` start Podman's API socket (`systemctl --user start podman.socket`) to look up image digests; nothing else needs it.
 
 Host setup notes:
 - Debian's `podman` package only recommends `uidmap`, so `apt-get install --no-install-recommends podman` skips it and rootless Podman fails with `newuidmap: executable file not found`; install `uidmap` as well
@@ -625,10 +616,6 @@ Never edit a file in `sbx-base/`; `config validate` reports it as `sbx-base/<f> 
 
 | Base file | Use |
 |---|---|
-| `compose.yaml` | The services `socket`, `proxy`, and `agent` |
-| `compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to your user |
-| `compose.broker.yaml` | Override for the token broker; used only with `[broker] enabled = "on"` (section 12) |
-| `compose.mounts.yaml` | Home mounts of the agent (section 5) |
 | `squid.conf` | Egress allowlist of the proxy, mounted read-only (section 9) |
 | `acceptance.sh` | Acceptance tests that `test` runs |
 | `images/<image>/` | Build trees of the images; not a base file, never shadowed (section 7, "Local builds") |
@@ -647,7 +634,6 @@ The file that applies is the effective file; `config show` lists it for each bas
 - `shadow` refuses when `sbx-local/<f>` exists: `sbx-local/<f> exists`; edit that file, or run `sbxctr shadow --ack <f>` after an update
 - The ancestor is the base file at the time of the shadow or the last `--ack`; `SHADOWS` records its source, commit, and sha256
 - `diff` reads only local files, so it works offline
-- `config mounts` shadows `compose.mounts.yaml` itself when needed (section 5)
 - Other files and folders in `sbx-local/` are extra files; `sbxctr` ignores them
 - A file `sbx-local/<f>` with the name of a base file but no record in `SHADOWS` is an error in `config validate` and `up`, because it could never be reported as stale: `sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run 'sbxctr shadow <f>', and copy your changes back`
 - To drop a shadow, delete `sbx-local/<f>`, its line in `sbx-local/SHADOWS`, and `sbx-local/.ancestor/<f>`; with only the file deleted, the base file applies, and `config validate` prints the warning line `! sbx-local/<f>  Missing  listed in SHADOWS; the base file applies`
@@ -663,8 +649,6 @@ The key `[project] stale_shadow` decides what `up` does:
 | `refuse` (default) | Prints `stale shadow: <f> (base changed since the shadow)` for each one with the steps below as its hint, then starts nothing (exit code 1) |
 | `warn` | Prints `warning: stale shadow: <f>` for each one, with the hint `run 'sbxctr diff <f>'`, and starts |
 
-`up --unsafe` does not skip this check.
-
 To bring a stale shadow up to date:
 1. Run `sbxctr diff <f>` and read the merge.
    A conflict block shows your lines (`sbx-local/<f>`), the ancestor, and the new base (`sbx-base/<f>`), with Git's conflict markers.
@@ -673,69 +657,53 @@ To bring a stale shadow up to date:
    When `diff` exits with code 0, its output is the merged file: save it to a file outside `sbx-local/` first, check it, then move it over `sbx-local/<f>`.
 3. Run `sbxctr shadow --ack <f>`.
    When the base no longer has `<f>`, `--ack` removes the record and the ancestor, and `sbx-local/<f>` stays as an extra file (`! <f>  Extra  no longer in the base`).
-4. Run `sbxctr config validate`, then apply the change: `sbxctr proxy-restart` for `squid.conf`, `sbxctr up` for a compose file.
+4. Run `sbxctr config validate`, then apply the change: `sbxctr proxy-restart` for `squid.conf`.
 
 `config gen --diff` and `config mounts --diff` print a unified diff: `-` lines come from your current file and `+` lines from the new result.
 A missing file compares as empty, so the whole result shows as `+` lines.
 `sbxctr` colors diff lines only when its output is a terminal and `NO_COLOR` is unset; a pipe, a file, or an empty `NO_COLOR=` gives plain `diff -u` output.
-A backup that `--force` writes is named `<file>.bak-<UTC time>`, for example `sbx-local/compose.mounts.yaml.bak-20260101T120000Z`; a second backup in the same second gets `-1`, and no backup is overwritten.
+A backup that `--force` writes is named `<file>.bak-<UTC time>`, for example `sbxctr.toml.bak-20260101T120000Z`; a second backup in the same second gets `-1`, and no backup is overwritten.
 
 ## 5. Home mounts
 
 Files and folders in `<project folder>/mnt-home/` survive container rebuilds, for example agent sessions and caches.
 Other files in `~/` of the container survive `stop` and `start`, but not `down`; `keep` saves a copy of them (see "Keep files of a container").
 `mnt-home/` starts empty; create or copy each entry you need, for example `mnt-home/.claude/` and `mnt-home/.claude.json`.
-Only entries listed in the effective `compose.mounts.yaml` are mounted.
-`sbx-base/compose.mounts.yaml` lists common entries as comments; `config mounts` shadows it to `sbx-local/compose.mounts.yaml` and enables the lines whose source exists.
-Some lines mount only a deeper path, for example `.config/gh` and `.cache/uv`, so the rest of `~/.config` and `~/.cache` stays in the container.
+Only the entries of the list `[agent] mounts` in `sbxctr.toml` are mounted.
 
-`compose.mounts.yaml` is a compose override file.
-Each mount is one line in short syntax:
-
-```yaml
-services:
-  agent:
-    volumes:
-      - "../mnt-home/.claude:/home/vscode/.claude"
-      # - "../mnt-home/.copilot:/home/vscode/.copilot"
-      - "../mnt-home/.cache/uv:/home/vscode/.cache/uv"
+```toml
+[agent]
+mounts = [
+  ".claude:/home/vscode/.claude",
+  ".cache/uv:/home/vscode/.cache/uv",
+  ".config/gh:/home/vscode/.config/gh:ro",
+]
 ```
 
-Maintain the list with `config mounts`; it writes only `sbx-local/compose.mounts.yaml`.
+An entry is `<source>:<target>` with an optional `:<mode>`:
+- The source is a path in `mnt-home/`, the target a path below `/home/vscode/`; the two can differ
+- The mode is `ro`, `rw`, `z`, or `Z`, comma-separated, for example `ro,z`
+- A deeper entry mounts only part of a folder: `.cache/uv` mounts `~/.cache/uv`, and the rest of `~/.cache` stays in the container
+- The source must exist, and it and the folders above it in `mnt-home/` must not be symlinks
+- Sources and targets must not contain `.` or `..` components or `\`, repeat, or nest in each other
+- `~/` itself is never a mount
+- A wrong entry is an error in `up` and `config validate`; no container changes then
+
+Write the list by hand, or let `config mounts` do it.
 Its candidates are the top-level entries of `mnt-home/`, files and folders, dotfiles included.
-It skips symlinks and names with `:`, `"`, `\`, or a line break, with a warning.
+It skips symlinks and names with `:`, `\`, or a control character, with a warning.
 
 | Command | Effect |
 |---|---|
 | `sbxctr config mounts` | Same as `--update` |
-| `sbxctr config mounts --update` | Keep your lines, comments, and order; disable entries whose source is gone; enable or add new candidates; without `sbx-local/compose.mounts.yaml`, run `shadow compose.mounts.yaml` first |
-| `sbxctr config mounts --force` | Write the file again from `sbx-base/compose.mounts.yaml` plus all candidates; save the old one as `sbx-local/compose.mounts.yaml.bak-<UTC time>` |
+| `sbxctr config mounts --update` | Add new candidates (`<source>  Added`), remove entries whose source is gone (`<source>  Removed`), and keep everything else in the file, also comments |
+| `sbxctr config mounts --force` | Make the list new from all candidates; save the old file as `sbxctr.toml.bak-<UTC time>` |
 | `sbxctr config mounts --diff` | Show the change as a diff; write nothing; combine with `--force` or `--update` |
 
-For each candidate, `--force` and `--update` uncomment a commented entry line with the same source, else they append a new line.
-If the commented lines list only deeper paths of a candidate, for example `.config/gh` for `.config`, they enable each such line whose source exists and add no line for the candidate.
-If none of these sources exists, they warn `skipping <candidate>` and add nothing; create one of them in `mnt-home/` or add a line by hand.
-`--update` works line by line and prints a status line per changed entry:
-- An active entry whose source is gone becomes a comment (`<source>  Disabled`)
-- A candidate with a commented entry line is uncommented (`<source>  Enabled`); deeper commented lines such as `.config/gh` work as described above
-- Another new candidate gets a new line after the last entry line (`<source>  Added`)
-- Last, it prints `compose.mounts.yaml  Written  <n> mounts`; when it shadowed the file first, a `compose.mounts.yaml  Shadowed  sbx-local/compose.mounts.yaml` line comes before the others
-- A candidate counts as listed when it equals, contains, or lies inside the source of an active entry: `--update` does not add `.cache` when `.cache/uv` is listed
-- `--force` and `--update` exclude each other
-
-`sbx-local/compose.mounts.yaml` is a shadow: when an `update` changes `sbx-base/compose.mounts.yaml`, merge the change as described in section 4, "Stale shadows".
-
-Rules for entry lines:
-- Paths are relative to the folder of the first compose file, `sbx-base/` or `sbx-local/`; `../mnt-home` is the project's `mnt-home/` folder in both cases
-- A deeper entry mounts only part of a folder: `.cache/uv` mounts `~/.cache/uv`, and the rest of `~/.cache` stays in the container
-- An optional mode suffix is allowed: `ro`, `rw`, `z`, or `Z`, comma-separated, for example `:ro` or `:ro,z`
-- A trailing comment is allowed, for example `- "../mnt-home/.cache:/home/vscode/.cache"  # build caches`
-- The source must exist; otherwise the engine would create an empty folder
-- Sources and the folders above them under `mnt-home/` must not be symlinks
-- Sources and targets must not be empty or absolute, contain `..` or `\`, repeat, or nest in each other
-- `~/` itself is never a mount
-- `sbxctr` checks only one-line entries of this form; it warns about other lines ("line not checked"), and compose applies them unchecked
-- In other lines, for example long syntax, `sbxctr` still finds `../mnt-home/<path>` and `/home/vscode/<path>`: `--update` adds no duplicate of such a source, and a target that repeats or nests with another target is an error
+- Of `.config` and `.cache`, it adds only `.config/gh` and `.cache/uv` when they exist, because the whole folder would hide files of the image
+- A candidate that equals, contains, or lies inside the source of an entry is not added: with `.cache/uv` in the list, `.cache` is not
+- Last, it prints `sbxctr.toml  Written  <n> mounts`
+- `sbxctr up` applies the new list; it makes the agent container new
 
 Warnings:
 - Mounting `.local` or `.config` hides the files of the image in that folder, for example herdr and `hc` in `~/.local/bin` and `~/.config/herdr/config.toml` (see `.devcontainer/base/devcontainer.json` in `bugrasan/devcontainer-base-ai`); mount a deeper path instead
@@ -743,7 +711,7 @@ Warnings:
 
 ### Keep files of a container (`keep`)
 
-Files that no mount covers are lost with `down`, and with an `up` that recreates the container.
+Files that no mount covers are lost with `down`, and with an `up` that makes the container new.
 `keep` copies such files and folders to a new folder in `sbx-keep/` of the project, under their path in the container:
 
 ```bash
@@ -754,13 +722,13 @@ sbxctr keep --service proxy /tmp/log     # a file of the proxy
 
 The copy of the first path is `sbx-keep/agent.<yyyymmdd-hhmmss>/home/vscode/.copilot`; all paths of one run share the folder.
 
-- `~/<p>` and `<p>` mean `/home/vscode/<p>` in the agent, never a file on the host or in the current folder; `proxy` and `broker` take only absolute paths
+- `~/<p>` and `<p>` mean `/home/vscode/<p>` in the agent, never a file on the host or in the current folder; `proxy` takes only absolute paths
 - `--service` works as in `exec` (section 8)
 - `--force` is needed for `~`, `.config`, `.local`, `.local/bin`, and `.cache`, because they also hold files of the image; better name a deeper path
 - A path that is mounted, lies in a mount, or contains one is refused, also with `--force`: the files of a mounted host folder are on the host already
 - A symlink that you name is copied as the content of its target; symlinks inside a folder stay symlinks
 - When one copy fails, the command keeps none of them
-- It never stops, starts, or changes a container, `mnt-home/`, or the mounts file, and it needs Podman
+- It never stops, starts, or changes a container, `mnt-home/`, or `sbxctr.toml`, and it needs Podman
 
 For a consistent copy, stop the containers first; `keep` works with a stopped container and only warns about a running one:
 
@@ -770,25 +738,25 @@ sbxctr keep ~/.copilot
 sbxctr start
 ```
 
-Do not stop the containers for a file in `/tmp` of `proxy` or `broker`: stopping deletes it.
+Do not stop the containers for a file in `/tmp` of `proxy`: stopping deletes it.
 
 To mount a copy, follow the next steps that `keep` prints for paths in the agent's home folder:
 1. Copy it from `sbx-keep/` to the same path in `mnt-home/`.
    When something exists there, or a folder above it is a symlink, `keep` prints a comment instead of the `cp` command: move that away first, because `cp` could write through a symlink that the agent planted.
-2. For a path with more than one component, such as `.config/foo` or `.local/share/foo`, add the printed line to `sbx-local/compose.mounts.yaml` by hand.
+2. For a path with more than one component, such as `.config/foo` or `.local/share/foo`, add the printed line to `mounts` in `[agent]` of `sbxctr.toml` by hand.
    Do this before you run `config mounts`, which would add all of `.local` and hide files of the image, and which adds no line for `.config/foo`.
 3. For a top-level entry, such as `.copilot`, run `sbxctr config mounts`.
 4. Run `sbxctr up`; it recreates the agent with the new mounts.
 
-The prepared line for `.config/gh` in `compose.mounts.yaml` ends in `:ro`, so the agent cannot change that folder; the line that `keep` prints has no `:ro`.
+Add `:ro` to an entry that the agent must not change.
 
-A copy can hold credentials, for example the login of an agent, and a copy of the broker's `/tmp` can hold a live GitHub token.
+A copy can hold credentials, for example the login of an agent.
 `sbx-keep/` has mode `0700` and is never mounted; `sbxctr` never deletes a copy, so delete the ones you no longer need.
 
 ## 6. Check the configuration (`config validate`, `config show`)
 
 `sbxctr config validate` checks, in this order, and prints status lines (section 1, "Output"): one line with `✘` for each error and one with `!` for each warning.
-When no error is found, the config files, the local files (base, shadows, keys, and mounts), and the broker settings each print one `OK` line:
+When no error is found, the config files, the local files (base, shadows, keys, and mounts) each print one `OK` line:
 - the TOML files (`config.toml` and, in a project, `sbxctr.toml`): `<file>  OK`, `<file>  Skipped  not found`, or one `<file>:<line>  Error  <text>` line per problem; several unknown sections or keys are one line `<file>  Error  <text>`
 - `sbx-base/` against `MANIFEST`: an edited, missing, or unlisted file is an error, and so is a `MANIFEST` format that this `sbxctr.sh` does not support
 - the version of `sbx-base/` against the version of `sbxctr` (`Outdated`, a warning; see "Update the sandbox")
@@ -796,15 +764,14 @@ When no error is found, the config files, the local files (base, shadows, keys, 
 - stale shadows, as warnings (`Stale`)
 - the keys `[project] name`, `base_repo`, `base_ref`, and `stale_shadow`, the image keys, `sbx-local/IMAGES.lock`, `[agent] working_dir` with its host folder in `mnt-workspaces/`, and `git_author`
 - a missing name or email for `git_author`, as a warning (`git identity  Warning`), unless you mount your own Git config
-- every mount entry of the effective `compose.mounts.yaml` and the sources in `mnt-home/`, then the relative worktree setting of each repo in `mnt-workspaces/` (`Missing`, a warning)
+- every entry of `[agent] mounts` and the sources in `mnt-home/`, then the relative worktree setting of each repo in `mnt-workspaces/` (`Missing`, a warning)
 - then it prints `local files  OK  <n> mounts, <k> shadows` when these checks pass
-- last, the start checks of `up` (`broker settings  OK` with the broker on) and the invariant checks on the merged compose config (section 7, "Invariant checks")
+- last, `proxy_timeout`, and that `mnt-home/` and `mnt-workspaces/` do not lead to the config of the sandbox (section 7, "Walls")
 - it exits with code 1 when it printed an `Error` line; warnings never change the exit code
 - a hint with the fix follows each `✘` and `!` line (section 1, "Hints")
-- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no project files; with `--project` it also reads `[broker] enabled` from the user file
-- it prints a `Warning` line when the broker is on and a mount target is `.config`, `.config/gh`, or below it (personal `gh` credentials would bypass the broker)
+- `--user` or `--project` limits it to one scope; `--user` needs no project and reads no project files
 
-The subject of an error line names the step: a TOML file, `sbx-base/`, `sbx-local/`, `settings`, `compose.mounts.yaml`, or `invariants`.
+The subject of an error line names the step: a TOML file, `sbx-base/`, `sbx-local/`, `settings`, or `mounts`.
 For example, with no user file, a stale shadow, and a missing working folder (exit code 1):
 
 ```text
@@ -821,10 +788,9 @@ For example, with no user file, a stale shadow, and a missing working folder (ex
 `sbxctr config show` prints the paths of both TOML files and, in a project, one line per base file with its effective file, then the base version; for example (shortened):
 
 ```text
-compose.yaml:        sbx-base/compose.yaml
-compose.mounts.yaml: sbx-local/compose.mounts.yaml   [shadow]
-squid.conf:          sbx-local/squid.conf   [shadow, stale]
-base:                v8 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
+acceptance.sh: sbx-base/acceptance.sh
+squid.conf:    sbx-local/squid.conf   [shadow, stale]
+base:          v8 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
 ```
 
 A file in `sbx-local/` without a record shows as `[override, untracked]`.
@@ -838,20 +804,18 @@ It writes nothing.
 | Command | Effect |
 |---|---|
 | `sbxctr pm build [--pull]` | Build the services that have a `build` key (see "Local builds"); `--pull` pulls newer base images |
-| `sbxctr pm up` | Run the `config validate` checks, the stale shadow check, and the invariant checks, start all services, set relative worktrees and the Git identity in the agent, then check Git in the agent; compose pulls an image by its `pull_policy` |
+| `sbxctr pm up` | Run the `config validate` checks and the stale shadow check, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
 | `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
-| `sbxctr pm up --unsafe` | Start despite failed invariant checks (see "Invariant checks") |
-| `sbxctr pm up --max-runtime=<duration> --revoke-grace=<seconds>` | With the broker on, set the broker run time or the revoke grace for this run only (section 12); both options are optional |
-| `sbxctr pm ps` | List all services; `socket` exits with code 0; IMAGE shows at most 36 characters, `podman ps -a` shows all |
-| `sbxctr pm stop` | Stop the containers; keep them, the network, and the socket volume (`compose stop`) |
-| `sbxctr pm start` | Start the stopped containers again (`compose start`); no mount checks, no build |
-| `sbxctr pm down` | Stop and remove everything, including the socket volume (`down -v`) |
-| `sbxctr pm down --now` | Like `pm down`, but `docker-compose down -v --timeout <n>` with `n` = `down_now_timeout` (default 3 s per container, not a total limit); the timeout replaces the stop grace periods, including the broker's, so a container can be killed before it finishes |
-| `sbxctr pm proxy-restart` | Check the effective `squid.conf` with Squid in the proxy image, then recreate only the proxy |
-| `sbxctr pm broker-restart [--max-runtime=<duration>] [--revoke-grace=<seconds>]` | Only with the broker on: recreate the token broker and load the key again; the options apply to this broker run only (section 12) |
-| `sbxctr pm broker-check` | Only with the broker on: report the broker state and test the token and `gh` in the agent; changes nothing (section 12) |
+| `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
+| `sbxctr pm stop` | Stop the agent, then the proxy; keep the containers and the network |
+| `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
+| `sbxctr pm down` | Stop and remove the containers and their network |
+| `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
+| `sbxctr pm proxy-restart` | Check the effective `squid.conf` with Squid in the proxy image, then make only the proxy new |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
 
+- `sbxctr` runs the program `podman` and finds the containers of a project by their label `sbxctr.project`
+- `up` keeps a container whose settings and image did not change, also when it is stopped; it makes any other one new, and the files that are only inside it are lost (`keep` copies them out first)
 - Every `pm` command needs `sbx-base/` with `MANIFEST`; without it, the command stops with `<root>/sbx-base missing` and the hint `run 'sbxctr update --base'`
 - Every `pm` command needs a valid `[project] name`, and all except `pm ps` stop when another folder uses that name (section 2, "Project names must be unique on a machine")
 - `pm up` and `pm start` stop when `[agent] working_dir` is set and its host folder is missing (section 2, "Working directory")
@@ -859,44 +823,42 @@ It writes nothing.
 - It also runs `git --version` in the agent, and warns below 2.48; the warnings never change its exit code
 - `pm test` prints `SKIP AT-L1` when `[agent] working_dir` is not set.
   `AT-20` checks who owns a new file of the agent on the host, and deletes the file itself.
-- `pm stop` and `pm start` suit a pause: the containers, their writable layers, and the `egress` volume stay
-- `pm start` starts existing containers only; after `pm down`, or after a change of a compose file or a shadow that needs new containers, run `pm up`
-- `pm down` deletes the containers and the volume; the next `pm up` creates them again
-- `squid.conf` sets `shutdown_lifetime 15 seconds` (Squid's default is 30), so `pm stop` and `pm down` take about 16 seconds for Squid, plus the other services; active connections can be cut when the 15 seconds end, and the proxy `stop_grace_period` (45 s) stays above the lifetime
-- With a broker container present, `pm down --now` prints `warning: down --now can stop the broker before it revokes its token` and still runs
-- With the broker on, `pm up`, `pm start`, `pm broker-restart`, `pm stop`, and `pm down` take one lock per project; a second one of these commands fails with a message while the first runs (section 12)
-
-With the broker on (section 12), `pm up` and `pm start` also start the token broker, wait until it serves a token, and ask for its key on the host terminal when it needs one; `pm start` and `pm broker-restart` take the same two options as `pm up`.
+- `pm start` starts existing containers only; after `pm down`, or after a change of the settings, run `pm up`
+- `squid.conf` sets `shutdown_lifetime 15 seconds` (Squid's default is 30), so `pm stop` and `pm down` take about 16 seconds; the proxy gets 45 seconds to stop, longer than that
+- `pm up`, `pm start`, `pm stop`, `pm down`, and `pm proxy-restart` take one lock per project; a second one of these commands fails with a message while the first runs
 
 The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 
-`sbxctr pm` runs from the project folder and exports these variables for compose:
-- `SBXI_NAME=<name>`, the value of `[project] name`
-- `COMPOSE_FILE`: the effective `compose.yaml`, `compose.podman.yaml`, `compose.broker.yaml` (only with the broker on), and `compose.mounts.yaml`, then the generated override (see "Images"), in this order, as absolute paths joined by `:`
-- `SBX_SQUID_CONF`: the absolute path of the effective `squid.conf`
-- `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, and `SBX_BROKER_IMAGE`, as "Images" resolves them
-- `DOCKER_BUILDKIT=0`, so builds use the classic builder (see "Local builds")
-- With the broker on: `SBXI_GH_APPS_CLIENT_ID`, `SBXI_GH_APPS_INSTALLATION_ID`, `SBXI_GH_APPS_TOKEN_REPOS`, `SBXI_GH_APPS_TOKEN_PERMS_JSON`, `SBXI_BROKER_REFRESH`, `SBXI_BROKER_MAX_RUNTIME`, `SBXI_BROKER_KEY_TIMEOUT`, and `SBXI_BROKER_REVOKE_GRACE` (section 12)
-- `AGENT_UID=1000` and `AGENT_GID=1000`
-- `DOCKER_HOST` for the Podman socket
-- For `pm test`: `SBXI_MOUNT_TARGETS`, the container targets of the mount entries, one per line, and `SBX_WORKING_DIR`, the value of `[agent] working_dir` (empty when unset)
-- it unsets `COMPOSE_PROJECT_NAME`, which would override the project name
+### Walls
+
+`sbxctr` makes each container with these settings; no file or key changes them:
+
+| | Agent | Proxy |
+|---|---|---|
+| User | 1000, which is you on the host | 13, an unprivileged user on the host |
+| Linux capabilities, new privileges | none | none |
+| Network | none (until Isolation 03) | the network `<name>.proxy` |
+| Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
+| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | the effective `squid.conf`, read-only |
+
+After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
+When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
+
+The agent never sees `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
 
 ### Images
 
 By default, the sandbox runs the images that CI builds from `images/<image>/` and publishes to GitHub Container Registry (GHCR):
 
-| Variable | Service | Default in the compose file |
+| Variable | Service | Default |
 |---|---|---|
 | `SBX_AGENT_IMAGE` | `agent` | `ghcr.io/bugrasan/sbx-agent:1` |
 | `SBX_PROXY_IMAGE` | `proxy` | `ghcr.io/bugrasan/sbx-proxy:2` |
-| `SBX_BROKER_IMAGE` | `broker` | `ghcr.io/bugrasan/sbx-broker:1` |
 
-- Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; the compose files name only the major tag, such as `:1`
+- Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; `sbxctr` names only the major tag, such as `:1`
 - CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and an immutable dated tag `:X.Y.Z-<yyyymmdd>.<run number>.<run attempt>`, and rebuilds every image once a week, so a major tag moves
-- The `socket` service always runs `docker.io/library/debian:trixie-slim`; it has no section and no image keys
 
-Each of the sections `[agent]`, `[proxy]`, and `[broker]` takes three fields of the [Compose spec](https://github.com/compose-spec/compose-spec/blob/main/spec.md) for its service:
+Each of the sections `[agent]` and `[proxy]` takes three keys, named as in the [Compose spec](https://github.com/compose-spec/compose-spec/blob/main/spec.md):
 
 | Key | Value | Default |
 |---|---|---|
@@ -905,6 +867,7 @@ Each of the sections `[agent]`, `[proxy]`, and `[broker]` takes three fields of 
 | `pull_policy` | `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>` | `missing` |
 
 - An invalid `pull_policy` stops the command: `[<section>] pull_policy '<v>' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>`
+- `always` pulls at every `up`; `missing` and `build` pull an image that is not there; `never` pulls nothing; the values with a time pull when Podman has not pulled the image for that time, or does not know
 - The env names are `SBXCTR_AGENT_BUILD`, `SBXCTR_AGENT_PULL_POLICY`, and so on for each section; `image` has the variable of the table above
 
 For example, a fork's proxy image, pulled once a day:
@@ -922,20 +885,14 @@ For each service, the first match wins:
 2. With `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (see "Local builds"); the lock does not apply
 3. Without `build`: `image`, else the published default; a matching record of `sbx-local/IMAGES.lock` replaces it with the pinned digest
 
-`sbxctr` passes the result to Compose in a generated override file, the last file of `COMPOSE_FILE`.
-It sets `image` and `pull_policy` of each service, and `build` of each service with a `build` key; the broker is in it only with the broker on.
-It also sets the `working_dir` of the agent when `[agent] working_dir` is set.
-The file lives in a temporary folder for the run of one command.
-
 #### Image lock
 
 `sbx-local/IMAGES.lock` pins the images to their digests, so a moved tag does not change the project.
 `init` writes it, and `sbxctr update` changes it after a question (section "Update the sandbox").
 
 - One record per image: `<variable><TAB><reference><TAB><repo>@sha256:<digest>`
-- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:2.0.0`; with the `image` key, it is that image
-- The broker image is locked also while the broker is off
-- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, and the `socket` image
+- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:2.1.0`; with the `image` key, it is that image
+- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`
 - `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
 - When the base names another image version than the lock, `up` warns and still uses the locked image; run `sbxctr update --images`
 - When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update --images`
@@ -955,11 +912,11 @@ A service builds when its `build` key is set:
 | `sbx-base/images/<image>` | The image of the fetched base, from the same files as CI |
 | `sbx-local/images/<image>` | A custom image (see "Custom images") |
 
-`<image>` is `agent`, `proxy`, or `broker`.
+`<image>` is `agent` or `proxy`.
 
 | Command | Effect |
 |---|---|
-| `sbxctr build` | Run `docker-compose build` for the services with a `build` key |
+| `sbxctr build` | Run `podman build` for the services with a `build` key |
 | `sbxctr build --pull` | The same, and pull newer base images |
 | `sbxctr up --build` | Build, then start |
 
@@ -967,8 +924,6 @@ A service builds when its `build` key is set:
 - The build context is the `build` folder; for a folder below `sbx-base/images/` it is `sbx-base/`, because those Dockerfiles copy `images/broker/...`
 - Without `image`, the tag is `localhost/sbx-<image>:<name>-<version>`; `<version>` is the first line of `VERSION` in the `build` folder, or `custom` without that file; so two projects with different names never share a local image
 - The agent build gets the build arguments `AGENT_UID=1000`, `AGENT_GID=1000`, and `BASE_IMAGE` when `[agent] base_image` is set
-- With the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API
-- The broker builds only with the broker on
 - Without a service with `build`, `build` and `up --build` stop with `nothing to build; the images are published ones` (exit code 2); the hint names `sbxctr update` for newer images
 
 To build the images of the fetched base, for example to test a change of the repo before a release:
@@ -990,8 +945,8 @@ The checkout must not lie inside `mnt-workspaces/` or `mnt-home/` of the project
 
 ### Custom images
 
-A custom image replaces one published image for one project, with no shadowed compose file:
-1. Create `sbx-local/images/<image>/Dockerfile`; `<image>` is `agent`, `proxy`, or `broker`.
+A custom image replaces one published image for one project:
+1. Create `sbx-local/images/<image>/Dockerfile`; `<image>` is `agent` or `proxy`.
    The build context is that folder, so a copy of the repo's `images/agent/Dockerfile` does not find `images/broker/gh-token-client`; build on top of the published image instead, for example:
    ```dockerfile
    FROM ghcr.io/bugrasan/sbx-agent:1
@@ -1009,37 +964,18 @@ The key `[agent] base_image` (user or project file) sets the build argument `BAS
 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`, so `base_image` picks another base for `build = "sbx-base/images/agent"`; a custom Dockerfile uses it only if it declares `ARG BASE_IMAGE`.
 Only a build reads `base_image`.
 
-### Invariant checks
-
-A shadowed compose file can weaken the isolation of the agent.
-`up` and `config validate` therefore run `docker-compose config --format json` on the effective compose files and check the result:
-- `agent` has `network_mode: none`
-- the `cap_drop` of `agent` contains `ALL`
-- the `cap_add` of `agent` is missing or empty
-- no bind mount of `agent` has a source inside `sbx-base/` or `sbx-local/`, or a source that contains them or `sbxctr.toml`
-- no bind mount of `agent` has a source inside or containing the user config folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr`
-
-When `docker-compose config` itself fails, both commands show the last line of its error output: `docker-compose config failed: <Compose message>`.
-The hint is `sbx-base/ may be older than this sbxctr; run 'sbxctr update --base'`; a mistake in a file of `sbx-local/` is the other common cause.
-
-Each failed check prints `invariant: <text>`; then `up` stops with `refusing to start` (exit code 1).
-`config validate` prints each failed check as the error line `invariants  Error  <text>`, with the hint `fix the compose files in sbx-local/`.
-`up --unsafe` prints the failures as warnings, then `warning: --unsafe: starting despite failed invariant checks`, and starts.
-`read_only` is not checked, because the agent keeps a writable root file system.
-`--unsafe` skips neither the stale shadow check nor the other checks of `up`.
-
 ### Group names, aliases, and top-level commands
 
 Each group has a long and a short name; both run the same code:
 
 | Group | Alias | Use |
 |---|---|---|
-| `podman` | `pm` | Compose on rootless Podman |
-| `docker` | `dk` | Compose on Docker; not implemented yet, planned after `pm` is stable |
+| `podman` | `pm` | The containers on rootless Podman |
+| `docker` | `dk` | Not implemented; version 11 is for Podman only |
 | `config` | `cf` | Show, write, and check the config files; manage mounts |
 
-The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, and `test` also work without a group.
-`init`, `update`, `shadow`, `diff`, `exec`, `keep`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 12).
+The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group.
+`init`, `update`, `shadow`, `diff`, `exec`, `keep`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 11).
 `sbxctr up` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, `sbxctr.toml`, `config.toml`; default `podman`).
 Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `runtime is '<value>'; use podman or docker`.
 No `pm` command has the name of a group, so a name never means two things.
@@ -1123,10 +1059,7 @@ Every copy of `sbxctr` finds its project from the current folder, never from its
 
 ## 8. Open a shell or an agent session
 
-The services are `socket`, `proxy`, and `agent`.
-Their containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` (`container_name` in `compose.yaml`).
-The network and the volume keep the compose names `<name>_default` and `<name>_egress`.
-`podman exec -it <name>.agent claude` should therefore work as well (untested).
+The services are `proxy` and `agent`; their containers are named `<name>.proxy` and `<name>.agent`.
 
 `exec` runs a command in a running container of the project, from any folder inside it:
 
@@ -1134,14 +1067,13 @@ The network and the volume keep the compose names `<name>_default` and `<name>_e
 sbxctr exec                              # bash in the agent
 sbxctr exec claude                       # an agent session
 sbxctr exec --service proxy              # bash in the proxy (read-only root, runs as UID 13)
-sbxctr exec --service broker             # a command in the broker (needs [broker] enabled)
 sbxctr exec --service agent -- ls -l     # -- ends the options
 ```
 
-- `--service` is `agent` (default), `proxy`, or `broker`; `broker` needs `[broker] enabled = "on"`; the command defaults to `bash`
+- `--service` is `agent` (default) or `proxy`; the command defaults to `bash`
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
 - `exec` runs `podman exec -i[t] <name>.<service> <command>`; it adds `-t` only when stdin and stdout are terminals
-- It always uses `podman`, whatever `runtime` says, and needs no compose file or mounts file
+- It always uses `podman`, whatever `runtime` says
 - It stops when the containers belong to another project folder with the same name (section 2, "Project names must be unique on a machine")
 - The exit status is the one of the command; a container that is not running gives the Podman error
 
@@ -1162,13 +1094,11 @@ It changes files only; the next `sbxctr up` changes the containers.
 
 ```text
  ! sbx-base/     Outdated    v8 -> 10.0.0
- ! compose.yaml  Changed
  ! squid.conf    Changed
  ! squid.conf    Stale       base changed since the shadow
                              hint: run 'sbxctr diff squid.conf'
  ✔ agent         Up to date  1.0.0
  ! proxy         Outdated    1.0.0 (2026-12-23) -> 1.1.0 (2026-12-25)
- - broker        Skipped     built locally
 
 The next 'sbxctr up' downloads missing images and recreates: proxy
 With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost
@@ -1189,7 +1119,7 @@ Base files:
 - It warns about each edited, missing, or extra file in `sbx-base/` before the question, because the update drops these changes
 - It builds the new snapshot in a temporary folder and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
 - It never edits your files in `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
-- Apply the new files afterwards: `sbxctr up` for compose files, `sbxctr proxy-restart` for `squid.conf`
+- Apply the new files afterwards: `sbxctr proxy-restart` for `squid.conf`
 
 Images:
 - `update` reads the digests from the registry and downloads no image; it needs Podman 6.2 or later and its API socket
@@ -1197,7 +1127,7 @@ Images:
 - The date in parentheses is the build date; an image without one shows the start of its digest
 - The first lock recreates every service at the next `up`, also when the image stays the same
 - When the registry cannot be read, nothing changes and the exit code is 1; `sbxctr update --base` updates the base files alone
-  - This also happens with a branch as `base_ref` that raises an image version before CI has published it, even for a broker that is off
+  - This also happens with a branch as `base_ref` that raises an image version before CI has published it
 
 The program itself does not change: a new `sbxctr` comes from a release (section 7, "Install a copy and run it from any folder").
 
@@ -1267,19 +1197,18 @@ Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
+| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options, including `--base-repo` and `--base-ref`; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
 | `update` | `--base`, `--images`, `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
 | `shadow` | `--ack`, `--help`, then the base file names of the project |
 | `diff` | `--help`, then the shadowed file names |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
-| `pm`, `podman` | `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `broker-restart`, `broker-check`, `test`, `--help` |
+| `pm`, `podman` | `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `--help` |
 | `build`, `pm build` | `--pull`, `--help` |
-| `up`, `pm up` | `--build`, `--unsafe`, `--max-runtime`, `--revoke-grace`, `--help` |
-| `start`, `broker-restart`, `pm start`, `pm broker-restart` | `--max-runtime`, `--revoke-grace`, `--help` |
-| `broker-check`, `pm broker-check` | `--help` |
-| `exec` | `--service` with the values `agent`, `proxy`, and `broker` |
-| `keep` | `--service` with the values `agent`, `proxy`, and `broker`; `--force` and `--console`; no paths |
+| `up`, `pm up` | `--build`, `--help` |
+| `start`, `pm start` | `--help` |
+| `exec` | `--service` with the values `agent` and `proxy` |
+| `keep` | `--service` with the values `agent` and `proxy`; `--force` and `--console`; no paths |
 | `completion` | `bash`, `zsh`, then `--aliases`, `--write`; `--force` only after `--write`; no words after `--aliases` |
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
@@ -1300,391 +1229,7 @@ Completed words:
 `eval "$(sbxctr.sh completion bash)"` needs `sbxctr.sh` on your `PATH`.
 A link on `PATH`, like a copy made by `install`, runs `pm` and `config` for the project of the current folder (section 7).
 
-## 11. Run without `sbxctr` (Docker and rootless Podman)
-
-The `dk` group of `sbxctr` is not implemented yet, and `pm` is only a wrapper around `docker-compose`.
-Both manual paths are untested in the current layout; this environment had no container engine.
-The paths follow the compose files and `sbx-base/acceptance.sh`.
-
-Run every command from the project folder, as your normal user.
-`sbxctr init` must have created the layout with `sbx-base/`.
-Compose reads `name:` from `compose.yaml`, so you need no `-p` option.
-
-The compose files need these variables; `sbxctr` exports them for you (section 7):
-
-| Variable | Value |
-|---|---|
-| `SBXI_NAME` | The project name, the value of `[project] name` |
-| `SBX_SQUID_CONF` | The absolute path of the effective `squid.conf` |
-| `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, `SBX_BROKER_IMAGE` | Optional; unset, the compose files use `ghcr.io/bugrasan/sbx-agent:1`, `sbx-proxy:2`, and `sbx-broker:1` |
-| `AGENT_UID`, `AGENT_GID` | The user of the agent; `1000` for the published image |
-| `COMPOSE_FILE` | The absolute paths of the effective compose files, joined by `:` |
-
-`COMPOSE_FILE` lists the files in this order:
-1. `compose.yaml`
-2. `compose.podman.yaml`, only on Podman
-3. `compose.broker.yaml`, only with the broker on; it also needs the `SBXI_` broker variables of section 7, so the manual path leaves the broker off
-4. `compose.mounts.yaml`
-
-`sbxctr` adds a generated override as the last file (section 7, "Images"); the manual path skips it.
-So it runs the published images unless you set the image variables, and the agent starts in the working directory of its image.
-The manual path also skips the check of the project name and sets no Git identity.
-
-The effective file is `sbx-local/<f>` when that exists, else `sbx-base/<f>` (section 4).
-This shell function prints its absolute path; define it once per shell:
-
-```bash
-eff() { if [ -f "sbx-local/$1" ]; then echo "$PWD/sbx-local/$1"; else echo "$PWD/sbx-base/$1"; fi; }
-```
-
-To use the image lock, export the pinned image of each record as well:
-
-```bash
-export $(awk -F'\t' '/^[^#]/ && NF == 3 { print $1 "=" $3 }' sbx-local/IMAGES.lock)
-```
-
-### Docker
-
-1. Export the variables that `sbxctr` would set:
-   ```bash
-   unset COMPOSE_PROJECT_NAME   # it would override the project name
-   export SBXI_NAME=<name> AGENT_UID=1000 AGENT_GID=1000
-   export SBX_SQUID_CONF=$(eff squid.conf)
-   export COMPOSE_FILE=$(eff compose.yaml):$(eff compose.mounts.yaml)
-   ```
-2. Check the project files:
-   ```bash
-   sbxctr config validate
-   ```
-3. Start; `docker compose` reads the files from `COMPOSE_FILE`, since it looks only for `compose.yaml` or `docker-compose.yaml` in the current folder by default ([How Compose works](https://docs.docker.com/compose/intro/compose-application-model/)):
-   ```bash
-   docker compose up -d
-   ```
-4. Check that all services run (`socket` exits with code 0):
-   ```bash
-   docker compose ps -a
-   ```
-5. Run the acceptance tests; expect no `FAIL` lines.
-   `acceptance.sh` takes no arguments; it needs `SBXI_NAME` and `COMPOSE_FILE` (step 1).
-   It reads the compose command from `COMPOSE` (default `docker-compose`) and the engine from `ENGINE` (default `podman`):
-   ```bash
-   COMPOSE="docker compose" ENGINE=docker bash "$(eff acceptance.sh)"
-   ```
-   Without `SBX_WORKING_DIR` it skips `AT-L1`.
-   Without `SBXI_MOUNT_TARGETS` it skips the home-mount checks (AT-L4); set it to the container targets, one per line, to run them.
-6. Start an agent session:
-   ```bash
-   docker compose exec agent claude
-   ```
-   Open a shell in the proxy (read-only root, runs as UID 13):
-   ```bash
-   docker compose exec proxy bash
-   ```
-7. Read the proxy log:
-   ```bash
-   docker compose logs proxy
-   ```
-8. Stop and start again, keeping the containers and the socket volume:
-   ```bash
-   docker compose stop
-   docker compose start
-   ```
-9. Stop and remove everything, including the socket volume:
-   ```bash
-   docker compose down -v
-   ```
-
-The published agent image has the user `vscode` with UID 1000, and Docker maps no user namespace.
-So files that the agent writes in `mnt-workspaces/` belong to host UID 1000.
-If your host user has another UID, build an agent image with your IDs from the fetched base, and use it (untested):
-
-```bash
-docker build -t localhost/sbx-agent:<name>-mine \
-  --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) \
-  -f sbx-base/images/agent/Dockerfile sbx-base
-export SBX_AGENT_IMAGE=localhost/sbx-agent:<name>-mine AGENT_UID=$(id -u) AGENT_GID=$(id -g)
-```
-
-Files outside `/home/vscode` in the image keep UID 1000 (see `docs/tech-debt.md`, TD-01).
-
-### Podman (rootless)
-
-1. Do the one-time setup of section 3: install `docker-compose`, start `podman.socket`, and set `http_proxy = false`.
-   In each shell, point `docker-compose` at the socket:
-   ```bash
-   export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
-   ```
-2. Export the variables that `sbxctr pm` would set; the Podman override maps UID 1000 to your user, so `AGENT_UID` and `AGENT_GID` stay 1000:
-   ```bash
-   unset COMPOSE_PROJECT_NAME
-   export SBXI_NAME=<name> AGENT_UID=1000 AGENT_GID=1000
-   export SBX_SQUID_CONF=$(eff squid.conf)
-   export COMPOSE_FILE=$(eff compose.yaml):$(eff compose.podman.yaml):$(eff compose.mounts.yaml)
-   ```
-3. Check the project files:
-   ```bash
-   sbxctr config validate
-   ```
-4. Start:
-   ```bash
-   docker-compose up -d
-   ```
-5. Check the services:
-   ```bash
-   docker-compose ps -a
-   ```
-6. Run the acceptance tests:
-   ```bash
-   COMPOSE=docker-compose bash "$(eff acceptance.sh)"
-   ```
-7. Start an agent session; this and the next steps need `DOCKER_HOST` from step 1:
-   ```bash
-   docker-compose exec agent claude
-   ```
-   Open a shell in the proxy (read-only root, runs as UID 13):
-   ```bash
-   docker-compose exec proxy bash
-   ```
-   Read the proxy log with `logs proxy` in place of `exec ...`.
-8. Stop and start again, keeping the containers and the socket volume, with `stop` and `start` in place of `up -d`.
-9. Stop and remove everything:
-   ```bash
-   docker-compose down -v
-   ```
-
-`sbxctr pm` runs steps 4, 5, 6, 8, and 9, and the proxy restart below.
-
-### Check and restart the proxy by hand
-
-After you edit `sbx-local/squid.conf` (section 9):
-1. Set `SBX_SQUID_CONF` again, as a new or removed shadow changes the effective file: `export SBX_SQUID_CONF=$(eff squid.conf)`.
-   Check the file with a temporary container of the proxy image; a non-zero exit means a broken file.
-   Docker:
-   ```bash
-   docker run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
-     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}" \
-     squid -k parse -f /c.conf
-   ```
-   Podman, as `pm proxy-restart` runs it:
-   ```bash
-   podman run --rm --user 13:13 --cap-drop=ALL --security-opt=no-new-privileges \
-     --network=none --http-proxy=false \
-     -v "$SBX_SQUID_CONF":/c.conf:ro "${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}" \
-     squid -k parse -f /c.conf
-   ```
-2. Recreate only the proxy with `up -d --no-deps --force-recreate proxy` in place of `up -d`.
-   `restart proxy` would keep the mount of the old file.
-   Squid is not PID 1 here, so `kill -HUP 1` does not reload it.
-   Egress stops for a moment; the agent container keeps running.
-
-## 12. GitHub token broker (optional)
-
-The broker gives the agent short-lived GitHub App tokens, limited to named repos and permissions.
-The GitHub App's private key never enters the agent container, not even as a path.
-Behavior in this section follows the settled design in `docs/spec-gh-token-broker.md` (v4) and `docs/arch-decisions.md` (AD-38, AD-39); it is untested on a container engine (see "Limits and status").
-
-How it works:
-- A fourth service, `broker` (container `<name>.broker`), has no network, like the agent
-- It reaches `api.github.com` only through its own listener of the proxy (port 3129) and its own allowlist
-- It serves the current token on a socket that the agent mounts read-only
-- Inside the agent, `git` (HTTPS) and `gh` ask that socket; no token sits in an environment variable
-- The broker refreshes the token before its hour ends (every `broker_refresh` seconds) and revokes the old token after a grace (`broker_revoke_grace`); it attempts to revoke its tokens on stop
-- When no refresh succeeds before the token expires, or when the maximum runtime (default 4 h; `0` turns the limit off) ends, the broker stops by itself and fails closed: the agent gets no token until you run `broker-restart` (see "When the broker stops by itself")
-
-With the broker off (the default), the broker files change nothing.
-
-### Set up once
-
-1. Register and install the GitHub App, and encrypt its key: [`docs/github-app-setup.md`](docs/github-app-setup.md)
-2. Install `age` (and `age-plugin-yubikey` for a YubiKey) on the host
-3. Put the GitHub App keys into `[broker]` of the user file (section 1)
-4. Run `sbxctr doctor` (see "Check the host with `doctor`")
-
-For each project, set `enabled` and `gh_apps_token_repos` in `[broker]` of its `sbxctr.toml`.
-
-### Enable it for a project
-
-The keys live in the TOML files of section 1: the user file `${XDG_CONFIG_HOME:-~/.config}/sbxctr/config.toml` and the project file `<project root>/sbxctr.toml`.
-`gh_apps_token_repos` is allowed only in the project file; every other key below is allowed in both files.
-Precedence is in section 1.
-`sbxctr config keys` lists all keys with their files and section, and `config show` prints the effective values.
-
-| Key | Section | Default | Use |
-|---|---|---|---|
-| `enabled` | `[broker]` | `off` | `"on"` turns the broker on; env `SBXCTR_BROKER_ENABLED` |
-| `gh_apps_client_id` | `[broker]` | – | Client ID of the app |
-| `gh_apps_installation_id` | `[broker]` | – | Installation ID (digits) |
-| `gh_apps_token_repos` | `[broker]` | none, required | Repos the token may reach, comma-separated names with no owner; project file only, no environment variable |
-| `gh_apps_key_file` | `[broker]` | `~/.config/sbxctr/gh-app.pem.age` | Encrypted key file; see the path rule below |
-| `age_identity` | `[broker]` | empty | `age` identity file for a YubiKey; empty means passphrase; see the path rule below |
-| `gh_apps_token_perms` | `[broker]` | `contents:write,pull_requests:write,issues:write,actions:read,checks:read,statuses:read` | Comma-separated `name:level`; level `read`, `write`, or `admin` |
-| `broker_refresh` | `[broker]` | `2700` | Seconds between new tokens; 300 to 3300; checked together with `broker_revoke_grace` |
-| `broker_max_runtime` | `[broker]` | `4h` | Maximum broker run time; number with optional `s`, `m`, `h`, or `d` (`1.5h` is rejected); `0` (exactly, not `0h` or `00`) turns the limit off and the broker warns at start |
-| `broker_revoke_grace` | `[broker]` | `600` | Seconds the old token stays valid after a refresh; 60 to 3600 − `broker_refresh` − 60 (see "Refresh and revoke grace") |
-| `broker_key_timeout` | `[broker]` | `120` | Seconds the broker waits for the key; 10 to 600; also bounds each wait of `pm up`, `pm start`, and `pm broker-restart` (see "Failures are bounded") |
-| `down_now_timeout` | `[project]` | `3` | Seconds per container for `pm down --now`; whole number, 1 to 3600; checked only when `--now` is used; env `SBXCTR_DOWN_NOW_TIMEOUT` |
-
-`[broker]` also takes `image`, `build`, and `pull_policy` of the broker image (section 7, "Images").
-
-Example user file, with the app keys for all projects:
-
-```toml
-[broker]
-gh_apps_client_id = "Iv1.xxxxxxxxxxxx"
-gh_apps_installation_id = 12345678
-```
-
-Example project file `sbxctr.toml`:
-
-```toml
-[broker]
-enabled = "on"
-gh_apps_token_repos = "repo1,repo2"
-```
-
-- `gh_apps_key_file` and `age_identity` take a path: `~` or `~/` expands to your home folder, an absolute path stays as is, and a relative path resolves against `~/` when it comes from the user file and against the project root (the folder with `sbxctr.toml`) when it comes from the project file
-- With the broker on, `gh_apps_token_repos` is required, so a token never covers repos that nobody chose for this project; this holds also when the user file turns the broker on for all projects
-- The Git identity of the agent does not depend on the broker (section 2, "Git identity of the agent")
-- Permissions are per category (for example `contents`), not per API call
-- A key in another section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped
-- The environment names are `SBXCTR_<KEY>`, for example `SBXCTR_BROKER_MAX_RUNTIME=2h`, and `SBXCTR_BROKER_ENABLED=on` for `enabled`; they override the key in both files.
-  `gh_apps_token_repos` has none, because an exported variable would give the token of every project the same repos.
-- Key names say what they configure: `broker_` is the broker process, `gh_apps_` the GitHub App, `gh_apps_token_` its installation token, and `age_` host encryption; `gh_cli_` is reserved for the `gh` tool and has no key today
-- Precedence for each broker key: option (where one exists), environment variable, project file, user file, default; each file is read in `[broker]` only
-- `broker_revoke_grace` must be a whole number from 60 through `3600 - broker_refresh - 60`, so the old token is revoked before GitHub expires it; with the defaults (2700 and 600) the limit is 840; a value outside the range stops the command with a message that names both `broker_revoke_grace` and `broker_refresh`
-
-### Change the runtime or the grace for one run
-
-`pm up`, `pm start`, and `pm broker-restart` (and the top-level forms) take two options for the broker run that the command starts:
-
-| Option | Overrides | Value |
-|---|---|---|
-| `--max-runtime=<duration>` | `broker_max_runtime` | A nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h` or `90m`, or exactly `0` for no limit; `1.5h` and `0h` are usage errors (exit 2) |
-| `--revoke-grace=<seconds>` | `broker_revoke_grace` | Whole seconds, in the range of the key |
-
-- The option beats `SBXCTR_BROKER_MAX_RUNTIME` or `SBXCTR_BROKER_REVOKE_GRACE`, the project file, the user file, and the default
-- The option applies to this broker run only; no command writes it to a file
-- A command that reuses a running broker (`pm up` or `pm start` with a `serving` broker) cannot change it: it prints a warning and names `sbxctr broker-restart` with the options you want
-- `pm start` with an option and no running broker recreates only the broker so the option takes effect
-- The options do not change GitHub's token life: each token lives one hour
-
-### Check the proxy file
-
-The broker needs the agent group `github` and the listener `http_port 127.0.0.1:3129 name=broker` with its rules in the effective `squid.conf`; `sbx-base/squid.conf` has them.
-With the broker on, `pm up` stops when the effective `squid.conf` lacks the listener line.
-A shadow `sbx-local/squid.conf` must keep these lines; when it lacks them, copy them from `sbx-base/squid.conf` and run `sbxctr proxy-restart` (for a stale shadow, see section 4, "Stale shadows").
-The `github` group in the allowlist lets the agent reach `github.com`, `api.github.com`, and `codeload.github.com`.
-
-### Start, stop, and restart
-
-With the broker on, the services start in this order:
-1. `socket` completes
-2. The proxy becomes healthy (see "Health")
-3. The broker starts
-4. The key loads, when the broker needs it
-5. The broker serves a token
-6. The agent starts
-
-`pm up` checks the settings, the key file, `age` on `PATH`, and the effective `squid.conf`, then runs `docker-compose up -d proxy`, which also runs `socket`, and waits at most `broker_key_timeout` seconds for the proxy to become healthy.
-Only then it runs `docker-compose up -d --no-deps broker`, so that compose does not wait for the proxy health again; compose can recreate the broker when its configuration changed.
-Then `sbxctr` reads the broker state and acts on it (table below), and last it starts the rest, including the agent, after the broker is `serving`.
-`pm start` runs `docker-compose start proxy`, waits at most `broker_key_timeout` seconds for the proxy to become healthy, reads the broker state and acts on it, then starts the rest.
-Both commands check that the broker is `serving` before they start the agent; they do not rely only on the compose health gate.
-
-The broker state decides whether a key load is needed; a running container is not enough, because a broker can wait for a key while it runs:
-
-| State | Meaning | `pm up` and `pm start` do |
-|---|---|---|
-| `none` | The broker container does not run | Start it, wait for `waiting`, then load the key |
-| `init` | The entrypoint started; the key pipe does not exist yet | Wait for `waiting`, then load the key |
-| `waiting` | The key pipe exists; the key is not read yet | Load the key |
-| `minting` | The key is read; the first token is not served yet (also while the state file says `serving` but the socket does not exist yet) | Wait for `serving`; send no key; if the broker reaches `none`, stop with a hint and do not start the agent |
-| `serving` | The socket exists and the health check passes | Nothing: no key load and no prompt |
-| `stale` | The socket exists but the health check fails | Recreate the broker, then load the key |
-
-- **The key load prompts on the host terminal**: the passphrase, or the YubiKey PIN and touch
-- The key never enters a file, an environment variable, a command line, `podman inspect`, or the Podman secret store; it passes through the host `age`, `docker-compose`, and Podman service processes into the broker's memory (the stdin path is untested)
-- If the state probe fails while the container runs, the command retries three times, then stops with the broker log hint
-- `pm broker-restart` always recreates only the broker and loads the key; it does not recreate the agent, which keeps running and reads the socket on every call
-- `pm stop` and `pm down` stop the agent first, then the broker (which attempts to revoke its tokens), then the proxy
-- After you set `[broker] enabled = "off"`, `pm stop` and `pm down` still stop (`down`: remove) an existing broker container
-- Every new or recreated broker needs the key again; a stopped broker means no token (`restart: "no"`)
-- The top-level `sbxctr broker-restart` runs the same command for the default runtime
-
-#### Failures are bounded
-
-Every wait ends; these are the failures and their results:
-
-| Failure | Result |
-|---|---|
-| The broker does not reach `waiting` or `serving` within `broker_key_timeout` seconds (default 120), including the wait after the key load | The broker stops; the command stops with `see 'podman logs <name>.broker'` |
-| The proxy is not healthy within `broker_key_timeout` seconds | The command fails and does not start the agent; read `podman logs <name>.proxy` |
-| The key load fails (wrong passphrase, YubiKey PIN or touch, missing plugin, bad key file) | The broker stops; `pm up` and `pm start` print `key load failed; the agent was not started`, and `pm broker-restart` prints `key load failed; the broker was stopped` |
-| You press Ctrl-C (INT) or send TERM during the key load | The broker stops, so no broker waits for a key; the lock is released |
-| A second lifecycle command runs while one holds the project lock | The second command fails with a message; the first continues |
-| The lock folder has no owner PID, its owner cannot be checked, or a recovery claim is abandoned | The command fails with a hint for manual cleanup; it never deletes the lock by itself |
-
-Restart commands after a failure:
-- Repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`); a stopped broker needs the key again
-- Use `sbxctr broker-restart` to start only a new broker; add `--max-runtime=<duration>` or `--revoke-grace=<seconds>` to change this run
-- A lock left by a crashed command with a dead owner PID is taken over by the next command
-
-#### Health
-
-- Broker: `broker-health` succeeds only when `/run/broker/token.sock` exists and the token file is younger than `broker_refresh` + `broker_revoke_grace` + 60 seconds; compose checks every 2 s, allows a 150 s start period, and counts 15 retries
-- The broker keeps its token file and state in `/tmp/broker` (tmpfs, owner 10015, mode 0700; the agent cannot read it); the file `state` holds `init`, `waiting`, `minting`, or `serving`, and the app key is never stored there
-- Proxy (in `compose.broker.yaml` only): both egress sockets exist, and both Squid ports (3128 for the agent, 3129 for the broker) accept a connection; the broker waits for a healthy proxy before it starts
-- With the broker off, the proxy health check covers only the agent socket and port 3128
-- Nothing restarts a broker whose health check fails: a restart cannot supply the key (only a person at the host can), so `sbxctr` reads the state as `stale` and recreates the broker on the next `pm up` or `pm start`, or you run `pm broker-restart`
-- Whether rootless Podman runs compose health checks on schedule through `docker-compose` is unverified (issue #8 tracks the container-engine tests)
-
-#### When the broker stops by itself
-
-The broker never continues without a valid token, and compose does not restart it.
-The agent keeps running and gets no token until you restart the broker; git and `gh` that need GitHub authentication fail meanwhile.
-- Token expired without refresh: if no refresh succeeds by one minute before the token expires, the broker stops serving, attempts to revoke every token it knows, removes the socket, exits with code 1, and prints `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
-  - Read the log with `podman logs <name>.broker`; typical causes are a network or proxy failure, a clock off by more than 60 s, or a revoked app
-- Maximum runtime reached: after `broker_max_runtime` the broker exits with code 124, runs its cleanup, and prints `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart [--max-runtime=<duration>]'`
-- Recover with `sbxctr broker-restart`; it asks for the key, recreates only the broker, and leaves the agent running
-  - Add `--max-runtime=<duration>` (for example `--max-runtime=8h`) to give this run a different limit; without it, the key `broker_max_runtime` applies
-  - With `broker_max_runtime = 0` or `--max-runtime=0` this stop never happens: the broker keeps minting and refreshing tokens until you stop it, and prints a warning (orange on a color terminal) when it starts; the expiry rule above still applies
-
-#### Refresh and revoke grace
-
-- The broker mints a new token every `broker_refresh` seconds and writes it to the socket at once
-- It revokes the old token at the earlier of two times: `broker_revoke_grace` seconds after it wrote the new token, or one minute before the old token expires
-- The grace exists because the agent's `gh` shim reads the token once when a command starts; a `gh` command that keeps running across a refresh (for example `gh run watch`) needs the old token to stay valid until it ends
-  - With the default grace of 600 s, such a command works for up to 600 s after the refresh and then gets `401`; a long `git fetch` or `git push` can fail the same way (unverified)
-  - Raise `broker_revoke_grace` (up to the limit of its range) when your commands run longer; a larger grace keeps an old token valid for longer
-  - After a delayed refresh, the grace can be shorter than configured, because the old token must be revoked before it expires
-- The revoke runs in the background; the next refresh stays at `broker_refresh` and does not shift by the grace
-- A failed mint retries every 60 s; that retry interval is separate from the grace
-- A stop, `down`, the expiry rule, or the maximum runtime cancels the pending waits and attempts to revoke the current token and every old token at once; revocation is best effort (see "Limits and status")
-
-### Check the broker with `broker-check`
-
-`sbxctr broker-check` (also `pm broker-check`) tests the whole token path and changes nothing: it loads no key, restarts nothing, and writes no config.
-It needs the broker on, loads the broker settings without the key checks, and prints a hint when the broker is off.
-Run it after `pm up` or `pm start`, and when git or `gh` in the agent fails.
-
-1. Broker state: one of `none`, `init`, `waiting`, `minting`, `serving`, or `stale`
-2. The agent runs `gh-token-client check <repo,…>` through `docker-compose exec -T agent`; it uses the agent's `gh` shim, so the check covers the full path: agent, socket, token, agent proxy, Squid, `api.github.com`
-   - Token: the `ghs_` prefix and the length only; the token itself is never printed
-   - `GET /installation/repositories?per_page=100`, all pages: `total_count` and each `full_name`; the names in `gh_apps_token_repos` that are missing from the list, and reachable repos beyond `gh_apps_token_repos`, are reported
-   - `GET /repos/<owner>/<repo>` for each configured repo: `ok <full_name>`, `failed <HTTP code>`, `failed (no HTTP response)`, or `missing` when the name is not in the installation list
-3. Exit code 0 when every step succeeds; exit 1 when a configured repo is missing or a request fails, or when the agent does not run (`agent not running`)
-
-Extra reachable repos are reported but do not fail the check.
-
-### Use it in the agent
-
-- `git clone https://github.com/<owner>/<repo>.git` and `git push` work with no token in the URL; the system Git config sets a credential helper
-- `gh` reads the token once when each command starts, through a shim (script-tested only); a command that outlives a refresh by more than `broker_revoke_grace` gets `401`
-- `gh-token-client token` prints the current token
-- Without the broker, the helper stays silent and `gh` runs unchanged (script-tested only)
-- `gh-token-client` stops waiting for the broker after 10 s; set `GH_BROKER_TIMEOUT` (seconds) in the agent environment to change it
-- `~/.gitconfig` and `.git/config` in the agent can add other helpers after the system one; the setup is a convenience, not a control
-- Agent tools with their own GitHub sign-in (Copilot, Claude) do not use the broker token
+## 11. The host
 
 ### Check the host with `doctor`
 
@@ -1695,19 +1240,16 @@ It prints one status line per check under the headings `required`, `optional`, a
 - `<tool>  Outdated  <version>` with `✘` when Podman is too old, and with `!` for a Bash older than 4
 - `<tool>  Skipped  optional, not found` with `-` when an optional tool is missing
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
-- Below each `!` and `✘` line, a hint says what to do, such as `install age with the package manager of your system`
+- Below each `!` and `✘` line, a hint says what to do, such as `install git with the package manager of your system`
 
 ```text
 sbxctr version 8
 required
  ✔ podman              OK       6.2.1 (needs 6.2 or later)
- ✔ docker-compose      OK       2.33.1
  ✔ git                 OK       2.49.0 (2.48 or later for relative worktrees)
- ✔ age                 OK       1.1.1
  ✔ systemctl           OK
  ✔ XDG_RUNTIME_DIR     OK
 optional
- - age-plugin-yubikey  Skipped  optional, not found
  ✔ bash                OK       5.2
  ✔ shellcheck          OK       0.9.0
  ✔ bats                OK       1.11.0
@@ -1716,15 +1258,15 @@ info
 swap: no swap
 ```
 
-- Required: `podman`, `docker-compose`, `git`, and `age`
+- Required: `podman` and `git`
 - `podman` needs 6.2 or later, because `init` and `update` read image digests through its API; `up` and the other commands still run with an older one
   - On macOS, the version of the Podman machine counts
   - With `runtime = "docker"`, `podman` is optional
 - `git` older than 2.48 gives a warning, not a failure: relative worktrees need 2.48 or later
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
 - Required on macOS: a running Podman machine
-- Optional: `age-plugin-yubikey`, `bash` 4 or later (for `sbxctr test`; on macOS also the GNU `find`), `shellcheck`, `bats`, and `timeout` (GNU coreutils 9); the last three are for the tests of this repository
-- Info only: swap encryption; the key sits in memory, and swap can write memory to disk (TD-07 in `docs/tech-debt.md`)
+- Optional: `bash` 4 or later (for `sbxctr test`; on macOS also the GNU `find`), `shellcheck`, `bats`, and `timeout` (GNU coreutils 9); the last three are for the tests of this repository
+- Info only: swap encryption; swap can write memory to disk
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and Podman 6.2 are verified minimums; other tools show their version with no minimum
 
@@ -1735,24 +1277,8 @@ No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot
 
 - `sbxctr` itself needs no GNU tools; only `sbxctr test` runs a Bash script that needs Bash 4 and the GNU `find`: `brew install bash coreutils findutils gnu-sed`
 - For that command, `sbxctr` puts the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`
-- With the broker, install `age`: `brew install age`
 - Start the machine first: `podman machine start`; `sbxctr` reads the socket path from `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` and stops with `podman machine is not running; run: podman machine start` otherwise ([podman machine inspect](https://docs.podman.io/en/latest/markdown/podman-machine-inspect.1.html))
 - Bind mounts work only for folders shared into the machine; `podman machine init` mounts `$HOME:$HOME` by default, so `~/code` works; use `-v` to share other folders ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html))
-
-### Limits and status
-
-- Memory of the host pipeline and of the broker can be swapped; `doctor` reports swap encryption
-- The agent can read the current token; it is limited in repos, permissions, and lifetime
-- Revocation is best effort: after a `SIGKILL`, when the stop takes more than 60 s, or when a revoke call fails, tokens stay valid until their hour ends; a stop during a refresh still attempts to revoke the new token, and each revoke call has a 10 s limit
-- During the revoke grace, the previous token stays valid next to the current one; a longer `broker_revoke_grace` lengthens that window, and after a delayed refresh the grace can be cut short by the token's expiry, so a long-running command can lose access before the configured grace ends
-- GitHub fixes the token life at one hour; neither `--max-runtime` nor `--revoke-grace` changes it
-- `/tmp/broker` in the broker holds tokens and state, never the app key; the agent cannot read it; a process running as UID 10015 in the broker could read the broker's memory (unverified under `no-new-privileges`)
-- `broker-check` shows the token prefix and length, repo names, and API results, not the token
-- The token can leave through any host that the agent's allowlist allows
-- `config validate` warns when a mount target is `.config`, `.config/gh`, or below it: personal `gh` credentials in the agent would bypass the broker
-- Not tested on a container engine; the tests of the scripts run against a mock GitHub API
-- Deferred: revoking tokens at a maximum age even when the refresh fails ([issue #7](https://github.com/bugrasan/sandbox-container/issues/7), a future key `broker_token_max_age`), and broker end-to-end tests in CI against a mock GitHub API ([issue #8](https://github.com/bugrasan/sandbox-container/issues/8), status to be decided)
-- Phase B and later (Azure Key Vault, YubiKey signing, broker opt-out) are listed in the README todo
 
 ## Testing a pull request on GitHub
 
@@ -1779,7 +1305,7 @@ Your data lives in five places of the project folder:
 - `sbx-keep/`: the copies of `keep`, which may hold credentials; it exists only after the first `keep`
 
 `sbx-base/` needs no backup: `sbxctr update` fetches it again, and `MANIFEST` records its source and commit.
-`sbxctr` never deletes these folders; `pm down` removes only containers, the network, and the volume.
+`sbxctr` never deletes these folders; `pm down` removes only the containers and their network.
 
 ## Troubleshooting
 
@@ -1792,14 +1318,13 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `the name '<name>' is in use by <other folder>`: the containers of this name belong to another project folder, for example the original of a copied project; set another `[project] name` in `sbxctr.toml` (section 2, "Project names must be unique on a machine")
 - `cannot list the containers of '<name>'`: Podman did not answer, so `sbxctr` cannot check the name; check it with `podman ps -a`
 - `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the hint says so (section "Update the sandbox")
-- `docker-compose config failed: <Compose message>`: Compose cannot read the compose files; run `sbxctr update`, as `sbx-base/` may be older than `sbxctr`; else fix the file in `sbx-local/` that the message points to
 - `<dir>/sbxctr.toml exists`: `init --here` never overwrites a project; use another folder for a new project, or edit the file by hand to change this one
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
 - `<cmd>: version <VERSION> is a tagged build; use --force to continue`: `install` and `completion --write` refuse a tagged build without `--force`; `--force` allows it and also replaces existing targets, with no backup
 - `<dir> is not on PATH`: `install` wrote its targets, but your shell does not search `<dir>`; add it to `PATH`
 - `<file> exists; use --force to replace it (a backup is kept)`: `config gen` keeps an existing config file; add `--force`, or `--diff` to compare first
 - `runtime is '<value>'; use podman or docker`: fix `runtime` in `config.toml` or `sbxctr.toml`, or `SBXCTR_RUNTIME` in the environment
-- `dk (Docker) is not implemented yet`: `runtime = "docker"`, `dk`, or `docker` has no commands yet; use `pm` or the manual path in section 11
+- `dk (Docker) is not implemented yet`: `runtime = "docker"`, `dk`, or `docker` has no commands yet; use `pm`
 - `no name can be derived from '<url>'`: the last part of the repo URL holds no letter or digit; pass `--name`
 - `'<repo>' cannot be a folder in mnt-workspaces/`: the last part of the repo URL is `worktrees` or no valid folder name; run `init --here` without `--repo`, and clone the repo by hand into a folder with another name
 - Slow first `pm up`: it pulls the published images and can take minutes
@@ -1821,8 +1346,9 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`: install the binary of a newer release (section 7)
 - `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
 - `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
-- `invariant: <text>` and `refusing to start`: a shadowed compose file breaks an isolation check; fix the shadow (section 7, "Invariant checks")
-- `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]`, `[proxy]`, or `[broker]` of `sbxctr.toml` (section 7, "Local builds")
+- `podman made <container> without the settings of the sandbox`: something on the host, such as `containers.conf`, changes the containers of Podman; fix it, then run `up` again (section 7, "Walls")
+- `invalid mount '<entry>'`: write it as `"<path in mnt-home/>:/home/vscode/<path>"` (section 5)
+- `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]` or `[proxy]` of `sbxctr.toml` (section 7, "Local builds")
 - `<build>/Dockerfile missing`: the `build` folder of a service holds no `Dockerfile`; fix the key or add the file
 - `[<section>] pull_policy '<v>' is invalid`: use `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`
 - `sbx-local/IMAGES.lock:<n>: malformed record`: each record needs three tab-separated fields; fix the line, or run `sbxctr update --images`, which writes the file again
@@ -1834,38 +1360,15 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
   Git does not follow `[include]` lines with `--global`, so a value in an included file does not count.
 - `git_author is app, but git_app_name is not set` (or `git_app_email`): set the key in `[agent]`, then run `sbxctr up` again
 - `git identity  Skipped  <source> is mounted`: you mount your own Git config into the agent; set `user.name` and `user.email` there
-- `[broker] gh_apps_token_repos is not set`: the broker is on, but the project names no repos; list them in `[broker]` of `sbxctr.toml`, for example `gh_apps_token_repos = "repo1,repo2"` (section 12)
 - `[agent] working_dir '<v>' is invalid`: use `/workspaces/<repo>` or `/workspaces/<repo>/<path>`
 - Pulling an image fails with an authorization error: the package in GHCR is not public yet; its owner sets the visibility (section 7, "Images")
 - `init` or `up` warns that the host Git is older than 2.48: `up` sets no relative worktrees, so worktrees fail in the container; install Git 2.48 or later on the host and run `sbxctr up` again (section 2, "Relative worktrees")
 - `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; use a newer agent image, or a local build on a newer `base_image`
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `sbxctr pm ps`
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
-- Source missing in mounts: create the entry under `mnt-home/`, or disable its line in `sbx-local/compose.mounts.yaml` (`sbxctr config mounts --update` does it)
+- Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
 - `pm proxy-restart` fails with `ERROR: ACL not found: <acl>` and `FATAL: Bungled ...`: a line names an ACL whose `acl` line is commented out; see "Change the allowlist"
 - A site is blocked (403): add its hostname to `sbx-local/squid.conf` as described in "Change the allowlist"
-- Files in the repo have the wrong owner: on Podman start through `sbxctr pm`, which adds `compose.podman.yaml`; on Docker see section 11 and TD-01 in `docs/tech-debt.md`
-- A push fails when it changes `.github/workflows/`: the app lacks the Workflows permission; see [Workflows permission](docs/github-app-setup.md#workflows-permission), and add it only for a project that needs it
-- `key load failed; the agent was not started`: the host `age` or the broker failed; check the passphrase or the YubiKey (PIN, touch, plugin on `PATH`), `gh_apps_key_file`, and `sbxctr pm ps`; the broker is stopped, so repeat the command that failed (`pm up`, `pm start`, or `pm broker-restart`)
-- `key load failed; the broker was stopped`: the same causes, from `pm broker-restart`; the agent keeps running without a token until you repeat `pm broker-restart`
-- `broker-load-key: broker is not waiting for a key`: the broker did not create its key pipe within 30 s, or it already read a key or timed out (`broker_key_timeout`); run `pm broker-restart` and enter the key without delay
-- The broker exits right after the start with a key error (exit code 3): the key was missing, empty, invalid, or late; check the encrypted file with `age -d <file> | openssl pkey -noout`
-- `<file> has no broker listener (http_port 127.0.0.1:3129 name=broker)` (the broker is on): the effective `squid.conf` lacks the listener; follow "Check the proxy file" in section 12
-- `invalid repo list` or an invalid permission in `gh_apps_token_perms`: repos are comma-separated names without owner or spaces; permissions are `name:level` with `read`, `write`, or `admin`
-- `401` from `installations` or in the broker log: wrong client ID or key, or a clock more than 60 s off; sync the clock
-- `404` when minting: wrong installation ID
-- `422` or `403` when minting: a repo outside the installation's selection, or a permission the app lacks (see [`docs/github-app-setup.md`](docs/github-app-setup.md))
-- A `gh` command in the agent uses personal credentials: a mount of `.config/gh` (or `.config`) brings your own `gh` login into the agent, which bypasses the broker; remove that mount (`config validate` warns)
-- The agent does not start after `pm up`: it waits for a serving broker; read the broker log with `podman logs <name>.broker` (see `docs/dev-faq.md`)
-- `see 'podman logs <name>.broker'`: the broker did not reach `waiting` or `serving` within `broker_key_timeout` seconds, and `sbxctr` stopped it; read the log, fix the cause, and repeat the command
 - The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; check the effective `squid.conf` with `pm proxy-restart`
-- `gh-app-token: token expired without refresh; run 'sbxctr.sh broker-restart ...'`: no refresh succeeded before the token expired, so the broker stopped and revoked its tokens; read `podman logs <name>.broker` for the cause (network, proxy, clock, app), fix it, then run `sbxctr broker-restart`; the agent keeps running and has no token until then
-- `gh-app-token: max runtime <value> reached; run 'sbxctr.sh broker-restart ...'`: the broker ran for `broker_max_runtime` and exited with code 124; run `sbxctr broker-restart`, or `sbxctr broker-restart --max-runtime=<duration>` for a longer run
-- `broker_revoke_grace` error naming `broker_refresh`: the grace must be a whole number from 60 through `3600 - broker_refresh - 60`; change one of the two keys, or the option `--revoke-grace`
-- `--max-runtime` usage error (exit 2): the value must be a nonzero whole number with `s`, `m`, `h`, or `d`, for example `2h`, or exactly `0` for no limit; `1.5h` and `0h` are rejected
-- A long `gh` command in the agent fails with `401` after a token refresh: it started before the refresh and ran longer than `broker_revoke_grace`; start the command again, or raise the grace (`broker_revoke_grace` or `--revoke-grace` on `broker-restart`)
-- A lifecycle command (`pm up`, `pm start`, `pm broker-restart`, `pm stop`, `pm down`) fails because another one holds the project lock: wait for the other command; when no command runs, follow the manual-cleanup hint of the message (the lock is the folder `sbx-local/.lifecycle.lock`; do not remove it while a command runs)
-- A warning that `--max-runtime` or `--revoke-grace` cannot change a running broker: `pm up` or `pm start` reused a `serving` broker; run `sbxctr broker-restart` with the options
-- `sbxctr broker-check` prints `agent not running` (exit 1): start the agent with `pm up` or `pm start`; the check runs inside the agent
-- `sbxctr broker-check` reports `missing` or `failed <HTTP code>` for a repo: the repo is not in the app's installation selection, or the app lacks a permission (see [`docs/github-app-setup.md`](docs/github-app-setup.md)); `failed (no HTTP response)` points to the proxy or the network; run `pm ps` and read the logs of the proxy and the broker
+- A command fails because another one holds the project lock: wait for the other command; when none runs, follow the hint of the message
 - `sbxctr doctor` shows `Missing`: install the named tool; on macOS, also start the Podman machine

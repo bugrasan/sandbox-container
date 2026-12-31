@@ -1,5 +1,7 @@
 # Spec – layout v2: base snapshot, local shadows, workspaces, published images (version `8`)
 
+> **Version 11 (AD-97):** `sbxctr` makes the containers itself. Rules here about compose files, `COMPOSE_FILE`, the `socket` container, the token broker (`[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, `--revoke-grace`), `sbx-local/compose.mounts.yaml`, and `--unsafe` describe version 10 and no longer hold. The rules that replace them are CT, WS-06, and IV in `docs/spec-layout-v2.md`. Isolation 13 removes the old text.
+
 Message texts quoted here follow the output conventions OUT-01 to OUT-10 of `docs/spec-cli.md` (AD-77); where a rule quotes an older text, the message map OUT-10 holds.
 
 This spec is the single source of truth for the project layout of `sbxctr.sh` version `8`.
@@ -36,10 +38,6 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   ├── sbx-base/                  # read-only snapshot; replaced by update
   │   ├── MANIFEST
   │   ├── acceptance.sh
-  │   ├── compose.yaml
-  │   ├── compose.podman.yaml
-  │   ├── compose.broker.yaml
-  │   ├── compose.mounts.yaml
   │   ├── squid.conf
   │   └── images/<image>/        # build trees from the repo's images/ (BI-01)
   ├── sbx-keep/                  # copies of keep (KP), mode 0700; never mounted
@@ -68,18 +66,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - removing `sbx-local/<f>` makes `sbx-base/<f>` effective again
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
-- RS-04 Compose files are passed as absolute resolved paths in `COMPOSE_FILE`, in this order (F5):
-  1. `compose.yaml`
-  2. `compose.podman.yaml`
-  3. `compose.broker.yaml`, only when the broker is on
-  4. `compose.mounts.yaml`
-  5. the generated override of BI-03 (always, last)
-- RS-05 Paths inside compose files that point at base files come from exported variables (F4); `compose.yaml` uses `${SBX_SQUID_CONF:?run through sbxctr}`
-  - `sbxctr` exports `SBX_SQUID_CONF`, the absolute resolved path of `squid.conf`
-- RS-06 Relative paths inside compose files start at the folder of the first compose file, which is `sbx-base/` or `sbx-local/`; `../` is `<root>` in both cases
-- RS-07 `compose.yaml` mounts `../mnt-workspaces:/workspaces` and sets no `working_dir`; the generated override (BI-03) sets it only when `[agent] working_dir` is set (O73, AD-78)
+- RS-04 Removed: `COMPOSE_FILE` (AD-97)
+- RS-05 The proxy gets the effective `squid.conf` (RS-01) read-only at `/config/squid.conf`
+- RS-06 Removed: relative paths in compose files (AD-97)
+- RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
-- RS-08 `SBXI_NAME`, `AGENT_UID`, and `AGENT_GID` stay as in v6
+- RS-08 `SBXI_NAME` and `SBXI_MOUNT_TARGETS` exist only for `acceptance.sh`
 
 ## WS – workspaces and home mounts
 
@@ -93,16 +85,17 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the key is a project setting only (file scope `project`): in `config.toml` it warns and is skipped (S13 of `docs/spec-toml-config.md`)
 - WS-03 Worktrees live in `mnt-workspaces/worktrees/<repo>/<branch>/` (D3); `sbxctr` does not create them
 - WS-04 Relative worktrees (O12, AD-69): after the agent has started, `up` sets `worktree.useRelativePaths` to `true` inside the agent for each folder `mnt-workspaces/<repo>/` (except `worktrees`) that holds `.git` and where the value is not `true` yet
-  - command: `docker-compose exec -T agent git -C /workspaces/<repo> config worktree.useRelativePaths true`; it prints `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<repo>`
+  - command: `podman exec <name>.agent git -C /workspaces/<repo> config worktree.useRelativePaths true`; it prints `<PROG>: set worktree.useRelativePaths in mnt-workspaces/<repo>`
   - the setting turns on the repo extension `relativeWorktrees`, which Git before 2.48 refuses; so with a host Git older than 2.48 `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container` with the hint `install Git 2.48 or later on the host`
   - the key `[project] relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
   - `config validate` warns for each such repo without the setting: `mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true` with the hint `run '<PROG> up', which sets it` (or, with `relative_worktrees = "off"`, nothing)
   - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error: `could not set worktree.useRelativePaths in mnt-workspaces/<repo>; worktrees will not resolve in the container` with the hint `run 'git -C <root>/mnt-workspaces/<repo> config worktree.useRelativePaths true'`
 - WS-05 No setting is derived from the repo in `[agent] working_dir`: `gh_apps_token_repos` is set by the user (CFG-10 of `docs/spec-gh-token-broker.md`), and the Git identity comes from the global Git config of the host (WS-08) (O75, O79)
-- WS-06 Home mount lines in the effective `compose.mounts.yaml` (F6) read `- "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"`
-  - `ENTRY_RE`, `LOOSE_SRC_RE`, and `mount_line` use `../mnt-home/`
-  - the source folder for candidates and the source check is `mnt-home/` (was `mounts/`)
-  - every other mounts rule of v6 stays (one line per entry, modes, checks, `~/` itself never a mount)
+- WS-06 The home mounts are the list `[agent] mounts` in `sbxctr.toml`; an entry reads `<source>:/home/vscode/<target>[:<mode>]` (AD-97)
+  - `<source>` is a path in `mnt-home/`; `<mode>` is `ro`, `rw`, `z`, or `Z`, comma-separated
+  - an error, in `up` and `config validate`: another form, an absolute path, a `.` or `..` component, `\`, a control character, a missing source, a symlink in the path of the source, an unknown mode, and sources or targets that repeat or nest; `~/` itself is never a mount
+  - a value that is no list of strings is an error in `up`, not a warning as for other keys, because the agent would lose its mounts
+  - only the project file holds the key, and it has no environment name
 - WS-07 The project name is the key `[project] name` in `sbxctr.toml`, and only there (O92, AD-78)
   - it matches `^[a-z0-9][a-z0-9_-]{0,30}$` (O80): the characters are the Compose rule for project names, and 31 characters plus the dot of `<name>.agent` make a container name prefix of at most 32
   - `init` always writes it; there is no fallback to the folder name, so a moved, renamed, or published project keeps its name
@@ -119,9 +112,9 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   | `host` | runs `git config --global` in the agent with your global identity on the host |
   | `app` | runs `git config --global` in the agent with `git_app_name` and `git_app_email` |
 
-  - after the agent has started: `docker-compose exec -T agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
-  - your own Git config wins: when a host file or folder is mounted in the agent at `/home/vscode` itself, `/home/vscode/.gitconfig`, `/home/vscode/.config`, or `/home/vscode/.config/git`, or below the last one (a mount such as `.config/gh` does not count), `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
-    - the mounts come from the merged Compose config that IV-01 reads, so a bind mount in any compose file counts, in short and long syntax (RV-18); a volume or a `tmpfs` holds no file of yours and does not count
+  - after the agent has started: `podman exec <name>.agent git config --global user.name <v>`, then the same for `user.email`; it runs as the container user, never as root, and prints `git identity  Set  <git_author>`
+  - your own Git config wins: when a host file or folder is mounted in the agent at `/home/vscode/.gitconfig`, `/home/vscode/.config`, or `/home/vscode/.config/git`, or below the last one (a mount such as `.config/gh` does not count), `up` leaves the agent's Git config alone and prints `git identity  Skipped  <source> is mounted; set user.name and user.email there`
+    - the mounts are those of WS-06
     - reason: Git saves by renaming a new file over the old one, which fails on a mounted file with `Device or resource busy`; in a mounted folder it would change your file
   - an identity in a repo's own `.git/config` wins over the one `up` sets
   - the identity survives a restart of the container, and a new container gets it from `up`; changing `host` or `app` to `none` takes effect after `down` and `up`
@@ -227,9 +220,10 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - a top-level regular file with the name of a base file and no record is an error in `config validate`: `sbx-local/<f> overrides the base without a SHADOWS record` with the hint `remove it, or move it away, run '<RUN> shadow <f>', and copy your changes back`
   - `up` refuses the same case with the same text, exit 1 (an untracked override would never be reported as stale)
   - other files and folders are extra files and are allowed
-- SH-07 `config mounts` writes `sbx-local/compose.mounts.yaml`; when the file has no record, it runs SH-02 first (F6)
-  - `--force` regenerates from `sbx-base/compose.mounts.yaml`, keeps a backup of the old local file (v6 behavior), and sets the ancestor and the record to the current base file, so the result is never stale (Copilot finding 4936578185, AD-75)
-  - `--update` with a record but no `sbx-local/compose.mounts.yaml` runs SH-02 again, so the record and the ancestor are current
+- SH-07 `config mounts` changes only the list `mounts` in `[agent]` of `sbxctr.toml`; every other byte of the file stays, also comments (AD-97)
+  - `--update` (default) adds the entries of `mnt-home/` that no source overlaps, and removes the entries whose source is gone; `--force` makes the list new and keeps a backup of the file
+  - of `.config` and `.cache` it adds only `.config/gh` and `.cache/uv`, because the whole folder would hide files of the image
+  - a file that is not valid TOML or not UTF-8 stays as it is, exit 1
 
 ## DF – `diff <f>` (D18, O8)
 
@@ -242,44 +236,54 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ## ST – stale shadows on `up` (D19, O5)
 
 - ST-01 The key `[project] stale_shadow` takes `refuse` (default) or `warn`; any other value: `stale_shadow '<v>' is invalid; use refuse or warn`, exit 1
-- ST-02 `up` checks the shadows after the settings checks and before any compose command
+- ST-02 `up` checks the shadows after the settings checks and before any change
   - `refuse`: prints `<PROG>: error: stale shadow: <f> (base changed since the shadow)` per file, each with the hint `run '<RUN> diff <f>', merge into sbx-local/<f>, then '<RUN> shadow --ack <f>'; or set [project] stale_shadow = "warn"`, exit 1
   - `warn`: prints `warning: stale shadow: <f>` per file, each with the hint `run '<RUN> diff <f>'`, and continues
 - ST-03 `update` never refuses for stale shadows; it lists the shadows that became stale and exits 0 (O5)
-- ST-04 `--unsafe` does not skip the stale check
 
-## IV – invariant checks (D20)
+## CT – containers (AD-97)
 
-- IV-01 `up` and `config validate` run `docker-compose config --format json` with the effective `COMPOSE_FILE` and the exported variables, and check the result:
-  - `services.agent.network_mode` is `none`
-  - `services.agent.cap_drop` contains `ALL`
-  - `services.agent.cap_add` is missing or empty (Copilot finding 4936577719, AD-75)
-  - no `services.agent.volumes[]` entry of type `bind` has a source inside `<root>/sbx-base` or `<root>/sbx-local` (the folder itself included; compared after `realpath`)
-    - nor a source that contains either folder or `<root>/sbxctr.toml`, or equals `<root>/sbxctr.toml` (for example `..`, `<root>`, or `/`)
-    - nor a source inside or containing the user config folder `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr`, or one that equals or contains the user config file (both compared after `realpath -m`, as they may not exist), because the user config holds the same keys as `sbxctr.toml`
-  - `read_only` is not checked (D7)
-- IV-02 Each failed check prints `<PROG>: error: invariant: <text>`:
-  - `agent network_mode is '<v>', not none`
-  - `agent cap_drop does not contain ALL`
-  - `agent cap_add adds <caps>` (comma-separated)
-  - `agent mounts <source>, which contains or is inside sbx-base/, sbx-local/, sbxctr.toml, or the sbxctr user config`
-- IV-03 `up` refuses on any failure, exit 1, with the last line `refusing to start`; the hint `fix the compose files in sbx-local/` follows once (HN-07) and never names `--unsafe`
-- IV-04 `up --unsafe` prints the failures as warnings with the hint of IV-03, then `warning: --unsafe: starting despite failed invariant checks` with the hint `fix the listed checks, then run '<PROG> up' without --unsafe`, and continues
-- IV-05 A failing `docker-compose config` shows why (O97, AD-81): `docker-compose config failed: <last line of its error output, unchanged>` with the hint `sbx-base/ may be older than this sbxctr; run '<PROG> update --base'`, exit 1 (`validate`: an error status line with this hint)
-  - this covers what MF-06 cannot compare (a branch, a commit hash, a fork) and mistakes in the files of `sbx-local/`
-- IV-06 With the broker off, `up` and `validate` export the broker placeholders as `stop` does, so the check never needs broker settings
+- CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
+- CT-02 The containers are `<name>.proxy` and `<name>.agent`, and the network of the proxy is `<name>.proxy`
+- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), and `sbxctr.image` (the reference); a command finds the containers of a project by `sbxctr.project`
+- CT-04 `up`: checks, then both images (IM-03), then the network, the proxy, its health (at most `proxy_timeout` seconds), and the agent
+  - a failed check, build, or pull changes no container
+  - a container with the same hash stays, and starts when it is stopped; one with another hash is stopped, removed, and made new
+- CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the network
+- CT-06 `proxy-restart` checks the effective `squid.conf` with `squid -k parse` in the proxy image, then makes the proxy new, never the agent
+- CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
+- CT-08 The agent has no network until Isolation 03
+
+## IV – walls (D20, AD-97)
+
+- IV-01 No key and no file changes these settings:
+
+  | | Agent | Proxy |
+  |---|---|---|
+  | rights | `--cap-drop=all`, `no-new-privileges` | the same |
+  | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
+  | network | `none` | `<name>.proxy` |
+  | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
+  | mounts | `mnt-workspaces/` and WS-06 | the effective `squid.conf`, read-only |
+
+- IV-02 A container is made with the name `<name>.<role>.new`, and gets its real name only after `sbxctr` has compared `podman inspect` with IV-01; no command starts one with the other name, and the next `up` or `down` removes it
+  - compared: capabilities (effective and bounding), `no-new-privileges`, privileged, user and its mapping, network of the agent, PID and IPC namespaces, devices, mounts, read-only root of the proxy, and the image ID; an empty volume that the image asks for is allowed
+  - a difference, for example through `containers.conf`: the container is removed, `podman made <container> without the settings of the sandbox: <list>; it is removed`, exit 1
+- IV-03 `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that, after `realpath`, contains, equals, or is inside `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `<folder> is <path>, which contains or is inside the config of the sandbox`
+- IV-04 to IV-06 Removed: `--unsafe`, `docker-compose config`, and the broker placeholders
 
 ## IM – images
 
-- IM-01 The image variables are `SBX_AGENT_IMAGE`, `SBX_PROXY_IMAGE`, and `SBX_BROKER_IMAGE` (F8); `AGENT_IMAGE`, `SQUID_IMAGE`, and `BROKER_IMAGE` are gone (O9)
-- IM-02 `sbx-base/compose.yaml` and `compose.broker.yaml` reference the floating major through a default (D23): `${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}`, `${SBX_PROXY_IMAGE:-ghcr.io/bugrasan/sbx-proxy:2}`, `${SBX_BROKER_IMAGE:-ghcr.io/bugrasan/sbx-broker:1}`
-  - the `socket` service keeps `docker.io/library/debian:trixie-slim` (no section, no image keys)
-  - no base compose file has a `build:` section (F9); builds come only from the generated override of BI-03
-- IM-03 Each of the sections `[agent]`, `[proxy]`, and `[broker]` takes the Compose fields `image`, `build`, and `pull_policy` for its service (T7, AD-72; [Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [build](https://raw.githubusercontent.com/compose-spec/compose-spec/main/build.md)):
+- IM-01 The image variables are `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` (F8)
+- IM-02 The defaults name the floating major (D23): `ghcr.io/bugrasan/sbx-agent:1` and `ghcr.io/bugrasan/sbx-proxy:2`, in the key table of `src/config.rs`
+- IM-03 Each of the sections `[agent]` and `[proxy]` takes the Compose fields `image`, `build`, and `pull_policy` for its service (T7, AD-72; [Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [build](https://raw.githubusercontent.com/compose-spec/compose-spec/main/build.md)):
   - `image`: the image name, remote (`ghcr.io/...`) or local (`localhost/...`)
   - `build`: a folder, relative to `<root>` or absolute, that holds a `Dockerfile`; set, it builds the image (BI-01)
   - `pull_policy`: one of Compose's values `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`; the default is `missing` (O46)
+    - at `up`, `always` pulls, `missing` and `build` pull an image that is not there, and `never` pulls nothing
+    - the values with a time pull when `podman events` shows no pull of the image in that time; without an event log they always pull
   - an invalid `pull_policy`: `[<section>] pull_policy '<v>' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>`, exit 1
+  - an `image` without a registry is one of Docker Hub, as in Compose: `me/a:1` is `docker.io/me/a:1`
   - an `image` with whitespace or an empty `build` folder name is invalid the same way
 - IM-04 The image of a service, first match wins (F8, O46, AD-72):
   1. the variable `SBX_<IMAGE>_IMAGE` set in the environment of `sbxctr` (not empty); it ignores `build` and the lock
@@ -293,11 +297,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   ```
 
   - `<reference>` is the image name that was locked (IL-01, IL-02 in UL)
-  - only the three image variables; the `socket` image is never locked; a service with `build` is never locked
+  - only the two image variables; a service with `build` is never locked
   - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, with the hint `run '<RUN> update --images'`, exit 1 (AD-75)
 - IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
 - IM-07 Removed: `images update` (AD-85)
-- IM-08 `up` exports the variables resolved by IM-04 before any compose command (D25)
+- IM-08 Removed: exported image variables (AD-97)
 
 ## BI – local builds
 
@@ -307,16 +311,10 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - examples: `[agent] build = "sbx-base/images/agent"` builds the fetched agent image; `[agent] build = "sbx-local/images/agent"` builds a custom image (D26 as changed by AD-64)
 - BI-02 With `build` set and no `image`, the image is `localhost/sbx-<image>:<name>-<version>` (O31); `<version>` is the first line of `VERSION` in the `build` folder, without that file `custom`
   - so two projects with different names never share a local image; CM-11 covers a copy with the same name while the original has containers
-- BI-03 `sbxctr` writes a Compose override and adds it as the last file of `COMPOSE_FILE` (RS-04); every Compose command sees it
-  - it sets `image` (IM-04) and `pull_policy` (IM-03) of each service, and `build` (`context`, `dockerfile`, `args`) of each service with a `build` key
-  - it sets `working_dir` of the agent when `[agent] working_dir` is set (RS-07)
-  - agent build arguments: `AGENT_UID`, `AGENT_GID`, and `BASE_IMAGE` when `[agent] base_image` is set (O33)
-  - the broker service is in the override only when the broker is on
-  - the file is generated for every command in a temp folder and removed at exit; its content depends only on the config
-  - with the Podman runtime, `sbxctr` exports `DOCKER_BUILDKIT=0`: Compose's built-in BuildKit cannot see images in Podman's local storage, while the classic builder uses Podman's build API (verified with docker-compose 5.8.1 and Podman 6.2.1, AD-72)
-- BI-04 `build [--pull]` runs `docker-compose build [--pull]` for the services with a `build` key (T8 folded into T7)
+- BI-03 The agent build gets the arguments `AGENT_UID`, `AGENT_GID`, and `BASE_IMAGE` when `[agent] base_image` is set (O33)
+- BI-04 `build [--pull]` runs `podman build`, with `--pull=always`, for the services with a `build` key (T8 folded into T7)
   - no service with `build`: the usage error of UP-A5 (UL), exit 2 (DF9)
-- BI-05 `up --build` runs `docker-compose up --build`; without a service with `build` it is the usage error of BI-04, exit 2
+- BI-05 `up --build` builds first, also an image that is there; without a service with `build` it is the usage error of BI-04, exit 2
 - BI-06 `images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`
 - BI-07 Removed: the key `images` (AD-72)
 
@@ -331,7 +329,7 @@ The question of `update`:
 - UQ-03 With changes, without a terminal on stdin, and without `--yes`: print the report, change nothing, name `--yes` in the hint, exit 1
 - UQ-04 `--base --images` equals neither; `--yes` and `--dry-run` exclude each other (exit 2)
 - UQ-05 The text above the question names the services the next `up` recreates, also when only the lock of a service is removed (IL-03)
-  - when the agent image, `compose.yaml`, `compose.podman.yaml`, or `compose.mounts.yaml` changes, it adds: `the agent may be recreated; its files outside the mounts are lost`
+  - when the agent image changes, it adds: `the agent may be recreated; its files outside the mounts are lost`
   - the same holds when the agent builds from `sbx-base/` and the new `VERSION` changes its tag (BI-02)
 - UQ-06 Warnings about edited, missing, or extra files in `sbx-base/` come before the question
 - UQ-07 The project lock is held until the answer, so `up` and `down` in another terminal fail with the existing lock message
@@ -343,10 +341,10 @@ The question of `update`:
 The images that are locked:
 
 - IL-01 Default images: the locked reference is `ghcr.io/bugrasan/sbx-<image>:<version>`, where `<version>` is the first line of `sbx-base/images/<image>/VERSION`
-- IL-02 `image` set in `[agent]`, `[proxy]`, or `[broker]`: that reference is locked, for example `docker.io/library/debian:trixie`; the report shows the digest and, if the image has one, the build date, because the base has no version for it
+- IL-02 `image` set in `[agent]` or `[proxy]`: that reference is locked, for example `docker.io/library/debian:trixie`; the report shows the digest and, if the image has one, the build date, because the base has no version for it
 - IL-03 Not locked, shown as `Skipped`: a service with `build`, a `localhost/` image, an image from an `SBX_<IMAGE>_IMAGE` variable, an `image` that already has a digest, and a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`, which asks for a moving tag
   - a record of such a service is not used: `up` warns `IMAGES.lock pins <reference>, but pull_policy is <v>; using <image>` until `update` removes it
-- IL-04 All three images are locked, also the broker while it is off, so turning it on needs no update
+- IL-04 Both images are locked
 - IL-05 There is no `IMAGES` file in the base: digests and build dates exist only after publishing, and a fixed base would never show a rebuild
 - IL-06 There is no second place for overrides: `SHADOWS` and `IMAGES.lock` are written by `sbxctr` only
 
@@ -374,9 +372,9 @@ The lock in `init`, and projects without one:
 
 Digest and date, read without a download:
 
-- RD-01 Digest: `docker-compose config --resolve-image-digests` on a temporary compose file with the references to check
-  - Compose asks the container engine, so it works for the runtimes `podman` and `docker`, with the login of Compose
-  - Podman supports this request from version 6.2.0 ([6.1.0](https://raw.githubusercontent.com/containers/podman/v6.1.0/pkg/api/server/register_distribution.go) does not, [6.2.0](https://raw.githubusercontent.com/containers/podman/v6.2.0/pkg/api/server/register_distribution.go) does)
+- RD-01 Digest: one `GET /v1.41/distribution/<reference>/json` per image to the API socket of Podman, in HTTP/1.0 from the Rust code (AD-97)
+  - on Linux, `systemctl --user start podman.socket` starts the service first; on macOS it is the socket of the Podman machine
+  - Podman supports this request from version 6.2.0 ([6.1.0](https://raw.githubusercontent.com/containers/podman/v6.1.0/pkg/api/server/register_distribution.go) does not)
 - RD-02 Date: `podman manifest inspect <repo>@<digest>`, annotation [`org.opencontainers.image.created`](https://raw.githubusercontent.com/opencontainers/image-spec/main/annotations.md) of the platform entries
   - it reads the digest of RD-01, not the tag, so both values belong to the same image
   - only for images that changed
@@ -401,7 +399,7 @@ The minimum version of Podman:
 - CM-03 New top-level commands and a new group:
   - `shadow [--ack] <f>` (SH-02, SH-03)
   - `diff <f>` (DF-*)
-- CM-04 `up` gets `--unsafe` (IV-04)
+- CM-04 Removed: `up --unsafe`
 - CM-05 `update [--base] [--images] [--dry-run] [--yes]` (F2); the question and the images are in UL
   - fetches from `base_repo` at `base_ref` as SY-06 and replaces `sbx-base/`
     - it holds the project lock of CMD-33 (`docs/spec-gh-token-broker.md`) from before the fetch until the swap is done, so a held lock fails `update` with the CMD-33 message and changes nothing; `--dry-run` takes no lock, and `--rebuild` releases it for `pm down` and takes it again for the swap
@@ -415,9 +413,9 @@ The minimum version of Podman:
   - else prints `sbx-base/  Outdated  <old version> -> <new version>`, one `<f>  Changed` line per added, removed, or changed base file (details `added` or `removed`), and `<f>  Stale  base changed since the shadow` with the hint `run '<RUN> diff <f>'` per shadow that is stale against the new base (SH-04)
   - after the swap it prints `sbx-base/  Updated  <old version> -> <new version>`, or `Fetched  <version>` when `sbx-base/` was missing
   - `--dry-run` fetches into the temp folder, prints the report with the prefix `DRY-RUN MODE - `, and writes nothing
-  - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `docker-compose pull` for the others, then `pm up`
-    - before the lock it checks that the containers belong to this folder (CM-11), `[agent] working_dir` (WS-02), `[broker] enabled`, the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
-    - `pm down` runs after the fetch and before the swap, with the old compose files, so that a service the new base removes or renames goes down too; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
+  - hidden `--rebuild` (UP-09 of `docs/spec-cli.md`) runs `pm down`, then `build` for the services with a `build` key, then `podman pull` for the others, then `pm up`
+    - before the lock it checks that the containers belong to this folder (CM-11), `[agent] working_dir` (WS-02), the image keys (IM-03), and `[project] stale_shadow` (ST-01) as `up` does; a failure is exit 1 with no change
+    - `pm down` runs after the fetch and before the swap; a failing `pm down` is exit 1 and leaves `sbx-base/` as it was
     - with `stale_shadow = "refuse"` and a shadow that is stale against the new base (with `--images`: the installed one), it updates and prints as without `--rebuild`, then prints the lines of ST-02 and exits 1 without `pm down`
     - it builds the services with a `build` key (BI-04) and pulls the others
     - a service whose image the caller set in the environment (IM-04 step 1) to a `localhost/` reference is neither built nor pulled
@@ -432,8 +430,8 @@ The minimum version of Podman:
   2. `SHADOWS` against `.ancestor/`: `SHADOWS lists <f>, but sbx-local/.ancestor/<f> is missing`, `sbx-local/.ancestor/<f> does not match its SHADOWS hash`; and SH-05, SH-06
   3. stale shadows as warnings (OUT-10 of `docs/spec-cli.md`)
   4. keys `[project] name` (WS-07), `base_repo`, `base_ref`, `stale_shadow`, the image keys (IM-03), `IMAGES.lock` (IM-05), `[agent] working_dir` and its host folder (WS-02), and `git_author` (WS-08)
-  5. mounts (v6 checks on the effective `compose.mounts.yaml` and `mnt-home/`), then WS-04
-  6. the start check (CF-56 of `docs/spec-cli.md`), which includes all broker keys, then IV-01
+  5. the mounts (WS-06), then WS-04
+  6. `proxy_timeout`, then IV-03
   - each key is reported in one step only
   - hint texts (OUT-08 of `docs/spec-cli.md`) where the texts above name none (RV-20):
 
@@ -450,7 +448,6 @@ The minimum version of Podman:
     | step 5: a mount source is missing | `create it, or remove the entry` |
     | step 5: a mount source is a symlink | `use the real file or folder` |
     | step 5: duplicate or nested entries | `remove one of them` |
-    | step 6: `docker-compose` not found | `install it; '<PROG> doctor' lists the required tools` |
     | step 6: a permission is listed twice | `remove one of them` |
     | the config file: an unknown section or key | HN-08 |
     | the config file: a duplicate section or key | `remove one of them` |
@@ -458,8 +455,7 @@ The minimum version of Podman:
     | the config file: a key in a wrong section | `move it to [<section>]` |
     | step 5: a source or target that is no plain relative path | `correct the <source or target> path of this entry` |
     | step 5: a line that is not checked | `write it as '- "../mnt-home/<path>:/home/vscode/<path>"', or check it by hand` |
-    | step 5: a mount of `gh` settings with the broker on (CMD-20) | `remove this mount; gh in the agent gets its token from the broker` |
-    | step 6: a failed invariant (IV-02) | `fix the compose files in sbx-local/` |
+    | step 6: IV-03 | `make it a folder of its own` |
 
   - an error text that only states the rule it breaks, such as `value must be quoted`, has a hint too, such as `put the value in double quotes`
   - success of steps 1–5 prints `<PROG>: local files OK (<n> mounts, <k> shadows)` on stdout
@@ -472,9 +468,9 @@ The minimum version of Podman:
   | another folder that still exists | stops |
   | a folder that no longer exists (moved or renamed project) | continues |
 
-  - how: Compose stores the folder of the first compose file on each container, in the label `com.docker.compose.project.working_dir`; that is `<root>/sbx-base` or `<root>/sbx-local`, so its parent is the project folder
-  - lookup: `podman ps -a --filter label=com.docker.compose.project=<name>`, which also finds stopped containers
-  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `broker-restart`, `update --rebuild`, `build`, `exec`, `test`, and `broker-check`; the check runs before any change
+  - how: the label `sbxctr.root` of each container holds the project folder it was made from
+  - lookup: `podman ps -a --filter=label=sbxctr.project=<name>`, which also finds stopped containers
+  - commands: `up`, `start`, `stop`, `down`, `proxy-restart`, `update --rebuild`, `build`, `exec`, and `test`; the check runs before any change
     - without it, `build` in a copied project folder would replace the local images of the original (RV-17)
     - without it, `exec` in a copied project folder would open a shell in the agent of the original
     - `ps` only lists containers and has no check
@@ -491,7 +487,7 @@ The minimum version of Podman:
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
 - RL-06 Triggers (O15, O36, D22):
-  - `pull_request` and `push` to `main` or `feat/rust-port` with changes under `images/**`, `sbx-base/compose.yaml`, `sbx-base/compose.broker.yaml`, or the workflow: checks (RL-07), then build; push only on `push`
+  - `pull_request` and `push` to `main` or `feat/rust-port` with changes under `images/**`, `src/config.rs`, or the workflow: checks (RL-07), then build; push only on `push`
   - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: checks (RL-07), then build every image with `--no-cache` and push
   - every run except `pull_request` checks the range from the head of the last successful run of the workflow on its branch (not a `pull_request` run), or for the first run of a branch from the commit where it left `main`, to its own head; without such a run, or when its commit is gone, from the parent of head
     - so a failed run, a pending run that GitHub replaced in the concurrency group, or a scheduled rebuild never publishes an image change that the checks did not pass, and a push builds every image that changed since the last successful run
@@ -500,7 +496,7 @@ The minimum version of Podman:
 - RL-07 `.github/scripts/image-checks.sh <base sha> <head sha>` fails (exit 1, one `error:` line per problem) when (D24, O36, AC8):
   - the files of an image changed but its `VERSION` did not
   - a `VERSION` is not `^[0-9]+\.[0-9]+\.[0-9]+$` or is not higher than before
-  - the major of a `VERSION` at `<head>` differs from the major that `sbx-base/compose.yaml` or `compose.broker.yaml` references for that image
+  - the major of a `VERSION` at `<head>` differs from the major of the default in `src/config.rs`; the broker has none
 - RL-08 Image names `ghcr.io/<owner>/sbx-<image>` with `<owner>` in lowercase (O15)
   - a push publishes `:<X.Y.Z>`, `:<X.Y>`, `:<X>`, and the immutable `:<X.Y.Z>-<yyyymmdd>.<run number>.<run attempt>`; a re-run keeps the run number, so the attempt keeps the tag of an earlier attempt
   - the weekly rebuild pushes the same four tags with a new date and run number

@@ -1,5 +1,7 @@
 # GitHub App setup for the token broker
 
+> **Version 10 only:** `sbxctr` 11 has no token broker (AD-97).
+
 One-time setup for the token broker (`[broker] enabled = "on"`; see `INSTRUCTIONS.md`, section 12).
 You register one GitHub App, install it on your repos, and keep its private key encrypted on the host.
 One app serves all your projects.
