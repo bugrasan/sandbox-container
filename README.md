@@ -10,7 +10,7 @@ Runs a coding agent in a container whose only way out is a Squid proxy sidecar, 
 | `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (needs Podman 6.2 or later and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` shows new versions of the base and the images, asks, and applies them; `shadow` copies a base file to `sbx-local/` to edit it; `diff` shows a 3-way diff of a shadow; `exec` runs a command in a container (`--service agent\|proxy`); `pm` (`podman`) runs the containers with rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `sbxctr.sh` | The Bash script that `sbxctr` was until version 8; kept as the reference of the port (AD-88) |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
-| `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
+| `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20 to AT-23, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (unused, AD-97); `sudo` removed |
 | `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; with the helper `proxy-credential` (AD-95, AD-102), the rules of the proxy in `squid.conf`, and the default hosts in `allowed-hosts` (AD-99) |
 | `images/broker/` | The GitHub token broker of version 10; `sbxctr` does not start it any more (AD-97) |
@@ -77,7 +77,7 @@ sandbox-container/
 |---|---|
 | `<project folder>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir`, or the image default `/home/vscode` when it is unset |
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
-| `sbx-local/allowed-hosts`, only with your own list | `/config/allowed-hosts` in `proxy`, read-only |
+| `sbx-local/allowed-hosts`, only with your own list; for the shared proxy in `~/.config/sbxctr/proxy/`, as the next one | `/config/allowed-hosts` in `proxy`, read-only |
 | `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
 | `sbx-local/credential-hosts`, only with an enabled credential | `/config/credential-hosts` in `proxy`, read-only |
 | the volume `<name>.proxy.credentials`, in memory, only with an enabled credential | `/run/credentials` in `proxy`, read-only |
@@ -202,7 +202,8 @@ Change a base file with a shadow:
 - Details: `INSTRUCTIONS.md`, section 4 and "Update the sandbox"
 
 Change the hosts that the agent may reach:
-- Set `allowed_hosts = ["github.com", ".example.org"]` in `[proxy]` of `sbxctr.toml`, then run `sbxctr up`; the list replaces the one of the proxy image
+- Set `allowed_hosts = ["github.com", ".example.org"]` in `[proxy]` of `~/.config/sbxctr/config.toml`, then run `sbxctr up`; the list replaces the one of the proxy image, for all projects
+- For a list of one project, set it in `sbxctr.toml` together with `mode = "dedicated"`; the project then gets a proxy of its own
 - For own Squid rules, set `squid_file` to a `squid.conf` of your own
 - Details: `INSTRUCTIONS.md`, section 9
 
@@ -256,7 +257,8 @@ It never looks at its own location; a project holds no copy of `sbxctr`.
 Without a marker it stops with `no project root found`; add one to an existing project folder with `sbxctr init --here`.
 `sbxctr.toml` also holds project settings and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
-The containers are named `<name>.agent` and `<name>.proxy`, and their networks `<name>.agent` (no way out) and `<name>.proxy`.
+The agent runs in the container `<name>.agent`, in a network of the same name without a way out.
+All projects share the proxy `sbxctr.shared.proxy`, unless `[proxy] mode = "dedicated"` gives a project its own, `<name>.proxy`. Agents do not reach each other, but all agents of the shared proxy can use the same hosts and credentials.
 `up` keeps a container whose settings and image did not change, and makes any other one new; files that are only inside the old agent are lost then (`sbxctr keep` copies them out).
 The first `pm up` pulls the images and can take minutes (see `INSTRUCTIONS.md`, "Troubleshooting").
 

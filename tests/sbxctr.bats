@@ -84,7 +84,7 @@ teardown() {
 
 # The project name of the last lookup of containers
 ps_name() {
-  sed -n 's/^podman ps .*label=sbxctr.project=\([^ ]*\) .*/\1/p' "$STUB_LOG" | tail -n 1
+  sed -n 's/^podman ps .*label=sbxctr.project=\([^ ]*\) .*/\1/p' "$STUB_LOG" | grep -vx sbxctr.shared | tail -n 1
 }
 
 @test "CM-01 context: the root is found from the root, sbx-local/, mnt-home/, and a repo subfolder" {
@@ -367,8 +367,8 @@ calls() {
   run "$SCRIPT" pm up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(calls)" = 'create,start proxy,create,start agent' ] || { calls >&2; return 1; }
-  assert_order '^podman network create --ignore --label=sbxctr.project=demo --opt=isolate=strict demo.proxy$' \
-    '^podman network create --ignore --label=sbxctr.project=demo --internal --disable-dns demo.agent$' \
+  assert_order '^podman network create --ignore --label=sbxctr.project=demo --internal --disable-dns demo.agent$' \
+    '^podman network create --ignore --label=sbxctr.project=demo --opt=isolate=strict demo.proxy$' \
     '^podman create --name=demo.proxy.new ' '^podman start demo.proxy$' '^proxy-health: healthy$' \
     '^podman create --name=demo.agent.new ' '^podman start demo.agent$'
   [ "$(created_opt agent label)" = "$(printf 'sbxctr.%s\n' project=demo role=agent "root=$DEMO" \
@@ -585,6 +585,19 @@ calls() {
   STUB_PARSE_RC=1 run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint 'Squid cannot use the files of the proxy image; the proxy is not changed' \
     "run '$RUN_HINT update --images' to get a newer image"
+  no_change
+}
+
+@test "pm: proxy-restart takes no other image when the settings of the images are wrong" {
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  write_proj '[proxy]' 'image = "a b"'
+  run --separate-stderr "$SCRIPT" proxy-restart
+  assert_error_hint "[proxy] image 'a b' is invalid" 'use an image name without whitespace'
+  write_proj
+  echo broken >sbx-local/IMAGES.lock
+  run --separate-stderr "$SCRIPT" proxy-restart
+  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update --images'"
   no_change
 }
 

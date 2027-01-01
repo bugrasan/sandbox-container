@@ -127,6 +127,9 @@ setup_fixture() {
   FIX_COMMIT=$(<"$FIXTURE/commit")
   BASE_REPO=$FIXTURE/base.git
   export SBXCTR_BASE_REPO=$BASE_REPO
+  # most tests look at the proxy of one project; those of sbxctr-shared.bats
+  # unset this for the default, the shared proxy (AD-103)
+  export SBXCTR_PROXY_MODE=dedicated
   mkdir -p "$TMP/bin"
   cp "$SBXCTR_BIN" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh
@@ -605,6 +608,8 @@ assert_tty_columns() {
 #                       default healthy
 #   STUB_NO_IMAGE       words: images that are not on this machine until a pull or
 #                       build; "*" for all
+#   STUB_LOCAL_SALT     as STUB_DIGEST_SALT, for the digest that an image on this
+#                       machine has until a pull
 #   STUB_IMAGE_SALT     changes the ID of every image, as a rebuild does
 #   STUB_PULLED         "<image>" words that podman events shows as pulled in time
 #   STUB_FAIL           words of subcommands that fail, for example "start"; the
@@ -708,8 +713,18 @@ case $sub in
     for i in ${STUB_PULLED-}; do echo "$i"; done ;;
   image)
     image_here "$last" || fail "$last: image not known"
+    if [[ $* == *RepoDigests* ]]; then
+      # the digest of the last pull, else that of $STUB_LOCAL_SALT
+      d=$ctr/digest.$(printf %s "$last" | sha256sum | cut -c1-64)
+      [ -e "$d" ] || printf '%s' "$last${STUB_LOCAL_SALT-}" | sha256sum | cut -c1-64 >"$d"
+      echo "${last%:*}@sha256:$(<"$d")"
+      exit 0
+    fi
     image_id "$last" ;;
-  pull) : >"$ctr/image.$(image_id "$last")" ;;
+  pull)
+    : >"$ctr/image.$(image_id "$last")"
+    printf '%s' "$last${STUB_DIGEST_SALT-}" | sha256sum | cut -c1-64 \
+      >"$ctr/digest.$(printf %s "$last" | sha256sum | cut -c1-64)" ;;
   build)
     while (($# > 1)); do
       [ "$1" != --tag ] || : >"$ctr/image.$(image_id "$2")"
@@ -736,6 +751,19 @@ case $sub in
           [ ! -e "$f" ] || ! grep -q -- "--label=${last#--filter=label=} " "$f" || echo "${f##*/net.}"
         done ;;
       rm) rm "$ctr/net.$last" ;;
+      connect | disconnect)
+        known
+        cmd=$1 ip=''
+        [[ $2 != --ip=* ]] || { ip=:ip=${2#*=}; shift; }
+        [ -e "$ctr/net.$2" ] || fail "unable to find network with name or ID $2: network not found"
+        ! failing "$cmd" || fail "stub: network $cmd failed"
+        f=$ctr/c/$last/args
+        if [ "$cmd" = connect ]; then
+          ! grep -q "^--network=$2\(:\|$\)" "$f" || fail "container is already connected to network $2"
+          echo "--network=$2$ip" >>"$f"
+        else
+          sed -i "/^--network=$2\(:\|$\)/d" "$f"
+        fi ;;
     esac ;;
   volume)
     # a folder per volume in memory; it is empty while no proxy runs
@@ -813,7 +841,8 @@ case $sub in
       jq -Rn --argjson binds "$mounts" '$binds + [inputs | split("\t") | {Type: "volume", Name: .[0], Source: "/volumes", Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
-      --argjson nets "$(sed -n 's/^--network=\([^:]*\).*/\1/p' "$f" | jq -Rn '[inputs | {(.): {}}] | add')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+      --argjson nets "$(sed -n 's/^--network=//p' "$f" |
+        jq -Rn '[inputs | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
       '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
         NetworkSettings: {Networks: $nets},
@@ -822,18 +851,32 @@ case $sub in
           UsernsMode: (if $userns == "host" then "" else "private" end)}}]' |
       jq "${STUB_WALLS:-.}" ;;
   ps)
-    want='' role='' ca=''
+    want='' role='' ca='' names=''
     for a in "$@"; do
       case $a in
         --filter=label=sbxctr.project=*) want=${a##*=} ;;
         --filter=label=sbxctr.role=*) role=${a##*=} ;;
         --filter=label=sbxctr.ca=*) ca=${a##*=} ;;
+        --filter=name=*) names=${a#--filter=name=} ;;
         --format=*) form=${a#*=} ;;
       esac
     done
     [[ $form != table* ]] || { echo 'NAMES  IMAGE'; form=table; }
     if [[ $form == *root* ]] && [ -n "${STUB_PS_DIRS-}" ]; then
       printf '%s\n' "$STUB_PS_DIRS"
+      exit 0
+    fi
+    # all agents, with their state
+    if [[ $role == agent && $form == *State* ]]; then
+      for d in "$ctr"/c/*/; do
+        [ "$(cat "$d/label.sbxctr.role" 2>/dev/null)" = agent ] || continue
+        [ -e "$d/running" ] && state=running || state=exited
+        echo "$(basename "$d")|$state"
+      done
+      exit 0
+    fi
+    if [ -n "$names" ]; then
+      for d in "$ctr"/c/*/; do basename "$d"; done | grep -E "$names"
       exit 0
     fi
     # the running containers with a role and a CA, of all projects
@@ -1303,6 +1346,28 @@ run_in_tty() {
   else
     script -q /dev/null bash -c "$1"
   fi
+}
+
+# Runs up on a terminal and types $1 at its question; sets output and status. The
+# input ends after up, as a terminal stays open, too
+up_answer() {
+  local out=$TMP/tty.out i
+  : >"$out"
+  rm -f "$TMP/tty.end"
+  {
+    for ((i = 0; i < 400; i++)); do
+      ! grep -qF '[y/N]' "$out" || break
+      command -p sleep 0.05
+    done
+    echo "$1"
+    for ((i = 0; i < 400; i++)); do
+      [ ! -e "$TMP/tty.end" ] || break
+      command -p sleep 0.05
+    done
+  } | { run_in_tty "'$SCRIPT' up --console plain" >"$out" && status=0 || status=$?
+    touch "$TMP/tty.end"; exit "$status"; } && status=0 || status=$?
+  output=$(<"$out")
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
 # Like run_in_tty, for command $2 on a terminal that is $1 columns wide (OUT-11)

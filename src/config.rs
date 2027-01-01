@@ -210,6 +210,13 @@ pub const KEYS: &[Key] = {
             IMAGE,
         ),
         key(
+            "mode",
+            Both,
+            "proxy",
+            "shared",
+            "shared: one proxy for all projects, with the settings of the user file; dedicated: one for this project",
+        ),
+        key(
             "image",
             Both,
             "proxy",
@@ -317,7 +324,7 @@ impl Key {
     /// Keys for which a wrong value ends the command, as their default can open
     /// more than the user wants, or drops a mount
     fn is_strict(&self) -> bool {
-        self.is_list() || self.is_file()
+        self.is_list() || self.is_file() || self.name == "mode"
     }
 
     /// Keys that hold a list; its value is one item per line
@@ -332,7 +339,9 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" => Some(format!("SBXCTR_{sec}_{name}")),
+            "build" | "pull_policy" | "working_dir" | "mode" => {
+                Some(format!("SBXCTR_{sec}_{name}"))
+            }
             "folder" | "age_file" | "age_identity" => Some(format!("SBXCTR_CREDENTIALS_{name}")),
             _ => Some(format!("SBXCTR_{name}")),
         }

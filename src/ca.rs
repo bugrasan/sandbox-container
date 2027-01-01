@@ -27,6 +27,7 @@ use crate::app::{App, prog};
 use crate::cli::CaArgs;
 use crate::container::Bind;
 use crate::error::{IoContext, Result, fail, fail_hint};
+use crate::shared;
 use crate::sys;
 use crate::ui::Kind;
 
@@ -369,7 +370,18 @@ impl App {
         if files == Files::Made {
             self.show_ca(&ca, "Created");
             // they still have the files of a CA that somebody removed
-            return self.containers_stop();
+            self.containers_stop()?;
+            if self.shared_proxy()?.is_some_and(|s| s.found.running) {
+                self.restart_proxy(&shared::name())?;
+                self.ui.warn(
+                    "the agents of other projects still trust the CA that was removed",
+                    format!(
+                        "run '{0} stop' and '{0} start' in each project that runs",
+                        prog()
+                    ),
+                );
+            }
+            return Ok(());
         }
         ca.check_dates()?;
         if ca.days_left() > WARN_DAYS {

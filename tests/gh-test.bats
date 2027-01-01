@@ -652,8 +652,8 @@ meta_val() {
   b() { cell=$1 runtime=$2; source "$f"; echo "$budget_minutes"; }
   [ "$(b linux-amd64:unit none)" = 9 ]
   [ "$(b macos none)" = 16 ]
-  [ "$(b linux-amd64:podman podman)" = 6 ]
-  [ "$(b linux-arm64:podman podman)" = 6 ]
+  [ "$(b linux-amd64:podman podman)" = 10 ]
+  [ "$(b linux-arm64:podman podman)" = 10 ]
   [ "$(b linux-amd64:docker docker)" = 1 ]
 }
 
@@ -738,7 +738,8 @@ build = "elsewhere"
   [ "$status" -eq 0 ]
   local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
   [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
-  [ "$(sed -n '/^\[proxy\]$/{n;p}' "$f")" = 'build = "sbx-base/images/proxy"' ]
+  # the shared proxy cannot be built
+  [ "$(sed -n '/^\[proxy\]$/{n;p;n;p}' "$f")" = $'mode = "dedicated"\nbuild = "sbx-base/images/proxy"' ]
   [ "$(head -n 2 "$f")" = $'[project]\nfoo = "x"' ]
 }
 

@@ -234,6 +234,8 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   mkdir "$BATS_TEST_TMPDIR/xdg"
   ln -s "${XDG_CONFIG_HOME:-$HOME/.config}/containers" "$BATS_TEST_TMPDIR/xdg/containers"
   export XDG_CONFIG_HOME=$BATS_TEST_TMPDIR/xdg UP=${ID}up
+  # sbxctr reads them too
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   local ca=$XDG_CONFIG_HOME/sbxctr/ca
   mkdir "$dir"
   cd "$dir"
@@ -241,7 +243,7 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   "$SBXCTR" init --here --name "$UP" --base-repo "$SRC" \
     --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\n' \
     "$UP" "$PYTHON_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
   # this agent has no Git, which is only a warning
   "$SBXCTR" up

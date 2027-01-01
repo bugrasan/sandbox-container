@@ -17,7 +17,7 @@ setup_file() {
     { echo 'SBX_TEST_GIT_REPO is not <owner>/<name>' >&2; return 1; }
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC NAME=sbxgit$$ SBXCTR=${SBXCTR_BIN:-$SRC/target/release/sbxctr}
-  export XDG_CONFIG_HOME=$SBX_REMOTE_CONFIG URL=https://github.com/$SBX_TEST_GIT_REPO.git
+  export SBXCTR_PROXY_MODE=dedicated XDG_CONFIG_HOME=$SBX_REMOTE_CONFIG URL=https://github.com/$SBX_TEST_GIT_REPO.git
   podman build -q -t "localhost/$NAME:test" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
@@ -26,6 +26,10 @@ setup_file() {
     --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
   sed -i.bak "s|^\[proxy\]\$|&\nimage = \"localhost/$NAME:test\"|" sbxctr.toml
+  # a proxy of its own, with the credentials of the config folder (AD-103)
+  local dir=$XDG_CONFIG_HOME/sbxctr
+  sed -i.bak "s|^\[proxy\.credentials\]\$|&\nfolder = \"$dir/credentials.enabled\"\nage_file = \"$dir/credentials.age\"|" sbxctr.toml
+  grep -q '^age_file = ' sbxctr.toml
   "$SBXCTR" cred enable github-git
   "$SBXCTR" up
 }

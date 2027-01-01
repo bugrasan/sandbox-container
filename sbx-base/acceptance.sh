@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Acceptance tests of a started sandbox: AT-01 to AT-06, AT-09, AT-10, AT-16,
-# AT-20, and the layout checks AT-L1 to AT-L6.
+# AT-20 to AT-23, and the layout checks AT-L1 to AT-L6.
 # Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
-# with bash and sets SBXI_NAME, SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty
-# when [agent] working_dir is unset).
+# with bash and sets SBXI_NAME, SBXI_PROXY (the container of the proxy, which
+# other projects can share), SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty when
+# [agent] working_dir is unset).
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ]; then
+if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ]; then
   echo "acceptance.sh: run through 'sbxctr test'" >&2
   exit 2
 fi
@@ -33,8 +34,8 @@ check AT-01-issuer "sbxctr CA" "$(agent curl -sv -o /dev/null --max-time 15 http
 # squid.conf refuses an allowed name that resolves to a private address, so a
 # failure shows the addresses the proxy gets and what it logged
 if [ "$at01" != 200 ]; then
-  echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_NAME.proxy" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
-  podman logs "$SBXI_NAME.proxy" 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
+  echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
+  podman logs "$SBXI_PROXY" 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
 fi
 check AT-02 yes "$(refused https://example.com)"
 check AT-03 403/000 "$(c http://github.com:22/)"
@@ -52,7 +53,8 @@ check AT-09-cap 0000000000000000 "$(grep CapEff <<< "$out" | awk '{print $2}')"
 check AT-09-nnp 1 "$(grep NoNewPrivs <<< "$out" | awk '{print $2}')"
 
 env_out=$(agent env)
-proxy_ip=$(podman inspect --format "{{(index .NetworkSettings.Networks \"$SBXI_NAME.agent\").IPAddress}}" "$SBXI_NAME.proxy" 2>&1)
+address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1" 2>&1; }
+proxy_ip=$(address "$SBXI_PROXY" "$SBXI_NAME.agent")
 for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy; do
   check "AT-10-$v" "http://$proxy_ip:3128" "$(grep "^$v=" <<< "$env_out" | cut -d= -f2-)"
 done
@@ -62,7 +64,8 @@ done
 check AT-10-all "" "$(grep -E '^(ALL_PROXY|all_proxy|FTP_PROXY|ftp_proxy)=.+' <<< "$env_out")"
 check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
-logs=$(podman logs "$SBXI_NAME.proxy" 2>&1)
+# Only the lines of this agent
+logs=$(podman logs "$SBXI_PROXY" 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
 check AT-16-request yes "$(grep -q '/200 .* GET https://api.github.com/' <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q '/403 .* GET https://example.com/' <<< "$logs" && echo yes || echo no)"
 
@@ -72,6 +75,23 @@ f=${working_dir:-/workspaces}/.acceptance-$$
 agent touch "$f"
 check AT-20 "$(id -u)" "$(stat -c %u "$project/mnt-workspaces/${f#/workspaces/}" 2>&1)"
 agent rm -f "$f"
+
+# AT-21, AT-22: Squid shows the agent no requests of others, and the proxy passes
+# no packets from one network to another
+check AT-21 403 "$(c --noproxy '*' "http://$proxy_ip:3128/squid-internal-mgr/active_requests" | cut -d/ -f1)"
+check AT-22 0 "$(podman exec "$SBXI_PROXY" cat /proc/sys/net/ipv4/ip_forward 2>&1)"
+# AT-23: the agent reaches no other project on its proxy, neither directly nor
+# through Squid
+others=0
+while read -r net ip; do
+  case $net in "" | "$SBXI_NAME.agent" | "$SBXI_PROXY") continue ;; esac
+  others=1
+  check "AT-23 $net" closed "$(agent timeout 5 bash -c ': <"/dev/tcp/$1/3128"' - "$ip" 2>/dev/null && echo open || echo closed)"
+  for to in "$ip:3128" "${ip%.*}.$((${ip##*.} + 1))"; do
+    check "AT-23 $net $to" yes "$(refused -k "https://$to/")"
+  done
+done < <(podman inspect --format '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$SBXI_PROXY")
+[ "$others" = 1 ] || echo "SKIP AT-23: no other project uses this proxy"
 
 # Layout: the agent sees mnt-workspaces/ at /workspaces and the home mounts
 # only (WS-01, RS-07, LY-05)

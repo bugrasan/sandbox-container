@@ -248,6 +248,7 @@ These cases are judged too rare for more code:
   - after a change of the interface, the namespace keeps the address of the old one, and a new `pasta` has the new one
   - the process stays while any container with a network runs, also when the proxy is restarted or made new; it ends when all are stopped, and the next start makes a new one
   - in a simulated change, connections to an IP address still worked, so the lost part can be the name server, which `pasta` also reads only at its start (not verified on a laptop)
+- With the shared proxy (AD-103), this affects all projects at once
 - Impact: the proxy reaches no host; since AD-100 the agent keeps `pasta` running too, so a new proxy alone does not help
 - Workaround: stop all containers that use a Podman network, then start them ([INSTRUCTIONS.md](../INSTRUCTIONS.md#change-of-the-network-laptops))
 - Not tested: macOS, where `pasta` runs in the Podman machine

@@ -226,12 +226,10 @@ jobs:
           cd src
           # A PR from before the Rust port has only sbxctr.sh
           [[ -f Cargo.toml ]] || exit 0
-          # The cells without a runtime only run bats
-          if [[ $RUNTIME == none ]]; then
-            cargo build --profile bats --features test-hooks --locked
-          else
-            cargo build --release --locked
-          fi
+          # bats needs the program with test-hooks, also for tests/live; the cells
+          # with a runtime try the real one, too
+          cargo build --profile bats --features test-hooks --locked
+          [[ $RUNTIME == none ]] || cargo build --release --locked
 
       - name: Doctor after install
         continue-on-error: true
@@ -326,6 +324,7 @@ jobs:
           } >>"$GITHUB_ENV"
           # an empty line for the user, which the credential file has
           printf '\n%s\n' "$TOKEN" | XDG_CONFIG_HOME=$config \
+            SBXCTR_PROXY_MODE=dedicated \
             SBXCTR_CREDENTIALS_AGE_IDENTITY=$RUNNER_TEMP/credential.key \
             src/target/release/sbxctr cred set github-git
 

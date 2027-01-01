@@ -82,7 +82,7 @@ setup() {
   [ ! -e "$config" ] || ln -s "$config" "$XDG_CONFIG_HOME/containers"
   cp -R "$BATS_FILE_TMPDIR/project" "$BATS_TEST_TMPDIR/project"
   cd "$BATS_TEST_TMPDIR/project" || return
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n[proxy.credentials]\nage_identity = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\n[proxy.credentials]\nage_identity = "%s"\n' \
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" "$XDG_CONFIG_HOME/sbxctr/key.txt" >sbxctr.toml
   age-keygen -o "$XDG_CONFIG_HOME/sbxctr/key.txt" 2>/dev/null
   mkdir "$XDG_CONFIG_HOME/sbxctr/credentials.available"
@@ -295,7 +295,7 @@ mine() {
   mv "$XDG_CONFIG_HOME/sbxctr/key.txt" "$BATS_TEST_TMPDIR/right"
   age-keygen -o "$XDG_CONFIG_HOME/sbxctr/key.txt" 2>/dev/null
   run -1 "$SBXCTR" up
-  [[ $output == *"cannot decrypt $XDG_CONFIG_HOME/sbxctr/credentials.age"* ]]
+  [[ $output == *"cannot decrypt $PWD/sbx-local/credentials.age"* ]]
   [ -z "$(podman ps -aq --filter "name=^$P\.agent\$")" ]
   cp "$BATS_TEST_TMPDIR/right" "$XDG_CONFIG_HOME/sbxctr/key.txt"
   run -0 "$SBXCTR" up
@@ -303,7 +303,7 @@ mine() {
 
 @test "AD-102 a file with a passphrase can change to a key" {
   # with a passphrase, as age itself makes it; it asks on a terminal
-  local age=$XDG_CONFIG_HOME/sbxctr/credentials.age
+  local age=$PWD/sbx-local/credentials.age
   printf '[claude]\nsecret = "old"\n' >"$BATS_TEST_TMPDIR/plain"
   cat >"$BATS_TEST_TMPDIR/term.py" <<'PY'
 import os, pty, select, sys, time

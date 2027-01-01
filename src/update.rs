@@ -7,11 +7,13 @@ use crate::app::{App, prog};
 use crate::base::{Manifest, Snapshot, fetch};
 use crate::checks::edited_fix;
 use crate::cli::UpdateArgs;
+use crate::container::PROXY;
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{
-    ImageCheck, ImageLock, Mode, SERVICES, State, Step, dockerfile_missing, image_repo, image_var,
-    short_digest,
+    ImageCheck, ImageLock, Mode, SERVICES, SharedImage, State, Step, dockerfile_missing,
+    image_repo, image_var, short_digest,
 };
+use crate::shared::newer_text;
 use crate::sys::{self, env, real, within};
 use crate::ui::{Kind, outln, wrap};
 
@@ -27,6 +29,8 @@ struct Report {
     recreate: Vec<&'static str>,
     new_base: bool,
     new_lock: bool,
+    /// The newer image of the shared proxy
+    pull: Option<String>,
 }
 
 impl Report {
@@ -186,6 +190,9 @@ impl App {
     fn report_behind(&mut self, new: &str) -> Result<()> {
         let lock = ImageLock::read(&self.root)?;
         for name in SERVICES {
+            if name == PROXY && self.is_shared() {
+                continue;
+            }
             if self.get(name, "image").is_some() || self.unlocked_reason(name).is_some() {
                 continue;
             }
@@ -261,7 +268,15 @@ impl App {
                 ),
             )
         };
+        self.check_mode()?;
         let mut check = self.check_images(folder, &alt)?;
+        let mut shared = None;
+        if self.is_shared() && check.error.is_none() {
+            shared = Some(self.check_shared_image(&alt, None)?);
+        }
+        if let Some(SharedImage::Failed(e)) = &shared {
+            check.error = Some(e.clone());
+        }
         if let Some(e) = &check.error {
             return Err(fail_hint(
                 format!("cannot check the images: {e}; nothing was changed"),
@@ -307,6 +322,20 @@ impl App {
             // another image recreates the service (UQ-05)
             r.recreate.push(c.name);
         }
+        let all = "shared by all projects";
+        match shared {
+            Some(SharedImage::UpToDate) => self.ui.ok(PROXY, "Up to date", all),
+            Some(SharedImage::Skipped(why)) => {
+                self.ui
+                    .line(Kind::Skip, PROXY, "Skipped", &format!("{why}; {all}"), "");
+            }
+            Some(SharedImage::Newer(image, date)) => {
+                let text = format!("{}; {all}", newer_text(&image, &date));
+                self.ui.line(Kind::Warn, PROXY, "Outdated", &text, "");
+                r.pull = Some(image);
+            }
+            Some(SharedImage::Failed(_)) | None => {}
+        }
         if !check.lock.bad.is_empty() {
             r.new_lock = true;
             self.ui.line(
@@ -345,6 +374,11 @@ impl App {
             text.push(format!(
                 "The next '{run} up' downloads missing images and recreates: {}",
                 r.recreate.join(", ")
+            ));
+        }
+        if r.pull.is_some() {
+            text.push(format!(
+                "The next '{run} up' makes the shared proxy new; while agents of other projects run, it asks first"
             ));
         }
         let agent = r.recreate.contains(&"agent")
@@ -403,6 +437,10 @@ impl App {
             c.write_lock(&self.root, done)?;
             self.ui.ok("IMAGES.lock", "Written", "");
         }
+        if let Some(image) = &r.pull {
+            self.pull_image(image)?;
+            self.ui.ok(PROXY, "Pulled", image);
+        }
         Ok(())
     }
 
@@ -427,9 +465,11 @@ impl App {
         for i in &self.rt.images {
             match i.step {
                 Step::Build => self.build_image(i, false)?,
+                // IM-17: only after a question; up pulls a missing one
+                _ if i.name == PROXY && self.is_shared() => {}
                 // it exists only here, or must not be pulled
                 _ if i.image.starts_with("localhost/") || i.pull == "never" => {}
-                _ => self.pull_image(i)?,
+                _ => self.pull_image(&i.image)?,
             }
         }
         sys::must(self.own_command("up")?)
@@ -508,7 +548,7 @@ impl App {
             self.report_behind(&folder)?;
         }
         self.ui.end();
-        if r.new_base || r.new_lock {
+        if r.new_base || r.new_lock || r.pull.is_some() {
             // the warning of --rebuild says more than the effect of a later up
             if !rebuild {
                 self.report_effect(&r, new.is_some().then_some(folder.as_str()));
@@ -548,7 +588,9 @@ impl App {
             // TK-08: a wrong passphrase must not leave the sandbox down. up asks again, as
             // the secrets are never kept
             let c = self.check_credentials()?;
-            self.prepare_credentials(&c, false)?;
+            // the shared proxy keeps them while agents of other projects run
+            let stays = self.is_shared() && !self.shared_users()?.1.is_empty();
+            self.prepare_credentials(&self.proxy_owner(), &c, stays)?;
             // CM-05: pm down takes the lock itself
             self.release_lock();
             if sys::run(self.own_command("down")?)? != 0 {

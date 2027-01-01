@@ -8,6 +8,8 @@
 bats_require_minimum_version 1.5.0
 
 setup_file() {
+  # the containers of these tests belong to one project (AD-103)
+  export SBXCTR_PROXY_MODE=dedicated
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC
   # SBXCTR_BIN as sbxctr.sh, the name in the messages

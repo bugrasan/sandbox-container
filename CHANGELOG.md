@@ -13,6 +13,13 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
 ### Added
 
 - `[agent] mounts` in `sbxctr.toml`: a list of `"<source>:/home/vscode/<target>[:<mode>]"` that replaces `sbx-local/compose.mounts.yaml`; `config mounts` maintains it (AD-97)
+- All projects share one proxy, `sbxctr.shared.proxy`; `[proxy] mode = "dedicated"`, in the user file or in `sbxctr.toml`, gives a project its own (AD-103)
+  - The settings of the shared proxy come only from the user file; a project that sets one gets an error
+  - `up` asks before it makes the shared proxy new while agents of other projects run; `proxy-restart` does it at once
+  - It ends with the last agent; `IMAGES.lock` does not pin it, and `update` and `up` ask before they pull a newer image
+  - All agents that use it reach the same hosts and can use the same credentials
+  - A project with its own proxy has its own credentials, in `sbx-local/credentials/` and `sbx-local/credentials.age`, also for `cred`
+- `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
 - `[proxy] allowed_hosts` sets the hosts that the agent may reach, as a list that replaces the default one; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
 - The proxy adds your credentials to the requests of the agent, which has only dummies; the first one is a Claude subscription (AD-102)
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
@@ -31,7 +38,7 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
 - The agent reaches the proxy over an internal network of its own instead of a Unix socket and `socat`; the variables such as `HTTPS_PROXY` name the address of the proxy (AD-100)
   - An own `squid.conf` that listens only on `127.0.0.1` makes `up` fail
   - No other container of the host reaches the proxy
-  - Known limit of Podman: after a change of the host's network, stop and start all containers (INSTRUCTIONS.md, section 11)
+  - Known limit of Podman: after a change of the host's network, stop and start the containers of all projects (INSTRUCTIONS.md, section 11)
 - Proxy image 2.3.0 removes the headers `Authorization` and `X-Api-Key` of the agent for all hosts, so a login inside the agent has no effect
   - It gives a credential only when `CONNECT`, the name in TLS, and the request agree on the host, and refuses a second `CONNECT` inside a tunnel
 - The image digests for `IMAGES.lock` come from Podman directly
@@ -49,6 +56,10 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
 - The GitHub token broker with `[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, and `--revoke-grace`; tokens come back as a function of the proxy
 - The base file `squid.conf`, with its examples for LAN hosts and an open proxy: set `allowed_hosts`, or `squid_file` for own rules; a shadow `sbx-local/squid.conf` has no effect any more
 - The base files `compose*.yaml`, and `up --unsafe`, which skipped the check of these files
+
+### Security
+
+- A `base_repo` in `mnt-workspaces/` or `mnt-home/` of another project is refused, because the agent there could change `acceptance.sh`, which `sbxctr test` runs on the host
 
 ## [10.0.0] - 2026-12-30
 
