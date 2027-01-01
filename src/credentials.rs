@@ -10,7 +10,8 @@ use base64ct::{Base64, Encoding};
 use serde::Deserialize;
 
 use crate::age;
-use crate::app::{App, prog};
+use crate::app::{App, file_value, prog};
+use crate::config::find_key;
 use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
@@ -392,6 +393,19 @@ impl App {
             enabled: key("folder", "credentials"),
             age_file: key("age_file", "credentials.age"),
             identity: self.get("proxy.credentials", "age_identity"),
+        }
+    }
+
+    /// The place of the shared proxy, whatever the project says
+    pub fn user_place(&self) -> Place {
+        let key = |k: &str| {
+            file_value(&self.user, &format!("proxy.credentials.{k}"))
+                .unwrap_or_else(|| find_key("proxy.credentials", k).default_value())
+        };
+        Place {
+            enabled: key("folder"),
+            age_file: key("age_file"),
+            identity: None,
         }
     }
 

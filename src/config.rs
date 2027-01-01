@@ -274,6 +274,20 @@ pub const KEYS: &[Key] = {
             "",
             "file with your age key for age_file (empty: a passphrase)",
         ),
+        key(
+            "repo",
+            User,
+            "proxy.credentials",
+            DEFAULT_BASE_REPO,
+            "Git repo with the files of 'cred install', in the forms of base_repo",
+        ),
+        key(
+            "branch",
+            User,
+            "proxy.credentials",
+            "main",
+            "branch, tag, or full commit hash of repo",
+        ),
     ]
 };
 
@@ -292,7 +306,7 @@ impl Key {
         match self.default_text() {
             d if d == REQUIRED => String::new(),
             // next to the config file, also with XDG_CONFIG_HOME
-            d if self.section == "proxy.credentials" && !d.is_empty() => {
+            d if self.is_file() && !d.is_empty() => {
                 let name = sys::basename(&d);
                 format!("{}/{name}", sys::parent(&user_config_path()))
             }
@@ -340,7 +354,9 @@ impl Key {
             "build" | "pull_policy" | "working_dir" | "mode" => {
                 Some(format!("SBXCTR_{sec}_{name}"))
             }
-            "folder" | "age_file" | "age_identity" => Some(format!("SBXCTR_CREDENTIALS_{name}")),
+            "folder" | "age_file" | "age_identity" | "repo" | "branch" => {
+                Some(format!("SBXCTR_CREDENTIALS_{name}"))
+            }
             _ => Some(format!("SBXCTR_{name}")),
         }
     }

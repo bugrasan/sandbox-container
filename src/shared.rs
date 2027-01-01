@@ -9,7 +9,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::time::Duration;
 
 use crate::app::{App, file_value, prog};
-use crate::config::{KEYS, user_config_path};
+use crate::config::{Files, KEYS, user_config_path};
 use crate::container::{AGENT, Found, Owner, PROXY, ROLE, Spec, networks_of, podman_out};
 use crate::error::{Error, IoContext, Result};
 use crate::images::SharedImage;
@@ -305,7 +305,8 @@ impl App {
         let own = format!("set mode = \"dedicated\" in [proxy] of {project}");
         let mut all: Vec<Message> = Vec::new();
         for k in KEYS {
-            if !k.section.starts_with("proxy") || k.name == "mode" {
+            // what only the user file can have cannot come from a project
+            if !k.section.starts_with("proxy") || k.name == "mode" || k.files == Files::User {
                 continue;
             }
             let id = format!("{}.{}", k.section, k.name);

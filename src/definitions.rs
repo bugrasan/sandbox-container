@@ -216,7 +216,7 @@ fn each(
 }
 
 /// Reads the text of definition `name`; `place` is its file for messages
-fn parse(
+pub fn parse(
     name: &str,
     place: &str,
     text: &str,
@@ -367,12 +367,16 @@ mod tests {
 
     #[test]
     fn the_files_of_the_repository_are_valid() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials-config");
-        let all = names(folder);
-        assert!(all.len() > 4);
-        for n in all {
-            let d = load("/nowhere", folder, &n).unwrap().login();
-            assert_eq!(d.is_none(), n.ends_with("-no-cred"), "{n}");
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials");
+        let contrib = format!("{folder}-contrib");
+        assert!(names(folder).len() > 4);
+        for (folder, max) in [(folder, 31), (&contrib, 23)] {
+            for n in names(folder) {
+                let d = load("/nowhere", folder, &n).unwrap().login();
+                assert_eq!(d.is_none(), n.ends_with("-no-cred"), "{n}");
+                assert!(n.len() <= max, "{n}");
+                assert!(max < 31 || !n.ends_with("-contrib"), "{n}");
+            }
         }
     }
 
