@@ -212,6 +212,6 @@ closed_walls() {
   sed -i '/^squid_file/a allowed_hosts = ["api.github.com", "github.com"]' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
   run acceptance "$A"
-  # the runners share the limit of api.github.com, so its answer does not count here
-  run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
+  [[ $output == *'PASS AT-01'* ]] || { echo "$output" >&2; return 1; }
+  run ! grep '^FAIL' <<<"$output"
 }

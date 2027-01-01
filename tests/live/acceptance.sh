@@ -28,11 +28,16 @@ c() { agent curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-tim
 refused() { case $(c "$@") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
 
 # AT-01 and AT-16 need an open host; without this one, nothing else is asked (AD-104)
-open=no at01=
+open=no at01='' way=''
 if podman exec "$SBXI_PROXY" grep -qxE '(api)?\.github\.com' /config/allowed-hosts 2>/dev/null; then
   open=yes
-  at01=$(c https://api.github.com | cut -d/ -f1)
-  check AT-01 200 "$at01"
+  headers=$(agent curl -s -o /dev/null -D - --suppress-connect-headers --connect-timeout 6 --max-time 15 https://api.github.com | tr -d '\r')
+  at01=$(awk '/^HTTP\// { s = $2 } END { print s }' <<< "$headers")
+  # GitHub refuses an address with too many requests, and its header shows that the
+  # answer is not one of the proxy
+  way=$at01
+  case $at01 in 403 | 429) ! grep -qix 'x-ratelimit-remaining: 0' <<< "$headers" || way=200 ;; esac
+  check AT-01 200 "$way"
 else
   echo "SKIP AT-01: api.github.com is not open; enable github-api, or add it to allowed_hosts"
 fi
@@ -40,9 +45,9 @@ fi
 check AT-01-issuer "sbxctr CA" "$(agent curl -sv -o /dev/null --max-time 15 https://api.github.com 2>&1 | sed -n 's/^\*  *issuer: .*CN *= *//p')"
 # squid.conf refuses an allowed name that resolves to a private address, so a
 # failure shows the addresses the proxy gets and what it logged
-if [ "$open" = yes ] && [ "$at01" != 200 ]; then
+if [ "$open" = yes ] && [ "$way" != 200 ]; then
   echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
-  podman logs "$SBXI_PROXY" 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
+  podman logs "$SBXI_PROXY" 2>&1 | grep -F 'api.github.com' | tail -n 6 | sed 's/^/INFO AT-01: proxy log: /'
 fi
 check AT-02 yes "$(refused https://example.com)"
 check AT-03 403/000 "$(c http://github.com:22/)"
@@ -73,7 +78,7 @@ check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
 # Only the lines of this agent
 logs=$(podman logs "$SBXI_PROXY" 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
-[ "$open" = no ] || check AT-16-request yes "$(grep -q '/200 .* GET https://api.github.com/' <<< "$logs" && echo yes || echo no)"
+[ "$open" = no ] || check AT-16-request yes "$(grep -q "/$at01 .* GET https://api.github.com/" <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q '/403 .* GET https://example.com/' <<< "$logs" && echo yes || echo no)"
 
 # AT-20: a file of the agent belongs to you on the host (keep-id), so both sides
@@ -119,7 +124,7 @@ ws_src=$(podman inspect --format '{{range .Mounts}}{{if eq .Destination "/worksp
   "$SBXI_NAME.agent" 2>&1) || ws_src="inspect failed: $ws_src"
 [ ! -d "$ws_src" ] || ws_src=$(cd "$ws_src" && pwd -P)
 check AT-L2-source "$(cd "$project/mnt-workspaces" && pwd -P)" "$ws_src"
-# Seeing the base, the shadows, or the config, the agent could rewrite its
+# Seeing sbx-local/ or sbxctr.toml, the agent could rewrite its
 # own policy
 check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-local|sbxctr\.toml)(/|$)')"
 
