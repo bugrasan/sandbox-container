@@ -137,7 +137,7 @@ shown() {
   done
 }
 
-@test "allowed_hosts outside of its section ends up, and does not leave the default hosts" {
+@test "allowed_hosts outside of its section ends up" {
   local text
   for text in $'[agent]\nallowed_hosts = []' $'allowed_hosts = []\n[agent]'; do
     write_proj "$text"
@@ -158,7 +158,7 @@ shown() {
   no_change
 }
 
-@test "a squid_file that never reads the allowed hosts gives a warning when they are set" {
+@test "a squid_file that never reads the allowed hosts gives a warning when there are some" {
   printf '# "/config/allowed-hosts"\nhttp_access allow all\n' >my.conf
   write_proj '[proxy]' 'squid_file = "my.conf"'
   run --separate-stderr "$SCRIPT" up
@@ -175,12 +175,12 @@ shown() {
   refused "allowed_hosts_file $DEMO/sbx-local/allowed-hosts is a file that sbxctr writes for Squid"
 }
 
-@test "the generated files show the default hosts, and the list works once it is active" {
+@test "AD-104 the generated files show hosts of common tools, and the list works once it is active" {
   local scope
   for scope in user project; do
     run "$SCRIPT" config gen --$scope --dry-run
     [ "$status" -eq 0 ]
-    [[ $output == *$'\n#allowed_hosts = [\n#  "marketplace.visualstudio.com",\n'*$'#  "registry.npmjs.org",\n#]\n'* ]]
+    [[ $output == *$'\n#allowed_hosts = [\n#  # VS Code extensions\n#  "marketplace.visualstudio.com",\n'*$'#  "registry.npmjs.org",\n#]\n'* ]]
     output_has_line '#squid_file = ""'
   done
   run "$SCRIPT" config gen --project --dry-run
@@ -194,22 +194,25 @@ proxy_mounts() {
   created_opt proxy mount | grep -v target=/ca/
 }
 
-@test "without the keys, up mounts nothing over the files of the image" {
+hosts_mount() {
+  echo "type=bind,source=$DEMO/sbx-local/allowed-hosts,target=/config/allowed-hosts,ro"
+}
+
+@test "AD-104 without the keys, no host is open, whatever the image says" {
   run "$SCRIPT" up
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ -z "$(proxy_mounts)" ]
-  [ ! -e sbx-local/allowed-hosts ]
+  [ "$(proxy_mounts)" = "$(hosts_mount)" ]
+  run ! grep -v '^#' sbx-local/allowed-hosts
   created_opt proxy tmpfs | grep -qx '/tmp/log:size=16m'
 }
 
 @test "up writes the hosts for Squid, and a changed host makes only the proxy new" {
-  local mount="type=bind,source=$DEMO/sbx-local/allowed-hosts,target=/config/allowed-hosts,ro"
   write_proj '[proxy]' 'allowed_hosts = ["A.org", ".a.org", "b.org"]'
   (umask 077; "$SCRIPT" up)
   # Squid stops on a host that another entry covers
   [ "$(grep -v '^#' sbx-local/allowed-hosts)" = $'.a.org\nb.org' ]
   [ "$(stat -c %a sbx-local/allowed-hosts 2>/dev/null || stat -f %Lp sbx-local/allowed-hosts)" = 644 ]
-  [ "$(proxy_mounts)" = "$mount" ]
+  [ "$(proxy_mounts)" = "$(hosts_mount)" ]
   : >"$STUB_LOG"
   "$SCRIPT" up
   no_change
@@ -221,10 +224,9 @@ proxy_mounts() {
   assert_order '^podman run .*source=.*/allowed-hosts.new,target=/config/allowed-hosts,ro .* squid -k parse' \
     '^podman create --name=demo.proxy.new '
   log_lacks 'podman stop demo.agent'
-  # back to the hosts of the image
   write_proj '[proxy]'
   "$SCRIPT" up
-  [ -z "$(proxy_mounts)" ]
+  run ! grep -v '^#' sbx-local/allowed-hosts
 }
 
 @test "an empty list gives Squid a file without a host" {
@@ -237,7 +239,7 @@ proxy_mounts() {
 @test "up mounts squid_file, and a change inside the file makes the proxy new" {
   write_proj '[proxy]' 'squid_file = "my.conf"'
   "$SCRIPT" up
-  [ "$(proxy_mounts)" = "type=bind,source=$DEMO/sbx-local/squid-in-use.conf,target=/config/squid.conf,ro" ]
+  [ "$(proxy_mounts | grep -v allowed-hosts)" = "type=bind,source=$DEMO/sbx-local/squid-in-use.conf,target=/config/squid.conf,ro" ]
   cmp my.conf sbx-local/squid-in-use.conf
   : >"$STUB_LOG"
   "$SCRIPT" up

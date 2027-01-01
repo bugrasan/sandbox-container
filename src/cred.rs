@@ -11,7 +11,7 @@ use crate::app::{App, prog};
 use crate::cli::{CredCmd, CredListArgs};
 use crate::container::AGENT;
 use crate::credentials::{Place, Secrets, is_secret, lines, parse, reserved};
-use crate::definitions::{self, Definition, USER_HINT};
+use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::sys;
 use crate::ui::Kind;
@@ -72,7 +72,7 @@ impl App {
     }
 
     /// The definition `name`: the enabled file, else the available one
-    fn any_definition(&self, name: &str, place: &Place) -> Result<Definition> {
+    fn any_definition(&self, name: &str, place: &Place) -> Result<File> {
         let folder = match definitions::has(&place.enabled, name) {
             true => place.enabled.clone(),
             false => definitions::available(),
@@ -118,8 +118,10 @@ impl App {
                     continue;
                 }
             };
-            let mut details = d.inject.hosts.join(", ");
-            if let Some(s) = &secrets {
+            let mut details = d.hosts().join(", ");
+            if let File::Open(_) = d {
+                details += "; no login";
+            } else if let Some(s) = &secrets {
                 let stored = match s.contains_key(n) {
                     true => "stored",
                     false => "not stored",
@@ -137,7 +139,12 @@ impl App {
     }
 
     fn cred_set(&mut self, name: &str, place: &Place) -> Result<()> {
-        let d = self.any_definition(name, place)?;
+        let Some(d) = self.any_definition(name, place)?.login() else {
+            return Err(fail_hint(
+                format!("{name} only opens hosts and has no login"),
+                format!("run '{0} cred enable {name}', then '{0} up'", prog()),
+            ));
+        };
         let old = self.age_text(place)?;
         let mut doc = document(place, &old)?;
         // a comment above the section stays
@@ -221,11 +228,13 @@ impl App {
     /// Puts a link into the folder of the enabled files, when the file fits to them
     fn cred_enable(&mut self, name: &str, place: &Place) -> Result<()> {
         let available = definitions::available();
+        let file = self.any_definition(name, place)?;
         if !definitions::has(&place.enabled, name) {
-            let mut all = vec![definitions::load(&self.root, &available, name)?];
+            let mut all = vec![file.clone()];
             for n in definitions::names(&place.enabled) {
                 all.push(definitions::load(&self.root, &place.enabled, &n)?);
             }
+            let all: Vec<Definition> = all.into_iter().filter_map(File::login).collect();
             self.ui
                 .problems(&definitions::conflicts(&all, &reserved()))?;
             sys::mkdir(&place.enabled)?;
@@ -238,14 +247,17 @@ impl App {
                 false => format!("{available}/{name}.toml"),
             };
             std::os::unix::fs::symlink(&target, &link).or_fail(format!("cannot create {link}"))?;
-        } else {
-            definitions::load(&self.root, &place.enabled, name)?;
         }
-        self.ui.ok(name, "Enabled", "");
+        // the file can come from somebody else, and the agent can send data there
+        let opens = format!("opens {}", file.hosts().join(", "));
+        self.ui.ok(name, "Enabled", &opens);
         let run = prog();
-        self.ui.print_hint(&format!(
-            "run '{run} up' to apply it, after '{run} cred set {name}' if it has no secret yet"
-        ));
+        self.ui.print_hint(&match file {
+            File::Login(_) => format!(
+                "run '{run} up' to apply it, after '{run} cred set {name}' if it has no secret yet"
+            ),
+            File::Open(_) => format!("run '{run} up' to apply it"),
+        });
         Ok(())
     }
 
@@ -274,6 +286,16 @@ impl App {
         self.load_context()?;
         self.check_container_folder()?;
         let c = self.check_credentials()?;
+        // a file without a login has nothing for the agent
+        let place = self.credential_place();
+        if let Some(n) = only.filter(|n| definitions::has(&place.enabled, n))
+            && let File::Open(_) = self.any_definition(n, &place)?
+        {
+            return Err(fail_hint(
+                format!("{n} only opens hosts and has no login"),
+                "it changes nothing in the agent",
+            ));
+        }
         if let Some(n) = only.filter(|n| !c.enabled.iter().any(|d| d.name == *n)) {
             return Err(fail_hint(
                 format!("the credential {n} is not enabled"),

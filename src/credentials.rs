@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::age;
 use crate::app::{App, prog};
 use crate::container::{AGENT, PROJECT, PROXY, agent_env, podman, podman_out};
-use crate::definitions::{self, Definition, is_user, is_value};
+use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
 use crate::proxy::agent_can_write;
 use crate::sys;
@@ -45,10 +45,12 @@ pub struct Place {
     pub identity: Option<String>,
 }
 
-/// The enabled credentials; without one, there is nothing to do
+/// The enabled credentials; without one with a login, there is nothing to send
 #[derive(Default)]
 pub struct Credentials {
     pub enabled: Vec<Definition>,
+    /// The hosts of the enabled files without a login
+    open: Vec<String>,
     place: Place,
 }
 
@@ -193,11 +195,21 @@ impl Credentials {
         (!self.is_empty()).then(|| hosts.cloned().collect())
     }
 
+    /// All hosts that the enabled files open, with and without a login (AD-104)
+    pub fn open_hosts(&self) -> Vec<String> {
+        let mut all = self.hosts().unwrap_or_default();
+        all.extend(self.open.iter().cloned());
+        all
+    }
+
     /// What the proxy was made for: with another value it needs up, as start takes the
     /// container as it is
     pub fn label(&self) -> String {
-        self.hosts()
-            .map_or(String::new(), |h| sys::sha256_text(&h.join("\0")))
+        let hosts = [self.hosts().unwrap_or_default(), self.open.clone()];
+        match hosts.iter().all(Vec::is_empty) {
+            true => String::new(),
+            false => sys::sha256_text(&hosts.map(|h| h.join("\0")).join("\0\0")),
+        }
     }
 
     /// A hash of all that decides about the headers in the proxy: the encrypted file
@@ -345,17 +357,25 @@ impl App {
                 "create it, or remove the key",
             )?;
         }
-        let (mut found, mut problems) = (Vec::new(), Vec::new());
+        let (mut found, mut open, mut problems) = (Vec::new(), Vec::new(), Vec::new());
         for n in definitions::names(&place.enabled) {
             match definitions::load(&self.root, &place.enabled, &n) {
-                Ok(d) => found.push(d),
+                Ok(File::Login(d)) => found.push(d),
+                Ok(File::Open(hosts)) => open.extend(hosts),
                 Err(p) => problems.push(p),
             }
         }
         problems.extend(definitions::conflicts(&found, &reserved()));
         self.ui.problems(&problems)?;
-        if found.is_empty() || !problems.is_empty() {
+        if !problems.is_empty() {
             return Ok(Credentials::default());
+        }
+        // without a login, age is not needed
+        if found.is_empty() {
+            return Ok(Credentials {
+                open,
+                ..Credentials::default()
+            });
         }
         self.check_age(&place)?;
         if !sys::is_file(&place.age_file) {
@@ -373,6 +393,7 @@ impl App {
         }
         Ok(Credentials {
             enabled: found,
+            open,
             place,
         })
     }

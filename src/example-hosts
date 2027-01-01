@@ -1,0 +1,25 @@
+# Hosts that common tools need, by tool: the example for allowed_hosts in the
+# files of 'config gen' (AD-104). None of them is open by itself.
+# VS Code extensions
+marketplace.visualstudio.com
+.gallery.vsassets.io
+.gallerycdn.vsassets.io
+.vscode-cdn.net
+# Claude
+api.anthropic.com
+claude.ai
+claude.com
+platform.claude.com
+downloads.claude.ai
+# GitHub and Copilot
+github.com
+api.github.com
+codeload.github.com
+github.githubassets.com
+avatars.githubusercontent.com
+release-assets.githubusercontent.com
+.githubcopilot.com
+copilot-proxy.githubusercontent.com
+origin-tracker.githubusercontent.com
+# npm
+registry.npmjs.org

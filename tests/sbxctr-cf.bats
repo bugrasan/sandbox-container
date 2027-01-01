@@ -88,7 +88,7 @@ KEY_TABLE=(
   'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
-  'allowed_hosts|none|user,project|proxy|the list of the proxy image|hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none'
+  'allowed_hosts|none|user,project|proxy||hosts the agent may reach, besides those of the enabled credential files; .example.org also allows all subdomains'
   'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
   'squid_file|SBXCTR_SQUID_FILE|user,project|proxy||own squid.conf that replaces the one of the proxy image; you are responsible for its rules'
   "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
@@ -139,13 +139,11 @@ gen_body() {
       printf '# %s\n#mounts = [".claude:/home/vscode/.claude"]\n' "$help"
       continue
     fi
-    # AD-99: the list of the proxy image, ready to be changed
+    # AD-104: hosts of common tools, ready to be changed
     if [ "$name" = allowed_hosts ]; then
-      local image=$BATS_TEST_DIRNAME/../images/proxy
-      printf '# %s\n# without this key, the list of your proxy image applies; this is the one of version %s\n' \
-        "$help" "$(cat "$image/VERSION")"
+      printf '# %s\n# no other host is open; take what you need from these, or enable a credential file\n' "$help"
       echo '#allowed_hosts = ['
-      sed -n 's/^[^#].*/#  "&",/p' "$image/allowed-hosts"
+      sed -e 1,2d -e 's/^[^#].*/"&",/' -e 's/^/#  /' "$BATS_TEST_DIRNAME/../src/example-hosts"
       echo '#]'
       continue
     fi

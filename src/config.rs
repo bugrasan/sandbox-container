@@ -15,8 +15,6 @@ pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "proxy.cre
 
 /// The default column of a key without a default that must be set
 const REQUIRED: &str = "none, required";
-/// The default column of allowed_hosts
-const OF_IMAGE: &str = "the list of the proxy image";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scope {
@@ -231,8 +229,8 @@ pub const KEYS: &[Key] = {
             "allowed_hosts",
             Both,
             "proxy",
-            OF_IMAGE,
-            "hosts the agent may reach, as a list that replaces the one of the proxy image; .example.org also allows all subdomains; [] allows none",
+            "",
+            "hosts the agent may reach, besides those of the enabled credential files; .example.org also allows all subdomains",
         ),
         key(
             "allowed_hosts_file",
@@ -285,7 +283,7 @@ impl Key {
     /// The default as a value: empty when it is only described, a path without ~
     pub fn default_value(&self) -> String {
         match self.default_text() {
-            d if d == REQUIRED || d == OF_IMAGE => String::new(),
+            d if d == REQUIRED => String::new(),
             // next to the config file, also with XDG_CONFIG_HOME
             d if self.section == "proxy.credentials" && !d.is_empty() => {
                 let name = sys::basename(&d);
@@ -718,15 +716,17 @@ fn body(scope: Scope, values: &Values) -> String {
     out
 }
 
-/// The list of the proxy image as a comment, ready to be changed
+/// Hosts that common tools need, as a comment that is ready to be changed
 fn hosts_comment() -> String {
-    let version = include_str!("../images/proxy/VERSION").trim();
-    let mut out = format!(
-        "# without this key, the list of your proxy image applies; this is the one of version {version}\n\
+    let mut out =
+        "# no other host is open; take what you need from these, or enable a credential file\n\
          #allowed_hosts = [\n"
-    );
-    for h in crate::hosts::default_hosts() {
-        out += &format!("#  \"{h}\",\n");
+            .to_string();
+    for line in crate::hosts::example() {
+        out += &match line.starts_with('#') {
+            true => format!("#  {line}\n"),
+            false => format!("#  \"{line}\",\n"),
+        };
     }
     out + "#]\n"
 }
