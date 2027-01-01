@@ -1,0 +1,14 @@
+# gh, and all else that uses the API of GitHub. The secret is a fine-grained
+# personal access token, such as with the rights Pull requests: write and
+# Contents: read. gh clones and pushes with git, which needs github-git.
+format = 1
+
+[env]
+# gh does not start without a token
+GH_TOKEN = "sbxctr-dummy"
+
+[inject]
+# uploads: the files of a release
+hosts = ["api.github.com", "uploads.github.com"]
+header = "Authorization"
+format = "Bearer {secret}"

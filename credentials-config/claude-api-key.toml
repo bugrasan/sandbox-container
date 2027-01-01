@@ -1,0 +1,14 @@
+# Claude Code with an API key of the Claude Console, which bills by use. Not
+# together with the file claude: both are a login for the same host.
+format = 1
+
+# The file claude-api-key next to this one runs in the agent
+provision = true
+
+[env]
+ANTHROPIC_API_KEY = "sk-ant-api03-sbxctr-dummy"
+
+[inject]
+hosts = ["api.anthropic.com"]
+header = "X-Api-Key"
+format = "{secret}"
