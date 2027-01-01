@@ -118,7 +118,7 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(field proxy "$nets")" = "$P.agent $P.proxy " ]
   local mounts='{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}'
   [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/etc/ssl/certs/ca-certificates.crt false\n/home/vscode/.claude false\n/workspaces true' ]
-  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = '/ca/ca-key.pem false' ]
+  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = $'/ca/ca-key.pem false\n/config/allowed-hosts false' ]
 }
 
 @test "the walls hold inside the containers" {
