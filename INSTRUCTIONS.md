@@ -741,10 +741,10 @@ A normal container shares the kernel of the host, so a bug in this kernel can be
 |---|---|---|---|
 | Kernel | that of the host | [gVisor](https://gvisor.dev), a process without rights | a Linux of its own in a small virtual machine |
 | Needs | – | `runsc` | `krun`, KVM, and `passt` |
-| `exec` | yes | yes | **no**: one terminal, with `sbxctr attach` |
+| `exec` | yes | yes | **only with `sshd` in the image**; else one terminal, with `sbxctr attach` |
 | `keep` from a running agent | yes | no, `stop` first | yes |
 | Shared proxy and a new agent | joins at once | the proxy must be made new | joins at once |
-| Scripts of credential files | yes | yes | no |
+| Scripts of credential files | yes | yes | only with `sshd` in the image |
 | Changed variables of credential files | at once | the agent is made new | the agent is made new |
 | After a crash | starts again | stays stopped | starts again |
 
@@ -800,11 +800,23 @@ sbxctr attach      # Ctrl-P, then Ctrl-Q leaves it; the shell and its programs g
 
 - `herdr` opens more windows in it. Start it from the shell
 - `exit` ends the shell and with it the VM, which then starts again with a new shell
-- `exec` and `cred provision` stop with an error, as `crun` has no `exec` for a microVM. Scripts of credential files do not run; `up` names them
+- `exec` and `cred provision` stop with an error, as `crun` has no `exec` for a microVM, and scripts of credential files do not run. With an image that has `sshd`, all of them work, see below
 - The Git identity and relative worktrees are set when the VM starts. For a repo that you clone later, `up` prints the command to run on the host, or use `stop` and `start`
 - Another identity, or another variable of a credential file, makes the agent new: the files that are only inside it are lost
 - `stop` and `down` end the VM at once, like switching off a computer. Save your work before
 - Nothing of the terminal is in `podman logs`
+
+**`exec` over SSH:** when the agent image has `sshd`, `sbxctr exec` opens as many shells as you want, with pipes and exit codes, as in a container. Nothing else changes for you: `up` makes a key for the project in `sbx-local/.ssh/`, and no port is opened on your host.
+The published images have no `sshd` yet ([issue #131](https://github.com/bugrasan/sandbox-container/issues/131)). An own image needs:
+
+- `openssh-server`, with `/usr/sbin/sshd` and `ssh-keygen`, but **no host key**: the package makes some in `/etc/ssh/`, which every container of the image would share. Delete them in the same build step. Each container makes its own at the first start
+- no line for the group `tty` in `/etc/group`: without rights, `sshd` cannot use it, and a shell with a terminal ends at once
+- the user `vscode` with the ID 1000, and `bash`
+- `LABEL sbxctr.sshd=1`
+
+One difference to a container: a program that a command leaves in the background keeps `exec` waiting until it closes its output, so redirect it: `sbxctr exec sh -c 'npm run dev >/tmp/log 2>&1 &'`.
+
+Do not start `sshd` in the image: `sbxctr` does that, and only in a microVM. On the host, it needs `ssh`, `ssh-keygen`, and `nsenter`.
 
 A proxy in a microVM writes its requests only to a file. Copy it with `sbxctr keep --service proxy /tmp/log`. The folder holds 16 MB; when it is full, later requests are missing until the proxy starts again.
 
@@ -992,7 +1004,7 @@ sbxctr exec --service agent -- ls -l     # -- ends the options
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
 - `exec` runs `podman exec -i[t] <container> <command>`; it adds `-t` only when stdin and stdout are terminals
 - It always uses `podman`, whatever `runtime` says
-- An agent in a microVM has no `exec`: `sbxctr attach` opens its one terminal (section 7, "Isolation")
+- An agent in a microVM has no `exec` unless its image has `sshd`: `sbxctr attach` opens its one terminal (section 7, "Isolation")
 - It stops when the containers belong to another project folder with the same name (section 2, "Project names must be unique on a machine")
 - The exit status is the one of the command; a container that is not running gives the Podman error
 

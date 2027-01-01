@@ -27,6 +27,7 @@ mod pm;
 mod proxy;
 mod shared;
 mod show;
+mod ssh;
 mod sys;
 mod ui;
 mod update;

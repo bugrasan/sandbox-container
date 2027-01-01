@@ -2,7 +2,7 @@
 # Tests of isolation = "microvm" (AD-107), with stubbed container tools: the VM of
 # agent and proxy, and what the commands do without exec. tests/live/isolation.bats
 # uses real VMs
-# shellcheck disable=SC2030,SC2031,SC2154
+# shellcheck disable=SC2016,SC2030,SC2031,SC2153,SC2154
 
 bats_require_minimum_version 1.5.0
 load sbxctr-helpers
@@ -37,7 +37,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
 has() { args "$1" | grep -qxF -- "$2" || { echo "$1 lacks $2" >&2; args "$1" >&2; return 1; }; }
 
 # The words after the start script: what it sets in the Git config of the agent
-git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|'; }
+git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +3 | paste -sd'|'; }
 
 @test "both containers are virtual machines with a size, a network card, and their stop signal" {
   both 'vm_memory = "2048"'
@@ -158,7 +158,7 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   both
   "$SCRIPT" up
   run -1 --separate-stderr "$SCRIPT" exec ls </dev/null
-  assert_error_hint 'demo.agent runs in a microVM, which has no exec' "run 'sbxctr attach' to open its one terminal"
+  assert_error_hint 'demo.agent runs in a microVM, which has no exec' "run 'sbxctr attach' to open its one terminal; with sshd in the image, exec works too"
   run -1 --separate-stderr "$SCRIPT" exec --service proxy ls </dev/null
   assert_error_hint "$SHARED runs in a microVM, which has no exec" \
     "see 'podman logs $SHARED', or copy its log with 'sbxctr keep --service proxy /tmp/log'"
@@ -186,7 +186,7 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   both
   "$SCRIPT" up
   run -1 --separate-stderr "$SCRIPT" cred provision
-  [[ $stderr == *'error: demo.agent runs in a microVM, which has no exec for the scripts'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *'error: demo.agent runs in a microVM, which has no exec, and its image has no sshd for the scripts'* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "the start script sets the Git identity, and another one makes the agent new" {
@@ -251,11 +251,10 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   both 'git_author = "app"' 'git_app_name = "A  B"' 'git_app_email = "me@example.org"'
   "$SCRIPT" up
   local script
-  # shellcheck disable=SC2153
   script=$(args demo.agent | grep '^repos=')
   mkdir "$TMP/vm"
   HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c git config --global user.email old@example.org
-  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c run bash -c "$script" sbxctr on user.name 'A  B' user.email '' <<<'echo "shell:$(shopt -q login_shell && echo login)"'
+  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c run bash -c "$script" sbxctr on '' user.name 'A  B' user.email '' <<<'echo "shell:$(shopt -q login_shell && echo login)"'
   [[ $output == *shell:login* ]] || { echo "$output" >&2; return 1; }
   [ "$(cat "$TMP/vm/c")" = $'[user]\n\tname = A  B' ] || { cat "$TMP/vm/c" >&2; return 1; }
 }
@@ -271,7 +270,7 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   both
   : >"$STUB_LOG"
   run -0 --separate-stderr "$SCRIPT" up
-  [[ $stderr == *'warning: the script of the credential x cannot run in the agent, as a microVM has no exec'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *'warning: the script of the credential x cannot run in the agent, as a microVM has no exec, and its image no sshd'* ]] || { echo "$stderr" >&2; return 1; }
   log_has "podman volume create .*--opt=o=size=1m,mode=0700,uid=0,gid=0 $SHARED.credentials-vm\$"
   [ ! -e "$STUB_LOG.ctr/vol.$SHARED.credentials" ]
   grep -qx 'a.org X-Api-Key: s' "$STUB_LOG.ctr/vol.$SHARED.credentials-vm/files/credentials"
@@ -279,4 +278,143 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   log_lacks 'podman update'
   "$SCRIPT" down
   [ ! -e "$STUB_LOG.ctr/vol.$SHARED.credentials-vm" ]
+}
+
+# --- exec over SSH, when the image has sshd (AD-110) ---
+
+KEYS=sbx-local/.ssh
+
+# An agent image with sshd, and the programs of the host, which macOS does not have all
+with_sshd() {
+  export STUB_SSHD=1
+  local p
+  for p in ssh nsenter; do
+    printf '#!/bin/sh\n' >"$TMP/stubs/$p"
+    chmod +x "$TMP/stubs/$p"
+  done
+  both
+}
+
+@test "up makes a login key for the project, and the agent gets only its public half" {
+  with_sshd
+  run -0 "$SCRIPT" up
+  [[ $output == *"$KEYS/id_ed25519 Created"*'demo.agent Ready for exec, over SSH'* ]] || { echo "$output" >&2; return 1; }
+  [ "$(mode "$KEYS") $(mode "$KEYS/id_ed25519")" = '700 600' ]
+  ssh-keygen -l -f "$KEYS/id_ed25519" | grep -q 'sbxctr demo (ED25519)'
+  has demo.agent "--mount=type=bind,source=$DEMO/$KEYS/id_ed25519.pub,target=/etc/sbxctr/authorized_keys,ro"
+  [ "$(args demo.agent | grep -c "$KEYS")" = 1 ]
+  # sshd starts from the command of sbxctr, with keys only and without forwarding
+  local option
+  for option in AuthenticationMethods=publickey PasswordAuthentication=no DisableForwarding=yes UsePAM=no '-f /dev/null'; do
+    args demo.agent | grep -q -- "sshd .*$option" || { echo "$option" >&2; return 1; }
+  done
+  # the key stays, and so does the agent
+  cp "$KEYS/id_ed25519" "$TMP/key"
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  cmp "$KEYS/id_ed25519" "$TMP/key"
+  no_change
+  # the public half comes from the private one, in the file that a running agent has, and
+  # both have modes that ssh and sshd accept
+  cp "$KEYS/id_ed25519.pub" "$TMP/pub"
+  local file
+  file=$(ls -i "$KEYS/id_ed25519.pub")
+  : >"$KEYS/id_ed25519.pub"
+  chmod 664 "$KEYS"/id_ed25519*
+  "$SCRIPT" up
+  cmp "$KEYS/id_ed25519" "$TMP/key"
+  cmp "$KEYS/id_ed25519.pub" "$TMP/pub"
+  [ "$(ls -i "$KEYS/id_ed25519.pub")" = "$file" ]
+  [ "$(mode "$KEYS/id_ed25519") $(mode "$KEYS/id_ed25519.pub")" = '600 644' ]
+  # a file that is no key is replaced
+  : >"$KEYS/id_ed25519"
+  "$SCRIPT" up
+  ssh-keygen -y -P '' -f "$KEYS/id_ed25519" | cmp - "$KEYS/id_ed25519.pub"
+  # start repairs it, too
+  "$SCRIPT" stop
+  chmod 644 "$KEYS/id_ed25519"
+  "$SCRIPT" start
+  [ "$(mode "$KEYS/id_ed25519")" = 600 ]
+}
+
+# The mode of a file, also on macOS
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+@test "exec runs ssh in the network of the agent, with the words as they are" {
+  with_sshd
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" exec printf '%s|' "a'b" '' '$HOME;x' 'two  blanks' $'tab\t' 'of=~/x' $'\xff' </dev/null
+  [ "$output" = "a'b||\$HOME;x|two  blanks|"$'tab\t|of=~/x|\xff|' ] || { echo "$output" >&2; return 1; }
+  run -7 "$SCRIPT" exec sh -c 'exit 7' </dev/null
+  # a signal, as podman exec reports it
+  run -137 "$SCRIPT" exec sh -c 'kill -9 $$' </dev/null
+  [ "$("$SCRIPT" exec cat <<<piped)" = piped ]
+  log_lacks 'podman exec'
+  log_has 'podman unshare nsenter --net --target 4242 -- ssh -F none -p 2222 '
+  # nothing of the user goes to the other side, which the agent controls
+  local option
+  for option in IdentitiesOnly=yes IdentityAgent=none BatchMode=yes StrictHostKeyChecking=yes HostKeyAlias=demo.agent \
+    UpdateHostKeys=no ForwardAgent=no ClearAllForwardings=yes GlobalKnownHostsFile=/dev/null; do
+    grep -q -- "unshare .* -o $option .* -T vscode@10.89.0.3 -- cd '/' && { " "$STUB_LOG" || { echo "$option" >&2; return 1; }
+  done
+  [ "$(cat "$KEYS/known_hosts")" = "demo.agent ssh-ed25519 $(printf 'A%.0s' {1..68})" ]
+  # Linux takes no longer argument, and all words are one for ssh
+  run -1 --separate-stderr "$SCRIPT" exec echo "$(printf 'x%.0s' {1..70000})" "$(printf 'x%.0s' {1..70000})" </dev/null
+  assert_error_hint 'the command is too long for an agent in a microVM: at most 128 KiB with its quotes' \
+    'put it into a script in mnt-workspaces/, or pass the data through a pipe'
+}
+
+@test "a host key that is none never gets into known_hosts" {
+  with_sshd
+  "$SCRIPT" up
+  cp "$KEYS/known_hosts" "$TMP/known"
+  local key
+  for key in '' 'x' $'* ssh-ed25519 AAAA\nx' "@cert-authority * ssh-ed25519 $(printf 'A%.0s' {1..68})"; do
+    STUB_HOST_KEY=$key run -1 --separate-stderr "$SCRIPT" exec true </dev/null
+    [[ $stderr == *'error: the host key of demo.agent is not valid'* ]] || { echo "$stderr" >&2; return 1; }
+    cmp "$KEYS/known_hosts" "$TMP/known"
+  done
+}
+
+@test "without an answer over SSH, up warns, and the agent runs" {
+  with_sshd
+  STUB_SSH_RC=255 run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"warning: demo.agent does not answer over SSH within 20s, so 'exec' fails"* ]] || { echo "$stderr" >&2; return 1; }
+  running demo.agent
+}
+
+@test "a missing program stops up before any change, and doctor lists all three" {
+  with_sshd
+  hide_command nsenter
+  run -1 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"error: nsenter not found, which 'exec' needs for an agent in a microVM"* ]] || { echo "$stderr" >&2; return 1; }
+  no_change
+  run "$SCRIPT" doctor
+  [[ $output == *'ssh OK'*'ssh-keygen OK'*'nsenter Skipped optional, not found'* ]] || { echo "$output" >&2; return 1; }
+  # without sshd in the image, nothing needs it
+  STUB_SSHD='' run -0 "$SCRIPT" up
+}
+
+@test "the scripts of credentials run over SSH, in up and in cred provision" {
+  local dir=$XDG_CONFIG_HOME/sbxctr
+  mkdir -p "$dir/credentials.enabled"
+  printf 'format = 1\nprovision = true\n[inject]\nhosts = ["a.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' >"$dir/credentials.enabled/x.toml"
+  printf '#!/bin/sh\necho run >>"%s/ran"\n' "$TMP" >"$dir/credentials.enabled/x"
+  printf '%s\n' 'sealed for passphrase' '[x]' 'secret = "s"' >"$dir/credentials.age"
+  with_sshd
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $output == *'x Provisioned'* && $stderr != *'cannot run'* ]] || { echo "$output$stderr" >&2; return 1; }
+  "$SCRIPT" cred provision
+  [ "$(cat "$TMP/ran")" = $'run\nrun' ]
+  log_lacks 'podman exec'
+}
+
+@test "an image with sshd changes nothing for a container" {
+  with_sshd
+  write_conf
+  "$SCRIPT" up
+  args demo.agent | grep -qx infinity
+  run ! grep -e authorized_keys -e sshd "$STUB_LOG.ctr/c/demo.agent/args"
+  [ ! -e "$KEYS" ]
 }

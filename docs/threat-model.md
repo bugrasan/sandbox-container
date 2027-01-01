@@ -23,7 +23,7 @@ Trust boundaries:
 ## TM-02 – Assets
 
 - host files outside the mounts, and the rights of the host user
-- credentials: SSH keys, and those in the copies in `sbx-keep/`
+- credentials: SSH keys, also the login key of an agent in a microVM (AD-110), and those in the copies in `sbx-keep/`
 - the credentials of the user for the proxy (AD-102): encrypted in the `age` file, and in plain text in the memory of the proxy while it runs
 - the key of the CA in `~/.config/sbxctr/ca/` (AD-98). Its worth is low: only the agents trust this CA, and their traffic to the proxy holds no real credential, as the proxy adds it behind them. It would be high if you added the CA to the trust store of the host or of a browser, so do not
 - your Git identity on the host (name and email)
@@ -79,6 +79,9 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | All | Elevation of privilege: a container runs with less isolation than the user asked for, because the runtime is missing or Podman ignores it | Mitigate: `up` and `start` stop without the runtime; `sbxctr` compares the runtime in `podman inspect` before the first start, and looks at the main process after each start; a wrong value in the config is an error, never the default | IS-01 to IS-05, AD-106 |
 | B2 | Elevation of privilege: a way out of a proxy in a microVM gives the rights of the host user, as this proxy has the user ID of the one who can open `/dev/kvm` | Accept: the VM is between them. The process of the VM has no capabilities, sees only the read-only root of the container and its mounts, and is in the networks of the proxy only | IS-08, AD-107 |
 | B2 | Information disclosure: `passt`, which gives a microVM its network card, opens a way to the host or to other networks | Mitigate: it runs in the network namespace of the container, without the way to the host that it has by default (`--no-map-gw` of `crun`); a live test checks the host, the internet, and the other agents for each pair | AD-107, `tests/live/isolation.bats` |
+| B2 | Spoofing, elevation of privilege: somebody else logs in to the `sshd` of an agent in a microVM | Mitigate: only the login key of the project opens it, and its private half never leaves `sbx-local/`, which no agent sees; no port is open on the host, and only the proxy of the agent is in its network. `sshd` runs as the user of the agent, never in a container or in gVisor | IS-12, AD-110, `tests/live/isolation.bats` |
+| B1 | Elevation of privilege, information disclosure: the agent, which controls its `sshd`, attacks the `ssh` program of the host, or gets something from it | Mitigate: `ssh` reads no config of yours, offers no other key and no SSH agent, forwards nothing, and has limits for time and size where nobody is at the terminal; of the host key, only a valid key gets into `known_hosts`. Accept: a bug in the `ssh` program (TM-05) | IS-12, EX-12, AD-110 |
+| B1 | Denial of service, spoofing: the agent stops or replaces its `sshd`, or reads its own host key | Accept: it is its own VM; `attach` still works. Each container has its own host key, so it is worth nothing for another one | AD-110 |
 | All | Elevation of privilege: an agent in a microVM gets root in the VM, where `no-new-privileges` and the empty set of capabilities do not apply | Accept: it is root of its own VM only; on the host, the process of the VM keeps the walls of IV-01 | AD-107 |
 | B4 | Information disclosure: the terminal of an agent in a microVM is written to the journal of the host | Mitigate: this container has no log | IS-08 |
 | B5 | Denial of service: a new agent interrupts the others, as a shared proxy in gVisor must be made new for it | Accept: only you can start one, and `up` asks first | SP-13 |

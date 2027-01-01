@@ -14,9 +14,10 @@ use crate::app::{App, file_value, prog};
 use crate::config::find_key;
 use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
-use crate::error::{IoContext, Result, fail_hint};
+use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::isolation::{Isolation, isolation_of};
 use crate::proxy::agent_can_write;
+use crate::ssh::container_has_sshd;
 use crate::sys;
 
 /// Where the proxy reads the credentials
@@ -187,7 +188,7 @@ fn archive(id: u64, lines: &str, owners: &str, source: &str) -> std::io::Result<
 }
 
 /// The text of the file `name` in an archive of podman volume export
-fn text_in(archive: &[u8], name: &str) -> Option<String> {
+pub fn text_in(archive: &[u8], name: &str) -> Option<String> {
     let mut tar = tar::Archive::new(archive);
     for e in tar.entries().ok()? {
         let mut e = e.ok()?;
@@ -721,11 +722,11 @@ impl App {
             if only.is_some_and(|n| n != d.name) || d.script.is_none() {
                 continue;
             }
-            if isolation.has_exec() {
+            if isolation.has_exec() || container_has_sshd(&agent)? {
                 self.run_script(&agent, d)?;
             } else {
                 self.ui.warn(
-                    format!("the script of the credential {} cannot run in the agent, as a microVM has no exec", d.name),
+                    format!("the script of the credential {} cannot run in the agent, as a microVM has no exec, and its image no sshd", d.name),
                     "programs that use it there can ask for a login; its variables and its hosts work",
                 );
             }
@@ -745,7 +746,21 @@ impl App {
         if cfg!(feature = "test-hooks") && sys::env("SBXCTR_TEST_SCRIPT_TIME").is_some() {
             limit = Duration::from_secs(1);
         }
-        let run = podman(["exec", "-i", agent, "sh", "-c", RUN]);
+        let run = match isolation_of(agent)?.has_exec() {
+            true => podman(["exec", "-i", agent, "sh", "-c", RUN]),
+            false => match self.ssh_command(agent, &["sh", "-c", RUN].map(Into::into), false) {
+                Ok(c) => c,
+                // wait_ssh has warned already
+                Err(Error::Fail { msg, .. }) => {
+                    self.ui.warn(
+                        format!("the script of the credential {} cannot run: {msg}", d.name),
+                        format!("run '{} cred provision {}' later", prog(), d.name),
+                    );
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            },
+        };
         let why = match sys::feed_limited(run, script.clone(), limit, SCRIPT_OUTPUT)? {
             Some(o) if o.code == 0 => {
                 self.ui.ok(&d.name, "Provisioned", "");

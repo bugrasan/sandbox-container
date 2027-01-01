@@ -428,6 +428,9 @@ assert_tty_columns() {
 #   STUB_NO_RUNTIME     words: runtimes that podman does not find
 #   STUB_LIBKRUN        empty: krun was built without libkrun
 #   STUB_KRUN_VERSION   its version, default 1.32
+#   STUB_SSHD           1: the agent image has sshd (AD-110)
+#   STUB_HOST_KEY       the public host key of the agent, default a valid one
+#   STUB_SSH_RC         255: no answer over SSH; else the command runs on this host
 #   STUB_PROBE_RC       124: a proxy in a microVM does not answer
 #   STUB_PID            the process of a running container; $SBXCTR_ROOT/proc/<pid>
 #                       proves its runtime
@@ -635,6 +638,7 @@ case $sub in
       esac
     done
     echo "${STUB_RUNTIME:-${runtime:-crun}}" >"$ctr/c/$name/runtime"
+    echo "${STUB_SSHD-}" >"$ctr/c/$name/sshd"
     image_id "$image" >"$ctr/c/$name/image" ;;
   update)
     known
@@ -648,11 +652,17 @@ case $sub in
       esac
     done ;;
   inspect)
+    if [[ " $* " == *' --type=image '* ]]; then
+      echo "${STUB_SSHD-}"
+      exit 0
+    fi
     known
     case $* in
       *'{{.OCIRuntime}}'*) cat "$ctr/c/$last/runtime"; exit 0 ;;
       *'{{json .Config.Cmd}}'*) sed '1,/^--$/d' "$ctr/c/$last/args" | tail -n +2 | jq -Rnc '[inputs]'; exit 0 ;;
       *'{{.State.Running}}'*) [ -e "$ctr/c/$last/running" ] && echo true || echo false; exit 0 ;;
+      *'"sbxctr.sshd"'*) cat "$ctr/c/$last/sshd"; exit 0 ;;
+      *'{{.State.Pid}}|'*) [ -e "$ctr/c/$last/running" ] && echo "${STUB_PID:-4242}|/" || echo '0|/'; exit 0 ;;
       *'{{.State.Pid}}'*) [ -e "$ctr/c/$last/running" ] && echo "${STUB_PID:-4242}" || echo 0; exit 0 ;;
     esac
     # the variables of the agent, as one list
@@ -757,6 +767,17 @@ case $sub in
     word=$(proxy_health_next)
     echo "proxy-health: $word" >>"$STUB_LOG"
     [ "$word" = healthy ] ;;
+  cp)
+    # the host key that sshd of an agent made
+    [[ $1 == *.agent:/var/tmp/sbxctr-ssh/key.pub ]] || fail "$1: could not be found"
+    d=$(mktemp -d)
+    printf '%s\n' "${STUB_HOST_KEY-ssh-ed25519 $(printf 'A%.0s' {1..68})}" >"$d/key.pub"
+    tar -cf - -C "$d" key.pub
+    rm -r "$d" ;;
+  unshare)
+    # ssh in the network namespace of an agent: the other side is this host
+    [ "${STUB_SSH_RC:-0}" = 0 ] || exit "$STUB_SSH_RC"
+    exec bash -c "$last" ;;
   container) [ -d "$ctr/c/$last" ] || exit 1 ;;
   run)
     # the question to a proxy in a microVM

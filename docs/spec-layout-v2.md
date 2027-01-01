@@ -187,14 +187,21 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the proxy has `--userns=keep-id:uid=13,gid=13`, as only the host user can open `/dev/kvm`, and `--stop-signal=INT`. Its volume is `<proxy>.credentials-vm`, with `uid=0,gid=0`; `up` and `proxy-restart` remove the volume of the other kind when the new proxy has its credentials; a failure is a warning
   - the agent has `--interactive --tty --log-driver=none --stop-signal=KILL`
 - IS-09 The proxy in a microVM has no health command. After its start, a container with the same image, without rights, in the network `<proxy>` that only the proxy uses, sends `GET / HTTP/1.0` to port 3128 until Squid answers, at most `proxy_timeout` seconds. An open port is no answer, as `passt` opens it before
-- IS-10 The main process of an agent in a microVM is `bash -c <start script> sbxctr on|off [<key> <value>]... [relative]`: it runs `git config --global` for each pair, `--unset-all` with an empty value, and then `exec bash -l`
+- IS-10 The main process of an agent in a microVM is `bash -c <start script> sbxctr on|off <sshd script> [<key> <value>]... [relative]`: it runs `git config --global` for each pair, `--unset-all` with an empty value, and then `exec bash -l`
   - the pairs are `user.name` and `user.email` of `git_author`; none when a Git config is mounted (WS-08). They are part of the settings, so another value makes the agent new
-  - the word before the pairs is `relative_worktrees`, a part of the settings too. One more word at the end, `relative`, stands for Git 2.48 or later on the host; it is no part of the settings, so that another Git on the host does not make the agent new. With `on` and `relative`, the script sets `worktree.useRelativePaths` in each repo of `/workspaces` (WS-04)
+  - the first word is `relative_worktrees`, a part of the settings too. One more word at the end, `relative`, stands for Git 2.48 or later on the host; it is no part of the settings, so that another Git on the host does not make the agent new. With `on` and `relative`, the script sets `worktree.useRelativePaths` in each repo of `/workspaces` (WS-04)
   - for a repo that came after the start of the VM, or when the agent was made without `relative`, `up` warns with the command for the host
-- IS-11 Without `exec` (microVM):
+- IS-11 Without `exec` (microVM), and without `sshd` in the image (IS-12):
   - `exec`: `<container> runs in a microVM, which has no exec`; the hint names `attach`, for a proxy `podman logs` and `keep`
   - `acceptance.sh` ends with `<container> runs in a microVM, which has no exec for the tests`. With only the proxy in a microVM it runs: it reads the open hosts and the log with `podman cp`, and skips AT-22
   - `cred provision`: an error; `up` and `start` warn for each credential with a script
+- IS-12 With `sshd` (AD-110): the agent image has the label `sbxctr.sshd=1`, and `isolation = "microvm"`. Otherwise `sshd` never starts
+  - `up` needs `ssh`, `ssh-keygen`, and `nsenter` on the host: `<program> not found, which 'exec' needs for an agent in a microVM`, before any change; `doctor` lists them as optional for each agent in a microVM
+  - `up` and `start` make the login key `sbx-local/.ssh/id_ed25519` (mode `0600` in a folder `0700`), when there is none that `ssh-keygen` can read. It sets the modes, and writes the public half again when it is not that of the private one, in place, as a running agent has this file mounted. The agent mounts only the public half, read-only, at `/etc/sbxctr/authorized_keys`
+  - the second word of IS-10 is a script, empty without `sshd`: it makes the host key `/var/tmp/sbxctr-ssh/key` when its public half is missing, and runs `/usr/sbin/sshd` as the user of the agent on port 2222, again and again. All settings are options: only this key, no password, no forwarding, 1000 logins at the same time, no file of the image, and the variables of the container as one `SetEnv`, with `SHLVL`, without which `bash` would read `~/.bashrc` for each command
+  - `up` and `start` wait at most 20 seconds for an answer: `<name>.agent  Ready  for exec, over SSH`, else a warning. Each answer has a limit of 10 seconds and 64 KiB
+  - the host key goes to `sbx-local/.ssh/known_hosts` before each connection, read with `podman cp`, and only as one `ssh-ed25519` key
+  - scripts of credential files run over the same connection (TK-11 of `docs/spec-cli.md`), and `cred provision` works
 
 
 ## IV – walls (D20, AD-97)

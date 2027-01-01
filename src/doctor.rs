@@ -9,6 +9,7 @@ use crate::definitions::{self, File};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
 use crate::isolation::Isolation;
+use crate::ssh;
 use crate::sys::{self, env, install_fix, known, version_ge};
 use crate::ui::{Kind, outln};
 
@@ -236,6 +237,15 @@ impl App {
         self.check_optional("shellcheck")?;
         self.check_optional("bats")?;
         self.check_timeout()?;
+        if self.isolation(AGENT).is_ok_and(|i| !i.has_exec()) {
+            // for exec, when the agent image has sshd (AD-110)
+            for tool in ssh::TOOLS {
+                match sys::has(tool) {
+                    true => self.ui.ok(tool, "OK", ""),
+                    false => self.skipped(tool),
+                }
+            }
+        }
         self.ui.text("info");
         self.ui.text(&format!("swap: {}", swap_info()?));
         self.ui.end();

@@ -17,6 +17,7 @@ use crate::credentials::{
 use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::isolation::isolation_of;
+use crate::ssh::container_has_sshd;
 use crate::sys;
 use crate::ui::Kind;
 
@@ -579,9 +580,11 @@ impl App {
             ));
         }
         let agent = self.container(AGENT);
-        if !isolation_of(&agent)?.has_exec() {
+        if !isolation_of(&agent)?.has_exec() && !container_has_sshd(&agent)? {
             return Err(fail_hint(
-                format!("{agent} runs in a microVM, which has no exec for the scripts"),
+                format!(
+                    "{agent} runs in a microVM, which has no exec, and its image has no sshd for the scripts"
+                ),
                 format!(
                     "'{} up' sets the variables of the enabled credentials",
                     prog()
