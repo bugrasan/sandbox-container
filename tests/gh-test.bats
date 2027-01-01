@@ -523,7 +523,7 @@ run_dns() {
     set -euo pipefail
     eval "$(sed -n "/^use_public_dns() {/,/^}/p" "$1")"
     answer=$2 later=$3
-    getent() { printf "%s STREAM api.github.com\n" "$answer"; }
+    getent() { [[ -n $answer ]] || return 2; printf "%s STREAM api.github.com\n" "$answer"; }
     sudo() { echo "sudo $*"; answer=$later; }
     use_public_dns' - "$install" "$1" "$2"
 }
@@ -540,10 +540,13 @@ run_dns() {
   [[ $output == *"sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf" ]]
 }
 
-@test "install: a loopback address that stays fails the install (#107)" {
-  run_dns 127.0.0.2 127.0.0.2
-  [ "$status" -eq 1 ]
-  [[ $output == *"still a loopback address"* ]]
+@test "install: a loopback address that stays, or no address, fails the install (#107)" {
+  local later
+  for later in 127.0.0.2 ''; do
+    run_dns 127.0.0.2 "$later"
+    [ "$status" -eq 1 ]
+    [[ $output == *"still has no address that a container can reach"* ]]
+  done
 }
 
 # --- gh-test-run.sh run budget ---------------------------------------

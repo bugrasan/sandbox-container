@@ -88,12 +88,13 @@ install_podman_linux() {
 # a container cannot reach (#107, actions/runner-images#15583). This takes the
 # resolver of systemd then, as on the other runners
 use_public_dns() {
-  local name=api.github.com
+  local name=api.github.com address
   [[ $(getent ahostsv4 "$name") == 127.* ]] || return 0
   echo "gh-test-install: $name is a loopback address here; using the resolver of systemd"
   sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-  if [[ $(getent ahostsv4 "$name") == 127.* ]]; then
-    echo "$name is still a loopback address, which no container reaches (#107)" >&2
+  address=$(getent ahostsv4 "$name") || address=""
+  if [[ -z $address || $address == 127.* ]]; then
+    echo "$name still has no address that a container can reach (#107)" >&2
     return 1
   fi
 }
