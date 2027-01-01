@@ -52,12 +52,16 @@ setup_file() {
     "$base" "$(openssl x509 -noout -hash -in "$CERTS/ca.pem")" >"$CERTS/Dockerfile"
   podman build -q -t "$PROXY_IMAGE" -f "$CERTS/Dockerfile" "$CERTS"
 
+  # sbxctr reads them too, and would use these images instead of those of the tests
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
   "$SBXCTR" init --here --name "$NAME" --base-repo "$SRC" \
     --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
+  # it names the published images, so up would warn about those of the tests
+  rm -f sbx-local/IMAGES.lock
 }
 
 teardown_file() {
@@ -67,6 +71,7 @@ teardown_file() {
 }
 
 setup() {
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   P=${NAME}x$BATS_TEST_NUMBER SECRET=sk-ant-oat01-secret$RANDOM$RANDOM
   export AGE_LOG=$BATS_TEST_TMPDIR/age.log PATH=$BATS_FILE_TMPDIR/bin:$PATH
   # Podman reads its own config from there too
