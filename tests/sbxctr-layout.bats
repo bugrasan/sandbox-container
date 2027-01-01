@@ -962,7 +962,7 @@ hint: install a newer sbxctr" ] ||
 
 # Every command that acts on containers; ps only lists them
 readonly CONTAINER_CMDS=(up start stop down proxy-restart
-  build 'exec true')
+  'exec true')
 
 # The lookup of CM-11 for the project demo; the format string is the one that
 # podman accepts ('{{index .Labels ...}}' fails)
@@ -1175,7 +1175,7 @@ no_container_action() {
 
 # --- workspaces (WS) ---
 
-@test "RS-07 WS-02 BI-03 without working_dir up sets none, and no repo folder is needed" {
+@test "RS-07 WS-02 without working_dir up sets none, and no repo folder is needed" {
   rm -rf "$WS/demo"
   local c
   for c in up start ps; do
@@ -1187,7 +1187,7 @@ no_container_action() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "WS-02 BI-03 the key [agent] working_dir sets the folder of the agent" {
+@test "WS-02 the key [agent] working_dir sets the folder of the agent" {
   mkdir -p "$WS/other/src"
   set_key agent working_dir /workspaces/other/src
   sbx up
@@ -1750,8 +1750,7 @@ Project:
 Sandbox (see 'sbxctr help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the local images
-  up             start the sandbox (--build: build first)
+  up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
@@ -1780,13 +1779,11 @@ EOF
   printf '%s\n' "$output" | assert_file_is "$TMP/want"
 }
 
-@test "V7-03 pm group help names local builds" {
+@test "V7-03 pm group help names its commands" {
   script_as_sbxctr
   run "$SBXCTR" help pm
   [ "$status" -eq 0 ]
-  output_has_line "  build          build the local images"
   output_has_line "  proxy-restart  check squid.conf and restart the proxy"
-  [[ $output == *"  --build "* && $output != *--unsafe* ]]
 }
 
 @test "V7-04 V7-09 config group help has no policy command" {
@@ -1817,13 +1814,12 @@ shadow^shadow [--ack] <file>^Copy a base file to sbx-local/ to edit it, or accep
 diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base file.
 config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
 config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
-pm build^pm build [--pull]^Build the local images.
-pm up^pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
+pm up^pm up [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
 EOF
 }
 
-@test "V7-07 option lines of init, shadow, and pm up" {
+@test "V7-07 option lines of init and shadow" {
   script_as_sbxctr
   run "$SBXCTR" help init
   output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
@@ -1834,8 +1830,6 @@ EOF
   [[ $output != *--sandbox-url* && $output != *--base-source* ]]
   run "$SBXCTR" help shadow
   output_has_line "$(opt_line --ack 'accept the current base file as the new ancestor')"
-  run "$SBXCTR" help pm up
-  output_has_line "$(opt_line --build 'build the images first')"
 }
 
 @test "V7-08 help topics add shadow and diff; config policy is gone" {
@@ -1896,24 +1890,13 @@ EOF
   [ "$(bash_complete sbxctr diff '')" = "$(words --help other.conf)" ]
 }
 
-@test "V7-15 completion: up offers --build; init offers --base-repo and --base-ref" {
+@test "V7-15 completion: init offers --base-repo and --base-ref" {
   gen_completion
-  [ "$(bash_complete sbxctr up '')" = "$(words --build --allow-proxy-restart --allow-proxy-pull --console --help)" ]
-  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --allow-proxy-restart --allow-proxy-pull --console --help)" ]
   local got
   got=$(bash_complete sbxctr init '')
   [[ " $got" == *" --base-repo "* && " $got" == *" --base-ref "* &&
     " $got" != *" --base-source "* && " $got" != *" --sandbox-url "* ]] ||
     { echo "$got" >&2; return 1; }
-}
-
-@test "V7-21 completion: build and pm build offer --pull" {
-  gen_completion
-  local got
-  got=$(bash_complete sbxctr build '')
-  [[ " $got" == *" --pull "* ]] || { echo "$got" >&2; return 1; }
-  got=$(bash_complete sbxctr pm build '')
-  [[ " $got" == *" --pull "* ]] || { echo "$got" >&2; return 1; }
 }
 
 @test "V7-15 completion: config verbs have no policy" {
@@ -2025,20 +2008,10 @@ EOF
 }
 
 @test "S13.3 env names of multi-section keys carry the section" {
-  mkdir -p "$TMP/b/agent"
-  printf 'FROM x\n' >"$TMP/b/agent/Dockerfile"
-  STUB_NO_IMAGE='*' SBXCTR_AGENT_BUILD=$TMP/b/agent SBXCTR_PROXY_PULL_POLICY=always sbx up
+  SBXCTR_PROXY_PULL_POLICY=always sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q "^podman build --tag localhost/sbx-agent:.* $TMP/b/agent\$" "$STUB_LOG"
+  log_lacks 'podman pull -- .*sbx-agent'
   grep -q '^podman pull -- .*sbx-proxy' "$STUB_LOG"
-}
-
-@test "S13.3 SBXCTR_BUILD without a section is not read" {
-  mkdir -p "$TMP/b/agent"
-  printf 'FROM x\n' >"$TMP/b/agent/Dockerfile"
-  STUB_NO_IMAGE='*' SBXCTR_BUILD=$TMP/b/agent sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  log_lacks 'podman build'
 }
 
 @test "S13.5 V7-21 the project template has [project], [agent], [proxy], and [proxy.credentials]" {
@@ -2054,8 +2027,8 @@ EOF
     '#down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
-  for l in '#working_dir = "/workspaces/<repo>"' '#git_author = "none"' '#base_image = ""' \
-    '#build = ""' '#pull_policy = "missing"'; do
+  for l in '#working_dir = "/workspaces/<repo>"' '#git_author = "none"' \
+    '#pull_policy = "missing"'; do
     file_has_line "$TMP/agent" "$l" || { echo "[agent] lacks: $l" >&2; return 1; }
   done
   file_has_line "$TMP/proxy" '#proxy_timeout = "60"'
@@ -2429,7 +2402,7 @@ tty_colored() {
 @test "ER-01 HN-02 hints = off leaves only the line of a usage error" {
   local a
   write_conf '[user]' 'hints = "off"'
-  for a in bogus 'shadow' 'up --max-runtime 0h' build 'completion fish' 'help bogus'; do
+  for a in bogus 'shadow' 'up --bogus' 'completion fish' 'help bogus'; do
     # shellcheck disable=SC2086 # words of a command
     sbx $a
     [ "$status" -eq 2 ] || { echo "$a: $status" >&2; return 1; }
@@ -2451,12 +2424,6 @@ hint: set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off"
   [ "$stderr" = "$warning
 sbxctr.sh: error: unknown command 'bogus'
 hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
-  sbx build
-  [ "$status" -eq 2 ]
-  [ "$stderr" = "$warning
-sbxctr.sh: error: build: nothing to build; the images are published ones
-hint: run 'sbxctr.sh update' to get newer images, or set build in [agent] or [proxy] of sbxctr.toml" ] ||
-    { echo "$stderr" >&2; return 1; }
 }
 
 @test "ER-01 HN-03 a usage error never splits what the user typed into a hint" {

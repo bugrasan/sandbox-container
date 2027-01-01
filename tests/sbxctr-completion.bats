@@ -51,8 +51,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart"
+  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version"
+  PM_WORDS="up ps stop start down proxy-restart"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts ca"
 }
@@ -591,7 +591,7 @@ bash_names() {
 @test "OUT-04 CO-07 the pm and config commands offer --console, then auto tty plain" {
   gen_completion
   local c
-  for c in up "pm build" "podman ps" stop start "pm down" proxy-restart \
+  for c in up "podman ps" stop start "pm down" proxy-restart \
     "config show" "cf path" "cf keys"; do
     check_line "$c --con" --console
     check_line "$c --console " auto tty plain
@@ -657,14 +657,14 @@ bash_names() {
   check_line "completion bash --write --aliases sc " --force --console --help
 }
 
-@test "CO-07 V7-15 pm and podman commands and up --build" {
+@test "CO-07 V7-15 pm and podman commands" {
   gen_completion
   local g
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --allow-proxy-restart --allow-proxy-pull --console --help
-    check_line "$g up --build " --allow-proxy-restart --allow-proxy-pull --console --help
+    check_line "$g up " --allow-proxy-restart --allow-proxy-pull --console --help
+    check_line "$g up --allow-proxy-pull " --allow-proxy-restart --console --help
     check_line "$g ps " --console --help
     check_line "$g p" ps proxy-restart
   done
@@ -680,22 +680,12 @@ bash_names() {
   done
 }
 
-@test "V7-21 build and pm build offer --pull and --help" {
+@test "CO-07 V7-15 top-level up offers its options, other commands --help" {
   gen_completion
-  local g
-  for g in "" "pm " "podman "; do
-    check_line "${g}build " --pull --console --help
-    check_line "${g}build --pull " --console --help
-  done
-}
-
-@test "CO-07 V7-15 top-level up offers --build, other commands --help" {
-  gen_completion
-  check_line "up " --build --allow-proxy-restart --allow-proxy-pull --console --help
-  check_line "up --build " --allow-proxy-restart --allow-proxy-pull --console --help
+  check_line "up " --allow-proxy-restart --allow-proxy-pull --console --help
   check_line "start " --console --help
   check_line "ps " --console --help
-  check_line "test " --console --help
+  check_line "stop " --console --help
 }
 
 @test "CO-07 V7-15 cf and config offer the same verbs" {
@@ -845,7 +835,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SCRIPT check_line "pm up " --build --allow-proxy-restart --allow-proxy-pull --console --help
+  CMD=$SCRIPT check_line "pm up " --allow-proxy-restart --allow-proxy-pull --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -873,7 +863,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--build\n--console\n--help' ]
+  [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--console\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--console\n--diff\n--help' ]
 }
@@ -911,8 +901,8 @@ EOF
   run bash_interactive './sbxctr.sh cf '
   local w
   for w in $CONFIG_WORDS --help; do [[ $output == *"$w"* ]]; done
-  run bash_interactive "$SBX/sbxctr.sh pm up --b"
-  [[ $output == *"pm up --build"* ]]
+  run bash_interactive "$SBX/sbxctr.sh pm up --con"
+  [[ $output == *"pm up --console"* ]]
 }
 
 # --- completion bash --write (CO-10, CO-11) ---

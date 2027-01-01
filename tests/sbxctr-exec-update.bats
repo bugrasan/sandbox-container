@@ -777,40 +777,6 @@ both_change() {
   output_has_line "DRY-RUN MODE - $UP_AGENT"
 }
 
-@test "UQ-05 BI-02 a new version of the agent build folder below sbx-base/ adds the loss of files in the agent" {
-  base_change b-version 'echo 7.8.9 >images/agent/VERSION'
-  base_change b-file 'printf "# x\n" >>images/agent/Dockerfile'
-  set_key agent build sbx-base/images/agent/
-  # no record of the agent, as removing one recreates it as well
-  lock_images "$(lock_line proxy)"
-  SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --dry-run
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
-  [[ $output != *VERSION* && $output != *"$UP_IMAGES"* ]] || { echo "$output" >&2; return 1; }
-  # an absolute folder is the same one
-  SBXCTR_AGENT_BUILD=$BASE/images/agent SBXCTR_BASE_REF=b-version run --separate-stderr "$SCRIPT" update --base --dry-run
-  output_has_line "DRY-RUN MODE - $UP_AGENT" || { echo "$output" >&2; return 1; }
-  # the same tag is not built again by up
-  SBXCTR_BASE_REF=b-file run --separate-stderr "$SCRIPT" update --dry-run
-  [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
-}
-
-@test "UQ-05 BI-02 the agent text is missing when the new base leaves the tag of the agent as it is" {
-  local kv
-  base_change b-version 'echo 7.8.9 >images/agent/VERSION'
-  mkdir -p "$LOCAL/images"
-  cp -r "$BASE/images/agent" "$LOCAL/images/agent"
-  export SBXCTR_BASE_REF=b-version SBXCTR_AGENT_BUILD=sbx-base/images/agent
-  # each of these sets another image than the tag with the version
-  for kv in SBX_AGENT_IMAGE=localhost/a:1 SBXCTR_AGENT_BUILD=sbx-local/images/agent \
-    SBXCTR_AGENT_BUILD=sbx-base/images/proxy IMAGE_KEY=1; do
-    [ "$kv" != IMAGE_KEY=1 ] || set_key agent image localhost/a:1
-    run --separate-stderr env "$kv" "$SCRIPT" update --base --dry-run
-    [ "$status" -eq 0 ] || { echo "$kv: $stderr" >&2; return 1; }
-    [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$kv: $output" >&2; return 1; }
-  done
-}
-
 @test "UQ-06 the warning about an edited file comes before the question, which restores it" {
   command -v script >/dev/null || skip "script not installed"
   edit_base other.conf '# mine'
@@ -962,11 +928,11 @@ both_change() {
 
 @test "IL-03 a skipped image needs no lock; an unused record is removed, but a variable keeps it" {
   rm "$LOCAL/IMAGES.lock"
-  set_key agent build sbx-base/images/agent
+  set_key agent image localhost/a:1
   set_key proxy image localhost/p:1
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status 'agent Skipped built locally'
+  output_has_status 'agent Skipped local image'
   output_has_status 'proxy Skipped local image'
   [ ! -e "$LOCAL/IMAGES.lock" ]
   # up warns about the record of proxy and names this command

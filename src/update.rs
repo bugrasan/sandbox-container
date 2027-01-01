@@ -11,7 +11,7 @@ use crate::images::{
     ImageCheck, ImageLock, SERVICES, SharedImage, State, image_repo, image_var, short_digest,
 };
 use crate::shared::newer_text;
-use crate::sys::{self, env, real, within};
+use crate::sys;
 use crate::ui::{Kind, outln, wrap};
 
 /// What an update found
@@ -298,25 +298,9 @@ impl App {
         Ok(check)
     }
 
-    /// UQ-05, BI-02: true when the agent is built from a folder of sbx-base/ and
-    /// the fetched base gives its image another tag, which the next up builds. With
-    /// the same tag, up keeps the image that exists
-    fn agent_tag_changes(&self, new: &str) -> bool {
-        if env("SBX_AGENT_IMAGE").is_some() || self.get("agent", "image").is_some() {
-            return false;
-        }
-        let Some(b) = self.get("agent", "build") else {
-            return false;
-        };
-        let (b, base) = (real(&self.build_path(&b)), real(&self.base_dir()));
-        let version =
-            |dir: &str| crate::images::build_version(&format!("{dir}{}", &b[base.len()..]));
-        within(&b, &base) && version(&self.base_dir()) != version(new)
-    }
-
     /// UQ-05: the text below the report: the services that the next up recreates,
     /// and the loss of files in the agent when it can be one of them
-    fn report_effect(&mut self, r: &Report, new: Option<&str>) {
+    fn report_effect(&mut self, r: &Report) {
         let run = prog();
         let mut text = Vec::new();
         if !r.recreate.is_empty() {
@@ -330,9 +314,7 @@ impl App {
                 "The next '{run} up' makes the shared proxy new; while agents of other projects run, it asks first"
             ));
         }
-        let agent = r.recreate.contains(&"agent")
-            || r.new_base && new.is_some_and(|n| self.agent_tag_changes(n));
-        if agent {
+        if r.recreate.contains(&"agent") {
             text.push(format!("With the next '{run} up', the agent may be recreated; its files outside the mounts are lost"));
         }
         if text.is_empty() {
@@ -443,7 +425,7 @@ impl App {
         }
         self.ui.end();
         if r.new_base || r.new_lock || r.pull.is_some() {
-            self.report_effect(&r, new.is_some().then_some(folder.as_str()));
+            self.report_effect(&r);
             if a.dry_run {
                 return Ok(());
             }

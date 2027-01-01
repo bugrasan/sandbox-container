@@ -7,7 +7,6 @@ use crate::base::{Manifest, base_url, ref_problem, repo_problem, writable_proble
 use crate::cli::ScopeArgs;
 use crate::config::{self, Scope};
 use crate::error::{Error, Result};
-use crate::images::Mode;
 use crate::sys::{self, re};
 use crate::ui::{Kind, Message};
 
@@ -122,7 +121,7 @@ impl App {
         self.stale_mode()?;
         self.check_choices()?;
         // IM-03, IM-05: the image keys and IMAGES.lock
-        self.resolve_images(Mode::Check)
+        self.resolve_images()
     }
 
     /// Step 2 of CM-09: SHADOWS against .ancestor/ (validate only), SH-05, and

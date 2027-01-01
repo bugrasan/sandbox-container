@@ -12,8 +12,7 @@ Project:
 Sandbox (see '{prog} help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the local images
-  up             start the sandbox (--build: build first)
+  up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers

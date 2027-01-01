@@ -725,7 +725,7 @@ down_from_up() {
 
 @test "IM-14 --now belongs to down only" {
   local c
-  for c in stop start ps build; do
+  for c in stop start ps; do
     run --separate-stderr "$SCRIPT" pm "$c" --now
     [ "$status" -eq 2 ]
     [[ "$stderr" == *"unknown option '--now'"* ]]
@@ -771,7 +771,7 @@ down_from_up() {
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart; do
+  for c in up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]

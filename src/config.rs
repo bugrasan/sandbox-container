@@ -72,11 +72,10 @@ const fn key(
     }
 }
 
-const IMAGE: &str = "image name of the service (Compose image)";
-const BUILD: &str = "folder with a Dockerfile; set, the service is built (Compose build)";
+const IMAGE: &str = "image of the service";
 const ISOLATION: &str =
     "what separates the service from the host: container, or gvisor (needs runsc; Linux only)";
-const PULL: &str = "Compose pull policy: always, never, missing, build, daily, weekly, every_<d>";
+const PULL: &str = "when up pulls the image: always, never, missing, daily, weekly, every_<d>";
 
 /// The key table (S13.2) in table order; a key of several sections has one row
 /// per section
@@ -196,13 +195,6 @@ pub const KEYS: &[Key] = {
             "git author email when git_author is app",
         ),
         key(
-            "base_image",
-            Both,
-            "agent",
-            "",
-            "base image for building the agent (empty: the Dockerfile default)",
-        ),
-        key(
             "image",
             Both,
             "agent",
@@ -225,8 +217,6 @@ pub const KEYS: &[Key] = {
             IMAGE,
         ),
         key("isolation", Both, "proxy", "container", ISOLATION),
-        key("build", Both, "agent", "", BUILD),
-        key("build", Both, "proxy", "", BUILD),
         key("pull_policy", Both, "agent", "missing", PULL),
         key("pull_policy", Both, "proxy", "missing", PULL),
         key(
@@ -355,7 +345,7 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" | "mode" | "isolation" => {
+            "pull_policy" | "working_dir" | "mode" | "isolation" => {
                 Some(format!("SBXCTR_{sec}_{name}"))
             }
             "folder" | "age_file" | "age_identity" | "repo" | "branch" => {

@@ -25,7 +25,7 @@ pub fn prog() -> &'static str {
     })
 }
 
-/// WS-07: the characters of a Compose project name
+/// WS-07: the characters of a project name
 pub fn valid_name(n: &str) -> bool {
     re!("^[a-z0-9][a-z0-9_-]{0,30}$").is_match(n)
 }
@@ -98,7 +98,7 @@ pub struct App {
     pub name: String,
     /// The lifecycle lock, while this command holds it
     pub lock: Option<Lock>,
-    /// The settings of a Compose run
+    /// The settings of a run
     pub rt: Runtime,
 }
 
@@ -209,15 +209,6 @@ impl App {
     pub fn setting(&self, section: &str, key: &str) -> String {
         self.get(section, key)
             .unwrap_or_else(|| find_key(section, key).default_value())
-    }
-
-    /// True when a file sets the key, also to an empty value
-    pub fn is_set_in_file(&self, section: &str, key: &str) -> bool {
-        let id = format!("{section}.{key}");
-        [&self.project, &self.user]
-            .into_iter()
-            .flatten()
-            .any(|v| v.contains_key(&id))
     }
 
     /// The source of the value of a key: env, project, user, or default

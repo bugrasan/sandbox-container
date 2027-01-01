@@ -61,8 +61,7 @@ Project:
 Sandbox (see '$p help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the local images
-  up             start the sandbox (--build: build first)
+  up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
@@ -206,7 +205,7 @@ EOF
 @test "V7-01 every dispatch word is accepted" {
   local w
   for w in help init update shadow diff exec keep doctor completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart; do
+    up ps stop start down proxy-restart; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -216,7 +215,7 @@ EOF
   write_conf '[user]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart; do
+  for c in up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -331,7 +330,7 @@ plain_installed() {
 @test "OP-04 abbreviated long options are unknown options" {
   local args
   for args in "install --install-d $TMP/x" "install --instal" "install --forc" \
-    "pm up --bui" "init --her" "init --no" "config show --us" \
+    "pm up --allow-proxy-r" "init --her" "init --no" "config show --us" \
     "config show --proj" "config gen --dry" "completion bash --wri"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
@@ -384,7 +383,7 @@ plain_installed() {
   local args
   for args in "init --bogus -h" "init -h --bogus" "init --here --name x -h" \
     "install --install-dir -h" "install --force --bogus --help" \
-    "pm up --build -h" "pm up --bogus --help" "config gen --user --dry-run --diff -h" \
+    "pm up --allow-proxy-pull -h" "pm up --bogus --help" "config gen --user --dry-run --diff -h" \
     "config show --user --project --help" "completion bash --write -h" \
     "update --help extra" "pm ps extra -h"; do
     run --separate-stderr "$INSTALLED" $args
@@ -448,11 +447,11 @@ plain_installed() {
   assert_usage_error "init: --repo given twice" init
   run --separate-stderr "$SCRIPT" init --interactive --interactive
   assert_usage_error "init: --interactive given twice" init
-  run --separate-stderr "$SCRIPT" pm up --build --build
-  assert_usage_error "pm up: --build given twice" pm
-  run --separate-stderr "$SCRIPT" up --build --build
+  run --separate-stderr "$SCRIPT" pm up --allow-proxy-pull --allow-proxy-pull
+  assert_usage_error "pm up: --allow-proxy-pull given twice" pm
+  run --separate-stderr "$SCRIPT" up --allow-proxy-pull --allow-proxy-pull
   [ "$status" -eq 2 ]
-  [[ "$stderr" == *"--build given twice"* ]]
+  [[ "$stderr" == *"--allow-proxy-pull given twice"* ]]
   run --separate-stderr "$SCRIPT" install --force --force
   assert_usage_error "install: --force given twice" install
   run --separate-stderr "$SCRIPT" install --install-dir a --install-dir b
@@ -469,7 +468,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm proxy-restart" doctor \
+  for args in "pm ps" "pm up" "pm down" "pm proxy-restart" doctor \
     "config keys" "config show" "config path" "config validate" "config mounts" "config ca" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -519,7 +518,6 @@ Each command also works at top level: sbxctr up, sbxctr ps, ...
 The top-level form follows the runtime key (podman or docker).
 
 Commands:
-  build          build the local images
   up             start the sandbox
   ps             list the containers
   stop           stop the containers
@@ -528,7 +526,6 @@ Commands:
   proxy-restart  check squid.conf and restart the proxy
 
 Options:
-  --build        up: build the images first
   --allow-proxy-restart
                  up: make the shared proxy new although others use it
   --allow-proxy-pull
@@ -793,7 +790,7 @@ EOF
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
   for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
-    "config path" "config keys" build up ps stop start down proxy-restart "pm up"; do
+    "config path" "config keys" up ps stop start down proxy-restart "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
@@ -812,8 +809,8 @@ EOF
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
   for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
-    build up ps stop start down proxy-restart \
-    "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
+    up ps stop start down proxy-restart \
+    "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
@@ -857,11 +854,7 @@ hint: set SBXCTR_CONSOLE to auto, tty, or plain" ]
 NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 
 @test "H-08 H-09 H-10 V7-06 help of the pm commands" {
-  # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
-  check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help 'pm up' 'pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
-    '--build|build the images first' \
+  check_cmd_help 'pm up' 'pm up [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
@@ -875,10 +868,7 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
-  check_cmd_help build 'build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help up 'up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
-    '--build|build the images first' \
+  check_cmd_help up 'up [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
@@ -897,11 +887,11 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
@@ -914,7 +904,7 @@ all_help_calls() {
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
     'help shadow' 'help diff' 'shadow -h' 'diff -h'
-  for c in build up ps stop start down proxy-restart; do
+  for c in up ps stop start down proxy-restart; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate mounts ca; do

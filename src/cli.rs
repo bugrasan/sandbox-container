@@ -192,11 +192,9 @@ pub enum CredCmd {
 
 #[derive(Subcommand)]
 pub enum RunCmd {
-    #[command(about = "Build the local images.", override_usage = "[--pull]")]
-    Build(BuildArgs),
     #[command(
         about = "Start the sandbox.",
-        override_usage = "[--build] [--allow-proxy-restart] [--allow-proxy-pull]"
+        override_usage = "[--allow-proxy-restart] [--allow-proxy-pull]"
     )]
     Up(UpArgs),
     #[command(about = "List the containers.", override_usage = "")]
@@ -478,17 +476,7 @@ pub struct CredArgs {
 }
 
 #[derive(Args)]
-pub struct BuildArgs {
-    #[arg(long, help = "pull newer base images")]
-    pub pull: bool,
-    #[command(flatten)]
-    common: Common,
-}
-
-#[derive(Args)]
 pub struct UpArgs {
-    #[arg(long, help = "build the images first")]
-    pub build: bool,
     #[arg(long, help = "make the shared proxy new although others use it")]
     pub allow_proxy_restart: bool,
     #[arg(long, help = "pull a newer image for the shared proxy")]

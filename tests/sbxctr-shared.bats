@@ -107,17 +107,6 @@ refused() {
   [[ $stderr == *'error: SBX_PROXY_IMAGE cannot change the shared proxy'* ]]
 }
 
-@test "the shared proxy is not built, also not with the user file" {
-  mkdir -p img && echo FROM x >img/Dockerfile
-  write_proj '[proxy]' 'build = "img"'
-  refused "build in [proxy] of $PROJFILE cannot change the shared proxy" \
-    "set mode = \"dedicated\" in [proxy] of $PROJFILE, or use an image"
-  write_proj
-  write_conf '[proxy]' "build = \"$DEMO/img\""
-  refused "build in [proxy] of $CONF is not possible for the shared proxy" \
-    "remove it, or set mode = \"dedicated\" in [proxy] of $PROJFILE"
-}
-
 # --- start, connect, and end ---
 
 SHARED=sbxctr.shared.proxy

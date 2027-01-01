@@ -1,4 +1,4 @@
-//! The commands of the Podman runtime: build, up, ps, stop, start, down, and
+//! The commands of the Podman runtime: up, ps, stop, start, down, and
 //! proxy-restart
 
 use std::process::Stdio;
@@ -6,7 +6,7 @@ use std::process::Stdio;
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
 use crate::error::{Result, fail_hint};
-use crate::images::{Image, Mode};
+use crate::images::Image;
 use crate::sys::{self, re, real, sh_word};
 
 /// The settings of a run
@@ -90,17 +90,10 @@ impl App {
                 self.containers_start(&credentials)?;
                 self.provision_agent(&credentials, None)
             }
-            RunCmd::Build(a) => {
-                self.resolve_images(Mode::Build)?;
-                for i in self.build_services()? {
-                    self.build_image(&i, a.pull)?;
-                }
-                Ok(())
-            }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
                 self.check_runtimes()?;
-                self.resolve_images(Mode::Check)?;
+                self.resolve_images()?;
                 let (files, credentials) = self.check_proxy_settings()?;
                 self.proxy_restart(&files, &credentials, None)
             }
@@ -114,7 +107,7 @@ impl App {
                 self.check_working_dir_host()?;
                 let stale_mode = self.stale_mode()?;
                 self.check_choices()?;
-                self.resolve_images(Mode::Check)?;
+                self.resolve_images()?;
                 self.check_shadow_files()?;
                 self.check_runtimes()?;
                 self.check_mounts()?;
@@ -123,12 +116,8 @@ impl App {
                 let (files, credentials) = self.check_proxy_settings()?;
                 // ST-02: after the settings checks, before any change
                 self.check_stale(&stale_mode)?;
-                // BI-05: up --build needs a service with a build key
-                if a.build {
-                    self.build_services()?;
-                }
                 self.ready_ca()?;
-                self.containers_up(a.build, &files, &credentials)?;
+                self.containers_up(&files, &credentials)?;
                 self.check_agent_git()?;
                 self.set_relative_worktrees()?;
                 self.set_git_identity()?;

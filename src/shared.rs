@@ -381,21 +381,12 @@ impl App {
             }
             let broken = |(f, i): &(String, String)| *f == project && *i == id;
             if file_value(&self.project, &id).is_some() || self.broken.iter().any(broken) {
-                let other = match k.name {
-                    "build" => "use an image".into(),
-                    _ => format!("move {} to {user}", k.name),
-                };
                 all.push((
                     format!(
                         "{} in [{}] of {project} cannot change the shared proxy",
                         k.name, k.section
                     ),
-                    format!("{own}, or {other}"),
-                ));
-            } else if k.name == "build" && file_value(&self.user, &id).is_some() {
-                all.push((
-                    format!("build in [proxy] of {user} is not possible for the shared proxy"),
-                    format!("remove it, or {own}"),
+                    format!("{own}, or move {} to {user}", k.name),
                 ));
             }
         }

@@ -594,8 +594,8 @@ assert_tty_columns() {
 #   STUB_PROXY_HEALTH   words consumed one per health check of the proxy
 #                       (starting, unhealthy, healthy); the last one repeats;
 #                       default healthy
-#   STUB_NO_IMAGE       words: images that are not on this machine until a pull or
-#                       build; "*" for all
+#   STUB_NO_IMAGE       words: images that are not on this machine until a pull;
+#                       "*" for all
 #   STUB_LOCAL_SALT     as STUB_DIGEST_SALT, for the digest that an image on this
 #                       machine has until a pull
 #   STUB_IMAGE_SALT     changes the ID of every image, as a rebuild does
@@ -731,11 +731,6 @@ case $sub in
     : >"$ctr/image.$(image_id "$last")"
     printf '%s' "$last${STUB_DIGEST_SALT-}" | sha256sum | cut -c1-64 \
       >"$ctr/digest.$(printf %s "$last" | sha256sum | cut -c1-64)" ;;
-  build)
-    while (($# > 1)); do
-      [ "$1" != --tag ] || : >"$ctr/image.$(image_id "$2")"
-      shift
-    done ;;
   network)
     case $1 in
       create)
@@ -1092,7 +1087,7 @@ created_image() {
 changes() {
   # rm --ignore looks for a container that a create left behind
   grep -v '^podman rm .*--ignore' "$STUB_LOG" |
-    sed -nE 's/^podman (create|start|stop|rm|pull|build)( .*)? ([^ ]+)$/\1 \3/p' |
+    sed -nE 's/^podman (create|start|stop|rm|pull)( .*)? ([^ ]+)$/\1 \3/p' |
     sed -E 's/^create .*/create/'
 }
 
