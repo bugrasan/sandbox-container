@@ -69,6 +69,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - **The installed file is `sbxctr`**, no longer `sbxctr.sh` with a link `sbxctr`, and the aliases link to it (AD-111)
   - After `./sbxctr install --force`, delete the old file and its completion by hand: `rm ~/.local/bin/sbxctr.sh ~/.local/share/bash-completion/completions/sbxctr.sh`
   - Aliases that are not in your list any more still point to the old file
+- `git` in the agent cannot hold up `up` any more: after 60 seconds, `up` warns with the name of the command and goes on, as for the scripts of credential files ([issue #117](https://github.com/bugrasan/sandbox-container/issues/117)); a warning about a failed `git` in the agent names the reason
 - `doctor` no longer checks Bash and the GNU tools, which only `sbxctr test` needed
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -19,7 +20,7 @@ use crate::pm::RELATIVE;
 use crate::proxy::{Open, ProxyFiles};
 use crate::shared::{self, not_renewed};
 use crate::ssh::image_has_sshd;
-use crate::sys::{self, env, re, real};
+use crate::sys::{self, Output, env, re, real};
 use crate::ui::Kind;
 
 /// The labels of a container; the first one also of a network
@@ -37,6 +38,16 @@ const CA: &str = "sbxctr.ca";
 
 pub const AGENT: &str = "agent";
 pub const PROXY: &str = "proxy";
+
+/// How much is kept of the output of a command that sbxctr runs in the agent by itself
+pub const AGENT_OUTPUT: u64 = 64 * 1024;
+
+/// How long such a command may take. The agent decides what it does, so it must not hold
+/// up sbxctr or fill the memory of the host
+pub fn agent_time() -> Duration {
+    let test = cfg!(feature = "test-hooks") && env("SBXCTR_TEST_AGENT_TIME").is_some();
+    Duration::from_secs(if test { 1 } else { 60 })
+}
 
 /// The table of ps: a locked image shows its whole digest, so the default table
 /// is too wide; without "sha256:", 36 characters keep our image names and 7 of
@@ -1477,11 +1488,22 @@ impl App {
         Ok(())
     }
 
-    /// podman exec in the agent, without input
-    pub fn agent_exec(&self, args: &[&str]) -> Command {
-        let mut c = podman(["exec", &self.container(AGENT)]);
+    /// Runs git in the agent, without input and with the limits of agent_time. When it
+    /// takes too long, it has failed, and the error names the command
+    pub fn agent_git(&self, args: &[&str]) -> Result<Output> {
+        let mut c = podman(["exec", &self.container(AGENT), "git"]);
         c.args(args);
-        c
+        let limit = agent_time();
+        let o = sys::feed_limited(c, Vec::new(), limit, AGENT_OUTPUT)?;
+        Ok(o.unwrap_or_else(|| Output {
+            code: 124,
+            out: String::new(),
+            err: format!(
+                "'git {}' did not end in the agent within {}s",
+                args.join(" "),
+                limit.as_secs()
+            ),
+        }))
     }
 }
 

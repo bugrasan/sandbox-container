@@ -457,7 +457,7 @@ Relative links need Git 2.48 or later on the host and in the agent image, becaus
 `init` checks the Git version of the machine it runs on and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48.
 With a host Git older than 2.48, `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container`.
 `pm up` also checks the Git version in the agent image.
-A failed `git config` in the agent is a warning; no warning changes the exit code.
+A `git config` in the agent that fails, or that takes more than 60 seconds, is a warning; no warning changes the exit code.
 
 `relative_worktrees = "off"` in `[project]` turns this off; `init --no-relative-worktrees` writes that line.
 Set the value by hand then:
@@ -1542,6 +1542,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `init` or `up` warns that the host Git is older than 2.48: `up` sets no relative worktrees, so worktrees fail in the container; install Git 2.48 or later on the host and run `sbxctr up` again (section 2, "Relative worktrees")
 - `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; use a newer agent image
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `sbxctr pm ps`
+- `'git ...' did not end in the agent within 60s`, at the end of a warning of `up`: something in the agent holds up `git`, for example a `~/.gitconfig` that is a pipe. `up` goes on without this command; look at the file with `sbxctr exec ls -l /home/vscode/.gitconfig`
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
 - `up` or `proxy-restart` fails with `FATAL: Bungled ...`: Squid cannot use your `squid_file`; the lines above name the reason (section 9)

@@ -88,7 +88,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Relative worktrees need Git 2.48 or later on the host and in the agent image
 - `init` runs `git --version` on the machine it runs on, which is usually the host, and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48
 - `up` checks the host Git before it sets `worktree.useRelativePaths`; below 2.48 it sets nothing and warns once
-- `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails, it prints `warning: could not check Git in the agent`
+- `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails or takes more than 60 seconds, it prints `warning: could not check Git in the agent` with the reason
 - Neither check changes the exit code
 
 **Why does `up` set `worktree.useRelativePaths` in the agent?**

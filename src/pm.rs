@@ -1,8 +1,6 @@
 //! The commands of the Podman runtime: up, ps, stop, start, down, and
 //! proxy-restart
 
-use std::process::Stdio;
-
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
 use crate::container::{AGENT, podman_out};
@@ -29,6 +27,12 @@ pub struct Runtime {
     pub allow_proxy_pull: bool,
     /// Whether the agent ran already before up
     pub agent_ran: bool,
+}
+
+/// Why a command in the agent failed, for the end of a warning: its last message
+fn why(o: &sys::Output) -> String {
+    let last = o.err.trim_end().lines().last();
+    last.map(|l| format!(": {l}")).unwrap_or_default()
 }
 
 impl App {
@@ -184,10 +188,10 @@ impl App {
     // --- the agent after up ---
 
     fn check_agent_git(&mut self) -> Result<()> {
-        let o = sys::capture(self.agent_exec(&["git", "--version"]))?;
+        let o = self.agent_git(&["--version"])?;
         match sys::first_match(re!(r"[0-9]+\.[0-9]+"), &o.out).filter(|_| o.code == 0) {
             None => self.ui.warn(
-                "could not check Git in the agent",
+                format!("could not check Git in the agent{}", why(&o)),
                 format!("run '{} exec git --version' to see why", prog()),
             ),
             Some(v) if !sys::version_ge(&v, "2.48") => self.ui.warn(
@@ -200,13 +204,6 @@ impl App {
             Some(_) => {}
         }
         Ok(())
-    }
-
-    /// Runs git in the agent and returns its exit status; its errors stay visible
-    fn agent_git(&self, args: &[&str]) -> Result<i32> {
-        let mut c = self.agent_exec(&["git"]);
-        c.args(args).stdout(Stdio::null());
-        sys::run(c)
     }
 
     /// WS-04, AD-69: after the agent is up, sets worktree.useRelativePaths in the
@@ -238,20 +235,23 @@ impl App {
         self.ui.columns_for(&objects, &[]);
         for (r, object) in repos.iter().zip(&objects) {
             let repo = format!("/workspaces/{r}");
-            if has_exec
-                && self.agent_git(&["-C", &repo, "config", "worktree.useRelativePaths", "true"])?
-                    == 0
-            {
-                self.ui.ok(object, "Set", "worktree.useRelativePaths");
-            } else {
-                self.ui.warn(
-                    format!("could not set worktree.useRelativePaths in mnt-workspaces/{r}; worktrees will not resolve in the container"),
-                    format!(
-                        "run 'git -C {} config worktree.useRelativePaths true'",
-                        sh_word(&format!("{}/{r}", self.ws_dir()))
-                    ),
-                );
+            let mut reason = String::new();
+            if has_exec {
+                let set = ["-C", &repo, "config", "worktree.useRelativePaths", "true"];
+                let o = self.agent_git(&set)?;
+                if o.code == 0 {
+                    self.ui.ok(object, "Set", "worktree.useRelativePaths");
+                    continue;
+                }
+                reason = why(&o);
             }
+            self.ui.warn(
+                format!("could not set worktree.useRelativePaths in mnt-workspaces/{r}; worktrees will not resolve in the container{reason}"),
+                format!(
+                    "run 'git -C {} config worktree.useRelativePaths true'",
+                    sh_word(&format!("{}/{r}", self.ws_dir()))
+                ),
+            );
         }
         Ok(())
     }
@@ -357,19 +357,24 @@ impl App {
             let name = format!("user.{key}");
             if value.is_empty() {
                 // RV-10: no old value stays; Git exits 5 when it was not set
-                let code = self.agent_git(&["config", "--global", "--unset-all", &name])?;
-                if code != 0 && code != 5 {
+                let o = self.agent_git(&["config", "--global", "--unset-all", &name])?;
+                if o.code != 0 && o.code != 5 {
                     self.ui.warn(
-                        format!("could not remove {name} from the agent"),
+                        format!("could not remove {name} from the agent{}", why(&o)),
                         again.clone(),
                     );
                 }
-            } else if self.agent_git(&["config", "--global", &name, &value])? == 0 {
+                continue;
+            }
+            let o = self.agent_git(&["config", "--global", &name, &value])?;
+            if o.code == 0 {
                 set = true;
             } else {
                 failed = true;
-                self.ui
-                    .warn(format!("could not set {name} in the agent"), again.clone());
+                self.ui.warn(
+                    format!("could not set {name} in the agent{}", why(&o)),
+                    again.clone(),
+                );
             }
         }
         if set && !failed {

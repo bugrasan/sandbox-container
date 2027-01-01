@@ -436,6 +436,8 @@ assert_tty_columns() {
 #                       proves its runtime
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
 #                       podman exec
+#   STUB_EXEC_ERR       what podman exec prints on stderr
+#   STUB_EXEC_RUN       the command that podman exec runs instead
 #   STUB_PARSE_RC       status of `squid -k parse`
 #   STUB_NO_MODE        the proxy image has no /config/mode.conf
 #   STUB_HOLD           words of hold points (create, start, stop); the stub
@@ -797,6 +799,9 @@ case $sub in
       [ -z "${STUB_SCRIPT_ERR-}" ] || { printf '%s\n' "$STUB_SCRIPT_ERR" >&2; exit 1; }
       exit 0
     fi
+    # shellcheck disable=SC2086
+    [ -z "${STUB_EXEC_RUN-}" ] || exec $STUB_EXEC_RUN
+    [ -z "${STUB_EXEC_ERR-}" ] || printf '%s\n' "$STUB_EXEC_ERR" >&2
     printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
     exit "${STUB_EXEC_RC:-0}" ;;
   *) echo "stub: podman $sub is not known" >&2; exit 98 ;;

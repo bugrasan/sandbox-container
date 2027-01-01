@@ -554,6 +554,36 @@ calls() {
   [[ "$output" == *"warning: could not check Git in the agent"* ]]
 }
 
+@test "pm: git in the agent that does not end is only a warning, silent or not" {
+  git_at_least 2.48 || skip "needs a host Git 2.48 or later"
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
+  git -C "$WS/demo" config --unset worktree.useRelativePaths
+  export SBXCTR_TEST_AGENT_TIME=1
+  local cmd again start text
+  for cmd in "tail -f /dev/null" yes; do
+    start=$SECONDS
+    STUB_EXEC_RUN=$cmd run -0 --separate-stderr "$SCRIPT" up
+    # four commands with 1 s each
+    [ $((SECONDS - start)) -lt 20 ]
+    warned "could not check Git in the agent: 'git --version' did not end in the agent within 1s" \
+      "run 'sbxctr exec git --version' to see why"
+    text="'git -C /workspaces/demo config worktree.useRelativePaths true' did not end in the agent within 1s"
+    warned "could not set worktree.useRelativePaths in mnt-workspaces/demo; worktrees will not resolve in the container: $text" \
+      "run 'git -C $WS/demo config worktree.useRelativePaths true'"
+    again="run 'sbxctr up' again"
+    warned "could not set user.name in the agent: 'git config --global user.name bot' did not end in the agent within 1s" "$again"
+    warned "could not remove user.email from the agent: 'git config --global --unset-all user.email' did not end in the agent within 1s" "$again"
+    [[ $output != *'git identity Set'* ]]
+  done
+}
+
+@test "pm: a warning has the last message of git in the agent, without its control characters" {
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
+  STUB_EXEC_RC=1 STUB_EXEC_ERR=$'first\nno \e[31mlock' run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'warning: could not set user.name in the agent: no ?[31mlock'* ]]
+  [[ $stderr != *first* ]]
+}
+
 # --- pm proxy-restart ---
 
 @test "V7-17 pm: proxy-restart checks the Squid files, then makes only the proxy new" {
