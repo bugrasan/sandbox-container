@@ -225,6 +225,13 @@ pub const KEYS: &[Key] = {
             "file with the allowed hosts, one per line, instead of allowed_hosts",
         ),
         key(
+            "allow_all_hosts",
+            Both,
+            "proxy",
+            "false",
+            "open all public hosts on all ports, HTTPS only, for everything in the agent: true or false",
+        ),
+        key(
             "squid_file",
             Both,
             "proxy",
@@ -310,7 +317,8 @@ impl Key {
     /// Keys for which a wrong value ends the command, as their default can open
     /// more than the user wants, or drops a mount
     fn is_strict(&self) -> bool {
-        self.is_list() || self.is_file() || ["mode", "isolation"].contains(&self.name)
+        let words = ["mode", "isolation", "allow_all_hosts"];
+        self.is_list() || self.is_file() || words.contains(&self.name)
     }
 
     /// Keys that hold a list; its value is one item per line
@@ -323,7 +331,7 @@ impl Key {
     pub fn env_name(&self) -> Option<String> {
         let (name, sec) = (self.name.to_uppercase(), self.section.to_uppercase());
         match self.name {
-            "name" | "mounts" | "allowed_hosts" => None,
+            "name" | "mounts" | "allowed_hosts" | "allow_all_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
             "pull_policy" | "working_dir" | "mode" | "isolation" | "vm_memory" | "vm_cpus" => {
                 Some(format!("SBXCTR_{sec}_{name}"))

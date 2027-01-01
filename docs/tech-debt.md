@@ -197,3 +197,12 @@ These cases are judged too rare for more code:
 - Possible fix: a way from Squid to the output of the container in the proxy image, for example a program of its own that gets the lines, so that `podman logs` works in a microVM too
 - Workaround: `sbxctr proxy-restart`, or the proxy in a container or in gVisor
 - Decision: [AD-107](arch-decisions.md#ad-107--a-microvm-as-a-choice-for-agent-and-proxy)
+
+## TD-28 – a name can change its address between the check of Squid and its connection
+
+- Squid checks the address of a host at `CONNECT`, and connects when the TLS greeting of the agent arrives. An agent that waits until the DNS answer is too old, with a name whose server belongs to an attacker, could get a connection to a private address. This follows from how Squid keeps DNS answers; it is not tried out
+- With an open proxy (AD-112), the agent can use any name; else only one of the allowed hosts
+- Impact: low. Squid passes on a request only after the server showed a valid certificate for the name, which a server of the LAN does not have. So the agent can learn whether a TLS server answers at an address, and gets no data from it
+- SSVC: Exploitation none, Automatable no, Technical Impact partial, Mission and Well-Being Impact low → track; CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:C/C:L/I:N/A:N
+- Possible fix: a firewall rule in the network of the proxy against private addresses
+- Decision: [AD-112](arch-decisions.md#ad-112--the-proxy-can-be-opened-for-all-public-hosts)

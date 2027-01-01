@@ -6,7 +6,7 @@
 #   bats tests/live/squid-conf.bats
 # SBX_PROXY_IMAGE: test the files of this checkout in this image; default a
 # build of images/proxy/Dockerfile
-# shellcheck disable=SC2030,SC2031
+# shellcheck disable=SC2016,SC2030,SC2031
 
 bats_require_minimum_version 1.5.0
 
@@ -115,6 +115,7 @@ start_proxy() {
     [ -e "$conf" ] || conf=$SRC/images/proxy/squid.conf
     [ -e "$hosts" ] || hosts=$SRC/images/proxy/allowed-hosts
     mounts+=(-v "$SRC/images/proxy/ERR_SBX_NO_CREDENTIAL:/usr/share/squid/errors/templates/ERR_SBX_NO_CREDENTIAL:ro")
+    [[ $* == */config/mode.conf* ]] || mounts+=(-v "$SRC/images/proxy/mode.conf:/config/mode.conf:ro")
     # a test with credentials mounts its own list
     [[ $* == */config/credential-hosts* ]] ||
       mounts+=(-v "$SRC/images/proxy/credential-hosts:/config/credential-hosts:ro")
@@ -349,7 +350,7 @@ use_credentials() {
   mkdir "$CREDENTIALS"
   printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/credential-hosts"
   start_proxy -v "$CREDENTIALS:/run/credentials:ro" \
-    -v "$BATS_TEST_TMPDIR/credential-hosts:/config/credential-hosts:ro"
+    -v "$BATS_TEST_TMPDIR/credential-hosts:/config/credential-hosts:ro" "${OPEN[@]}"
 }
 
 # give_credentials <line>...: in the format of proxy-credential
@@ -360,6 +361,15 @@ give_credentials() {
 }
 
 LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
+OPEN=()
+
+# open_mode: sets OPEN, the options for an open proxy, with the file that sbxctr
+# writes (src/proxy.rs). ok.test is the only host of the list
+open_mode() {
+  echo ok.test >"$HOSTS"
+  echo 'acl open any-of all' >"$BATS_TEST_TMPDIR/mode.conf"
+  OPEN=(-v "$BATS_TEST_TMPDIR/mode.conf:/config/mode.conf:ro")
+}
 
 @test "AD-102 without a credential, the request ends in the proxy, with a clear message" {
   use_credentials ok.test
@@ -431,5 +441,119 @@ LOGINS=(-H 'Authorization: Bearer client' -H 'X-Api-Key: client')
   curl -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" \
     "$credential/one" --next -sS -k --max-time 20 --noproxy '' -x "http://$ADDRESS" -H 'Host: denied.test' "$credential/two" || true
   [[ $(got ok "/$PROXY/one") == *'Bearer dummy'* ]]
+  run ! grep -F dummy <<<"$(podman logs "$ID.other" 2>&1)"
+}
+
+# raw <url>: asks the proxy for a URL without CONNECT, which curl never does for https
+raw() {
+  timeout 10 bash -c 'exec 3<>"/dev/tcp/${1%:*}/${1##*:}"
+    printf "GET %s HTTP/1.1\r\nHost: x.test\r\nConnection: close\r\n\r\n" "$2" >&3; cat <&3' - "$ADDRESS" "$1"
+}
+
+@test "AD-112 an open proxy reaches all public hosts on all ports, with HTTPS only" {
+  open_mode
+  start_proxy "${OPEN[@]}"
+  run ! grep -E 'WARNING|ERROR|FATAL' <<<"$(podman logs "$PROXY" 2>&1 | grep -v 'WARNING: no_suid: ')"
+  reached ok.test
+  reached denied.test
+  run -0 get "https://denied.test:8443/$PROXY/port"
+  [[ $(got other "/$PROXY/port") == *'"port": 8443'* ]]
+  refused "http://denied.test/$PROXY/plain"
+  refused "http://denied.test:443/$PROXY/plain"
+  # without TLS in a tunnel; the server is there, and answers the other stub
+  podman exec -d "$ID.other" python3 -m http.server -d /certs 8080
+  local i
+  for ((i = 0; i < 50; i++)); do
+    ! podman exec "$ID.ok" wget -q -O /dev/null http://denied.test:8080/ 2>/dev/null || break
+    sleep 0.1
+  done
+  ((i < 50))
+  refused "http://denied.test:8080/"
+  run get "http://denied.test:8080/" --proxytunnel
+  [[ $output != *'Directory listing'* && $output != *' 200 '* ]] || { echo "$output" >&2; return 1; }
+  # a server with a wrong certificate
+  run -0 get "https://forged.test/$PROXY" -k
+  [[ $output == *' 503 '*ERR_SECURE_CONNECT_FAIL* ]]
+  [ -z "$(got other "/$PROXY/plain")$(got forged "/$PROXY")" ]
+  # the log has every request
+  wait_log "$PROXY" "GET https://denied.test/$PROXY"
+  wait_log "$PROXY" "GET https://denied.test:8443/$PROXY/port"
+  wait_log "$PROXY" 'TCP_DENIED/403 .* GET http://denied.test:8080/'
+  wait_log "$PROXY" 'CONNECT denied.test:8080'
+}
+
+@test "AD-112 an open proxy still refuses private addresses, TRACE, a second CONNECT, and its own pages" {
+  open_mode
+  start_proxy "${OPEN[@]}"
+  local lan h name
+  lan=$(podman inspect -f "{{(index .NetworkSettings.Networks \"$ID.lan\").IPAddress}}" "$ID.lan")
+  for h in lan.test lan.test:8443 "$lan" "[::ffff:$lan]" 127.0.0.1:3128 2130706433 0x7f.1 '[::1]' \
+    169.254.169.254 169.254.1.2 192.168.1.1; do
+    refused "https://$h/$PROXY/private" -k
+  done
+  [ -z "$(got lan "/$PROXY/private")" ]
+  refused "https://denied.test/$PROXY/trace" -X TRACE
+  {
+    printf 'CONNECT denied.test:443 HTTP/1.1\r\nHost: denied.test:443\r\n\r\n'
+    sleep 1
+  } | timeout 20 openssl s_client -quiet -verify_quiet -CAfile "$CERTS/proxy.pem" \
+    -proxy "$ADDRESS" -connect wide.test:443 -servername wide.test >"$BATS_TEST_TMPDIR/answer" 2>&1 || true
+  grep -q ' 403 ' "$BATS_TEST_TMPDIR/answer"
+  # the lists of Squid name the requests of the other projects
+  name=$(podman exec "$PROXY" cat /etc/hostname)
+  for h in "$name" 127.0.0.1 localhost denied.test; do
+    run raw "https://$h:3128/squid-internal-mgr/active_requests"
+    [[ $output == *'HTTP/1.1 403 '* ]] || { echo "$h: $output" >&2; return 1; }
+  done
+  refused "https://denied.test:3128/squid-internal-mgr/active_requests" --connect-to denied.test:3128:denied.test:443
+}
+
+@test "AD-112 in an open proxy, a login of the agent passes, except to a host with a credential" {
+  open_mode
+  use_credentials ok.test
+  local credential=https://ok.test/$PROXY other=https://denied.test/$PROXY
+  refused "$credential/none" "${LOGINS[@]}"
+  give_credentials 'ok.test Authorization: Bearer dummy'
+  run -0 get "$other/own" "${LOGINS[@]}"
+  run got other "/$PROXY/own"
+  [[ $output == *'["Authorization", "Bearer client"]'* && $output == *'["X-Api-Key", "client"]'* ]]
+  for h in ok.test ok.test.; do
+    get "https://$h/$PROXY/user" -k "${LOGINS[@]}"
+  done
+  run got ok "/$PROXY/user"
+  [[ $output == *'["Authorization", "Bearer dummy"]'* && $output != *client* ]]
+  # no login on another port, whichever of the two names it
+  local to_8443=(--connect-to ok.test:443:ok.test:8443) to_443=(--connect-to ok.test:8443:ok.test:443)
+  run -0 get "https://ok.test:8443/$PROXY/port" "${LOGINS[@]}"
+  [[ $output == *'stub answer'* ]]
+  get "$credential/port" "${to_8443[@]}" "${LOGINS[@]}"
+  get "https://ok.test:8443/$PROXY/port" "${to_443[@]}" "${LOGINS[@]}"
+  # the tunnel leads to the host with the credential, and the request names another
+  get "$credential/host" -H 'Host: denied.test' "${LOGINS[@]}"
+  get "$other/host" -k --connect-to denied.test:443:ok.test:443 "${LOGINS[@]}"
+  run got ok "/$PROXY/port"
+  [ -n "$output" ]
+  run ! grep -E 'client|dummy' <<<"$output$(got ok "/$PROXY/host")"
+}
+
+@test "AD-112 in an open proxy, no name sends the credential to another host" {
+  open_mode
+  use_credentials ok.test
+  give_credentials 'ok.test Authorization: Bearer dummy'
+  local other=https://denied.test/$PROXY credential=https://ok.test/$PROXY
+  local to_other=(--connect-to ok.test:443:denied.test:443)
+  reached denied.test
+  get "$other/host" -k -H 'Host: ok.test' || true
+  get "$credential/connect" -k "${to_other[@]}" || true
+  get "$credential/connect-host" -k "${to_other[@]}" -H 'Host: denied.test' || true
+  get "$other/url" -k --request-target "$credential/url" || true
+  get "$other/first" -k "$credential/second" || true
+  get "http://ok.test/$PROXY/plain" || true
+  get "http://ok.test/$PROXY/plain" --proxytunnel || true
+  # no tunnel at all: the proxy makes the TLS connection itself
+  run raw "https://ok.test/$PROXY/no-tunnel"
+  [[ $output == *'HTTP/1.1 403 '* ]]
+  [[ $(got ok "/$PROXY/second") == *'Bearer dummy'* ]]
+  [ -z "$(got ok "/$PROXY/no-tunnel")$(got ok "/$PROXY/plain")" ]
   run ! grep -F dummy <<<"$(podman logs "$ID.other" 2>&1)"
 }
