@@ -130,7 +130,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Run `sbxctr down` and `sbxctr up` in each project: the next `up` makes a new CA, but a running container still has the deleted files (AD-98)
 
 **How do I open up the proxy, and what does it cost?**
-- There is no key for it: write an own `squid_file` (`INSTRUCTIONS.md`, section 9) and remove `http_access deny !allowed`; keep `http_access deny private`
+- For now: `sbxctr proxy-restart --allow-all-hosts`; for good: `allow_all_hosts = true` in `[proxy]` (AD-112; `INSTRUCTIONS.md`, section 9)
 - Cost: the agent can send data to any public host, so a prompt injection can leak code and secrets
 
 **Why do diffs go from the current file to the new result?**

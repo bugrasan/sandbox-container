@@ -210,9 +210,9 @@ pub enum RunCmd {
     Down(DownArgs),
     #[command(
         about = "Check squid.conf with squid and restart the proxy.",
-        override_usage = ""
+        override_usage = "[--allow-all-hosts]"
     )]
-    ProxyRestart(Common),
+    ProxyRestart(ProxyRestartArgs),
 }
 
 /// OUT-04: every command except help, dk, and exec
@@ -467,6 +467,14 @@ pub struct UpArgs {
     pub allow_proxy_restart: bool,
     #[arg(long, help = "pull a newer image for the shared proxy")]
     pub allow_proxy_pull: bool,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(Args)]
+pub struct ProxyRestartArgs {
+    #[arg(long, help = "open all public hosts until the proxy stops")]
+    pub allow_all_hosts: bool,
     #[command(flatten)]
     common: Common,
 }

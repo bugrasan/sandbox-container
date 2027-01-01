@@ -37,6 +37,7 @@ The folder name does not have to match it, so you can move or rename the folder.
     ├── IMAGES.lock            # image digests
     ├── allowed-hosts          # made from allowed_hosts for the proxy
     ├── squid-in-use.conf      # copy of squid_file for the proxy
+    ├── mode.conf              # only for an open proxy (allow_all_hosts)
     ├── credential-hosts       # made from the enabled credentials for the proxy
     └── credentials/, credentials.age   # of a project with mode = "dedicated"
 ```
@@ -64,6 +65,7 @@ sandbox-container/
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
 | `sbx-local/allowed-hosts`, the open hosts; for the shared proxy in `~/.config/sbxctr/proxy/`, as the next one | `/config/allowed-hosts` in `proxy`, read-only |
 | `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
+| `sbx-local/mode.conf`, for an open proxy | `/config/mode.conf` in `proxy`, read-only |
 | `sbx-local/credential-hosts`, only with an enabled credential | `/config/credential-hosts` in `proxy`, read-only |
 | the volume `<name>.proxy.credentials`, in memory, only with an enabled credential | `/run/credentials` in `proxy`, read-only |
 
@@ -165,7 +167,7 @@ The section of a key says its scope:
 - `[agent] mounts` is a list of `"<source>:<target>[:<mode>]"`: a path in `mnt-home/`, a path below `/home/vscode`, and optionally `ro`, `z`, or `Z`
 - `[agent] git_author` (`none`, `host`, or `app`; default `none`) sets the Git identity of the agent (`INSTRUCTIONS.md`, "Git identity of the agent")
 - Every key lives in exactly one section; an unknown key or section is a warning, and it is skipped
-- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_RUNTIME`; a key in several sections, and `working_dir`, add the section, for example `SBXCTR_AGENT_PULL_POLICY` and `SBXCTR_AGENT_WORKING_DIR`; `name`, `mounts`, and `allowed_hosts` have none
+- The env name is `SBXCTR_<KEY>`, for example `SBXCTR_RUNTIME`; a key in several sections, and `working_dir`, add the section, for example `SBXCTR_AGENT_PULL_POLICY` and `SBXCTR_AGENT_WORKING_DIR`; `name`, `mounts`, `allowed_hosts`, and `allow_all_hosts` have none
 - `runtime` (`podman` or `docker`, default `podman`) picks the runtime of the top-level commands; `docker` is not implemented yet
 
 `sbxctr config gen --user` writes the user file with every section and key commented out, its default, and a one-line explanation; add `--dry-run` to print it, `--diff` to compare, or `--force` to replace an existing file and keep a backup `<file>.bak-<UTC time>`.
@@ -178,6 +180,7 @@ Open hosts for the agent; without that, it reaches none:
 - Credential files open hosts, with or without a login: `sbxctr cred install` lists them, and, for example, `sbxctr cred install npm-no-cred` and `sbxctr up` open npm. `--contrib` has those of the community
 - For other hosts, set `allowed_hosts = ["example.com", ".example.org"]` in `[proxy]` of `~/.config/sbxctr/config.toml`, then run `sbxctr up`; it applies to all projects
 - For a list of one project, set it in `sbxctr.toml` together with `mode = "dedicated"`; the project then gets a proxy of its own
+- For all public hosts, with HTTPS only: `sbxctr proxy-restart --allow-all-hosts` for now, or `allow_all_hosts = true` in `[proxy]`. The agent can then send data to any host
 - For own Squid rules, set `squid_file` to a `squid.conf` of your own
 - Details: `INSTRUCTIONS.md`, sections 8 and 9
 

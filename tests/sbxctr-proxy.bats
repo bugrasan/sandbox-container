@@ -441,3 +441,145 @@ REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt" ]
   done
   no_change
 }
+
+# --- the open proxy (AD-112) ---
+
+OPEN='the proxy is open: the agent reaches all public hosts'
+
+# open_label: the label that says whether the proxy is open, and until when
+open_label() { created_opt proxy label | sed -n 's/^sbxctr\.open=//p'; }
+
+@test "AD-112 allow_all_hosts opens the proxy, and each up, start, ps, and proxy-restart warns" {
+  local cmd
+  write_proj '[proxy]' 'allow_all_hosts = true'
+  accepted
+  shown allow_all_hosts true project
+  for cmd in up up start ps proxy-restart; do
+    : >"$STUB_LOG"
+    run -0 --separate-stderr "$SCRIPT" $cmd
+    warned "$OPEN" "to close it, remove allow_all_hosts from [proxy], and run 'sbxctr proxy-restart'"
+    [[ $cmd != ps ]] || no_change
+  done
+  [ "$(open_label)" = always ]
+  [ "$(created_opt proxy restart)" = unless-stopped ]
+  proxy_mounts | grep -qx "type=bind,source=$DEMO/sbx-local/mode.conf,target=/config/mode.conf,ro"
+  [ "$(cat sbx-local/mode.conf)" = 'acl open any-of all' ]
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  no_change
+
+  # the file that is left does not open the next proxy
+  write_proj '[proxy]' 'allow_all_hosts = false'
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'is open'* ]]
+  [ -z "$(open_label)" ]
+  run ! grep mode.conf <<<"$(proxy_mounts)"
+  run -0 --separate-stderr "$SCRIPT" ps
+  [ -z "$stderr" ]
+}
+
+@test "AD-112 a wrong value of allow_all_hosts ends up, and does not count as false or true" {
+  local v
+  for v in '"yes"' 1 '"True"' '""'; do
+    write_proj '[proxy]' "allow_all_hosts = $v"
+    refused "[proxy] allow_all_hosts is '$(tr -d '"' <<<"$v")'"
+  done
+  for v in $'[proxy]\nallow_all_hosts = [true]' $'[agent]\nallow_all_hosts = true'; do
+    write_proj "$v"
+    : >"$STUB_LOG"
+    run -1 --separate-stderr "$SCRIPT" up
+    stderr_has_line "sbxctr: error: allow_all_hosts for [proxy] in $PROJFILE cannot be used"
+    no_change
+  done
+}
+
+@test "AD-112 the project decides about allow_all_hosts of the user file" {
+  write_conf '[proxy]' 'allow_all_hosts = true'
+  write_proj '[proxy]' 'allow_all_hosts = false'
+  "$SCRIPT" up
+  [ -z "$(open_label)" ]
+  write_proj '[proxy]'
+  "$SCRIPT" up
+  [ "$(open_label)" = always ]
+  # an own list or own rules of the project count, too
+  local key
+  for key in 'allowed_hosts = []' 'allowed_hosts_file = "hosts.txt"' 'squid_file = "my.conf"'; do
+    write_proj '[proxy]' "$key"
+    run -0 --separate-stderr "$SCRIPT" up
+    [[ $stderr != *'is open'* ]]
+    [ -z "$(open_label)" ]
+  done
+}
+
+@test "AD-112 an own squid_file cannot be opened" {
+  write_proj '[proxy]' 'allow_all_hosts = true' 'squid_file = "my.conf"'
+  refused 'allow_all_hosts and squid_file in [proxy] exclude each other, as sbxctr does not change your rules'
+  write_proj '[proxy]' 'squid_file = "my.conf"'
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  run -1 --separate-stderr "$SCRIPT" proxy-restart --allow-all-hosts
+  assert_error_hint "--allow-all-hosts does not work with squid_file $DEMO/my.conf, as sbxctr does not change your rules" \
+    'remove squid_file from [proxy], or open the hosts in your file'
+  no_change
+  # nor a new one in a proxy that is open now
+  write_proj '[proxy]'
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  write_proj '[proxy]' 'squid_file = "my.conf"'
+  : >"$STUB_LOG"
+  run -1 --separate-stderr "$SCRIPT" up
+  assert_error_hint "the proxy is open until it stops, and squid_file $DEMO/my.conf cannot change that" \
+    "run 'sbxctr proxy-restart' to use squid_file"
+  no_change
+}
+
+@test "AD-112 a proxy image without the open mode is refused before any change" {
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  STUB_NO_MODE=1 run -1 --separate-stderr "$SCRIPT" proxy-restart --allow-all-hosts
+  assert_error_hint 'the proxy image cannot open all hosts; the proxy is not changed' \
+    "run 'sbxctr update' to get version 2.5.0 or later"
+  no_change
+  [ ! -e sbx-local/mode.conf ] && [ ! -e sbx-local/mode.conf.new ]
+}
+
+@test "AD-112 proxy-restart --allow-all-hosts lasts until the next proxy-restart, and up keeps it" {
+  local hint="to close it, run 'sbxctr proxy-restart'"
+  "$SCRIPT" up
+  run -0 --separate-stderr "$SCRIPT" proxy-restart --allow-all-hosts
+  warned "$OPEN" "$hint"
+  [ "$(open_label)" = until-stop ]
+  # not after a reboot
+  [ "$(created_opt proxy restart)" = on-failure ]
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  warned "$OPEN" "$hint"
+  no_change
+  # a proxy that is new for another reason stays open too
+  write_proj '[proxy]' 'allowed_hosts = ["b.org"]'
+  run -0 --separate-stderr "$SCRIPT" up
+  warned "$OPEN" "$hint"
+  grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+  [ "$(open_label)" = until-stop ]
+  run -0 --separate-stderr "$SCRIPT" proxy-restart
+  [[ $stderr != *'is open'* ]]
+  [ -z "$(open_label)" ]
+}
+
+@test "AD-112 a proxy that was open until it stopped does not start again" {
+  "$SCRIPT" up
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  "$SCRIPT" stop
+  run -0 --separate-stderr "$SCRIPT" ps
+  [ -z "$stderr" ]
+  : >"$STUB_LOG"
+  run -1 --separate-stderr "$SCRIPT" start
+  assert_error_hint 'container demo.proxy was open for all hosts only until it stopped' "run 'sbxctr up' for a new one"
+  no_change
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'is open'* ]]
+  [ -z "$(open_label)" ]
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  "$SCRIPT" down
+  "$SCRIPT" up
+  [ -z "$(open_label)" ]
+}

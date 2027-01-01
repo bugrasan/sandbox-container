@@ -19,13 +19,13 @@ COPY --chmod=0755 images/proxy/proxy-start images/proxy/proxy-credential /usr/lo
 # The whole setup (AD-99); sbxctr mounts single files over it. The folder comes
 # first: Docker's builder would give a new one the mode of the files
 RUN mkdir -m 0755 /config
-COPY --chmod=0644 images/proxy/squid.conf images/proxy/allowed-hosts images/proxy/credential-hosts /config/
+COPY --chmod=0644 images/proxy/squid.conf images/proxy/mode.conf images/proxy/allowed-hosts images/proxy/credential-hosts /config/
 # The answer for a host without a credential (deny_info in squid.conf)
 COPY --chmod=0644 images/proxy/ERR_SBX_NO_CREDENTIAL /usr/share/squid/errors/templates/
 
 USER 13:13
 # Fail the build if Squid cannot read its files
-RUN [ -r /config/squid.conf ] && [ -r /config/allowed-hosts ] && [ -r /config/credential-hosts ] \
+RUN [ -r /config/squid.conf ] && [ -r /config/mode.conf ] && [ -r /config/allowed-hosts ] && [ -r /config/credential-hosts ] \
     && [ -r /usr/share/squid/errors/templates/ERR_SBX_NO_CREDENTIAL ]
 # CMD, not ENTRYPOINT: `proxy-restart` runs its own command
 CMD ["proxy-start"]

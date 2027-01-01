@@ -31,6 +31,9 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - With an agent image that has `sshd`, `exec` and the scripts of credential files work too, over SSH, without a port on the host (AD-110); no published image has it yet
 - `up --allow-proxy-restart` and `up --allow-proxy-pull` answer the two questions about the shared proxy in advance, for example in scripts (AD-106)
 - `[proxy] allowed_hosts` opens hosts for the agent; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
+- The proxy can be opened for all public hosts, on all ports and with HTTPS only (AD-112, proxy image 2.5.0): `proxy-restart --allow-all-hosts` until the next `proxy-restart` or until the proxy stops, `allow_all_hosts = true` in `[proxy]` for good
+  - Private addresses, and so the host and the LAN, stay closed; `up`, `start`, `ps`, and `proxy-restart` warn while it is open
+  - A login that the agent makes itself passes then, except to the hosts of your credentials
 - The proxy adds your credentials to the requests of the agent, which has only dummies; there are files for a Claude subscription, a Claude API key, `git` with GitHub, and `gh` (AD-102, AD-104)
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
   - `up`, `start`, and `proxy-restart` ask for the passphrase and send the credentials to the proxy, where they are only in memory

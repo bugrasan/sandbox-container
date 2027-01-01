@@ -25,8 +25,8 @@ Every command that needs a project finds it from the current folder: the first f
 
 Then run `sbxctr up`.
 
-There is no setting that allows every host.
-Who needs that writes an own Squid file (section 9, "Own Squid file"); with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets.
+All public hosts at once, for now or for good: section 9, "Open all hosts".
+With an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets.
 
 ## 1. Set defaults (optional)
 
@@ -83,6 +83,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | `proxy` | user, project | empty | List of the hosts that the agent may reach, besides those of the enabled credential files (section 9) |
 | `allowed_hosts_file` | `proxy` | user, project | empty | File with the allowed hosts, instead of `allowed_hosts` (section 9) |
+| `allow_all_hosts` | `proxy` | user, project | `false` | `true` opens all public hosts on all ports, HTTPS only (section 9, "Open all hosts") |
 | `squid_file` | `proxy` | user, project | empty | Own `squid.conf` instead of the one of the proxy image (section 9) |
 | `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files; `sbx-local/credentials/` for a project with its own proxy (section 8) |
 | `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials; `sbx-local/credentials.age` for a project with its own proxy (section 8) |
@@ -95,7 +96,7 @@ File scope:
 - `[project] name`, `[agent] working_dir`, and `[agent] mounts` read only from `sbxctr.toml`
 - Every other key reads from both files
 - A project-only key in the user file prints `<file>:<n>: '<key>' is a project setting; put it in the sbxctr.toml of the project` and is skipped
-- An environment variable overrides a key in both files; `name`, `mounts`, and `allowed_hosts` have none
+- An environment variable overrides a key in both files; `name`, `mounts`, `allowed_hosts`, and `allow_all_hosts` have none
 - `aliases` replaces `complete_names`: `complete_names` is an unknown key, and `SBXCTR_COMPLETE_NAMES` is no longer read
 - `aliases` is one string with comma-separated items: `aliases = "sc,sbx"`; `mounts` and `allowed_hosts` are TOML lists
 
@@ -675,6 +676,7 @@ It writes nothing.
 | `sbxctr pm down` | Stop and remove the containers and their networks; the shared proxy goes with the last project |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
 | `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new; the shared one for all projects at once |
+| `sbxctr pm proxy-restart --allow-all-hosts` | The same, and open all public hosts until the next `proxy-restart` or until the proxy stops (section 9, "Open all hosts") |
 
 - `sbxctr` runs the program `podman` and finds the containers of a project by their label `sbxctr.project`
 - `up` keeps a container whose settings and image did not change, also when it is stopped; it makes any other one new, and the files that are only inside it are lost (`keep` copies them out first)
@@ -1014,7 +1016,7 @@ Read the proxy log with `podman logs sbxctr.shared.proxy`; it shows the requests
 
 A credential file opens hosts for the agent, most of them with a login.
 The agent never gets the secret: it sees a dummy at most, and the proxy puts the real login into each request.
-The proxy also removes every login that the agent sends itself, for all hosts.
+The proxy also removes every login that the agent sends itself, for all hosts; an open proxy does so only for the hosts with a credential (section 9, "Open all hosts").
 
 `sbxctr cred install` fetches them from the folder `credentials/` of this repository with `git`.
 Until version 11 is on the branch `main`, name the branch first, in `~/.config/sbxctr/config.toml`:
@@ -1277,11 +1279,30 @@ Apply a change with `sbxctr up`, which makes only the proxy new; the agents keep
 `sbxctr` first checks each entry, then lets Squid check its files in a container without network; on an error, the running proxy stays as it is.
 
 What the proxy refuses, also for an allowed host:
-- ports other than 443, and requests without TLS
+- ports other than 443 (an open proxy allows them), and requests without TLS
 - private, loopback, and link-local addresses, so the agent does not reach your computer or your LAN; for a host in the LAN you need an own Squid file
 
 The proxy decrypts the traffic with the CA of `sbxctr`.
 A tool that accepts only the certificate of its vendor, or that needs HTTP/2, fails.
+
+### Open all hosts
+
+```bash
+sbxctr proxy-restart --allow-all-hosts   # for now
+sbxctr proxy-restart                     # close it again
+```
+
+For good, set `allow_all_hosts = true` in `[proxy]`, in the same files as `allowed_hosts`, then run `sbxctr up`. A project with a proxy and a list of its own ignores the key of the user file.
+
+**With an open proxy, the agent can send data to any public host.** A prompt injection, for example on a web page that it reads, can leak your code and your secrets.
+
+- Open are all public hosts on all ports, but only with HTTPS. Plain HTTP, SSH, and other protocols without TLS do not work
+- Private addresses stay closed, and so your computer, your LAN, and the other agents. But a computer with a public address, such as a rented server, counts as a public host there
+- The shared proxy is open for the agents of **all** projects
+- `up`, `start`, `ps`, and `proxy-restart` warn each time while the proxy is open. The log still has every request (`podman logs sbxctr.shared.proxy`)
+- The option lasts until the next `proxy-restart` without it, or until the proxy stops: with `stop`, `down`, the last agent, or a reboot. An `up` keeps it, also that of another project. After a `stop`, `start` does not work; run `sbxctr up`
+- A login that the agent makes itself, in the headers `Authorization` and `X-Api-Key`, works then. The hosts of your enabled credentials still get your login only, and only on port 443
+- It needs the proxy image 2.5.0 or later, and does not work with `squid_file`
 
 ### Own Squid file
 
