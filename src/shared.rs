@@ -13,7 +13,7 @@ use crate::config::{KEYS, user_config_path};
 use crate::container::{AGENT, Found, Owner, PROXY, ROLE, Spec, networks_of, podman_out};
 use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::images::SharedImage;
-use crate::isolation::isolation_of;
+use crate::isolation::{Isolation, isolation_of};
 use crate::proxy::ProxyFiles;
 use crate::sys;
 use crate::ui::{Kind, Message, errln, wrap};
@@ -48,6 +48,7 @@ pub fn newer_text(image: &str, date: &str) -> String {
 /// The shared proxy as Podman shows it
 pub struct Shared {
     pub found: Found,
+    pub isolation: Isolation,
     /// The projects whose networks it has joined
     pub projects: Vec<String>,
 }
@@ -98,8 +99,9 @@ impl App {
             return Ok(None);
         };
         let end = format!(".{AGENT}");
-        let networks = match networks_of(&name()) {
-            Ok(n) => n,
+        let read = networks_of(&name()).and_then(|n| Ok((n, isolation_of(&name())?)));
+        let (networks, isolation) = match read {
+            Ok(r) => r,
             // without the lock: another command has just removed it
             Err(_) if !self.containers(&owner())?.contains_key(PROXY) => return Ok(None),
             Err(e) => return Err(e),
@@ -109,6 +111,7 @@ impl App {
             .filter_map(|n| n.strip_suffix(&end).map(String::from));
         Ok(Some(Shared {
             found,
+            isolation,
             projects: projects.collect(),
         }))
     }
@@ -233,7 +236,7 @@ impl App {
         let Some(old) = self.shared_proxy()? else {
             return Ok(false);
         };
-        let unfit = self.unfit(spec, &old)?;
+        let unfit = self.unfit(spec, &old);
         if unfit.is_none() && spec.is_up_to_date(&old.found, files) {
             return Ok(false);
         }
@@ -268,12 +271,12 @@ impl App {
 
     /// Why this project cannot use the shared proxy as it is, so that up cannot go on
     /// with the old one. In gVisor, it joins a network only at its start
-    pub fn unfit(&self, spec: &Spec, old: &Shared) -> Result<Option<&'static str>> {
-        if isolation_of(&name())? != spec.isolation {
-            return Ok(Some(OTHER_ISOLATION));
+    pub fn unfit(&self, spec: &Spec, old: &Shared) -> Option<&'static str> {
+        if old.isolation != spec.isolation {
+            return Some(OTHER_ISOLATION);
         }
         let later = spec.isolation.joins_while_running();
-        Ok((!later && !old.projects.contains(&self.name)).then_some(NO_JOIN))
+        (!later && !old.projects.contains(&self.name)).then_some(NO_JOIN)
     }
 
     /// Whether the up that follows a down has to make the shared proxy new while
@@ -282,12 +285,15 @@ impl App {
         if !self.is_shared() {
             return Ok(false);
         }
-        let others = self.shared_users()?.1;
+        let Some(old) = self.shared_proxy()? else {
+            return Ok(false);
+        };
+        let others = self.other_users(&old)?;
         if others.is_empty() {
             return Ok(false);
         }
         let wanted = self.isolation(PROXY)?;
-        let why = match isolation_of(&name())? == wanted {
+        let why = match old.isolation == wanted {
             false => OTHER_ISOLATION,
             true if !wanted.joins_while_running() => NO_JOIN,
             true => return Ok(false),

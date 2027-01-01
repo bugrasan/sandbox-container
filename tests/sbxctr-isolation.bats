@@ -149,6 +149,11 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   run -1 --separate-stderr "$SCRIPT" up
   [[ $stderr == *'error: demo.agent does not run in gvisor; it is stopped'* ]] || { echo "$stderr" >&2; return 1; }
   run ! running demo.agent
+  # no message says that it is stopped when it is not
+  STUB_FAIL=stop run -1 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'error: demo.agent runs without a proof of its isolation, and cannot be stopped: stub: stop failed'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"hint: end it with 'podman rm --force demo.agent'"* ]]
+  rm "$STUB_LOG.ctr/c/demo.agent/running"
   # one that ended at once is no wrong runtime
   STUB_PID=0 run -1 --separate-stderr "$SCRIPT" up
   [[ $stderr == *'error: demo.agent ended right after its start'* ]]
@@ -317,6 +322,8 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   run -1 --separate-stderr "$SCRIPT" keep f
   assert_error_hint 'podman cannot copy files out of demo.agent while it runs, as it is in gVisor' \
     "run 'sbxctr.sh stop', then the same command, then 'sbxctr.sh start'"
+  run -1 --separate-stderr "$SCRIPT" keep /tmp/f
+  [[ $stderr == *'a stop can delete files in /tmp; copy them to /workspaces first'* ]]
   run -1 --separate-stderr "$SCRIPT" keep --service proxy /tmp/log
   assert_error_hint "podman cannot copy files out of $SHARED while it runs, as it is in gVisor" \
     "see 'podman logs $SHARED'; its files in /tmp are gone after a stop"

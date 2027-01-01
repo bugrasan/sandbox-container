@@ -292,7 +292,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `up` and `start` prove a container that runs already in the same way. One start has no proof of its own: the one that gives the other agents a proxy again after Ctrl-C
 - IS-05 `start` refuses a container that was made with another isolation than the settings say: `[<service>] isolation has changed since <container> was made`, with the hint `run '<RUN> up'`, exit 1
 - IS-06 An agent in gVisor gets the variables of the enabled credentials when it is made, as `podman update` cannot change them; they are part of its settings (CT-03). `start` and `cred provision` stop when they differ: the hint names `up`
-- IS-07 `keep` refuses a container in gVisor that runs: `podman cannot copy files out of <container> while it runs, as it is in gVisor`; the hint names `stop` for the agent, and `podman logs` for a proxy
+- IS-07 `keep` refuses a container in gVisor that runs: `podman cannot copy files out of <container> while it runs, as it is in gVisor`; the hint names `stop` for the agent, `/workspaces` for its files in `/tmp`, which can be in memory, and `podman logs` for a proxy
 
 
 ## IV – walls (D20, AD-97)

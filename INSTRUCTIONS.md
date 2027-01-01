@@ -898,7 +898,7 @@ What is different in gVisor:
 
 - **The shared proxy cannot join the network of a new agent while it runs.** The first `up` of a project, and the first one after a `down`, therefore makes the proxy new, which interrupts the agents of other projects for up to 20 seconds. `up` asks first; without a terminal, or with "no", it stops with an error. `--allow-proxy-restart` allows it. `stop` and `start` keep the connection, so use them instead of `down` and `up` when other agents run
 - **Variables of a credential file** are set when the agent is made. When they change, the next `up` makes the agent new, and the files that are only inside it are lost
-- **`keep` needs a stopped agent:** run `sbxctr stop`, then `keep`, then `sbxctr start`. For a proxy, `podman logs` shows what it did; its files in `/tmp` are gone after a stop
+- **`keep` needs a stopped agent:** run `sbxctr stop`, then `keep`, then `sbxctr start`. Files in `/tmp` can be gone after the stop; copy them to `/workspaces` in the agent instead. For a proxy, `podman logs` shows what it did; its files in `/tmp` are gone after a stop
 - After a crash, or a reboot, the container stays stopped until `up` or `start`: Podman does not know the options that gVisor needs. For the same reason, `podman start` by hand fails
 - Programs that need special features of the kernel can fail, and programs that open many files are slower
 

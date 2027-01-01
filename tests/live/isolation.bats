@@ -191,7 +191,13 @@ closed_walls() {
   [ "$(cat "$T/$A"/sbx-keep/agent.*/home/vscode/f)" = kept ]
   sbx "$A" start
   [ "$(podman exec "$A.agent" cat /home/vscode/f) $(get "$A" "$URL")" = 'kept 200' ]
-  # a new CA restarts the proxy, which keeps its credentials
+}
+
+@test "AD-106 an agent in gVisor reaches a proxy that got a new CA" {
+  settings gvisor gvisor
+  sbx "$A" up
+  [ "$(get "$A" "$URL")" = 200 ]
+  # this restarts the proxy, which keeps its credentials
   "$SBXCTR" config ca --replace
   timeout 20 bash -c 'until podman healthcheck run "$1" >/dev/null 2>&1; do sleep 0.5; done' - "$SHARED"
   [ "$(podman exec "$A.agent" curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$URL")" = 200 ]

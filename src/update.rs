@@ -595,7 +595,9 @@ impl App {
             // the secrets are never kept
             let c = self.check_credentials()?;
             // the shared proxy keeps them while agents of other projects run
-            let stays = self.is_shared() && !self.shared_users()?.1.is_empty();
+            let stays = self.is_shared()
+                && !self.rt.allow_proxy_restart
+                && !self.shared_users()?.1.is_empty();
             self.prepare_credentials(&self.proxy_owner(), &c, stays)?;
             // CM-05: pm down takes the lock itself
             self.release_lock();

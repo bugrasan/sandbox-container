@@ -991,10 +991,7 @@ impl App {
             None if shared => None,
             None => own_proxy.as_ref(),
         };
-        let unfit = match &old {
-            Some(o) => self.unfit(&proxy, o)?,
-            None => None,
-        };
+        let unfit = old.as_ref().and_then(|o| self.unfit(&proxy, o));
         let same = unfit.is_none() && before.is_some_and(|f| proxy.is_up_to_date(f, files));
         let mut others = match &old {
             Some(o) if !same => self.other_users(o)?,
@@ -1069,7 +1066,7 @@ impl App {
             false => None,
         };
         let (others, unfit) = match &now {
-            Some(s) => (self.other_users(s)?, self.unfit(spec, s)?.is_some()),
+            Some(s) => (self.other_users(s)?, self.unfit(spec, s).is_some()),
             None => (Vec::new(), false),
         };
         let found = match shared {
@@ -1135,8 +1132,17 @@ impl App {
         if !found.contains_key(AGENT) {
             return Err(missing(&agent));
         }
-        for (role, name) in [(AGENT, &agent), (PROXY, &proxy)] {
-            if isolation::isolation_of(name)? != self.isolation(role)? {
+        let of_proxy = match self.is_shared() {
+            true => {
+                self.shared_proxy()?
+                    .ok_or_else(|| missing(&proxy))?
+                    .isolation
+            }
+            false => isolation::isolation_of(&proxy)?,
+        };
+        let of_agent = isolation::isolation_of(&agent)?;
+        for (role, name, made) in [(AGENT, &agent, of_agent), (PROXY, &proxy, of_proxy)] {
+            if made != self.isolation(role)? {
                 return Err(fail_hint(
                     format!("[{role}] isolation has changed since {name} was made"),
                     format!("run '{} up'", prog()),
@@ -1295,7 +1301,10 @@ impl App {
         if o.code != 0 {
             self.ui.warn(
                 "cannot list the running proxies; they still use the old CA",
-                "when podman works again, run 'podman restart <name>.proxy' for each",
+                format!(
+                    "when podman works again, run '{} config ca --replace' again",
+                    prog()
+                ),
             );
             return Ok(());
         }
@@ -1319,7 +1328,7 @@ impl App {
             Ok(()) => self.ui.ok(name, "Restarted", ""),
             Err(Error::Fail { msg, .. }) => self.ui.warn(
                 format!("{msg}; until it starts again, it cannot use the new CA"),
-                format!("run '{} up' in a project that uses it", prog()),
+                format!("run '{} proxy-restart' in a project that uses it", prog()),
             ),
             Err(e) => return Err(e),
         }

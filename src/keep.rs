@@ -377,6 +377,11 @@ impl App {
             return Err(fail_hint(
                 format!("podman cannot copy files out of {ctr} while it runs, as it is in gVisor"),
                 match service {
+                    // runsc puts a folder in memory there when it is empty in the image
+                    "agent" if paths.iter().any(|p| within(p, "/tmp")) => format!(
+                        "a stop can delete files in /tmp; copy them to /workspaces first, with '{} exec'",
+                        prog()
+                    ),
                     "agent" => format!(
                         "run '{0} stop', then the same command, then '{0} start'",
                         prog()

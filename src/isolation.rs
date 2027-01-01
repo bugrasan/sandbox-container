@@ -5,7 +5,7 @@ use std::process::Command;
 
 use crate::app::{App, prog};
 use crate::container::{AGENT, PROXY, podman, podman_out};
-use crate::error::{Result, fail_hint};
+use crate::error::{Error, Result, fail_hint};
 use crate::sys;
 use crate::ui::Message;
 
@@ -138,8 +138,16 @@ pub fn prove(container: &str) -> Result<()> {
 /// Stops a container after any error, also a signal: nothing may run with less than
 /// the user asked for, or without a proof
 fn stop_unless(container: &str, proven: Result<()>) -> Result<()> {
-    if proven.is_err() {
-        let _ = podman_out(["stop", "--time=0", container], "");
+    if proven.is_err()
+        && let Err(Error::Fail { msg, .. }) = podman_out(
+            ["stop", "--time=0", container],
+            &format!("{container} runs without a proof of its isolation, and cannot be stopped"),
+        )
+    {
+        return Err(fail_hint(
+            msg,
+            format!("end it with 'podman rm --force {container}'"),
+        ));
     }
     proven
 }
