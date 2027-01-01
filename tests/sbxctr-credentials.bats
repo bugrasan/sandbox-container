@@ -640,6 +640,65 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   run -0 "$SCRIPT" cred disable claude
 }
 
+@test "TK-25 cred cleanup removes dead links, and secrets without a file, after one question" {
+  own mine a.example.org
+  ln -s "$AVAILABLE/old.toml" "$AVAILABLE/lost.toml" "$ENABLED/"
+  # a file of yours that only the folder of the enabled ones has
+  cp "$AVAILABLE/mine.toml" "$ENABLED/local.toml"
+  seal '[claude]' 'secret = "one"' '[mine]' 'secret = "two"' '[local]' 'secret = "three"' \
+    '[old]' 'secret = "old-SECRET"' '[other]' 'user = "me"' 'secret = "other-SECRET"'
+  local before
+  before=$(cat "$AGE"; ls "$ENABLED")
+  run -1 --separate-stderr "$SCRIPT" cred cleanup </dev/null
+  [[ $stderr == *'error: no terminal for the question; nothing was changed'*"hint: run 'sbxctr cred cleanup --force'" ]]
+  [ "$(cat "$AGE"; ls "$ENABLED")" = "$before" ]
+  : >"$STUB_LOG"
+  answer n cred cleanup
+  [[ $output == *'lost Remove its dead link'*'old Remove its dead link, its secret'*'other Remove its secret'* ]] || { echo "$output" >&2; return 1; }
+  [[ $output != *SECRET* && $output != *'claude Remove'* && $output != *'mine Remove'* && $output != *'local Remove'* ]]
+  [ "$(asked)" = 1 ]
+  [ "$(cat "$AGE"; ls "$ENABLED")" = "$before" ]
+  : >"$STUB_LOG"
+  answer y cred cleanup
+  [ "$(grep -o 'y/N' <<<"$output" | wc -l)" -eq 1 ]
+  [ "$(asked)" = 1 ]
+  [ "$(ls "$ENABLED" | paste -sd' ')" = 'claude.toml local.toml' ]
+  [ "$(grep -o '^\[.*\]' "$AGE" | paste -sd' ')" = '[claude] [mine] [local]' ]
+  no_change
+  run -0 --separate-stderr "$SCRIPT" cred cleanup </dev/null
+  [ "$output" = 'credentials Unchanged nothing to remove' ]
+}
+
+@test "TK-25 cred cleanup needs age only with an age file, and keeps all when the folder is away" {
+  ln -s "$AVAILABLE/old.toml" "$ENABLED/"
+  mv "$AVAILABLE" "$TMP/away"
+  ln -s "$TMP/nowhere" "$AVAILABLE"
+  run -1 --separate-stderr "$SCRIPT" cred cleanup --force
+  [[ $stderr == *"error: $AVAILABLE leads to no folder; nothing was changed"* ]]
+  grep -q "$SECRET" "$AGE"
+  rm "$AVAILABLE"
+  mv "$TMP/away" "$AVAILABLE"
+  hide_command age
+  run -1 --separate-stderr "$SCRIPT" cred cleanup --force
+  [[ $stderr == *'age not found'* ]]
+  [ -L "$ENABLED/old.toml" ]
+  rm "$AGE"
+  run -0 --separate-stderr "$SCRIPT" cred cleanup --force
+  [ "$(ls "$ENABLED")" = claude.toml ]
+}
+
+@test "TK-25 cred cleanup takes the login out of the own proxy" {
+  "$SCRIPT" up
+  rm "$AVAILABLE/claude.toml"
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" cred cleanup --force </dev/null
+  [[ $stderr != *warning* ]]
+  grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+  [ ! -s "$VOLUME/files/credentials" ]
+  [ -z "$(ls "$ENABLED")" ]
+  [ ! -e "$AGE" ]
+}
+
 @test "TK-16 cred list shows all files, and --check what is stored" {
   own mine a.example.org
   own bad .example.org

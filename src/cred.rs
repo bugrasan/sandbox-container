@@ -1,6 +1,6 @@
 //! The commands of `cred`: which credential files are enabled, and their secrets in
 //! the age file (AD-102). They change only files, and up brings a change into the
-//! proxy; only disable makes a running proxy new itself
+//! proxy; only disable, and remove and cleanup through it, make a running proxy new
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -9,17 +9,17 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::age;
 use crate::app::{App, prog};
-use crate::cli::{CredCmd, CredListArgs, CredNamesArgs};
+use crate::cli::{CredCleanupArgs, CredCmd, CredListArgs, CredNamesArgs};
 use crate::container::{AGENT, Found, Kept, PROXY};
 use crate::credentials::{
-    Credentials, Held, Place, Secrets, is_secret, lines, parse, reserved, uses,
+    Credentials, Held, Place, Secrets, files_in, is_secret, lines, parse, reserved, uses,
 };
 use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::isolation::isolation_of;
 use crate::ssh::container_has_sshd;
 use crate::sys;
-use crate::ui::Kind;
+use crate::ui::{Kind, errln, wrap};
 
 /// The error for a name that no file has. It is not quoted, as it can be the secret:
 /// somebody forgot the name, and a token can look like one
@@ -108,6 +108,7 @@ impl App {
             CredCmd::Unset(a) => self.cred_unset(one_name(&a.args)?, &place),
             CredCmd::Enable(a) => self.cred_enable(a, &place),
             CredCmd::Disable(a) => self.disable(&known_all(&a.args, &place)?, a.yes, &place),
+            CredCmd::Cleanup(a) => self.cred_cleanup(a, &place),
             CredCmd::Provision(a) if a.args.is_empty() => self.cred_provision(None),
             CredCmd::Provision(a) => self.cred_provision(Some(known(&a.args, &place)?)),
         }
@@ -269,7 +270,12 @@ impl App {
     /// Removes secrets from the age file, and returns whether it had one of them
     pub fn forget(&mut self, names: &[&str], place: &Place) -> Result<bool> {
         let old = self.age_text(place)?;
-        let mut doc = document(place, &old)?;
+        self.forget_in(&old, names, place)
+    }
+
+    /// The same, when `old` is the text of the age file already
+    fn forget_in(&mut self, old: &str, names: &[&str], place: &Place) -> Result<bool> {
+        let mut doc = document(place, old)?;
         let file = &place.age_file;
         let gone: Vec<&str> = names
             .iter()
@@ -421,6 +427,110 @@ impl App {
         failed.and(done)
     }
 
+    /// Removes dead links, and secrets and logins whose credential file is gone
+    fn cred_cleanup(&mut self, a: &CredCleanupArgs, place: &Place) -> Result<()> {
+        let available = definitions::available();
+        if sys::exists(&available) && !sys::is_dir(&available) {
+            return Err(fail_hint(
+                format!("{available} leads to no folder; nothing was changed"),
+                "bring the folder back: without it, all secrets look unused",
+            ));
+        }
+        let link = |folder: &str, n: &str| format!("{folder}/{n}.toml");
+        let mut dead = definitions::names(&place.enabled);
+        dead.retain(|n| {
+            let link = link(&place.enabled, n);
+            sys::is_link(&link) && !sys::resolves(&link)
+        });
+        // a file of yours can also be in the folder of the enabled ones. Both places can
+        // have the same age file
+        let folders = [place.enabled.clone(), self.user_place().enabled];
+        let gone = |n: &String| {
+            !definitions::has(&available, n) && !folders.iter().any(|f| sys::resolves(link(f, n)))
+        };
+        // without an age file, age is not needed
+        let text = match sys::resolves(&place.age_file) {
+            true => self.age_text(place)?,
+            false => String::new(),
+        };
+        let secrets = parse(&place.age_file, &text)?.into_keys();
+        let secrets: Vec<String> = secrets.filter(gone).collect();
+        let mut used = self.files_of_proxy()?;
+        used.retain(|n| dead.contains(n) || gone(n));
+
+        let mut all = [dead.as_slice(), &secrets, &used].concat();
+        all.sort();
+        all.dedup();
+        if all.is_empty() {
+            self.ui.line(
+                Kind::Skip,
+                "credentials",
+                "Unchanged",
+                "nothing to remove",
+                "",
+            );
+            return Ok(());
+        }
+        if !a.force {
+            for n in &all {
+                let parts = [
+                    (&dead, "its dead link"),
+                    (&secrets, "its secret"),
+                    (&used, "its hosts in the running proxy"),
+                ];
+                let parts = parts.iter().filter(|(names, _)| names.contains(n));
+                let parts: Vec<&str> = parts.map(|(_, what)| *what).collect();
+                let shown = match definitions::is_name(n) {
+                    true => n.clone(),
+                    false => sys::quoted(n),
+                };
+                self.ui
+                    .line(Kind::Warn, &shown, "Remove", &parts.join(", "), "");
+            }
+            if !sys::stdin_is_tty() {
+                return Err(fail_hint(
+                    "no terminal for the question; nothing was changed",
+                    format!("run '{} cred cleanup --force'", prog()),
+                ));
+            }
+            self.ui.close_work();
+            let agents = match used.is_empty() {
+                true => Vec::new(),
+                false => self.proxy_agents()?,
+            };
+            if !agents.is_empty() {
+                let text = format!(
+                    "The running proxy is made new, which interrupts the agents of these projects for a short time: {}",
+                    agents.join(", ")
+                );
+                errln(&wrap(&text, self.ui.columns(), 0, false));
+            }
+            if !self.ui.confirm("Remove? [y/N] ")? {
+                return Ok(());
+            }
+        }
+        // first the login in the proxy: what follows can fail, as age asks
+        let out = all.iter().filter(|n| dead.contains(n) || used.contains(n));
+        let out: Vec<&str> = out.map(String::as_str).collect();
+        if !out.is_empty() {
+            self.disable(&out, true, place)?;
+        }
+        if !secrets.is_empty() {
+            let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+            self.forget_in(&text, &secrets, place)?;
+        }
+        Ok(())
+    }
+
+    /// The names of the files that the running proxy was made for
+    fn files_of_proxy(&mut self) -> Result<Vec<String>> {
+        if !sys::has("podman") || (!self.own_credentials() && !self.is_shared()) {
+            return Ok(Vec::new());
+        }
+        let running = self.running_proxy()?;
+        Ok(running.map_or_else(Vec::new, |f| files_in(&f.credentials)))
+    }
+
     /// The proxy that runs for the enabled files of this place
     fn running_proxy(&mut self) -> Result<Option<Found>> {
         if self.own_credentials() {
@@ -476,7 +586,20 @@ impl App {
             },
         };
         if stays {
-            let again = format!("run '{run} cred disable --yes {}'", used.join(" "));
+            // disable refuses a name without a file, and cleanup finds it
+            let place = self.credential_place();
+            let (known, gone): (Vec<&str>, Vec<&str>) = used.iter().partition(|n| {
+                definitions::has(&place.enabled, n)
+                    || definitions::has(&definitions::available(), n)
+            });
+            let mut again = Vec::new();
+            if !known.is_empty() {
+                again.push(format!("'{run} cred disable --yes {}'", known.join(" ")));
+            }
+            if !gone.is_empty() {
+                again.push(format!("'{run} cred cleanup --force'"));
+            }
+            let again = format!("run {}", again.join(" and "));
             self.ui.warn(
                 format!("the running proxy still uses {}", used.join(", ")),
                 match result {
@@ -499,11 +622,8 @@ impl App {
 
     /// The same, when the proxy runs and uses one of these files
     pub fn agents_of(&mut self, names: &[&str]) -> Result<Vec<String>> {
-        if !sys::has("podman") || (!self.own_credentials() && !self.is_shared()) {
-            return Ok(Vec::new());
-        }
-        let running = self.running_proxy()?;
-        match running.is_some_and(|f| names.iter().any(|n| uses(&f.credentials, n))) {
+        let used = self.files_of_proxy()?;
+        match names.iter().any(|n| used.iter().any(|u| u == n)) {
             true => self.proxy_agents(),
             false => Ok(Vec::new()),
         }

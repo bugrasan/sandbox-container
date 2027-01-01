@@ -179,6 +179,11 @@ pub enum CredCmd {
     )]
     Disable(CredNamesArgs),
     #[command(
+        about = "Remove dead links, and secrets whose credential file is gone.",
+        override_usage = "[--force]"
+    )]
+    Cleanup(CredCleanupArgs),
+    #[command(
         about = "Set the variables of the agent, and run the scripts there again.",
         override_usage = "[<credential>]"
     )]
@@ -439,6 +444,14 @@ pub struct CredNamesArgs {
     #[command(flatten)]
     pub con: Console,
     pub args: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct CredCleanupArgs {
+    #[arg(long, help = "go on without the question")]
+    pub force: bool,
+    #[command(flatten)]
+    common: Common,
 }
 
 #[derive(Args)]

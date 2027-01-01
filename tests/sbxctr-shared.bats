@@ -749,6 +749,32 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   no_change
 }
 
+@test "TK-25 cred cleanup asks once, and ends what cred disable left in the proxy" {
+  both
+  rm "$USERDIR/credentials.available"/{a,open}.toml
+  # the files are gone, so the hint names a command that works without them
+  run -0 --separate-stderr "$SCRIPT" cred disable a open </dev/null
+  [[ $stderr == *'warning: the running proxy still uses a, open'*"run 'sbxctr cred cleanup --force' when"* ]] || { echo "$stderr" >&2; return 1; }
+  answer n cred cleanup
+  [[ $output == *'a Remove its secret, its hosts in the running proxy'*'open Remove its hosts in the running proxy'* ]] || { echo "$output" >&2; return 1; }
+  [[ $(tr -s '\r\n ' ' ' <<<"$output") == *'for a short time: demo, shop'*'Remove? [y/N]'* ]]
+  no_change
+  run -0 --separate-stderr "$SCRIPT" cred cleanup --force </dev/null
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ "$(open)" = b.example.org ]
+  run ! grep -F '[a]' "$USERDIR/credentials.age"
+  grep -qF '[b]' "$USERDIR/credentials.age"
+  run -0 --separate-stderr "$SCRIPT" cred cleanup </dev/null
+  [[ $output == *'nothing to remove'* ]]
+}
+
+@test "TK-25 the hint after a question names both commands, when only one file is gone" {
+  both
+  rm "$USERDIR/credentials.available/a.toml"
+  run -0 --separate-stderr "$SCRIPT" cred disable a b </dev/null
+  [[ $stderr == *"run 'sbxctr cred disable --yes b' and 'sbxctr cred cleanup --force' when"* ]] || { echo "$stderr" >&2; return 1; }
+}
+
 @test "credentials that are lost while age asks are asked for again" {
   credentials
   "$SCRIPT" up

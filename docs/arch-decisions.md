@@ -1684,3 +1684,19 @@ Decision:
 
 Consequences:
 - `install --force` replaces the link `sbxctr` of version 10 by the file. The old `sbxctr.sh` and its completion stay, and the change notes tell the user to delete them
+
+## AD-113 – `cred cleanup` removes what has no credential file
+
+Context:
+- Somebody who deletes a file of `credentials.available/` by hand leaves its link, its secret, and its login in the running proxy
+- `cred disable` and `cred remove` need a name that has a file, so after `disable` and a "no", the hint named a command that failed ([#122](https://github.com/bugrasan/sandbox-container/issues/122))
+
+Decision of the user (2027-01-01):
+- `cred cleanup` removes dead links and the secrets without a file. The secret of a disabled file stays
+- It lists all and asks once. The option without a question is `--force`, not `--yes`: a deleted secret does not come back
+- The running proxy loses such a login at once, as with `cred disable` (AD-104)
+- `up` and `cred disable` at the same time, the other case of #122, is left to the user
+
+Consequences:
+- It also finds a name that only the running proxy has, such as a file without a login; else the hint of `cred disable` would not always work
+- A `credentials.available` that leads to nothing is an error: with a disk that is not mounted, `--force` would delete all secrets
