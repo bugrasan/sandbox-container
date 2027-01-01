@@ -323,6 +323,8 @@ PY
   [ "$(in_agent "$A" 'node -e "const s=require(\"net\").createServer(c=>c.end(\"hi\")).listen(0,\"127.0.0.1\",()=>require(\"net\").connect(s.address().port,\"127.0.0.1\").on(\"data\",d=>{console.log(String(d));process.exit()}))"')" = hi ]
   sbx "$A" keep f
   [ "$(cat "$T/$A"/sbx-keep/agent.*/home/vscode/f)" = kept ]
+  run -1 sbx "$A" test
+  [[ $output == *'runs in a microVM, which has no exec for the tests'* ]]
   # the log of Squid is only in its file
   [ "$(get "$A" "$URL")" = 200 ]
   sbx "$A" keep --service proxy /tmp/log

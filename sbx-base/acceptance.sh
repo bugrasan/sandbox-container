@@ -3,9 +3,8 @@
 # AT-20 to AT-23, and the layout checks AT-L1 to AT-L6.
 # Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
 # with bash and sets SBXI_NAME, SBXI_PROXY (the container of the proxy, which
-# other projects can share), SBXI_PROXY_EXEC (no for a proxy in a microVM, which
-# has no exec), SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty when [agent]
-# working_dir is unset).
+# other projects can share), SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty when
+# [agent] working_dir is unset).
 set -uo pipefail
 
 if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ]; then
@@ -16,7 +15,15 @@ fi
 project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 working_dir=${SBX_WORKING_DIR:-}
 agent() { podman exec "$SBXI_NAME.agent" "$@"; }
-proxy_exec=${SBXI_PROXY_EXEC:-yes}
+# A microVM (AD-107) has no exec: these tests need it in the agent, and take other
+# ways to the proxy
+in_vm() { [ "$(podman inspect --format '{{.OCIRuntime}}' "$1" 2>/dev/null)" = krun ]; }
+if in_vm "$SBXI_NAME.agent"; then
+  echo "acceptance.sh: $SBXI_NAME.agent runs in a microVM, which has no exec for the tests" >&2
+  exit 1
+fi
+proxy_exec=yes
+! in_vm "$SBXI_PROXY" || proxy_exec=no
 # The open hosts and the log of the proxy. In a microVM, Squid cannot write its log
 # to the output of the container, only to the file
 open_hosts() {

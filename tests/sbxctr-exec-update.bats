@@ -106,10 +106,10 @@ short() {
 }
 
 # Fails unless the stub log holds exactly one podman call, equal to $1, not
-# counting the container lookup of CM-11
+# counting the container lookup of CM-11 and that of the runtime (IS-11)
 assert_podman_call() {
   local calls
-  calls=$(grep '^podman|' "$STUB_LOG" | grep -v '^podman|ps|' || true)
+  calls=$(grep '^podman|' "$STUB_LOG" | grep -v '^podman|ps|\|{{\.OCIRuntime}}' || true)
   [ "$calls" = "$1" ] || { echo "podman calls: $calls" >&2; return 1; }
 }
 

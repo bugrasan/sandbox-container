@@ -306,7 +306,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - for a repo that came after the start of the VM, `up` warns with the command for the host
 - IS-11 Without `exec` (microVM):
   - `exec`: `<container> runs in a microVM, which has no exec`; the hint names `attach`, for a proxy `podman logs` and `keep`
-  - `test`: `<container> runs in a microVM, which has no exec for the tests`. With only the proxy in a microVM it runs: `SBXI_PROXY_EXEC=no` makes `acceptance.sh` read the open hosts and the log with `podman cp`, and skip AT-22
+  - `acceptance.sh` ends with `<container> runs in a microVM, which has no exec for the tests`. With only the proxy in a microVM it runs: it reads the open hosts and the log with `podman cp`, and skips AT-22
   - `cred provision`: an error; `up` and `start` warn for each credential with a script
 
 

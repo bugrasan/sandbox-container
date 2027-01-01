@@ -5,10 +5,9 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
-use crate::container::{AGENT, PROXY, podman};
+use crate::container::AGENT;
 use crate::error::{Result, fail_hint};
 use crate::images::{Image, Mode};
-use crate::isolation::isolation_of;
 use crate::sys::{self, re, real, sh_word};
 
 /// The settings of a run
@@ -153,20 +152,6 @@ impl App {
 
     /// CM-07: runs the effective acceptance.sh (RS-02) with bash
     fn run_acceptance(&mut self) -> Result<()> {
-        let agent = self.container(AGENT);
-        // without the container, the script itself says what is missing
-        if self.containers(&self.owner())?.contains_key(AGENT) && !isolation_of(&agent)?.has_exec()
-        {
-            return Err(fail_hint(
-                format!("{agent} runs in a microVM, which has no exec for the tests"),
-                format!("open its terminal with '{} attach' and try there", prog()),
-            ));
-        }
-        let proxy = self.service_container(PROXY)?;
-        let has_exec = match podman(["container", "exists", &proxy]).status() {
-            Ok(s) if s.success() => isolation_of(&proxy)?.has_exec(),
-            _ => true,
-        };
         let targets: String = self
             .mounts()?
             .targets()
@@ -176,8 +161,7 @@ impl App {
         // RS-07: SBX_WORKING_DIR is empty when [agent] working_dir is unset
         c.arg(format!("{}/{}", self.root, self.resolve("acceptance.sh")?))
             .env("SBXI_NAME", &self.name)
-            .env("SBXI_PROXY", proxy)
-            .env("SBXI_PROXY_EXEC", if has_exec { "yes" } else { "no" })
+            .env("SBXI_PROXY", self.service_container("proxy")?)
             .env("SBXI_MOUNT_TARGETS", targets)
             .env("SBX_WORKING_DIR", &self.rt.working_dir);
         if let Some(path) = sys::gnu_path() {

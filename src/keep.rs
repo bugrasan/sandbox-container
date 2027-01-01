@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
-use crate::container::{AGENT, podman};
+use crate::container::AGENT;
 use crate::error::{Result, fail, fail_hint, usage_hint};
 use crate::images::SERVICES;
 use crate::isolation::isolation_of;
@@ -184,7 +184,8 @@ impl App {
         self.check_container_folder()?;
         self.warn_ca();
         let ctr = self.service_container(service)?;
-        if self.there_is(&ctr)? && !isolation_of(&ctr)?.has_exec() {
+        // without such a container, podman exec says so
+        if isolation_of(&ctr).is_ok_and(|i| !i.has_exec()) {
             return Err(fail_hint(
                 format!("{ctr} runs in a microVM, which has no exec"),
                 match service {
@@ -212,12 +213,7 @@ impl App {
         )))
     }
 
-    /// Whether there is such a container; else podman says what is missing
-    fn there_is(&self, ctr: &str) -> Result<bool> {
-        Ok(sys::capture(podman(["container", "exists", ctr]))?.code == 0)
-    }
-
-    /// AT: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
+    /// EX-10: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
     /// the keys of Podman keeps the agent and its shell as they are
     pub fn attach(&mut self) -> Result<()> {
         self.load_project_config()?;

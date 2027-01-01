@@ -166,12 +166,9 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   log_has 'podman attach --detach-keys=ctrl-p,ctrl-q demo.agent$'
 }
 
-@test "test and cred provision say why they cannot run" {
+@test "cred provision says why it cannot run" {
   both
   "$SCRIPT" up
-  run -1 --separate-stderr "$SCRIPT" test
-  assert_error_hint 'demo.agent runs in a microVM, which has no exec for the tests' \
-    "open its terminal with 'sbxctr.sh attach' and try there"
   run -1 --separate-stderr "$SCRIPT" cred provision
   [[ $stderr == *'error: demo.agent runs in a microVM, which has no exec for the scripts'* ]] || { echo "$stderr" >&2; return 1; }
 }
