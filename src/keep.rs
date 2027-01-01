@@ -12,6 +12,7 @@ use crate::cli::{ExecArgs, KeepArgs, print_command_help};
 use crate::error::{Result, fail, fail_hint, usage_hint};
 use crate::images::SERVICES;
 use crate::mounts::{AGENT_HOME, mount_entry};
+use crate::shared;
 use crate::sys::{self, normalize, overlaps, re, sh_word, within};
 use crate::ui::out;
 
@@ -185,7 +186,7 @@ impl App {
         if sys::stdin_is_tty() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
             c.arg("-t");
         }
-        c.arg(format!("{}.{service}", self.name));
+        c.arg(self.service_container(service)?);
         if words.is_empty() {
             c.arg("bash");
         }
@@ -354,10 +355,14 @@ impl App {
             return self.docker();
         }
         self.project_name()?;
-        let ctr = format!("{}.{service}", self.name);
         // KP-06: no up or down runs during the copy
         self.acquire_lock()?;
         self.check_container_folder()?;
+        let ctr = self.service_container(service)?;
+        let _lock = match ctr == shared::name() {
+            true => Some(self.lock_shared()?),
+            false => None,
+        };
         let running = self.keep_running(&ctr, &paths)?;
         // KP-10: /tmp of the proxy is a tmpfs. A stop deletes its files,
         // and podman cp then copies the /tmp of the image

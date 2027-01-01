@@ -71,6 +71,14 @@ impl App {
         }
     }
 
+    /// Whom enable and disable are for, when it is one project
+    fn cred_scope(&self) -> &'static str {
+        match self.own_credentials() {
+            true => "for this project",
+            false => "",
+        }
+    }
+
     /// The definition `name`: the enabled file, else the available one
     fn any_definition(&self, name: &str, place: &Place) -> Result<File> {
         let folder = match definitions::has(&place.enabled, name) {
@@ -250,7 +258,11 @@ impl App {
         }
         // the file can come from somebody else, and the agent can send data there
         let opens = format!("opens {}", file.hosts().join(", "));
-        self.ui.ok(name, "Enabled", &opens);
+        let details = match self.cred_scope() {
+            "" => opens,
+            scope => format!("{scope}; {opens}"),
+        };
+        self.ui.ok(name, "Enabled", &details);
         let run = prog();
         self.ui.print_hint(&match file {
             File::Login(_) => format!(
@@ -275,7 +287,7 @@ impl App {
             ));
         }
         std::fs::remove_file(&link).or_fail(format!("cannot remove {link}"))?;
-        self.ui.ok(name, "Disabled", "");
+        self.ui.ok(name, "Disabled", self.cred_scope());
         self.ui
             .print_hint(&format!("run '{} up' to apply it", prog()));
         Ok(())

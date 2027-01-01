@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::age;
 use crate::app::{App, prog};
-use crate::container::{AGENT, PROJECT, PROXY, agent_env, podman, podman_out};
+use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
 use crate::proxy::agent_can_write;
@@ -270,23 +270,32 @@ fn env_options(now: &[String], want: &[(String, String)]) -> Vec<String> {
 impl App {
     /// Whether a container of the project runs
     pub fn is_running(&self, role: &str) -> Result<bool> {
-        Ok(self.containers()?.get(role).is_some_and(|f| f.running))
-    }
-
-    /// The volume of the proxy with the credentials
-    pub fn credential_volume(&self) -> String {
-        format!("{}.credentials", self.container(PROXY))
+        let found = self.containers(&self.owner())?;
+        Ok(found.get(role).is_some_and(|f| f.running))
     }
 
     // --- settings ---
 
-    /// Where the enabled files and the secrets of this project are. For now, all
-    /// projects share those of the user
+    /// Whether the credentials belong to this project alone (AD-103)
+    pub fn own_credentials(&self) -> bool {
+        !self.is_shared() && !self.root.is_empty()
+    }
+
+    /// Where the enabled files and the secrets are: those of the user for the shared
+    /// proxy, and own ones for a project with its own proxy. This one gets those of
+    /// the user only when the project itself names them, never through the user file
     pub fn credential_place(&self) -> Place {
-        let key = |k: &str| self.setting("proxy.credentials", k);
+        let own = self.own_credentials();
+        let key = |k: &str, own_place: &str| {
+            let set = ["project", "env"].contains(&self.origin("proxy.credentials", k));
+            match own && !set {
+                true => format!("{}/{own_place}", self.local_dir()),
+                false => self.setting("proxy.credentials", k),
+            }
+        };
         Place {
-            enabled: key("folder"),
-            age_file: key("age_file"),
+            enabled: key("folder", "credentials"),
+            age_file: key("age_file", "credentials.age"),
             identity: self.get("proxy.credentials", "age_identity"),
         }
     }
@@ -330,6 +339,10 @@ impl App {
 
     /// Fails for a key of [proxy.credentials] with a value of a wrong type
     pub fn check_credential_keys(&mut self) -> Result<()> {
+        // config validate has checked it already
+        if !self.ui.report {
+            self.check_mode()?;
+        }
         let mine = |id: &str| id.starts_with("proxy.credentials.");
         // config validate has a line for each of them already
         let broken = self.broken.iter().find(|(_, id)| mine(id));
@@ -348,7 +361,11 @@ impl App {
     pub fn check_credentials(&mut self) -> Result<Credentials> {
         self.check_credential_keys()?;
         let place = self.credential_place();
-        if !sys::is_dir(&place.enabled) && self.origin("proxy.credentials", "folder") != "default" {
+        let set = match self.own_credentials() {
+            true => ["project", "env"].contains(&self.origin("proxy.credentials", "folder")),
+            false => self.origin("proxy.credentials", "folder") != "default",
+        };
+        if !sys::is_dir(&place.enabled) && set {
             self.ui.problem(
                 format!(
                     "folder {} for [proxy.credentials] is missing",
@@ -401,10 +418,10 @@ impl App {
     // --- the proxy ---
 
     /// Makes the volume when it is missing, and checks it
-    pub fn ready_credential_volume(&self) -> Result<()> {
-        let name = self.credential_volume();
+    pub fn ready_credential_volume(&self, owner: &Owner) -> Result<()> {
+        let name = owner.credential_volume();
         let (label, opts) = (
-            format!("--label={PROJECT}={}", self.name),
+            format!("--label={PROJECT}={}", owner.name),
             format!("--opt=o={VOLUME_OPTIONS}"),
         );
         podman_out(
@@ -424,7 +441,7 @@ impl App {
             ["volume", "inspect", &name],
             &format!("cannot read the settings of the volume {name}"),
         )?;
-        match volume_problem(&self.name, &text) {
+        match volume_problem(&owner.name, &text) {
             None => Ok(()),
             Some(why) => Err(fail_hint(
                 format!("the volume {name} is not one of the sandbox: {why}"),
@@ -435,12 +452,12 @@ impl App {
         }
     }
 
-    pub fn remove_credential_volume(&mut self) -> Result<()> {
-        let name = self.credential_volume();
-        let filter = format!("--filter=label={PROJECT}={}", self.name);
+    pub fn remove_credential_volume(&mut self, owner: &Owner) -> Result<()> {
+        let name = owner.credential_volume();
+        let filter = format!("--filter=label={PROJECT}={}", owner.name);
         let all = podman_out(
             ["volume", "ls", "--format={{.Name}}", &filter],
-            &format!("cannot list the volumes of '{}'", self.name),
+            &format!("cannot list the volumes of '{}'", owner.name),
         )?;
         if all.lines().any(|l| l == name) {
             podman_out(
@@ -454,19 +471,24 @@ impl App {
 
     /// Whether the proxy has the credentials of this source. They are gone after a stop,
     /// and `source` with them, so nothing on the disk can be wrong about it
-    fn has_credentials(&self, source: &str) -> Result<bool> {
-        let o = sys::capture(podman(["volume", "export", &self.credential_volume()]))?;
+    fn has_credentials(&self, owner: &Owner, source: &str) -> Result<bool> {
+        let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
         Ok(o.code == 0 && source_in(o.out.as_bytes()).is_some_and(|s| s == source))
     }
 
     /// Asks for the credentials, unless the proxy has them and `stays`. This comes before
     /// any change: a wrong passphrase must not cost a running agent its credentials
-    pub fn prepare_credentials(&mut self, c: &Credentials, stays: bool) -> Result<Prepared> {
+    pub fn prepare_credentials(
+        &mut self,
+        owner: &Owner,
+        c: &Credentials,
+        stays: bool,
+    ) -> Result<Prepared> {
         if c.is_empty() {
             return Ok(None);
         }
         let source = c.source()?;
-        if stays && self.has_credentials(&source)? {
+        if stays && self.has_credentials(owner, &source)? {
             return Ok(None);
         }
         self.ui.close_work();
@@ -474,20 +496,30 @@ impl App {
     }
 
     /// Gives a proxy that runs its credentials
-    pub fn send_credentials(&mut self, c: &Credentials, prepared: Prepared) -> Result<()> {
+    pub fn send_credentials(
+        &mut self,
+        owner: &Owner,
+        c: &Credentials,
+        prepared: Prepared,
+    ) -> Result<()> {
         if c.is_empty() {
             return Ok(());
         }
-        let name = self.credential_volume();
+        let name = owner.credential_volume();
+        // another project can have stopped the shared proxy since it had them
+        let prepared = match prepared {
+            None => self.prepare_credentials(owner, c, true)?,
+            some => some,
+        };
         if let Some((archive, source)) = prepared {
             let o = sys::feed(podman(["volume", "import", &name, "-"]), archive)?;
             // Podman reports no error when the proxy does not run, and the credentials are lost
-            if o.code != 0 || !self.has_credentials(&source)? {
+            if o.code != 0 || !self.has_credentials(owner, &source)? {
                 return Err(fail_hint(
                     "the proxy did not get the credentials",
                     format!(
                         "see 'podman logs {}', then run '{} up'",
-                        self.container(PROXY),
+                        owner.container(PROXY),
                         prog()
                     ),
                 ));

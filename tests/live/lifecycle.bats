@@ -11,6 +11,8 @@ bats_require_minimum_version 1.5.0
 AGENT_IMAGE=docker.io/library/debian:trixie-slim
 
 setup_file() {
+  # settings of sbxctr, which would replace the images of these tests
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/sbxlife$$:test}
   export NAME=sbxlife$$
@@ -39,6 +41,7 @@ teardown_file() {
 }
 
 setup() {
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   P=${NAME}x$BATS_TEST_NUMBER
   cp -R "$BATS_FILE_TMPDIR/project" "$BATS_TEST_TMPDIR/project"
   # the folder without symlinks (macOS links /var)
@@ -46,7 +49,7 @@ setup() {
   cd "$DIR" || return
   mkdir mnt-home/.claude
   echo mounted >mnt-home/.claude/file
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nimage = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nmode = "dedicated"\nimage = "%s"\nallowed_hosts = ["github.com"]\n' \
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
 }
 
@@ -320,17 +323,18 @@ reach() {
   local agent
   agent=$(field agent '{{.Id}}')
   [ "$(ask example.com:443)" = 403 ]
-  echo 'allowed_hosts = [".example.com"]' >>sbxctr.toml
+  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = [".example.com"]/' sbxctr.toml
   run -0 "$SBXCTR" up
   [ "$(ask example.com:443)" = 200 ]
   [ "$(ask github.com:443)" = 403 ]
-  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = []/' sbxctr.toml
+  # without the key, nothing is open (AD-104)
+  sed -i.bak '/^allowed_hosts = /d' sbxctr.toml
   run -0 "$SBXCTR" up
   [ "$(ask example.com:443)" = 403 ]
   # a wrong entry leaves the running proxy as it is
   local proxy
   proxy=$(field proxy '{{.Id}}')
-  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = ["https:\/\/github.com"]/' sbxctr.toml
+  echo 'allowed_hosts = ["https://github.com"]' >>sbxctr.toml
   run -1 "$SBXCTR" up
   [ "$(field proxy '{{.Id}} {{.State.Status}}')" = "$proxy running" ]
   [ "$(field agent '{{.Id}}')" = "$agent" ]

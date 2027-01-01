@@ -145,6 +145,17 @@ impl App {
                 (Some(self.setting(k.section, k.name)), origin)
             };
             let Some(value) = value else { continue };
+            // a project with its own proxy has its own credentials (AD-103)
+            let own = !a.user && !a.project && self.own_credentials();
+            let (value, origin) = match id.as_str() {
+                "proxy.credentials.folder" if own && !["env", "project"].contains(&origin) => {
+                    (self.credential_place().enabled, "default")
+                }
+                "proxy.credentials.age_file" if own && !["env", "project"].contains(&origin) => {
+                    (self.credential_place().age_file, "default")
+                }
+                _ => (value, origin),
+            };
             // a list has one item per line
             let value = value.replace('\n', ", ");
             rows.push((

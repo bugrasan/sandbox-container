@@ -1,5 +1,6 @@
-//! The two networks of a project (AD-100): `<name>.proxy`, the way out of the
-//! proxy, and `<name>.agent`, which has no way out and connects both containers
+//! The networks (AD-100): `<name>.proxy`, the way out of a proxy, and
+//! `<name>.agent`, which has no way out and connects the agent of a project with
+//! its proxy
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -7,8 +8,8 @@ use std::net::Ipv4Addr;
 use serde::Deserialize;
 
 use crate::app::{App, prog};
-use crate::container::{AGENT, PROJECT, PROXY, podman_out};
-use crate::error::{Result, fail_hint};
+use crate::container::{AGENT, Owner, PROJECT, PROXY, networks_of, podman_out};
+use crate::error::{Result, fail, fail_hint};
 
 pub const PROXY_PORT: u16 = 3128;
 
@@ -108,25 +109,26 @@ fn check(role: &str, project: &str, text: &str) -> std::result::Result<Addresses
 }
 
 impl App {
-    /// Makes both networks where they are missing, checks them, and returns the
-    /// addresses in the one of the agent. Podman chooses free subnets
-    pub fn networks(&self) -> Result<Addresses> {
-        self.network(PROXY)?;
-        self.network(AGENT)
-    }
-
-    fn network(&self, role: &str) -> Result<Addresses> {
-        let name = self.container(role);
-        let label = format!("--label={PROJECT}={}", self.name);
+    /// Makes a network where it is missing, checks it, and returns the addresses in
+    /// it. Podman chooses a free subnet
+    pub fn network(&self, owner: &Owner, role: &str) -> Result<Addresses> {
+        let name = owner.container(role);
+        let label = format!("--label={PROJECT}={}", owner.name);
         let mut args = vec!["network", "create", "--ignore", &label];
         args.extend(options(role));
         args.push(&name);
         podman_out(args, &format!("cannot create the network {name}"))?;
+        self.checked_network(&owner.name, role)
+    }
+
+    /// The addresses in a network that must exist
+    pub fn checked_network(&self, project: &str, role: &str) -> Result<Addresses> {
+        let name = format!("{project}.{role}");
         let text = podman_out(
             ["network", "inspect", &name],
             &format!("cannot read the settings of the network {name}"),
         )?;
-        check(role, &self.name, &text).map_err(|why| {
+        check(role, project, &text).map_err(|why| {
             let run = prog();
             fail_hint(
                 format!("the network {name} is not one of the sandbox: {why}"),
@@ -135,15 +137,48 @@ impl App {
         })
     }
 
-    /// Removes the networks of the project; one that only has their name stays
-    pub fn remove_networks(&mut self) -> Result<()> {
-        let filter = format!("--filter=label={PROJECT}={}", self.name);
+    /// Connects the running container `proxy` to a network of an agent, at the
+    /// address that this agent knows. One that is connected stays, so the others
+    /// keep their connections
+    pub fn join(&self, proxy: &str, network: &str, at: Ipv4Addr) -> Result<()> {
+        let address = || networks_of(proxy).map(|mut n| n.remove(network));
+        let old = address()?;
+        if old.as_deref() == Some(&at.to_string()) {
+            return Ok(());
+        }
+        if old.is_some() {
+            self.leave(proxy, network)?;
+        }
+        let what = format!("cannot connect {proxy} to the network {network}");
+        let ip = format!("--ip={at}");
+        podman_out(["network", "connect", &ip, network, proxy], &what)?;
+        match address()? {
+            Some(a) if a == at.to_string() => Ok(()),
+            _ => Err(fail(format!("{what} at {at}"))),
+        }
+    }
+
+    pub fn leave(&self, proxy: &str, network: &str) -> Result<()> {
+        podman_out(
+            ["network", "disconnect", network, proxy],
+            &format!("cannot disconnect {proxy} from the network {network}"),
+        )
+        .map(|_| ())
+    }
+
+    /// Removes the networks of an owner; one that only has their name stays
+    pub fn remove_networks(&mut self, owner: &Owner) -> Result<()> {
+        self.remove_these_networks(owner, &[AGENT, PROXY])
+    }
+
+    pub fn remove_these_networks(&mut self, owner: &Owner, roles: &[&str]) -> Result<()> {
+        let filter = format!("--filter=label={PROJECT}={}", owner.name);
         let all = podman_out(
             ["network", "ls", "--format={{.Name}}", &filter],
-            &format!("cannot list the networks of '{}'", self.name),
+            &format!("cannot list the networks of '{}'", owner.name),
         )?;
-        for role in [AGENT, PROXY] {
-            let name = self.container(role);
+        for role in roles {
+            let name = owner.container(role);
             if all.lines().any(|l| l == name) {
                 podman_out(
                     ["network", "rm", &name],

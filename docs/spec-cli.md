@@ -573,7 +573,7 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
 
 The logins of the user for the proxy (AD-102). No message, argument, variable, or plain file ever holds a secret. The group has the alias `credential`.
 
-- TK-01 The enabled credentials are the files `*.toml` in `folder` of `[proxy.credentials]`, by default `credentials.enabled/` next to the user config; other files do not count. Without one there is no question, no volume, and no variable
+- TK-01 The enabled credentials are the files `*.toml` in `folder` of `[proxy.credentials]`, by default `credentials.enabled/` next to the user config, or `sbx-local/credentials/` of a project with its own proxy (SP-12 of `docs/spec-layout-v2.md`); other files do not count. Without one there is no question, no volume, and no variable
 - TK-02 `up`, `start`, `proxy-restart`, `update`, and `config validate` check before any change: the keys, each enabled file (TK-03), `age`, `age-plugin-yubikey` when `age_identity` needs it, and that `age_file` and `age_identity` exist. A path in a folder of the agent is refused before it is read, also a credential file or its script, and also behind a symlink. A relative path in a variable starts at the folder where the command was called. `doctor` lists `age` as required when a credential is enabled
 - TK-03 A credential file is `<name>.toml`; `<name>` has the characters of a project name
   - `format = 1` is required; a higher number is an error that asks for a newer `sbxctr`, before any other part is read
@@ -581,7 +581,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - `hosts` is a list of exact names; `header` is `Authorization` or `X-Api-Key`; `format` contains `{secret}` or `{basic}`, and no `"` or `\`
   - two enabled files with the same host or variable, and a variable that `sbxctr` sets itself, are errors
 - TK-04 `sbxctr` prints `Decrypting <file>` and runs `age -d` before it changes a container; after each start of the proxy, and before the agent starts, it sends the archive through a pipe to `podman volume import`; the line is `<volume>  Loaded  <credentials>`
-- TK-05 The volume `<name>.proxy.credentials` is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it
+- TK-05 The volume `<name>.proxy.credentials`, or `sbxctr.shared.proxy.credentials` (SP-11 of `docs/spec-layout-v2.md`), is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it, that of the shared proxy with the last project
 - TK-06 `age` runs only when the proxy does not have the credentials of this age file and these files: the volume holds a hash of both, which goes with the credentials
 - TK-07 A restart of the proxy keeps the credentials; after `stop`, a reboot, or `proxy-restart` they are sent again. `start` ends with an error when the proxy was made for other hosts, with the hint to run `up`; the label `sbxctr.credentials` has a hash of them
 - TK-08 A failure of `age`, or a missing or invalid secret, ends the command with exit 1 before any container changes, so a running agent keeps its credentials; `update --rebuild` runs `age` for this before `down`, and its `up` asks again. Credentials that do not arrive end it before the agent starts; the proxy then refuses their hosts
@@ -727,7 +727,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - EX-05 The project is found like other commands (ER-07); the folder may be any folder inside the project
   - the name is `[project] name`, checked as in WS-07 of `docs/spec-layout-v2.md`
   - exec does not need `sandbox/` and reads no compose file
-- EX-06 Container name: `<name>.<service>`
+- EX-06 Container name: `<name>.<service>`; for the shared proxy `sbxctr.shared.proxy` (SP-06 of `docs/spec-layout-v2.md`)
 - EX-07 The script requires `podman` (`podman not found`, exit 1, unchanged text) and runs `exec podman exec -i[t] <name>.<service> <command>...`
   - `-i` is always passed
   - `-t` is added only when stdin and stdout are both terminals (`[ -t 0 ] && [ -t 1 ]`)
@@ -744,7 +744,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - KP-01 Syntax: `keep [--service agent|proxy|broker] [--force] [--console <form>] <path>...`
   - without a path it prints its command help on stdout and exits 0, before any project lookup
   - it exists at top level only; `pm keep` is unknown
-- KP-02 `--service` follows EX-02, also with its error text; the container is `<name>.<service>`
+- KP-02 `--service` follows EX-02, also with its error text; the container is that of EX-06
   - `broker` with the broker off fails as in `exec`
 - KP-03 With `runtime = "docker"` it ends with the message of `dk` (IM-03); it needs no `docker-compose` and no `sbx-base/`
 - KP-04 Paths of the agent: `~`, `~/<p>`, `<p>`, and `$HOME` or `$HOME/<p>` of the host stand for `/home/vscode` and `/home/vscode/<p>`

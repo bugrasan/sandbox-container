@@ -66,11 +66,11 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Removed: `COMPOSE_FILE` (AD-97)
-- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Files on the disk that differ from the settings make the proxy new
+- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Those of the shared proxy are in `~/.config/sbxctr/proxy/` (SP-02). Files on the disk that differ from the settings make the proxy new
 - RS-06 Removed: relative paths in compose files (AD-97)
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
-- RS-08 `SBXI_NAME` and `SBXI_MOUNT_TARGETS` exist only for `acceptance.sh`
+- RS-08 `SBXI_NAME`, `SBXI_PROXY` (the container of the proxy), and `SBXI_MOUNT_TARGETS` exist only for `acceptance.sh`
 
 ## WS – workspaces and home mounts
 
@@ -179,7 +179,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   1. a shorthand `<owner>/<name>` (exactly one `/`, no scheme, no leading `/` or `~`): `https://github.com/<owner>/<name>.git` (GitHub when the host is omitted)
   2. a URL with the scheme `https://` or `ssh://`, or the SSH form `git@<host>:<path>`: used as it is
   3. an absolute path or one that starts with `~/`: a local repo, used as it is after `~` expansion
-  - a local path that is inside, equals, or contains `<root>/mnt-workspaces` or `<root>/mnt-home` (after `realpath`) is refused, because the agent can write there (Copilot finding 4935946177, AD-75): `base_repo <path> is writable by the agent`, with the hint `use a checkout outside mnt-workspaces/ and mnt-home/`, exit 1
+  - a local path that is inside, equals, or contains `<root>/mnt-workspaces` or `<root>/mnt-home` (after `realpath`), or inside these folders of another project, is refused, because an agent can write there (Copilot finding 4935946177, AD-75): `base_repo <path> is writable by the agent`, with the hint `use a checkout outside mnt-workspaces/ and mnt-home/`, exit 1
   - `http://`, `git://`, and `file://` are refused, as is anything else: `base_repo '<v>' is invalid; use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path`, exit 1
   - examples: `bugrasan/sandbox-container`, `https://github.com/bugrasan/sandbox-container.git`, `git@github.com:bugrasan/sandbox-container.git`, `/Users/u/code/sandbox-container`
 - SY-03 Fetch, with `<url>` the repo of SY-02 and `<ref>` the value of `base_ref`:
@@ -243,8 +243,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ## CT – containers (AD-97)
 
 - CT-01 `sbxctr` calls `podman` with an argument list for every step; it uses no compose and, but for RD-01, no API
-- CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08)
-- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of all settings and the image ID), `sbxctr.image` (the reference), `sbxctr.credentials` (a hash of the hosts with a credential, TK-07 of `docs/spec-cli.md`), and `sbxctr.ca` (the folder of the CA, CF-78 there); a command finds the containers of a project by `sbxctr.project`
+- CT-02 The containers are `<name>.proxy` and `<name>.agent`, and their networks are `<name>.proxy` and `<name>.agent` (CT-08); in shared mode, SP-01 applies in place of `<name>.proxy`
+- CT-03 Labels: `sbxctr.project` (the name), `sbxctr.role` (`agent` or `proxy`), `sbxctr.root` (the project folder, CM-11), `sbxctr.config` (a hash of the image ID and all settings but the networks of agents that a proxy joins), `sbxctr.image` (the reference), `sbxctr.credentials` (a hash of the hosts with a credential, TK-07 of `docs/spec-cli.md`), and `sbxctr.ca` (the folder of the CA, CF-78 there); a command finds the containers of a project by `sbxctr.project`
 - CT-04 `up`: checks, then the CA (CF-80 of `docs/spec-cli.md`), then both images (IM-03), then the networks, the proxy, its health (at most `proxy_timeout` seconds), its credentials (TK-04 of `docs/spec-cli.md`), and the agent with its variables (TK-11)
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
@@ -255,7 +255,27 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `<name>.agent`: `--internal --disable-dns`; the proxy has its second address (`.2` in a `/24`), the agent the third, both fixed, so a restart does not change them
   - `<name>.proxy`: the way out of the proxy, with `isolate=strict`, so that no other container of the host reaches the proxy
 - CT-09 The agent gets `HTTPS_PROXY`, `HTTP_PROXY`, and their lower-case forms with `http://<address of the proxy>:3128`, `NO_PROXY=localhost,127.0.0.1,::1`, and empty `ALL_PROXY` and `FTP_PROXY`
-- CT-10 The health check of the proxy connects to its address in `<name>.agent`, so a `squid.conf` that listens only on the loopback address is not healthy
+- CT-10 The health check of the proxy connects to its own host name, which stands for its addresses in the networks, so a `squid.conf` that listens only on the loopback address is not healthy
+
+## SP – the shared proxy (AD-103)
+
+- SP-01 With `mode = "shared"` in `[proxy]` (default), all projects of the host user share the container `sbxctr.shared.proxy`; its way out is the network of the same name. Their labels `sbxctr.project` and `sbxctr.root` hold `sbxctr.shared` and the folder of the user config
+- SP-02 Its settings come only from the user file; the files of RS-05 are in `~/.config/sbxctr/proxy/` (mode `0700`). `up`, `build`, `proxy-restart`, `update`, and `config validate` refuse, exit 1:
+  - a key of `[proxy]` other than `mode`, or of `[proxy.credentials]`, in the project file, also with a value of a wrong type: `<key> in [<section>] of <file> cannot change the shared proxy`; `start` and `cred` refuse it too
+  - the variable of such a key: `<variable> cannot change the shared proxy`
+  - `build` in the user file: `build in [proxy] of <file> is not possible for the shared proxy`
+  - each hint names `mode = "dedicated"`; another mode: `[proxy] mode is '<v>'; use "shared" or "dedicated"`
+  - a `mode` of a wrong type or in another section ends the command too: `mode for [proxy] in <file> cannot be used`
+- SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the address of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents
+- SP-04 `start` starts a stopped shared proxy, or uses the running one; when `mode` has changed since `up`: `[proxy] mode has changed since the containers were made`, with the hint `run '<RUN> up'`, exit 1
+- SP-11 Credentials (TK of `docs/spec-cli.md`): the volume is `sbxctr.shared.proxy.credentials`, and goes with the proxy. `age` asks before the lock; under the lock, `sbxctr` asks again only when another command stopped the proxy in between. An old proxy that stays (SP-08) gets new secrets, but not those of other hosts
+- SP-12 A project with its own proxy uses `sbx-local/credentials/` and `sbx-local/credentials.age`, also with `cred`; `folder` and `age_file` count for it only from the project file or the environment
+- SP-05 `stop` and `down` end the agent first. The proxy stops when no agent of a connected project runs; else the line is `sbxctr.shared.proxy  Kept  used by <projects>`. `down` disconnects it from `<name>.agent`, and removes it with its way out when no project is connected any more
+- SP-06 `stop`, `down`, `ps`, `exec`, `keep`, and `test` use the proxy that the containers have, whatever `mode` says now; `up` applies another mode, and keeps the agent; the own proxy is made and checked before the project leaves the shared one
+- SP-07 A lock for all projects, `flock` on `~/.config/sbxctr/proxy/`: `up` and `start` hold it from the look at the proxy until the agent runs; `stop`, `down`, `proxy-restart`, `keep --service proxy`, and `config ca --replace` hold it for their change. Another command waits; the lock is not held during a question or a pull
+- SP-08 When the settings or the image differ and agents of other projects run, `up` names them and asks `Do it now? [y/N]`; without a terminal or with "no", it warns `the shared proxy still uses its old settings, because agents of other projects run: <projects>` and goes on. The new proxy joins all networks of the old one
+- SP-09 `proxy-restart` makes it new without a question, and names the projects it interrupts; without a running agent, the new one is stopped again
+- SP-10 The proxy has `--sysctl=net.ipv4.ip_forward=0`, in both modes
 
 ## IV – walls (D20, AD-97)
 
@@ -265,7 +285,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   |---|---|---|
   | rights | `--cap-drop=all`, `no-new-privileges` | the same |
   | user | `1000:1000` with `keep-id`: you on the host | `13:13` without `keep-id`: no user of the host |
-  | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy` |
+  | network | `<name>.agent`, no way out | `<name>.agent` and `<name>.proxy`; the shared one: its way out, and `<name>.agent` of each project that uses it |
   | root file system | writable (D7) | read-only, with `/tmp` and `/dev/shm` in memory |
   | mounts | `mnt-workspaces/`, WS-06, and `ca.pem`, read-only (AD-98) | the files of RS-05, `ca-key.pem`, and the volume `<name>.proxy.credentials` with an enabled credential, all read-only |
   | certificates | trusts the CA of `sbxctr`: `ca.pem` is at `/etc/ssl/certs/ca-certificates.crt`, and `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, and `REQUESTS_CA_BUNDLE` name this file | those of the image |
@@ -304,6 +324,12 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `<reference>` is the image name that was locked (IL-01, IL-02 in UL)
   - only the two image variables; a service with `build` is never locked
   - a line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`, with the hint `run '<RUN> update --images'`, exit 1 (AD-75)
+  - the shared proxy has no record; one that exists has no effect (IM-17)
+- IM-17 The image of the shared proxy (AD-103) is `image` of the user file, else the default of IM-02, as it is on this machine
+  - `update` without `--base`, and an `up` that has to start the proxy, compare its digests with the one of RD-01
+  - `update` shows `proxy  Outdated  <image> (<date>); shared by all projects` and pulls it after its question; `up` asks `Pull it now? [y/N]`, and without a terminal prints the line with the hint `run '<RUN> update --images'`
+  - `up` waits at most 10 seconds for the registry, shows no date, and goes on without a message when the check fails; `update --rebuild` pulls the image only when it is missing
+  - not checked: a `localhost/` image, one with a digest, and the `pull_policy` values `never`, `always`, `daily`, `weekly`, and `every_<duration>`; an image that is not on this machine is pulled without a question
 - IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
 - IM-07 Removed: `images update` (AD-85)
 - IM-08 Removed: exported image variables (AD-97)

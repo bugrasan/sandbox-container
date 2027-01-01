@@ -17,7 +17,9 @@ setup_file() {
 setup() {
   setup_fixture
   USERDIR=$XDG_CONFIG_HOME/sbxctr
-  AGE=$USERDIR/credentials.age AVAILABLE=$USERDIR/credentials.available ENABLED=$USERDIR/credentials.enabled
+  # a project with its own proxy has its own credentials (AD-103); those of the
+  # shared proxy are in sbxctr-shared.bats
+  AGE=$LOCAL/credentials.age AVAILABLE=$USERDIR/credentials.available ENABLED=$LOCAL/credentials
   VOLUME=$STUB_LOG.ctr/vol.demo.proxy.credentials AGENT_ENV=$STUB_LOG.ctr/c/demo.agent/env
   mkdir -p "$AVAILABLE" "$ENABLED"
   cp "$SHIPPED"/claude{,.toml} "$AVAILABLE/"
@@ -42,7 +44,7 @@ own() {
     printf '[inject]\nhosts = ["%s"]\nheader = "Authorization"\nformat = "Bearer {secret}"\n' "$host"; } >"$AVAILABLE/$name.toml"
 }
 
-enable() { ln -sf "../credentials.available/$1.toml" "$ENABLED/"; }
+enable() { ln -sf "$AVAILABLE/$1.toml" "$ENABLED/"; }
 disable() { rm "$ENABLED/$1.toml"; }
 
 # The number of calls of age that decrypt
@@ -82,7 +84,7 @@ refused() {
 @test "TK-04 age asks before any change, and the proxy gets the header after it runs, before the agent starts" {
   run -0 --separate-stderr "$SCRIPT" up
   [ "$(cat "$VOLUME/files/credentials")" = "api.anthropic.com Authorization: Bearer $SECRET"$'\nend' ]
-  assert_order '^podman volume create ' "^age -d $AGE\$" '^podman create --name=demo.proxy.new ' \
+  assert_order "^age -d $AGE\$" '^podman volume create ' '^podman create --name=demo.proxy.new ' \
     '^podman start demo.proxy$' '^proxy-health: healthy' '^podman volume import demo.proxy.credentials -$' \
     '^podman start demo.agent$'
   output_has_line 'demo.proxy.credentials Loaded claude'
@@ -544,7 +546,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   assert_error_hint 'npm-no-cred only opens hosts and has no login' "run 'sbxctr.sh cred enable npm-no-cred', then 'sbxctr.sh up'"
   [ "$(asked)" = 0 ]
   run -0 --separate-stderr "$SCRIPT" cred enable npm-no-cred
-  [ "$output" = 'npm-no-cred Enabled opens registry.npmjs.org' ]
+  [ "$output" = 'npm-no-cred Enabled for this project; opens registry.npmjs.org' ]
   [[ $stderr != *'cred set'* ]]
   "$SCRIPT" up
   run --separate-stderr "$SCRIPT" cred provision npm-no-cred
@@ -557,12 +559,12 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
 @test "TK-15 cred enable and disable change only a link" {
   own mine a.example.org
   run -0 --separate-stderr "$SCRIPT" cred enable mine
-  [ "$output" = 'mine Enabled opens a.example.org' ]
+  [ "$output" = 'mine Enabled for this project; opens a.example.org' ]
   [[ $stderr == *"hint: run 'sbxctr.sh up' to apply it"* ]]
-  [ "$(readlink "$ENABLED/mine.toml")" = ../credentials.available/mine.toml ]
+  [ "$(readlink "$ENABLED/mine.toml")" = "$AVAILABLE/mine.toml" ]
   run -0 "$SCRIPT" credential enable mine
   run -0 --separate-stderr "$SCRIPT" cred disable mine
-  [ "$output" = 'mine Disabled' ]
+  [ "$output" = 'mine Disabled for this project' ]
   [ ! -e "$ENABLED/mine.toml" ]
   [ -e "$AVAILABLE/mine.toml" ]
   run -0 "$SCRIPT" cred disable mine

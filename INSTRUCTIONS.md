@@ -20,7 +20,7 @@ Every command that needs a project finds it from the current folder: the first f
 ## Allow more hosts, or open up the proxy
 
 By default the agent reaches only the hosts of the list in the proxy image: Claude, GitHub and Copilot, npm, and the VS Code marketplace.
-To change the list, set `allowed_hosts` in `[proxy]` of `sbxctr.toml`, or of the user file for all your projects, and run `sbxctr up` (section 9).
+To change the list for all your projects, set `allowed_hosts` in `[proxy]` of the user file, and run `sbxctr up`; for one project, use `sbxctr.toml` with `mode = "dedicated"` (section 9).
 
 There is no setting that allows every host.
 Who needs that writes an own Squid file (section 9, "Own Squid file"); with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets.
@@ -45,7 +45,7 @@ The section of a key says its scope (`docs/spec-toml-config.md`, S13):
 | `[user]` | user only | Personal settings of the tool |
 | `[project]` | both | Settings of a project; the user file holds defaults, and the project file overrides them |
 | `[agent]` | both, as `[project]` | The `agent` service |
-| `[proxy]` | both, as `[project]` | The `proxy` service |
+| `[proxy]` | both, as `[project]`; for the shared proxy only the user file (section 7, "One proxy for all projects") | The `proxy` service |
 
 - Every key belongs to exactly one section; a key in another section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped
 - `[user]` in the project file prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
@@ -77,12 +77,13 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `git_app_name`, `git_app_email` | `agent` | user, project | empty | Name and email for `git_author = "app"` |
 | `base_image` | `agent` | user, project | empty | Base image for an agent build; empty means the Dockerfile default (section 7) |
 | `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
+| `mode` | `proxy` | user, project | `shared` | `shared`: one proxy for all projects; `dedicated`: one for this project (section 7, "One proxy for all projects") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | `proxy` | user, project | the list of the proxy image | List of the hosts that the agent may reach (section 9) |
 | `allowed_hosts_file` | `proxy` | user, project | empty | File with the allowed hosts, instead of `allowed_hosts` (section 9) |
 | `squid_file` | `proxy` | user, project | empty | Own `squid.conf` instead of the one of the proxy image (section 9) |
-| `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files (section 8) |
-| `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials (section 8) |
+| `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files; `sbx-local/credentials/` for a project with its own proxy (section 8) |
+| `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials; `sbx-local/credentials.age` for a project with its own proxy (section 8) |
 | `age_identity` | `proxy.credentials` | user, project | empty | File with your `age` key; empty means a passphrase (section 8) |
 
 File scope:
@@ -757,6 +758,7 @@ When no error is found, the config files, the local files (base, shadows, keys, 
 - a missing name or email for `git_author`, as a warning (`git identity  Warning`), unless you mount your own Git config
 - every entry of `[agent] mounts` and the sources in `mnt-home/`, then the relative worktree setting of each repo in `mnt-workspaces/` (`Missing`, a warning)
 - then it prints `local files  OK  <n> mounts, <k> shadows` when these checks pass
+- the key `[proxy] mode`, and that the project does not set a key of the shared proxy
 - last, `proxy_timeout`, the allowed hosts and the own Squid file (section 9), and that `mnt-home/` and `mnt-workspaces/` do not lead to the config of the sandbox (section 7, "Walls")
 - it exits with code 1 when it printed an `Error` line; warnings never change the exit code
 - a hint with the fix follows each `✘` and `!` line (section 1, "Hints")
@@ -797,11 +799,11 @@ It writes nothing.
 | `sbxctr pm up` | Run the `config validate` checks and the stale shadow check, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
 | `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
-| `sbxctr pm stop` | Stop the agent, then the proxy; keep the containers and the networks |
+| `sbxctr pm stop` | Stop the agent, then the proxy, unless other projects use it; keep the containers and the networks |
 | `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
-| `sbxctr pm down` | Stop and remove the containers and their networks |
+| `sbxctr pm down` | Stop and remove the containers and their networks; the shared proxy goes with the last project |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
-| `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new |
+| `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new; the shared one for all projects at once |
 | `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
 
 - `sbxctr` runs the program `podman` and finds the containers of a project by their label `sbxctr.project`
@@ -816,8 +818,34 @@ It writes nothing.
 - `pm start` starts existing containers only; after `pm down`, or after a change of the settings, run `pm up`
 - `squid.conf` sets `shutdown_lifetime 15 seconds` (Squid's default is 30), so `pm stop` and `pm down` take about 16 seconds; the proxy gets 45 seconds to stop, longer than that
 - `pm up`, `pm start`, `pm stop`, `pm down`, and `pm proxy-restart` take one lock per project; a second one of these commands fails with a message while the first runs
+- Commands of different projects that change the shared proxy wait for each other
 
 The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
+
+### One proxy for all projects
+
+All your projects share one proxy, the container `sbxctr.shared.proxy`.
+The first `up` starts it, the others only connect to it, and it stops with the last agent; so projects come and go without an effect on each other.
+
+- Its settings are those of `[proxy]` in the user file. A project that sets one of them gets an error, and so does a variable such as `SBX_PROXY_IMAGE`
+- Each agent has a network of its own, so the agents do not reach each other
+- **All agents that use it reach the same hosts and can use the same credentials** (section 8)
+- After a change of its settings or its image, the proxy must be made new. That interrupts the connections of all its agents, for up to 20 seconds; the agents keep running
+  - `up` asks first when agents of other projects run. Without a terminal, or with "no", the old proxy stays, and `up` warns
+  - `proxy-restart` does it at once
+  - Until then the old settings apply: a host that you removed from the list is still reachable, and a credential that you enabled does not work yet
+- `pm test` also checks that the agent does not reach the other projects that use the proxy at this moment (`AT-23`)
+
+A project with its own hosts, credentials, Squid file, or proxy image needs its own proxy, `<name>.proxy`:
+
+```toml
+[proxy]
+mode = "dedicated"
+allowed_hosts = ["github.com"]
+```
+
+In the user file, `mode = "dedicated"` gives every project its own proxy; the other keys there are then the defaults of all projects.
+`up` applies a change of `mode`, and the agent stays.
 
 ### Walls
 
@@ -827,7 +855,7 @@ The first `pm up` pulls the images and can take minutes; see "Troubleshooting".
 |---|---|---|
 | User | 1000, which is you on the host | 13, an unprivileged user on the host |
 | Linux capabilities, new privileges | none | none |
-| Network | `<name>.agent`, which has no way out and resolves no names | `<name>.agent` and `<name>.proxy`, the way out; other containers of the host do not reach it |
+| Network | `<name>.agent`, which has no way out and resolves no names | the networks of the agents that use it, and its way out, `sbxctr.shared.proxy` or `<name>.proxy`; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
 | Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, and the list of the hosts with a credential, if set, read-only |
 
@@ -835,7 +863,7 @@ After it makes a container and before it starts it, `sbxctr` reads the settings 
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
 
 The agent finds the proxy through `HTTPS_PROXY` and the related variables; the proxy keeps its address in `<name>.agent` until `pm down`.
-Podman chooses free subnets for both networks. It does not know networks that the host reaches only through a route, such as a VPN; that matters only for a host that you allow with `acl lan` in `squid.conf`.
+Podman chooses free subnets for all networks. It does not know networks that the host reaches only through a route, such as a VPN; that matters only for a host that you allow with `acl lan` in `squid.conf`.
 
 The agent never sees `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
 
@@ -866,6 +894,7 @@ Each of the sections `[agent]` and `[proxy]` takes three keys, named as in the [
 For example, a fork's proxy image, pulled once a day:
 
 ```toml
+# in the user file, or with mode = "dedicated"
 [proxy]
 image = "ghcr.io/<owner>/sbx-proxy:2"
 pull_policy = "daily"
@@ -887,6 +916,7 @@ For each service, the first match wins:
 - For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:2.1.0`; with the `image` key, it is that image
 - Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`
 - `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
+- With `mode = "shared"`, the lock holds no record of the proxy: the shared proxy uses the image on this machine. `sbxctr update`, and an `up` that starts the proxy, look for a newer image of the same major version and ask before they pull it
 - When the base names another image version than the lock, `up` warns and still uses the locked image; run `sbxctr update --images`
 - When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update --images`
 - A line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`
@@ -930,6 +960,7 @@ base_ref = "<branch>"
 build = "sbx-base/images/agent"
 
 [proxy]
+mode = "dedicated"      # the shared proxy cannot be built
 build = "sbx-base/images/proxy"
 ```
 
@@ -1052,7 +1083,7 @@ Every copy of `sbxctr` finds its project from the current folder, never from its
 
 ## 8. Open a shell or an agent session
 
-The services are `proxy` and `agent`; their containers are named `<name>.proxy` and `<name>.agent`.
+The services are `proxy` and `agent`; their containers are named `sbxctr.shared.proxy`, or `<name>.proxy` with `mode = "dedicated"`, and `<name>.agent`.
 
 `exec` runs a command in a running container of the project, from any folder inside it:
 
@@ -1065,12 +1096,12 @@ sbxctr exec --service agent -- ls -l     # -- ends the options
 
 - `--service` is `agent` (default) or `proxy`; the command defaults to `bash`
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
-- `exec` runs `podman exec -i[t] <name>.<service> <command>`; it adds `-t` only when stdin and stdout are terminals
+- `exec` runs `podman exec -i[t] <container> <command>`; it adds `-t` only when stdin and stdout are terminals
 - It always uses `podman`, whatever `runtime` says
 - It stops when the containers belong to another project folder with the same name (section 2, "Project names must be unique on a machine")
 - The exit status is the one of the command; a container that is not running gives the Podman error
 
-Read the proxy log with `podman logs <name>.proxy` (untested).
+Read the proxy log with `podman logs sbxctr.shared.proxy`; it shows the requests of all projects, each with the address of its agent.
 
 ### Use your Claude subscription in the agent
 
@@ -1109,8 +1140,8 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 
 | When | What happens |
 |---|---|
-| `up` again, or a restart of the proxy | No question: the proxy still has the credential |
-| `start` after `stop`, after a reboot, and `proxy-restart` | `age` asks again: the credential is only in memory |
+| `up` again, also in another project, or a restart of the proxy | No question: the shared proxy still has the credential |
+| After the last agent has stopped, after a reboot, and with `proxy-restart` | `age` asks again: the credential is only in memory |
 | The token expires, or you want another one | Repeat steps 2 and 3, then run `sbxctr up`; nothing restarts |
 | The proxy has no credential | `claude` shows `The proxy of the sandbox has no credential for api.anthropic.com`; run `sbxctr up` |
 
@@ -1124,16 +1155,20 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 | `sbxctr cred list` | Show all credential files, whether they are enabled, and their hosts; `--check` decrypts the age file and also shows what is stored |
 | `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
 | `sbxctr cred unset <credential>` | Remove them from the age file |
-| `sbxctr cred enable <credential>`, `disable` | Add or remove a link; the next `up` applies it |
+| `sbxctr cred enable <credential>`, `disable` | Add or remove a link; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |
 |---|---|
 | `credentials.available/` | All credential files, with their scripts |
-| `credentials.enabled/` | Links to those in use, for all projects |
+| `credentials.enabled/` | Links to those in use, for all projects that share the proxy |
 | `credentials.age` | The secrets, encrypted |
 
-Settings, all optional, in the user file or in `sbxctr.toml`:
+A project with its own proxy (`mode = "dedicated"`, section 7) has its own credentials: `cred` works there on `sbx-local/credentials/` and `sbx-local/credentials.age` of the project.
+It never gets those of `~/.config/sbxctr/` by itself; to share them, name both in its `sbxctr.toml`, as below. The keys `folder` and `age_file` of the user file do not count for such a project.
+The files in `credentials.available/` are for all projects, as they hold no secret.
+
+Settings, all optional, in the user file, or in `sbxctr.toml` next to `mode = "dedicated"`:
 
 ```toml
 [proxy.credentials]
@@ -1260,12 +1295,12 @@ allowed_hosts = [
 ```
 
 - The list **replaces** the one of the proxy image; `sbxctr config gen --project --dry-run` prints that one as a comment, ready to copy
-- The key can also be in the user file, for all projects; a project with its own list does not get the hosts of the user file
+- In the user file, the list applies to all projects. In `sbxctr.toml` it needs `mode = "dedicated"` next to it (section 7, "One proxy for all projects"); that project does not get the hosts of the user file
 - `allowed_hosts = []` allows no host at all
 - An entry is only the name of a host: no `https://`, path, port, `*`, or IP address
 - `allowed_hosts_file = "<file>"` takes the list from a file instead, with one host per line and `#` comments; if one config file has both keys, the file wins
 
-Apply a change with `sbxctr up`, which makes only the proxy new; the agent keeps running, and its connections end for a moment.
+Apply a change with `sbxctr up`, which makes only the proxy new; the agents keep running, and their connections end for a moment. While agents of other projects use the proxy, `up` asks first.
 `sbxctr` first checks each entry, then lets Squid check its files in a container without network; on an error, the running proxy stays as it is.
 
 What the proxy refuses, also for an allowed host:
@@ -1282,7 +1317,7 @@ You are then responsible for the rules; `sbxctr` only checks that Squid can read
 
 ```bash
 podman run --rm ghcr.io/bugrasan/sbx-proxy:2 cat /config/squid.conf >my-squid.conf   # start from the file of the image
-sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
+sbxctr up          # after squid_file = "<folder>/my-squid.conf" in the user file
 ```
 
 - The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, `allowed_hosts` has no effect, and `up` warns
@@ -1292,7 +1327,7 @@ sbxctr up          # after squid_file = "my-squid.conf" in sbxctr.toml
 
 A relative path starts at the folder of the config file.
 Both files must be outside of every `mnt-home/` and `mnt-workspaces/`, because an agent can write there.
-`up` and `proxy-restart` check your files and give the proxy a copy in `sbx-local/`, so an edit has no effect before the next `up`.
+`up` and `proxy-restart` check your files and give the proxy a copy, in `~/.config/sbxctr/proxy/` or, with `mode = "dedicated"`, in `sbx-local/`, so an edit has no effect before the next `up`.
 
 ## 10. Shell completion
 
@@ -1391,7 +1426,7 @@ swap: no swap
 **Known upstream limit:** when a Linux host changes its network, for example from cable to Wi-Fi, running containers can lose the internet until they are stopped and started again.
 The cause is not in `sbxctr`: rootless Podman connects all containers of a user through one `pasta` process, which copies the address of the host only when it starts ([report on the passt list](https://archives.passt.top/passt-dev/ama4jkMCI5z4tUNV@zatzit/)).
 
-To repair it, stop **all** running containers that use a Podman network, also those of other projects and tools, then start them again:
+To repair it, stop **all** running containers that use a Podman network, also those of other projects and tools, then start them again. With the shared proxy, this affects all projects at once:
 
 ```bash
 sbxctr pm stop     # in each running project
@@ -1503,6 +1538,6 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
 - `up` or `proxy-restart` fails with `FATAL: Bungled ...`: Squid cannot use your `squid_file`; the lines above name the reason (section 9)
 - A site is blocked (403): add its host to `allowed_hosts` (section 9)
-- The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs <name>.proxy`; with an own `squid_file`, check that it listens on `0.0.0.0:3128`
+- The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs sbxctr.shared.proxy`, or `<name>.proxy` with `mode = "dedicated"`; with an own `squid_file`, check that it listens on `0.0.0.0:3128`
 - A command fails because another one holds the project lock: wait for the other command; when none runs, follow the hint of the message
 - `sbxctr doctor` shows `Missing`: install the named tool; on macOS, also start the Podman machine

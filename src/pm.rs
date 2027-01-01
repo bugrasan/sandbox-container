@@ -94,8 +94,8 @@ impl App {
             }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
+                self.resolve_images(Mode::Check)?;
                 let (files, credentials) = self.check_proxy_settings()?;
-                self.resolve_images(Mode::Lax)?;
                 self.proxy_restart(&files, &credentials)
             }
             RunCmd::Test(_) => {
@@ -145,6 +145,7 @@ impl App {
         // RS-07: SBX_WORKING_DIR is empty when [agent] working_dir is unset
         c.arg(format!("{}/{}", self.root, self.resolve("acceptance.sh")?))
             .env("SBXI_NAME", &self.name)
+            .env("SBXI_PROXY", self.service_container("proxy")?)
             .env("SBXI_MOUNT_TARGETS", targets)
             .env("SBX_WORKING_DIR", &self.rt.working_dir);
         if let Some(path) = sys::gnu_path() {

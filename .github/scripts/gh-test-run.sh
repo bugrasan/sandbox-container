@@ -25,8 +25,10 @@ out=$(cd "$out" && pwd)
 # Rust port has only the Bash script
 if [[ -f $src/Cargo.toml ]]; then
   sbxctr=$src/target/release/sbxctr
+  live_sbxctr=$src/target/bats/sbxctr
 else
   sbxctr=$src/sbxctr.sh
+  live_sbxctr=$sbxctr
 fi
 
 bats_status=error
@@ -41,7 +43,7 @@ timed_out=""
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
   macos*) budget_minutes=16 ;;
-  *:podman) budget_minutes=6 ;;
+  *:podman) budget_minutes=10 ;;
   *:docker) budget_minutes=1 ;;
   *) budget_minutes=9 ;;
 esac
@@ -179,11 +181,20 @@ set_build_keys() {
   tmp=$(mktemp "$f.XXXXXX") || return 1
   awk '
     BEGIN { want["[agent]"] = "agent"; want["[proxy]"] = "proxy" }
+    # The shared proxy cannot be built (AD-103); its live tests are in tests/live
+    function print_keys(s) {
+      if (s == "[proxy]") {
+        print "mode = \"dedicated\""
+        # No host is open by default (AD-104), and AT-01 needs this one
+        print "allowed_hosts = [\"api.github.com\"]"
+      }
+      printf "build = \"sbx-base/images/%s\"\n", want[s]
+    }
     /^[[:space:]]*\[/ {
       s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s)
       print
       if ((s in want) && !(s in done)) {
-        printf "build = \"sbx-base/images/%s\"\n", want[s]; done[s] = 1
+        print_keys(s); done[s] = 1
       }
       next
     }
@@ -191,8 +202,9 @@ set_build_keys() {
     { print }
     END {
       n = split("[agent] [proxy]", order, " ")
-      for (i = 1; i <= n; i++) if (!(order[i] in done))
-        printf "\n%s\nbuild = \"sbx-base/images/%s\"\n", order[i], want[order[i]]
+      for (i = 1; i <= n; i++) if (!(order[i] in done)) {
+        printf "\n%s\n", order[i]; print_keys(order[i])
+      }
     }
   ' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
   cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
@@ -287,7 +299,8 @@ run_e2e() {
     [[ $group != pm ]] || e2e_keep || true
   fi
   # Tests with containers of their own (KP); they need podman, not the sandbox
-  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$sbxctr" \
+  # and a program with test-hooks, for a shared proxy of their own (AD-103)
+  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$live_sbxctr" \
     bats --jobs "$bats_jobs" "$src/tests/live" || true
   # The sandbox is always taken down, whatever the outcome or budget
   timeout -k 10s 120s "$sbxctr" "$group" down >>"$out/e2e.log" 2>&1 ||

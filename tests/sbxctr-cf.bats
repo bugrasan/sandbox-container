@@ -82,6 +82,7 @@ KEY_TABLE=(
   'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
   'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
   'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:2|image name of the service (Compose image)'
+  'mode|SBXCTR_PROXY_MODE|user,project|proxy|shared|shared: one proxy for all projects, with the settings of the user file; dedicated: one for this project'
   'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:2|image name of the service (Compose image)'
   'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
   'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'
@@ -109,7 +110,14 @@ default_rows() {
     [ "$def" != 'none, required' ] || def=''
     ROWS+=("$sec.$name|${def:-\"\"}|default")
   done
-  [ -n "${1-}" ] || set_row project.name demo project
+  [ -n "${1-}" ] || {
+    set_row project.name demo project
+    # a project with its own proxy (AD-103)
+    set_row proxy.credentials.folder "$DEMO/sbx-local/credentials" default
+    set_row proxy.credentials.age_file "$DEMO/sbx-local/credentials.age" default
+  }
+  # setup_fixture sets it
+  set_row proxy.mode dedicated env
 }
 
 # Sets the row of key $1 (<section>.<key>, V7-21) in ROWS to value $2 and

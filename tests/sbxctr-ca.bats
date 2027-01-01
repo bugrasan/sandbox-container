@@ -143,28 +143,6 @@ in_project() {
   at "$1"
 }
 
-# Runs up on a terminal and types $1 at its question; sets output and status. The
-# input ends after up, as a terminal stays open, too
-up_answer() {
-  local out=$TMP/tty.out i
-  : >"$out"
-  rm -f "$TMP/tty.end"
-  {
-    for ((i = 0; i < 400; i++)); do
-      ! grep -qF '[y/N]' "$out" || break
-      command -p sleep 0.05
-    done
-    echo "$1"
-    for ((i = 0; i < 400; i++)); do
-      [ ! -e "$TMP/tty.end" ] || break
-      command -p sleep 0.05
-    done
-  } | { run_in_tty "'$SCRIPT' up --console plain" >"$out" && status=0 || status=$?
-    touch "$TMP/tty.end"; exit "$status"; } && status=0 || status=$?
-  output=$(<"$out")
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-}
-
 HINT="run 'sbxctr.sh config ca --replace'"
 
 @test "CF-80 AD-98 up makes the CA; the proxy gets the key, the agent only the certificate" {
