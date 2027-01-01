@@ -215,8 +215,6 @@ pub enum RunCmd {
         override_usage = ""
     )]
     ProxyRestart(Common),
-    #[command(about = "Run the acceptance tests.", override_usage = "")]
-    Test(Common),
 }
 
 /// OUT-04: every command except help, dk, exec, and diff

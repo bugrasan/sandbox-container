@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Acceptance tests of a started sandbox: AT-01 to AT-06, AT-09, AT-10, AT-16,
-# AT-20 to AT-23, and the layout checks AT-L1 to AT-L6.
-# Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
-# with bash and sets SBXI_NAME, SBXI_PROXY (the container of the proxy, which
-# other projects can share), SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty when
-# [agent] working_dir is unset).
+# AT-20 to AT-23, and the layout checks AT-L1 to AT-L6. The live tests run it on the
+# host, with Bash 4 or later and GNU find. Variables:
+# SBXI_NAME, SBXI_ROOT: the name and the folder of the project
+# SBXI_PROXY: the container of the proxy, which other projects can share
+# SBXI_MOUNT_TARGETS: the home mounts in the agent, one path per line
+# SBX_WORKING_DIR: [agent] working_dir; empty when it is unset
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ]; then
-  echo "acceptance.sh: run through 'sbxctr test'" >&2
+if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ] || [ ! -d "${SBXI_ROOT:-}" ]; then
+  echo "acceptance.sh: set SBXI_NAME, SBXI_PROXY, and SBXI_ROOT" >&2
   exit 2
 fi
-# The project root is the parent of sbx-base/ or sbx-local/
-project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+project=$SBXI_ROOT
 working_dir=${SBX_WORKING_DIR:-}
 agent() { podman exec "$SBXI_NAME.agent" "$@"; }
 

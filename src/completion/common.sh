@@ -51,7 +51,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
+    _sbxctr_R='init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -129,7 +129,7 @@ _sbxctr_pick() {
     doctor) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    ps|stop|start|proxy-restart|test)
+    ps|stop|start|proxy-restart)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
@@ -137,9 +137,9 @@ _sbxctr_pick() {
         up) _sbxctr_opt --build; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
         build) _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        ps|stop|start|proxy-restart|test) _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|stop|start|proxy-restart) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='build up ps stop start down proxy-restart test --help'
+             _sbxctr_R='build up ps stop start down proxy-restart --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cf|config)
@@ -185,12 +185,12 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf cred credential pm podman build up ps stop start down proxy-restart test'
+        _sbxctr_R='init update shadow diff exec keep completion install doctor help dk docker config cf cred credential pm podman build up ps stop start down proxy-restart'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
           cred|credential) _sbxctr_R='list install remove set unset enable disable provision' ;;
-          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
+          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart' ;;
         esac
       fi ;;
   esac

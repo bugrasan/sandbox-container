@@ -115,17 +115,15 @@ ps_name() {
   local m d
   for m in mnt-workspaces mnt-home; do
     d=$DEMO/$m/repo/deep
-    mkdir -p "$d/x" "$d/sbx-base"
+    mkdir -p "$d/x"
     with_name sub </dev/null >"$d/sbxctr.toml"
-    printf 'touch %q\n' "$TMP/planted" >"$d/sbx-base/acceptance.sh"
     cd "$d/x"
-    run --separate-stderr "$SCRIPT" test
+    run --separate-stderr "$SCRIPT" pm ps
     [ "$status" -eq 1 ]
     assert_error_hint "$d/sbxctr.toml is refused: the agent of $DEMO can write in $m/" \
       "run 'sbxctr.sh' in $DEMO, or move this project out of it"
     run --separate-stderr "$SCRIPT" config show
     [[ $output != *sub* ]]
-    [ ! -e "$TMP/planted" ]
   done
 }
 
@@ -345,12 +343,13 @@ installed_copy() {
 
 @test "V7-20 context: hints name the invoked command" {
   installed_copy
-  remove_base acceptance.sh
-  cd "$LOCAL"
-  run --separate-stderr "$INSTALLED" pm test
-  assert_runtime_error "acceptance.sh missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update --base'"
-  run --separate-stderr "$SCRIPT" pm test
-  assert_error_hint "acceptance.sh missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
+  cd "$TMP"
+  run --separate-stderr "$INSTALLED" pm ps
+  assert_runtime_error "no project root found: no sbxctr.toml in $TMP or above" sbxctr \
+    "run 'sbxctr init --here' in the project folder, or create a project with 'init'"
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_error_hint "no project root found: no sbxctr.toml in $TMP or above" \
+    "run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'"
   [[ "$stderr" != *"./sbxctr.sh"* ]]
 }
 
@@ -614,30 +613,6 @@ calls() {
   no_change
 }
 
-# --- pm test ---
-
-@test "CM-07 pm: test runs acceptance.sh with SBXI_NAME and SBXI_MOUNT_TARGETS" {
-  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
-  set_mounts .claude .copilot
-  make_shadow acceptance.sh
-  cat >"$LOCAL/acceptance.sh" <<'EOF'
-echo "SBXI_NAME=$SBXI_NAME"
-printf 'target=%s\n' $SBXI_MOUNT_TARGETS
-EOF
-  run "$SCRIPT" pm test
-  [ "$status" -eq 0 ]
-  output_has_line "SBXI_NAME=demo"
-  output_has_line "target=/home/vscode/.claude"
-  output_has_line "target=/home/vscode/.copilot"
-}
-
-@test "CM-07 acceptance: refuses to run without SBXI_NAME" {
-  COMPOSE_FILE=x SBX_NAME=demo run bash "$BASE/acceptance.sh"
-  [ "$status" -eq 2 ]
-  [[ "$output" == *"run through 'sbxctr test'"* ]]
-  no_change
-}
-
 # --- group aliases, stop/start, runtime dispatch ---
 
 @test "alias: podman, docker, and config work like pm, dk, and cf" {
@@ -796,7 +771,7 @@ down_from_up() {
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]
@@ -1667,18 +1642,9 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 
 @test "repo: code files use SBXI_ and SBXCTR_ names, not the old internal names" {
   run grep -nwE 'SBX_(NAME|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
-    "$REPO_ROOT/sbx-base/acceptance.sh" "$REPO_ROOT"/src/*.rs
+    "$REPO_ROOT"/tests/live/acceptance.sh "$REPO_ROOT"/src/*.rs
   [ "$status" -eq 1 ]
   [ -z "$output" ]
-}
-
-@test "LY-02 LY-03 repo: sbx-base/ holds the base files and no MANIFEST" {
-  [ "$(entries "$REPO_ROOT/sbx-base")" = "acceptance.sh " ]
-  [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
-  local d
-  for d in templates local squid.conf cfg-01-compose.yaml; do
-    [ ! -e "$REPO_ROOT/$d" ] || { echo "still there: $d" >&2; return 1; }
-  done
 }
 
 # --- user and project file names (S1) ---

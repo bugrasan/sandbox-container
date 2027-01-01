@@ -38,7 +38,9 @@ build_template() {
   local wip=$1 tpl=$2 sha p demo
   local -a who=(-c user.name=t -c user.email=t@t)
   rsync -a --exclude=/.git --exclude=/target "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
-  # a base file that no command uses, as an example to shadow and to change
+  # base files that no command uses, as examples to shadow and to change
+  mkdir -p "$wip/checkout/sbx-base"
+  printf '# example\n' >"$wip/checkout/sbx-base/acceptance.sh"
   printf '# base file %s\n' 1 2 3 4 5 6 7 8 9 >"$wip/checkout/sbx-base/other.conf"
   git init -q -b main "$wip/checkout"
   git -C "$wip/checkout" add -A

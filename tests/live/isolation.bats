@@ -102,6 +102,11 @@ project() {
 # sbxctr in project $1
 sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
 
+# The acceptance tests of project $1
+acceptance() {
+  SBXI_NAME=$1 SBXI_ROOT=$T/$1 SBXI_PROXY=$SHARED bash "$SRC/tests/live/acceptance.sh"
+}
+
 address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
 
 # The status that the agent of project $1 gets for URL $2
@@ -203,11 +208,11 @@ closed_walls() {
   [ "$(podman exec "$A.agent" curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$URL")" = 200 ]
 }
 
-@test "AD-106 the acceptance test passes in gVisor" {
+@test "AD-106 the acceptance tests pass in gVisor" {
   settings gvisor gvisor
   sed -i '/^squid_file/a allowed_hosts = ["api.github.com", "github.com"]' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
-  run sbx "$A" test
+  run acceptance "$A"
   # the runners share the limit of api.github.com, so its answer does not count here
   run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
 }

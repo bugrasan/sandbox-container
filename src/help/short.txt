@@ -19,7 +19,6 @@ Sandbox (see '{prog} help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Config (see '{prog} help config'):
   config         show, generate, and validate config and policy files

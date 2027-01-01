@@ -84,34 +84,6 @@ pub fn home() -> String {
     env("HOME").unwrap_or_default()
 }
 
-/// MAC-02: PATH with the Homebrew GNU tools first, which acceptance.sh of the
-/// base needs on macOS; none on Linux. Untested on macOS (MAC-06)
-pub fn gnu_path() -> Option<String> {
-    if !is_mac() {
-        return None;
-    }
-    let mut cmd = Command::new("brew");
-    cmd.arg("--prefix");
-    let prefix = capture(cmd)
-        .ok()
-        .filter(|o| o.code == 0)
-        .map(|o| o.out.trim().to_string());
-    let prefixes = match prefix {
-        Some(p) if !p.is_empty() => vec![p],
-        _ => vec!["/opt/homebrew".into(), "/usr/local".into()],
-    };
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    for p in prefixes {
-        for tool in ["coreutils", "findutils", "gnu-sed"] {
-            let dir = format!("{p}/opt/{tool}/libexec/gnubin");
-            if is_dir(&dir) {
-                path = format!("{dir}:{path}");
-            }
-        }
-    }
-    Some(path)
-}
-
 // --- clock (the bats suite stubs sleep and date with a fake clock) ---
 
 fn date(args: &[&str]) -> String {

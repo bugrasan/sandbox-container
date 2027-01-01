@@ -1,7 +1,7 @@
-//! The commands of the Podman runtime: build, up, ps, stop, start, down,
-//! proxy-restart, and test
+//! The commands of the Podman runtime: build, up, ps, stop, start, down, and
+//! proxy-restart
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
@@ -104,10 +104,6 @@ impl App {
                 let (files, credentials) = self.check_proxy_settings()?;
                 self.proxy_restart(&files, &credentials, None)
             }
-            RunCmd::Test(_) => {
-                self.check_working_dir()?;
-                self.run_acceptance()
-            }
             RunCmd::Up(a) => {
                 self.rt.allow_proxy_restart = a.allow_proxy_restart;
                 self.rt.allow_proxy_pull = a.allow_proxy_pull;
@@ -141,26 +137,6 @@ impl App {
                 Ok(())
             }
         }
-    }
-
-    /// CM-07: runs the effective acceptance.sh (RS-02) with bash
-    fn run_acceptance(&mut self) -> Result<()> {
-        let targets: String = self
-            .mounts()?
-            .targets()
-            .map(|t| format!("{}/{t}\n", crate::mounts::AGENT_HOME))
-            .collect();
-        let mut c = Command::new("bash");
-        // RS-07: SBX_WORKING_DIR is empty when [agent] working_dir is unset
-        c.arg(format!("{}/{}", self.root, self.resolve("acceptance.sh")?))
-            .env("SBXI_NAME", &self.name)
-            .env("SBXI_PROXY", self.service_container("proxy")?)
-            .env("SBXI_MOUNT_TARGETS", targets)
-            .env("SBX_WORKING_DIR", &self.rt.working_dir);
-        if let Some(path) = sys::gnu_path() {
-            c.env("PATH", path);
-        }
-        sys::must(c)
     }
 
     /// LY-05: the agent never sees sbx-base/, sbx-local/, sbxctr.toml, or the user

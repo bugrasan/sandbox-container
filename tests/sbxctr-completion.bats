@@ -51,8 +51,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart test"
+  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart dk docker -h --help -v --version"
+  PM_WORDS="build up ps stop start down proxy-restart"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts ca"
 }
@@ -593,7 +593,7 @@ bash_names() {
   gen_completion
   local c
   for c in up "pm build" "podman ps" stop start "pm down" proxy-restart \
-    "pm test" "config show" "cf path" "cf keys"; do
+    "config show" "cf path" "cf keys"; do
     check_line "$c --con" --console
     check_line "$c --console " auto tty plain
   done

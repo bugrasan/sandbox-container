@@ -57,7 +57,7 @@ dm_entry() {
   [[ "${lines[0]}" == *"version 8"* ]]
   # OUT-10 CM-10: <tool> OK <version>
   local l
-  for l in 'bash OK [0-9]+\.[0-9]+' 'git OK 2\.53\.0' 'podman OK 6\.2\.1'; do
+  for l in 'git OK 2\.53\.0' 'podman OK 6\.2\.1'; do
     grep -Eq "^$l( |\$)" <<<"$output" || { echo "no line $l: $output" >&2; return 1; }
   done
   [[ "$output" != *failed* ]]
@@ -215,7 +215,7 @@ dm_entry() {
   grep -Eq '^systemctl (Missing|Error)( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
 }
 
-@test "doctor: on Darwin the Podman machine must be running and GNU tools work" {
+@test "doctor: on Darwin the Podman machine must be running" {
   export STUB_UNAME=Darwin
   run "$SCRIPT" doctor
   [ "$status" -eq 0 ]
@@ -225,26 +225,6 @@ dm_entry() {
   STUB_MACHINE_STATE=stopped run "$SCRIPT" doctor
   [ "$status" -eq 1 ]
   grep -Eq '^podman machine (Missing|Error)( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
-}
-
-@test "doctor: on Darwin failing GNU tools fail the GNU check" {
-  export STUB_UNAME=Darwin
-  # use_gnu_tools puts the gnubin folders of `brew --prefix` first on PATH, so
-  # a runner's real Homebrew folders would hide a stub in $TMP/stubs
-  local prefix=$TMP/brewprefix
-  mkdir -p "$prefix/opt/coreutils/libexec/gnubin"
-  printf '#!/usr/bin/env bash\necho "brew $*" >>"$STUB_LOG"\necho %q\n' "$prefix" >"$TMP/stubs/brew"
-  local t
-  for t in realpath find; do
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$prefix/opt/coreutils/libexec/gnubin/$t"
-    chmod +x "$prefix/opt/coreutils/libexec/gnubin/$t"
-  done
-  chmod +x "$TMP/stubs/brew"
-  run "$SCRIPT" doctor
-  # only the command test needs them
-  [ "$status" -eq 0 ]
-  grep -Eq '^.*GNU.* (Missing|Error)( |$)|^[^ ].* (Missing|Error) .*GNU' <<<"$output" || { echo "$output" >&2; return 1; }
-  grep -Fxq 'brew --prefix' "$STUB_LOG"
 }
 
 @test "doctor: colors only on a terminal without NO_COLOR" {
@@ -303,8 +283,8 @@ dm_entry() {
   local row hint
   row=$(grep -A1 '^ ✘ git ' "$TMP/out") hint=${row#*$'\n'}
   [ "${hint##* hint: }" = 'install git with the package manager of your system' ]
-  # a line with details, such as bash OK 5.2, shows the column
-  row=$(grep '^ ✔ bash ' "$TMP/out") row=${row%%[0-9]*}
+  # a line with details, such as podman OK 6.2.1, shows the column
+  row=$(grep '^ ✔ podman ' "$TMP/out") row=${row%%[0-9]*}
   hint=${hint%%hint:*}
   [ "${#hint}" -eq "${#row}" ] || { cat "$TMP/out" >&2; return 1; }
 }

@@ -962,7 +962,7 @@ hint: install a newer sbxctr" ] ||
 
 # Every command that acts on containers; ps only lists them
 readonly CONTAINER_CMDS=(up start stop down proxy-restart
-  'update --rebuild' build 'exec true' test)
+  'update --rebuild' build 'exec true')
 
 # The lookup of CM-11 for the project demo; the format string is the one that
 # podman accepts ('{{index .Labels ...}}' fails)
@@ -1165,23 +1165,6 @@ no_container_action() {
 
 # --- resolution (RS) ---
 
-@test "RS-01 AC4 test runs the shadow of acceptance.sh, and the base file after its removal" {
-  make_shadow acceptance.sh
-  echo 'echo shadow' >"$LOCAL/acceptance.sh"
-  sbx test
-  [ "$output" = shadow ]
-  rm "$LOCAL/acceptance.sh"
-  sbx test
-  [[ $output != shadow ]]
-}
-
-@test "RS-03 HN-03 a base file missing in sbx-base/ and sbx-local/ dies" {
-  remove_base acceptance.sh
-  sbx test
-  assert_error_hint "acceptance.sh missing in sbx-base/ and sbx-local/" "run '$RUN_HINT update --base'"
-  no_change
-}
-
 @test "LY-02 RS-01 sbx-base/images/ is never resolved as a base file" {
   mkdir -p "$LOCAL/images"
   sbx shadow images
@@ -1250,10 +1233,10 @@ no_container_action() {
   done
 }
 
-@test "WS-02 an invalid working_dir still stops start and test" {
+@test "WS-02 an invalid working_dir still stops start and up" {
   local c
   set_key agent working_dir Bad
-  for c in start test; do
+  for c in start up; do
     sbx "$c"
     assert_error_hint "[agent] working_dir 'Bad' is invalid" 'use /workspaces/<repo>[/<path>]' ||
       { echo "command: $c" >&2; return 1; }
@@ -1700,7 +1683,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
 }
 
-# --- config show, test, doctor (CM-07, CM-08, CM-10) ---
+# --- config show, doctor (CM-08, CM-10) ---
 
 @test "CM-08 config show lists each base file and the base version" {
   sbx config show
@@ -1739,74 +1722,6 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   ((proj > 0 && sq > proj && base > proj && sq < blank && base < blank))
 }
 
-@test "CM-07 test runs the base acceptance.sh with bash" {
-  base_unlock
-  printf 'echo "base acceptance $#"\n' >"$BASE/acceptance.sh"
-  base_lock
-  sbx test
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "base acceptance 0"
-}
-
-@test "CM-07 RS-02 test runs the shadowed acceptance.sh" {
-  make_shadow acceptance.sh
-  printf 'echo "local acceptance"\nexit 3\n' >"$LOCAL/acceptance.sh"
-  sbx test
-  [ "$status" -eq 3 ]
-  output_has_line "local acceptance"
-}
-
-@test "CM-07 RS-07 test passes SBX_WORKING_DIR, empty when the key is unset" {
-  make_shadow acceptance.sh
-  printf 'echo "wd=<${SBX_WORKING_DIR-unset}>"\n' >"$LOCAL/acceptance.sh"
-  SBX_WORKING_DIR=/leftover sbx test
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "wd=<>"
-  set_key agent working_dir /workspaces/demo
-  sbx test
-  output_has_line "wd=</workspaces/demo>"
-}
-
-# Runs the base acceptance.sh with working directory $1 with a fake podman:
-# its agent runs file commands on the host, with /workspaces as $WS, and logs
-# them in $TMP/agent.log. All network checks fail, so only lines count
-run_acceptance() {
-  cat >"$TMP/stubs/podman" <<STUB
-#!/usr/bin/env bash
-[ "\$1 \$2" = "exec demo.agent" ] || exit 0
-shift 2
-case \$1 in touch | rm | test | ls) ;; pwd) echo "$1"; exit ;; *) exit 0 ;; esac
-echo "\$*" >>"$TMP/agent.log"
-exec "\${@/#\/workspaces/$WS}"
-STUB
-  chmod +x "$TMP/stubs/podman"
-  run env SBXI_NAME=demo SBXI_PROXY=demo.proxy SBX_WORKING_DIR="$1" \
-    bash "$BASE/acceptance.sh"
-}
-
-@test "CM-07 O76 AT-L1 is skipped without a working_dir and checked with one" {
-  run_acceptance ''
-  output_has_line "SKIP AT-L1: [agent] working_dir is not set" || { echo "$output" >&2; return 1; }
-  lacks_line_re '(PASS|FAIL) AT-L1'
-  run_acceptance /workspaces/demo
-  output_has_line "PASS AT-L1-dir" || { echo "$output" >&2; return 1; }
-  output_has_line "PASS AT-L1-cwd"
-  lacks_line_re 'SKIP AT-L1'
-}
-
-@test "CM-07 O91 AT-20 compares the file owner on the host and deletes the file through the agent" {
-  local wd
-  for wd in '' /workspaces/demo; do
-    : >"$TMP/agent.log"
-    run_acceptance "$wd"
-    output_has_line "PASS AT-20" || { echo "$output" >&2; return 1; }
-    lacks_line_re 'inspect .* on the host'
-    grep -Eq "^touch (-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
-    grep -Eq "^rm (-f )?(-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
-    [ -z "$(find "$WS" -name '.acceptance-*')" ]
-  done
-}
-
 @test "CM-10 doctor warns about Git older than 2.48 without failing" {
   stub_tool git 'git version 2.47.3'
   run "$SCRIPT" doctor
@@ -1842,7 +1757,6 @@ Sandbox (see 'sbxctr help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Config (see 'sbxctr help config'):
   config         show, generate, and validate config and policy files

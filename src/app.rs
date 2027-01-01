@@ -376,29 +376,6 @@ impl App {
     pub fn tool_fix(&self) -> String {
         format!("install it; '{} doctor' lists the required tools", prog())
     }
-
-    /// The path of the file that applies for base file `name` (RS-01), relative
-    /// to the root
-    pub fn find_effective(&self, name: &str) -> Option<String> {
-        ["sbx-local", "sbx-base"]
-            .into_iter()
-            .map(|d| format!("{d}/{name}"))
-            .find(|p| sys::is_file(format!("{}/{p}", self.root)))
-    }
-
-    /// The problem of a base file that `find_effective` does not find
-    pub fn missing_file(&self, name: &str) -> Message {
-        (
-            format!("{name} missing in sbx-base/ and sbx-local/"),
-            self.update_base(),
-        )
-    }
-
-    pub fn resolve(&self, name: &str) -> Result<String> {
-        Ok(self
-            .find_effective(name)
-            .ok_or_else(|| self.missing_file(name))?)
-    }
 }
 
 /// The value of key `id` in a config file; empty counts as unset, but an empty

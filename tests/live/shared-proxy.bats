@@ -87,6 +87,11 @@ project() {
 # sbxctr in project $1
 sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
 
+# The acceptance tests of project $1
+acceptance() {
+  SBXI_NAME=$1 SBXI_ROOT=$T/$1 SBXI_PROXY=$SHARED bash "$SRC/tests/live/acceptance.sh"
+}
+
 state() { podman ps -a --filter "name=^$1\$" --format '{{.State}}'; }
 
 # The ID and the start time of container $1: the same when nobody touched it
@@ -169,8 +174,8 @@ reach() {
   host=$(podman run --rm --cap-add NET_ADMIN --user 0 --network "$A.agent" "$AGENT_IMAGE" bash -c \
     'ip route add "$1" via "$2" && ip route get "$1" && { timeout 5 bash -c ": <\"/dev/tcp/$1/7000\"" 2>/dev/null && echo open || echo closed; }' - "$b_agent" "$a_proxy")
   [[ $host == *"via $a_proxy "*$'\n'closed ]] || { echo "$host" >&2; return 1; }
-  # and the acceptance test of a project looks at the other one
-  run sbx "$A" test
+  # and the acceptance tests of a project look at the other one
+  run acceptance "$A"
   [[ $output == *"PASS AT-21"*"PASS AT-22"*"PASS AT-23 $B.agent"* ]] || { echo "$output" >&2; return 1; }
   [ "$(grep -c "^PASS AT-23 $B.agent" <<<"$output")" = 3 ]
   # the others ask api.github.com

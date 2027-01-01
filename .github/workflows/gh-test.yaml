@@ -16,7 +16,7 @@ on:
         default: default
         type: string
       tests:
-        description: Tests to run (all, e2e, or files of tests/ without .bats, such as sbxctr-init or live/keep)
+        description: Tests to run (all, or files of tests/ without .bats, such as sbxctr-init or live/keep)
         required: false
         default: all
         type: string
@@ -243,13 +243,6 @@ jobs:
           path: ci
           persist-credentials: false
 
-      - name: Doctor before install
-        continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/gh-test-out"
-          # Trusted copy: no PR code runs before the tests
-          ci/sbxctr.sh doctor >"$RUNNER_TEMP/gh-test-out/doctor-before.txt" 2>&1
-
       - name: Install tools
         id: install
         continue-on-error: true
@@ -260,24 +253,14 @@ jobs:
 
       - name: Build sbxctr
         continue-on-error: true
-        env:
-          RUNTIME: ${{ matrix.runtime }}
-        run: |
-          cd src
-          # A PR from before the Rust port has only sbxctr.sh
-          [[ -f Cargo.toml ]] || exit 0
-          # bats needs the program with test-hooks, also for tests/live; the cells
-          # with a runtime try the real one, too
-          cargo build --profile bats --features test-hooks --locked
-          [[ $RUNTIME == none ]] || cargo build --release --locked
+        # The tests need the program with test-hooks, also those of tests/live
+        run: cd src && cargo build --profile bats --features test-hooks --locked
 
-      - name: Doctor after install
+      - name: Doctor
         continue-on-error: true
         run: |
-          for sbxctr in src/target/{release,bats}/sbxctr src/sbxctr.sh; do
-            [[ ! -x $sbxctr ]] || break
-          done
-          "$sbxctr" doctor >"$RUNNER_TEMP/gh-test-out/doctor-after.txt" 2>&1
+          mkdir -p "$RUNNER_TEMP/gh-test-out"
+          src/target/bats/sbxctr doctor >"$RUNNER_TEMP/gh-test-out/doctor.txt" 2>&1
 
       - name: Run tests
         env:

@@ -42,11 +42,10 @@ text=$1
 set -f
 
 # The kinds of cells that the tests of gh-test-select.sh need
-unit=false live=false e2e=false
+unit=false live=false all=false
 for word in $tests; do
   case "$word" in
-    all) unit=true live=true e2e=true ;;
-    e2e) e2e=true ;;
+    all) unit=true live=true all=true ;;
     live/*) live=true ;;
     *) unit=true ;;
   esac
@@ -56,8 +55,8 @@ done
 has_tests() {
   case "$1" in
     none) $unit ;;
-    podman) $live || $e2e ;;
-    *) $e2e ;;
+    podman) $live ;;
+    *) $all ;;
   esac
 }
 

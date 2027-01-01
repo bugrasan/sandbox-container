@@ -255,8 +255,3 @@ assert_errors() {
   [ "$(cd "$REPO_ROOT/sbx-base" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' |
     LC_ALL=C sort | tr '\n' ' ')" = "$BASE_FILES " ]
 }
-
-@test "LY-03 acceptance.sh lives in sbx-base/, not in tests/" {
-  [ -f "$REPO_ROOT/sbx-base/acceptance.sh" ]
-  [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
-}

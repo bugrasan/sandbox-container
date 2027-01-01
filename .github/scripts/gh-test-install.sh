@@ -46,17 +46,10 @@ find_brew() {
   return 1
 }
 
-# Puts the GNU tools and openssl@3 first on PATH on macOS (sbxctr.sh, broker)
+# Puts the GNU tools and openssl@3 of the tests first on PATH on macOS
 use_gnu_tools() {
   local prefix tool dir
   prefix=$(brew --prefix)
-  # gnu-getopt is keg-only: its bin folder holds the util-linux getopt
-  dir=$(brew --prefix gnu-getopt)/bin
-  if [[ ! -x $dir/getopt ]]; then
-    echo "getopt missing: $dir/getopt (gnu-getopt not installed?)" >&2
-    return 1
-  fi
-  path_first "$dir"
   # openssl@3 is keg-only; brew_bin may hold a different openssl
   dir=$(brew --prefix openssl@3)/bin
   if [[ ! -x $dir/openssl ]]; then
@@ -271,7 +264,6 @@ write_versions() {
       # shellcheck disable=SC2185
       echo "find: $(find --version | head -1)"
       echo "realpath: $(realpath --version | head -1)"
-      echo "getopt: $(getopt --version)"
     fi
     echo "git: $(git --version | awk '{print $3}')"
     v=$(bats --version 2>/dev/null | awk '{print $2}') || true
@@ -307,7 +299,7 @@ install_all() {
     # An invalid manifest fails the install before anything is installed
     extra=$(extra_deps brew)
     find_brew || { echo "Homebrew not found" >&2; return 1; }
-    brew install bash coreutils findutils gnu-sed gnu-getopt bats-core \
+    brew install bash coreutils findutils gnu-sed bats-core \
       parallel age socat jq openssl@3 python3
     if [[ -n $extra ]]; then
       while IFS= read -r p; do pkgs+=("$p"); done <<<"$extra"

@@ -68,7 +68,6 @@ Sandbox (see '$p help pm'):
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Config (see '$p help config'):
   config         show, generate, and validate config and policy files
@@ -208,7 +207,7 @@ EOF
 @test "V7-01 every dispatch word is accepted" {
   local w
   for w in help init update shadow diff exec keep doctor completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart test; do
+    build up ps stop start down proxy-restart; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -218,7 +217,7 @@ EOF
   write_conf '[user]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -471,7 +470,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" doctor \
+  for args in "pm ps" "pm up" "pm build" "pm down" "pm proxy-restart" doctor \
     "config keys" "config show" "config path" "config validate" "config mounts" "config ca" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -528,7 +527,6 @@ Commands:
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Options:
   --build        up: build the images first
@@ -796,8 +794,7 @@ EOF
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
   for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
-    "config path" "config keys" build up ps stop start down proxy-restart \
-    "pm test" "pm up"; do
+    "config path" "config keys" build up ps stop start down proxy-restart "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
@@ -816,9 +813,8 @@ EOF
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
   for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
-    build up ps stop start down proxy-restart test \
-    "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
-    "pm test"; do
+    build up ps stop start down proxy-restart \
+    "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
@@ -877,7 +873,6 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
@@ -895,7 +890,6 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help proxy-restart proxy-restart \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help test test 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-09 aliases are shown as config and pm in the command help" {
@@ -921,7 +915,7 @@ all_help_calls() {
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
     'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
     'help shadow' 'help diff' 'shadow -h' 'diff -h'
-  for c in build up ps stop start down proxy-restart test; do
+  for c in build up ps stop start down proxy-restart; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate mounts ca; do
