@@ -162,7 +162,7 @@ opt_line() {
 }
 
 # Prints the file `config gen` must write for scope $1 (user or project),
-# written out from the headers of spec-toml-config S9 and the bodies of S13.5
+# written out from spec-toml-config S13.5
 expected_gen() {
   if [ "$1" = user ]; then
     printf '%s\n' \

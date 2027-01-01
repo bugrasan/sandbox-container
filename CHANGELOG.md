@@ -8,7 +8,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-Version 11.0.0 is in work: **the token broker is gone, the proxy adds your credentials instead, and no host is open by default.** There is no migration from version 10.
+Version 11.0.0 is in work: **the token broker is gone, the proxy adds your credentials instead, and no host is open by default.** `sbxctr` runs published images and builds none, and a project has no `sbx-base/` any more. There is no migration from version 10; `README.md`, "Projects of version 10", lists what to change by hand.
 
 ### Added
 
@@ -24,7 +24,6 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - A shared proxy in gVisor must be made new for each new agent; `up` asks before it interrupts the others
   - `keep` needs a stopped agent, and changed variables of a credential make the agent new
 - `up --allow-proxy-restart` and `up --allow-proxy-pull` answer the two questions about the shared proxy in advance, for example in scripts (AD-106)
-- `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
 - `[proxy] allowed_hosts` opens hosts for the agent; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
 - The proxy adds your credentials to the requests of the agent, which has only dummies; there are files for a Claude subscription, a Claude API key, `git` with GitHub, and `gh` (AD-102, AD-104)
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
@@ -42,7 +41,6 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 
 - **No host is open by default** (AD-104): the agent reaches only those of `allowed_hosts` and of the enabled credential files. Proxy image 2.4.0 has an empty list
   - The files of `config gen` show hosts of common tools as a comment
-  - `sbxctr test` skips AT-01 and AT-16 when `api.github.com` is not open
 - Agent image 2.0.0: `git` and `gh` are those of the base image, without the client of the token broker and its credential helper; the default of `[agent] image` names `sbx-agent:2`
 - `sbxctr` makes the containers itself with Podman; `docker-compose` is no longer needed, and `age` only for credentials (AD-97)
   - The networks are `<name>.agent` and `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
@@ -54,9 +52,12 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - Proxy image 2.3.0 removes the headers `Authorization` and `X-Api-Key` of the agent for all hosts, so a login inside the agent has no effect
   - It gives a credential only when `CONNECT`, the name in TLS, and the request agree on the host, and refuses a second `CONNECT` inside a tunnel
 - The image digests for `IMAGES.lock` come from Podman directly
+- `init` and `update` look for the newest image of a major version, such as `sbx-agent:2`, and `IMAGES.lock` pins its digest (AD-109)
+- `update` looks only for newer images; its options are `--dry-run` and `--yes`
+- `doctor` no longer checks Bash and the GNU tools, which only `sbxctr test` needed
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)
-- Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
+- Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; the default of `[proxy] image` names `sbx-proxy:2` (AD-95)
   - A project keeps its image until `sbxctr update`
   - The image also brings a start script and a token helper for the coming isolation design, and no `socat`
 - The proxy decrypts the traffic of the agent, with the rules of its image from 2.2.1 on (AD-99)
@@ -69,9 +70,15 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - The base file `squid.conf`, with its examples for LAN hosts and an open proxy: set `allowed_hosts`, or `squid_file` for own rules; a shadow `sbx-local/squid.conf` has no effect any more
 - The base files `compose*.yaml`, and `up --unsafe`, which skipped the check of these files
 
+- The base files: the folder `sbx-base/` with its `MANIFEST`, the keys `base_repo` and `base_ref`, `init --base-repo` and `--base-ref`, and `update --base` and `--images` (AD-109)
+- `shadow`, `diff`, the key `stale_shadow`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/`
+- The builds of images: `build`, `up --build`, `update --rebuild`, the keys `build` and `base_image`, and `pull_policy = "build"`; build your own image with `podman build`, and name it with the key `image`
+- `sbxctr test`; its checks are now part of the tests of this repository, in `tests/live/acceptance.sh`
+- The Bash script `sbxctr.sh` in the repository, the reference for the Rust program; the tag `10.0.0` has it
+
 ### Security
 
-- A `base_repo` in `mnt-workspaces/` or `mnt-home/` of another project is refused, because the agent there could change `acceptance.sh`, which `sbxctr test` runs on the host
+- `sbxctr` runs no script of a project on the host any more; `sbxctr test` ran `acceptance.sh`
 
 ## [10.0.0] - 2026-12-30
 

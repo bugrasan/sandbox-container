@@ -816,7 +816,7 @@ mod tests {
 [project]
 bogus = 1
 runtime = 1.5
-"runtime" = ["x"]
+"relative_worktrees" = ["x"]
 image = "i"
 [nope]
 a = 1

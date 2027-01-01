@@ -17,7 +17,7 @@ Trust boundaries:
 - B1 agent ↔ host files: the bind mounts `mnt-workspaces/` at `/workspaces` and the `mnt-home/` entries (WS-01, WS-06), the certificate of the CA, read-only (AD-98), and the copies that `keep` writes to `sbx-keep/`, which the agent never sees (KP)
 - B2 agent ↔ network: the agent and its proxy share an internal network per project, without a way out and without name resolution; only the proxy also has a network with internet access (AD-100)
 - B3 agent ↔ credentials: the proxy holds the enabled credentials of the user, in memory, and the key of the CA (AD-98); the agent gets dummy values only (AD-102)
-- B4 agent-writable data ↔ sandbox config: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, the user config, the base fetch from `base_repo`, the files that `allowed_hosts_file` and `squid_file` name, and the credential files with their scripts (AD-102)
+- B4 agent-writable data ↔ sandbox config: `sbx-local/`, `sbxctr.toml`, the user config, the files that `allowed_hosts_file` and `squid_file` name, and the credential files with their scripts (AD-102) and the repository that they come from (AD-108)
 - B5 agent ↔ agents of other projects on the shared proxy (AD-103): each has a network of its own, and the proxy is in all of them
 
 ## TM-02 – Assets
@@ -38,7 +38,7 @@ It can:
 - read and write everything below its mounts, including the Git data of the repos in `mnt-workspaces/`
 - run any code in the container as its user
 - send requests through the proxy
-- wait until you run `sbxctr` later, for example `update`, `build`, or `up`
+- wait until you run `sbxctr` later, for example `up`, `keep`, or `cred install`
 
 ## TM-04 – Threats and responses (what can go wrong, and what we do about it)
 
@@ -46,7 +46,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 
 | Boundary | Threat (STRIDE) | Response | Rules |
 |---|---|---|---|
-| B1 | Tampering: the agent writes files that define the sandbox | Mitigate: `sbx-base/`, `sbx-local/`, `sbxctr.toml`, and the user config are never mounted into the agent; the settings of the containers come from no file; `up` refuses a mount folder that leads to them | LY-05, IV-01, IV-03 |
+| B1 | Tampering: the agent writes files that define the sandbox | Mitigate: `sbx-local/`, `sbxctr.toml`, and the user config are never mounted into the agent; the settings of the containers come from no file; `up` refuses a mount folder that leads to them | LY-05, IV-01, IV-03 |
 | B1 | Tampering: the agent prepares files, names, or symlinks that `keep` copies to the host | Mitigate: only paths you name, into a new folder that is never mounted; `sbxctr` follows no symlink of a copy; the printed steps never copy into an existing entry of `mnt-home/`, where a symlink of the agent could lead `cp` outside the project. Accept: symlinks, setuid files, and size inside a copy, because the agent can create the same in `mnt-workspaces/` | KP-08 to KP-13 |
 | B2 | Information disclosure: the agent sends data to any host | Mitigate: the network of the agent has no way out; Squid allows only the hosts of the list, and none is open by default. Accept: an open host, such as `github.com`, can receive any data | IV-01, IV-07, CT-08, AD-99, AD-104 |
 | B2 | Information disclosure, elevation of privilege: the agent reaches the host, the LAN, or another agent | Mitigate: one internal network per project, also with the shared proxy; Squid denies private, loopback, and link-local addresses. A LAN host is reachable only with an own `squid_file` | CT-08, AD-99 |
@@ -57,7 +57,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B5 | Information disclosure: the credentials of the user reach a project that has its own proxy, or its own secret reaches the shared one | Mitigate: such a project uses only files in its `sbx-local/`, unless it names others itself; the user file does not count for it. `start` refuses a proxy of the other mode | SP-04, SP-12 |
 | B5 | Denial of service: one agent uses up the connections or the speed of the shared proxy | Accept | – |
 | B1 | Information disclosure: the agent learns your Git name and email | Mitigate: they are shared only with `[agent] git_author = "host"`, which you choose; the default is `none` | WS-08 |
-| B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config; `sbxctr test` runs `acceptance.sh` with bash on the host, so a tampered base can run code as you | Mitigate: shadows and `diff` show local changes; `MANIFEST` flags edits in `sbx-base/`; a `base_repo` whose repo folder, `.git`, gitdir, or commondir an agent can write, also that of another project, is refused; a project that the agent writes in `mnt-workspaces/` or `mnt-home/` is refused | SH-01 to SH-07, MF-01, CM-01, CM-09, SY-02, IV-01, AD-93 |
+| B4 | Tampering, elevation of privilege: agent-written data becomes sandbox config | Eliminate: no file of a repository runs on the host, and a project holds no base files (AD-109). Mitigate: a `repo` of `cred install` whose repo folder, `.git`, gitdir, or commondir an agent can write, also that of another project, is refused; a project that the agent writes in `mnt-workspaces/` or `mnt-home/` is refused | CM-01, SY-02, IV-01, AD-93, AD-109 |
 | B2 | Spoofing: a forged server gets a credential, or answers the agent, once the proxy opens the TLS connection itself | Mitigate: the image has `squid-openssl`, which refuses a certificate of an unknown CA or for another host name; a live test checks both | AD-95, `tests/live/proxy-image.bats` |
 | B2 | Information disclosure, elevation of privilege: the agent reaches the host, the LAN, or a host that is not allowed through the proxy, with an IP address, an allowed name that points to a private address, or another name in TLS or `Host` than in `CONNECT` | Mitigate: only names of the list on port 443 with TLS, no private address, and the rules apply again to each decrypted request; a live test checks each case | AD-99, `tests/live/squid-conf.bats` |
 | B2 | Information disclosure: the log of the proxy, which decrypts the traffic, holds logins | Mitigate: no headers and no query string in the log; the file is in memory | AD-99 |
@@ -86,7 +86,7 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 - you, the host, the kernel, and the container runtime; container escapes through their bugs. With `isolation = "gvisor"`, a way out needs a bug in gVisor, and then one in the few functions of the kernel that it uses (AD-106)
 - the rules in your own `squid_file`
 - setups you build by hand on the host, for example symlinks inside a `.git` folder, or `git-new-workdir` copies
-- the sources you choose: `base_repo` and `base_ref`, `repo` and `branch` of `cred install`, GHCR, and the base images
+- the sources you choose: `repo` and `branch` of `cred install`, GHCR, and the base images
 - the build of `sbxctr`: the crates in `Cargo.lock`, the Rust toolchain, and the GitHub release; `Cargo.lock` pins each crate by hash, `cargo deny` reports known advisories, and `SHA256SUMS` finds a broken download, not a forged release
 - code that you push, merge, or publish after your own review
 - side channels between containers on the same host
@@ -103,8 +103,8 @@ Apply these steps to each security finding:
 3. Record the response of TM-04: mitigate, eliminate, transfer, or accept
 
 Examples from PR #52:
-- a local `base_repo` that is a `git worktree` of a repo in `mnt-workspaces/`: in scope, and SY-02 promised to refuse it, so it was fixed
-- a local `base_repo` with symlinked `refs/` inside `.git`: needs a hand-made setup (TM-05), so it is out of scope ([TD-21](tech-debt.md#td-21--local-base_repo-with-symlinked-refs-or-objects-inside-git))
+- a local repository to fetch from that is a `git worktree` of a repo in `mnt-workspaces/`: in scope, and SY-02 promised to refuse it, so it was fixed
+- one with symlinked `refs/` inside `.git`: needs a hand-made setup (TM-05), so it is out of scope ([TD-21](tech-debt.md#td-21--local-repo-of-cred-install-with-symlinked-refs-or-objects-inside-git))
 
 ## TM-07 – Review (did we do a good enough job)
 
