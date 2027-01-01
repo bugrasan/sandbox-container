@@ -219,7 +219,7 @@ impl App {
         Err(fail(format!("cannot run podman: {}", reason(&e))))
     }
 
-    /// EX-10: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
+    /// EX-11: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
     /// the keys of Podman keeps the agent and its shell as they are
     pub fn attach(&mut self) -> Result<()> {
         self.load_project_config()?;

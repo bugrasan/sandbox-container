@@ -1640,6 +1640,38 @@ Consequences:
 - The podman cells of `gh-test` make no release build: an error that only the optimized program has shows up in `release.yaml` or in the job `credential`
 - An existing project works on; its `sbx-base/`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/` can be deleted
 
+## AD-110 – `exec` over SSH for an agent in a microVM
+
+Context:
+- `crun` has no `exec` for a microVM, also not in 1.32 ([crun #2090](https://github.com/containers/crun/issues/2090)), so an agent there had only one terminal (AD-107)
+- The network of the agent is internal, so the host does not reach it directly
+
+Decision of the user (2027-01-01):
+- `exec` uses SSH when the agent image has `sshd`, which its label says. The image is one of its own, and comes later ([#131](https://github.com/bugrasan/sandbox-container/issues/131)); until then, an own image works
+- `ssh` runs in the network namespace of the agent, through `podman unshare nsenter`. Nothing is open on the host
+- A login key per project, as Vagrant does it: in `sbx-local/.ssh/`, with only the public half in the agent
+- Each container makes its own host key at the first start of `sshd`. A key in an image would be the same for everybody
+- `sshd` is off unless the agent runs in a microVM
+- Scripts of credential files use the same way
+
+How:
+- `sshd` runs as the user of the agent, and its settings are options of `sbxctr`, so an image cannot open it further
+- `sbxctr` reads the public host key with `podman cp` before each connection. So the first connection trusts nothing that came over the network
+- `sshd` gives a session no variable of the container; one `SetEnv` with all of them makes `exec` the same as in a container
+
+Rejected:
+- A port on `127.0.0.1`: each user and program of the host reaches it
+- A helper container as `ProxyCommand`: each `exec` would start one
+- `sshd` in the default image: the user wants to keep it as it is
+- A shell behind a port with `socat`
+
+Consequences:
+- When `crun` gets `exec` for krun, all of this can go away
+- `sshd` needs an image without the group `tty`, as it cannot give a terminal to this group without rights
+- The agent can stop its `sshd`; then `exec` fails, and `attach` works
+- Not part of it: VS Code over SSH, `scp`, and herdr ([#56](https://github.com/bugrasan/sandbox-container/issues/56))
+- The live test builds a small image from that of Debian, and runs on the development host only, as it needs krun
+
 ## AD-111 – the installed file is `sbxctr`
 
 Context:
