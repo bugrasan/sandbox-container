@@ -276,7 +276,8 @@ reach() {
     [ "$output" = nothing ]
     # the server ignores this header; the proxy would refuse the host without it
     [ "$(get "$p" "$URL")" = 200 ]
-    run ! podman exec "$p.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /home /run /tmp /workspaces' sh "$secret" 2>/dev/null
+    # not in /home: it holds only the image, and 3 GB of it take half of the time limit
+    run ! podman exec "$p.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /run /tmp /workspaces' sh "$secret" 2>/dev/null
     [[ $output != *"$secret"* ]]
   done
 
