@@ -394,6 +394,7 @@ Consequences:
 - Tests of the tagged-build guard need a patched `VERSION` (`docs/dev-faq.md`)
   - amended by AD-41: a tagged build installs with `--force`; tests of the paths without `--force` and of the existing-target check still need a patched plain `VERSION`
 - Supersedes the install target of AD-14 and the completion names of AD-12
+- Changed by AD-111: the copy is `<dir>/sbxctr`, and only the aliases are links
 
 ## AD-31 – diffs go from the local file to the template; color only on a terminal
 
@@ -1134,6 +1135,7 @@ Consequences:
 - The Linux binaries are static, so they run on every distribution
 - The macOS binary is not notarized; Gatekeeper is expected to block it after a browser download, but not after `curl` (untested)
 - `install` still writes `sbxctr.sh` and the link `sbxctr`, so an update replaces the old script
+- Changed by AD-111: the installed file is `sbxctr`
 
 ## AD-92 – text that is not valid UTF-8 is refused, not changed
 
@@ -1637,3 +1639,16 @@ Consequences:
 - A minor version of an image must work with each `sbxctr` that names its major version
 - The podman cells of `gh-test` make no release build: an error that only the optimized program has shows up in `release.yaml` or in the job `credential`
 - An existing project works on; its `sbx-base/`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/` can be deleted
+
+## AD-111 – the installed file is `sbxctr`
+
+Context:
+- `install` wrote the program as `sbxctr.sh`, with a link `sbxctr`, so that version 10 replaced the Bash script in place (AD-91)
+- The program is no shell script, and version 11 has no backward compatibility
+
+Decision:
+- `install` copies the program to `<dir>/sbxctr`, and the aliases are links to it; the completion file of bash is `completions/sbxctr`
+- `sbxctr.sh` is no name of the program any more: nothing links to it, completes it, reserves it as an alias, or warns about it
+
+Consequences:
+- `install --force` replaces the link `sbxctr` of version 10 by the file. The old `sbxctr.sh` and its completion stay, and the change notes tell the user to delete them

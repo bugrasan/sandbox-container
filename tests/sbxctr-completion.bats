@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh v8 `completion` (spec-cli CO-02, CO-05, CO-06,
+# Tests of sbxctr v8 `completion` (spec-cli CO-02, CO-05, CO-06,
 # CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), and the
 # completed words of the command set; bash 5.2 and zsh 5.9, no
 # bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
 #
-# bash (`sbxctr.sh completion bash`):
+# bash (`sbxctr completion bash`):
 #   _sbxctr             completion function, bound with
-#                       `complete -F _sbxctr sbxctr.sh sbxctr <extra names>`;
+#                       `complete -F _sbxctr sbxctr <extra names>`;
 #                       reads COMP_WORDS, COMP_CWORD, COMP_LINE, and
 #                       COMP_POINT; sets COMPREPLY filtered by the current
 #                       word; returns 0; `compopt` errors outside a real
@@ -19,7 +19,7 @@
 #                       _sbxctr_kind (words, dirs, or none) and the array
 #                       _sbxctr_reply (unfiltered words)
 #
-# zsh (`sbxctr.sh completion zsh`, and the file of `completion zsh --write`):
+# zsh (`sbxctr completion zsh`, and the file of `completion zsh --write`):
 #   _sbxctr             completion function; adds words with
 #                       `compadd -a reply`, directories with `_path_files -/`
 #   _sbxctr_candidates  reads words and CURRENT (words[1] is the command
@@ -31,8 +31,8 @@
 #   `#compdef <names>` and ends with `_sbxctr "$@"`
 #
 # Neither may run an external command: the helpers below clear PATH (bash)
-# or path (zsh) before completing. Typed as a path, ./sbxctr.sh and
-# /x/sbxctr.sh find the compspec of sbxctr.sh: bash looks up the full path,
+# or path (zsh) before completing. Typed as a path, ./sbxctr and
+# /x/sbxctr find the compspec of sbxctr: bash looks up the full path,
 # then the part after the last slash; zsh's _normal uses ${words[1]:t}
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154,SC2012
 
@@ -107,7 +107,7 @@ zsh_complete() {
 # name, split at spaces; a trailing space adds an empty word to complete.
 # Rest: the expected words in any order (none = nothing offered)
 check_line() {
-  local line=$1 cmd=${CMD:-sbxctr.sh} expected got kind
+  local line=$1 cmd=${CMD:-sbxctr} expected got kind
   shift
   local -a words
   read -ra words <<<"$line"
@@ -136,10 +136,10 @@ write_project_conf() {
   printf '%s\n' "$@" >"$PROJFILE"
 }
 
-# Prints the help text of `completion` (H-08, H-09, H-10) for PROG sbxctr.sh
+# Prints the help text of `completion` (H-08, H-09, H-10) for PROG sbxctr
 completion_help() {
   printf '%s\n' \
-    'Usage: sbxctr.sh completion bash|zsh [--aliases <list>] [--write [--force]]' '' \
+    'Usage: sbxctr completion bash|zsh [--aliases <list>] [--write [--force]]' '' \
     'Print the shell completion script, or install it with --write.' '' \
     'Options:'
   printf '  %-26s%s\n' \
@@ -174,7 +174,7 @@ bash_names() {
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [[ "$output" == *'eval "$(sbxctr.sh completion bash)"'* ]]
+  [[ "$output" == *'eval "$(sbxctr completion bash)"'* ]]
   gen_completion
   bash -n "$BASH_COMP"
   run bash --norc --noprofile -c 'source "$1"' _ "$BASH_COMP"
@@ -184,30 +184,29 @@ bash_names() {
 
 @test "CO-02 completion bash code works in a shell with set -u" {
   gen_completion
-  run bash --norc --noprofile -c 'set -u; source "$1"; COMP_WORDS=(sbxctr.sh update ""); COMP_CWORD=2; COMP_LINE="sbxctr.sh update "; COMP_POINT=${#COMP_LINE}; _sbxctr; printf "%s\n" "${COMPREPLY[@]}"' _ "$BASH_COMP"
+  run bash --norc --noprofile -c 'set -u; source "$1"; COMP_WORDS=(sbxctr update ""); COMP_CWORD=2; COMP_LINE="sbxctr update "; COMP_POINT=${#COMP_LINE}; _sbxctr; printf "%s\n" "${COMPREPLY[@]}"' _ "$BASH_COMP"
   [ "$status" -eq 0 ]
   output_has_line --dry-run
 }
 
-@test "CO-09 completion bash binds _sbxctr to sbxctr.sh and sbxctr" {
+@test "CO-09 completion bash binds _sbxctr to sbxctr" {
   gen_completion
-  run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr.sh sbxctr' \
+  run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr' \
     _ "$BASH_COMP"
   [ "$status" -eq 0 ]
-  output_has_line "complete -F _sbxctr sbxctr.sh"
   output_has_line "complete -F _sbxctr sbxctr"
 }
 
 @test "CO-09 completion zsh output passes zsh -n and registers with compdef" {
   run --separate-stderr "$SCRIPT" completion zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *'eval "$(sbxctr.sh completion zsh)"'* ]]
+  [[ "$output" == *'eval "$(sbxctr completion zsh)"'* ]]
   gen_completion
   zsh -n "$ZSH_COMP"
   run zsh -f -c 'compdef() { print -r -- "compdef $*" }; source "$1"' \
     _ "$ZSH_COMP"
   [ "$status" -eq 0 ]
-  [ "$output" = "compdef _sbxctr sbxctr.sh sbxctr" ]
+  [ "$output" = "compdef _sbxctr sbxctr" ]
 }
 
 @test "CO-02 completion zsh output without compinit prints the hint" {
@@ -221,9 +220,9 @@ bash_names() {
   gen_completion
   run zsh -f -c 'autoload -Uz compinit && compinit -u -D
     source "$1"
-    print -r -- "$_comps[sbxctr.sh] $_comps[sbxctr]"' _ "$ZSH_COMP"
+    print -r -- "$_comps[sbxctr]"' _ "$ZSH_COMP"
   [ "$status" -eq 0 ]
-  [ "$output" = "_sbxctr _sbxctr" ]
+  [ "$output" = _sbxctr ]
 }
 
 @test "CO-02 completion needs no project and writes nothing" {
@@ -238,7 +237,7 @@ bash_names() {
   local w
   gen_completion
   for w in "$BASH_COMP" "$ZSH_COMP"; do
-    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr\.sh (sh|zsh)\b' "$w"
+    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr (sh|zsh)\b' "$w"
     [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
   done
 }
@@ -303,29 +302,29 @@ bash_names() {
 @test "OP-05 options and the shell word may mix" {
   run "$SCRIPT" completion --write bash
   [ "$status" -eq 0 ]
-  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
+  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr" ]
 }
 
 # --- --aliases (CO-08, CO-09, OP-12, IM-06) ---
 
 @test "OP-12 --aliases takes one comma-separated value, with = or a space" {
-  local want="complete -F _sbxctr sbxctr.sh sbxctr sc sbx"
+  local want="complete -F _sbxctr sbxctr sc sbx"
   [ "$(bash_names --aliases=sc,sbx)" = "$want" ]
   [ "$(bash_names --aliases sc,sbx)" = "$want" ]
   run "$SCRIPT" completion --aliases=sc,sbx zsh
   [ "$status" -eq 0 ]
-  output_has_line "  compdef _sbxctr sbxctr.sh sbxctr sc sbx"
+  output_has_line "  compdef _sbxctr sbxctr sc sbx"
 }
 
 @test "OP-12 --aliases trims spaces and tabs and ignores empty items" {
-  local want="complete -F _sbxctr sbxctr.sh sbxctr sc sbx"
+  local want="complete -F _sbxctr sbxctr sc sbx"
   [ "$(bash_names "--aliases= sc ,, "$'\t'"sbx,")" = "$want" ]
-  [ "$(bash_names --aliases=sc,)" = "complete -F _sbxctr sbxctr.sh sbxctr sc" ]
+  [ "$(bash_names --aliases=sc,)" = "complete -F _sbxctr sbxctr sc" ]
 }
 
 @test "OP-12 an empty --aliases is an empty list" {
-  [ "$(bash_names --aliases=)" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
-  [ "$(bash_names --aliases ,)" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
+  [ "$(bash_names --aliases=)" = "complete -F _sbxctr sbxctr" ]
+  [ "$(bash_names --aliases ,)" = "complete -F _sbxctr sbxctr" ]
 }
 
 @test "OP-12 --aliases without a value is a usage error" {
@@ -353,19 +352,19 @@ bash_names() {
   done
   run --separate-stderr "$SCRIPT" completion bash --aliases sbxctr
   assert_usage_error "completion: alias 'sbxctr' is reserved" completion
-  run --separate-stderr "$SCRIPT" completion zsh --aliases sx,sbxctr.sh
-  assert_usage_error "completion: alias 'sbxctr.sh' is reserved" completion
+  run --separate-stderr "$SCRIPT" completion zsh --aliases sx,sbxctr
+  assert_usage_error "completion: alias 'sbxctr' is reserved" completion
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
 @test "IM-06 valid alias characters: letters, digits, '.', '_', '+', '-'" {
   [ "$(bash_names --aliases=A1,_x,+y,a.b,c_d,e+f,g-h)" = \
-    "complete -F _sbxctr sbxctr.sh sbxctr A1 _x +y a.b c_d e+f g-h" ]
+    "complete -F _sbxctr sbxctr A1 _x +y a.b c_d e+f g-h" ]
 }
 
 @test "CO-09 aliases are registered in list order, not sorted" {
   [ "$(bash_names --aliases=zz,aa,mm)" = \
-    "complete -F _sbxctr sbxctr.sh sbxctr zz aa mm" ]
+    "complete -F _sbxctr sbxctr zz aa mm" ]
 }
 
 @test "CO-08 --aliases changes only the registered names of the printed code" {
@@ -389,7 +388,7 @@ bash_names() {
   CMD=sbx check_line "cf " $CONFIG_WORDS --help
   run zsh -f -c 'compdef() { print -r -- "compdef $*" }; source "$1"' \
     _ "$ZSH_COMP"
-  [ "$output" = "compdef _sbxctr sbxctr.sh sbxctr sx sbx" ]
+  [ "$output" = "compdef _sbxctr sbxctr sx sbx" ]
 }
 
 @test "CO-09 --aliases beats the env and the key; the key is not read" {
@@ -398,11 +397,11 @@ bash_names() {
   run --separate-stderr "$SCRIPT" completion bash --aliases=opt
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr opt" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr opt" ]
   run --separate-stderr "$SCRIPT" completion bash --aliases=
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr" ]
 }
 
 # --- help (OP-06, H-01, H-08 to H-10, H-13, H-14 for completion) ---
@@ -422,7 +421,7 @@ bash_names() {
 }
 
 @test "OP-06 -h wins over other options and errors and touches no file" {
-  local want f=$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh
+  local want f=$XDG_DATA_HOME/bash-completion/completions/sbxctr
   want=$(completion_help)
   mkdir -p "${f%/*}"
   echo old >"$f"
@@ -542,11 +541,11 @@ bash_names() {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --code-dir ""
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr init --code-dir ""
   [ "$output" = $'alpha\nbeta' ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --name x --code-dir a
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr init --name x --code-dir a
   [ "$output" = alpha ]
-  run zsh_complete sbxctr.sh init --code-dir ""
+  run zsh_complete sbxctr init --code-dir ""
   [ "$output" = kind=dirs ]
 }
 
@@ -554,11 +553,11 @@ bash_names() {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --dir ""
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr init --dir ""
   [ "$output" = $'alpha\nbeta' ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh init --name x --dir a
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr init --name x --dir a
   [ "$output" = alpha ]
-  run zsh_complete sbxctr.sh init --dir ""
+  run zsh_complete sbxctr init --dir ""
   [ "$output" = kind=dirs ]
 }
 
@@ -790,11 +789,11 @@ bash_names() {
   gen_completion
   mkdir -p "$TMP/cwd/alpha" "$TMP/cwd/beta"
   touch "$TMP/cwd/file"
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh install --install-dir ""
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr install --install-dir ""
   [ "$output" = $'alpha\nbeta' ]
-  COMP_CWD=$TMP/cwd run bash_complete sbxctr.sh install --force --install-dir b
+  COMP_CWD=$TMP/cwd run bash_complete sbxctr install --force --install-dir b
   [ "$output" = beta ]
-  run zsh_complete sbxctr.sh install --install-dir ""
+  run zsh_complete sbxctr install --install-dir ""
   [ "$output" = kind=dirs ]
 }
 
@@ -827,7 +826,7 @@ bash_names() {
 @test "CO-07 the command typed as a path completes the same" {
   gen_completion
   # shellcheck disable=SC2086
-  CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
+  CMD=./sbxctr check_line "cf " $CONFIG_WORDS --help
   CMD=$SCRIPT check_line "pm up " --allow-proxy-restart --allow-proxy-pull --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
@@ -853,9 +852,9 @@ EOF
   zsh -f -c 'zmodload zsh/zpty' || skip "zsh/zpty not available"
   command -v timeout >/dev/null || skip "timeout not installed"
   gen_completion
-  run zsh_interactive './sbxctr.sh cf '
+  run zsh_interactive './sbxctr cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
-  run zsh_interactive "$SBX/sbxctr.sh pm up "
+  run zsh_interactive "$SBX/sbxctr pm up "
   [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--console\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--console\n--diff\n--help' ]
@@ -891,10 +890,10 @@ EOF
 @test "CO-07 bash completes the command typed as a path" {
   command -v python3 >/dev/null || skip "python3 not installed"
   gen_completion
-  run bash_interactive './sbxctr.sh cf '
+  run bash_interactive './sbxctr cf '
   local w
   for w in $CONFIG_WORDS --help; do [[ $output == *"$w"* ]]; done
-  run bash_interactive "$SBX/sbxctr.sh pm up --con"
+  run bash_interactive "$SBX/sbxctr pm up --con"
   [[ $output == *"pm up --console"* ]]
 }
 
@@ -902,10 +901,10 @@ EOF
 
 @test "OUT-01 OUT-10 completion bash --write --console tty: done glyphs and aligned columns" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
-  run --separate-stderr "$SCRIPT" completion bash --write --console tty
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr.sh") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
-  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr") +Linked *\$" <<<"$(tty_lines)"
+  grep -Eq "^ ✔ $(cell_ere "$dir/sbxctr") +Written *\$" <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
+  grep -Eq "^ ✔ $(cell_ere "$dir/sx") +Linked *\$" <<<"$(tty_lines)"
   assert_tty_columns
 }
 
@@ -921,21 +920,18 @@ EOF
   no_prog_prefix
 }
 
-@test "CO-10 bash --write: writes to XDG_DATA_HOME and links sbxctr" {
+@test "CO-10 bash --write: writes to XDG_DATA_HOME" {
   local dir=$XDG_DATA_HOME/bash-completion/completions
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  output_has_line "$dir/sbxctr.sh Written"
-  output_has_line "$dir/sbxctr Linked"
-  [ -f "$dir/sbxctr.sh" ]
-  [ ! -L "$dir/sbxctr.sh" ]
-  [ -L "$dir/sbxctr" ]
-  [ "$(readlink -f "$dir/sbxctr")" = "$dir/sbxctr.sh" ]
-  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh' ]
-  bash -n "$dir/sbxctr.sh"
-  run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr.sh' \
-    _ "$dir/sbxctr.sh"
-  [ "$output" = "complete -F _sbxctr sbxctr.sh" ]
+  output_has_line "$dir/sbxctr Written"
+  [ -f "$dir/sbxctr" ]
+  [ ! -L "$dir/sbxctr" ]
+  [ "$(ls -A "$dir")" = sbxctr ]
+  bash -n "$dir/sbxctr"
+  run bash --norc --noprofile -c 'source "$1"; complete -p sbxctr' \
+    _ "$dir/sbxctr"
+  [ "$output" = "complete -F _sbxctr sbxctr" ]
 }
 
 @test "V7-18 bash --write: the repository version needs --force only between releases" {
@@ -945,13 +941,13 @@ EOF
     run --separate-stderr "$SCRIPT" completion bash --write
     [ "$status" -eq 1 ]
     [[ $stderr == *"completion: version $REPO_VERSION is a tagged build"* ]]
-    [ ! -e "$dir/sbxctr.sh" ]
+    [ ! -e "$dir/sbxctr" ]
     force=(--force)
   fi
   run "$SCRIPT" completion bash --write "${force[@]}"
   [ "$status" -eq 0 ]
-  output_has_line "$dir/sbxctr.sh Written"
-  [ -f "$dir/sbxctr.sh" ]
+  output_has_line "$dir/sbxctr Written"
+  [ -f "$dir/sbxctr" ]
 }
 
 @test "CO-10 bash --write: the file equals the printed script" {
@@ -959,14 +955,14 @@ EOF
   "$SCRIPT" completion bash >"$BASH_COMP"
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  cmp "$BASH_COMP" "$dir/sbxctr.sh"
+  cmp "$BASH_COMP" "$dir/sbxctr"
 }
 
 @test "CO-10 bash --write: uses the first folder of BASH_COMPLETION_USER_DIR" {
   export BASH_COMPLETION_USER_DIR=$TMP/bc1:$TMP/bc2
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  [ -f "$TMP/bc1/completions/sbxctr.sh" ]
+  [ -f "$TMP/bc1/completions/sbxctr" ]
   [ ! -e "$TMP/bc2" ]
   [ ! -e "$XDG_DATA_HOME/bash-completion" ]
 }
@@ -975,46 +971,43 @@ EOF
   export BASH_COMPLETION_USER_DIR=
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
+  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr" ]
 }
 
 @test "CO-10 bash --write: without XDG_DATA_HOME uses ~/.local/share" {
   unset XDG_DATA_HOME
   run "$SCRIPT" completion bash --write
   [ "$status" -eq 0 ]
-  [ -f "$HOME/.local/share/bash-completion/completions/sbxctr.sh" ]
+  [ -f "$HOME/.local/share/bash-completion/completions/sbxctr" ]
 }
 
 @test "CO-11 bash --write: an existing file without --force exits 1" {
-  local f=$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh
+  local f=$XDG_DATA_HOME/bash-completion/completions/sbxctr
   mkdir -p "${f%/*}"
   echo old >"$f"
   run --separate-stderr "$SCRIPT" completion bash --write
   assert_error_hint "$f exists" "use --force to replace it"
   [ "$(cat "$f")" = old ]
-  [ ! -e "${f%/*}/sbxctr" ]
   run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
   bash -n "$f"
   grep -q 'complete -F _sbxctr' "$f"
-  [ "$(ls -A "${f%/*}" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh' ]
+  [ "$(ls -A "${f%/*}")" = sbxctr ]
 }
 
-@test "CO-10 bash --write: links sbxctr and each alias in list order" {
+@test "CO-10 bash --write: links each alias in list order" {
   local dir
   dir=$(bash_dir)
   run "$SCRIPT" completion bash --write --aliases=sx,sbx
   [ "$status" -eq 0 ]
-  [ "$output" = "$dir/sbxctr.sh Written
-$dir/sbxctr Linked
+  [ "$output" = "$dir/sbxctr Written
 $dir/sx Linked
 $dir/sbx Linked" ]
-  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbx\nsbxctr\nsbxctr.sh\nsx' ]
-  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
-  [ "$(readlink "$dir/sbx")" = sbxctr.sh ]
-  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
-  [ "$(tail -n 1 "$dir/sbxctr.sh")" = \
-    "complete -F _sbxctr sbxctr.sh sbxctr sx sbx" ]
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbx\nsbxctr\nsx' ]
+  [ "$(readlink "$dir/sx")" = sbxctr ]
+  [ "$(readlink "$dir/sbx")" = sbxctr ]
+  [ "$(tail -n 1 "$dir/sbxctr")" = \
+    "complete -F _sbxctr sbxctr sx sbx" ]
 }
 
 @test "CO-10 bash --write: the aliases come from SBXCTR_ALIASES and the user file" {
@@ -1031,22 +1024,6 @@ $dir/sbx Linked" ]
   [ ! -e "$dir/fromconf" ]
 }
 
-@test "CO-11 bash --write: a regular file at a link path exits 1 without --force" {
-  local dir
-  dir=$(bash_dir)
-  mkdir -p "$dir"
-  echo mine >"$dir/sbxctr"
-  run --separate-stderr "$SCRIPT" completion bash --write
-  assert_error_hint "$dir/sbxctr exists" "use --force to replace it"
-  [ ! -L "$dir/sbxctr" ]
-  [ "$(cat "$dir/sbxctr")" = mine ]
-  [ ! -e "$dir/sbxctr.sh" ]
-  run "$SCRIPT" completion bash --write --force
-  [ "$status" -eq 0 ]
-  [ -L "$dir/sbxctr" ]
-  [ "$(readlink -f "$dir/sbxctr")" = "$dir/sbxctr.sh" ]
-}
-
 @test "CO-11 bash --write: a dangling symlink counts as existing" {
   local dir
   dir=$(bash_dir)
@@ -1055,64 +1032,61 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx
   assert_error_hint "$dir/sx exists" "use --force to replace it"
   [ "$(readlink "$dir/sx")" = nowhere ]
-  [ ! -e "$dir/sbxctr.sh" ] && [ ! -L "$dir/sbxctr" ]
+  [ ! -e "$dir/sbxctr" ]
   run "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
+  [ "$(readlink "$dir/sx")" = sbxctr ]
 }
 
 @test "CO-11 bash --write: a symlink that already has the wanted value needs --force" {
   local dir
   dir=$(bash_dir)
   mkdir -p "$dir"
-  ln -s sbxctr.sh "$dir/sbxctr"
-  run --separate-stderr "$SCRIPT" completion bash --write
-  assert_error_hint "$dir/sbxctr exists" "use --force to replace it"
-  [ ! -e "$dir/sbxctr.sh" ]
-  run "$SCRIPT" completion bash --write --force
+  ln -s sbxctr "$dir/sx"
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx
+  assert_error_hint "$dir/sx exists" "use --force to replace it"
+  [ ! -e "$dir/sbxctr" ]
+  run "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ -f "$dir/sbxctr.sh" ]
+  [ -f "$dir/sbxctr" ]
 }
 
 @test "CO-11 bash --write: --force replaces the file and every link without a backup" {
   local dir
   dir=$(bash_dir)
   mkdir -p "$dir"
-  echo old >"$dir/sbxctr.sh"
   echo old >"$dir/sbxctr"
   ln -s nowhere "$dir/sx"
   run "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
-  [ ! -L "$dir/sbxctr.sh" ]
-  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
-  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
-  grep -q 'complete -F _sbxctr' "$dir/sbxctr.sh"
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsx' ]
+  [ ! -L "$dir/sbxctr" ]
+  [ "$(readlink "$dir/sx")" = sbxctr ]
+  grep -q 'complete -F _sbxctr' "$dir/sbxctr"
 }
 
 @test "CO-11 bash --write: a folder at a link path exits 1 even with --force" {
   local dir
   dir=$(bash_dir)
-  mkdir -p "$dir/sbxctr"
-  run --separate-stderr "$SCRIPT" completion bash --write --force
-  assert_error_hint "$dir/sbxctr is a folder" "$FOLDER_FIX"
-  [ ! -e "$dir/sbxctr.sh" ]
+  mkdir -p "$dir/sx"
+  run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
+  assert_error_hint "$dir/sx is a folder" "$FOLDER_FIX"
+  [ ! -e "$dir/sbxctr" ]
 }
 
 @test "CO-11 bash --write: a folder at the file path, or a link to a folder, is refused" {
   local dir
   dir=$(bash_dir)
-  mkdir -p "$dir/sbxctr.sh"
+  mkdir -p "$dir/sbxctr"
   run --separate-stderr "$SCRIPT" completion bash --write --force
-  assert_error_hint "$dir/sbxctr.sh is a folder" "$FOLDER_FIX"
-  [ -z "$(ls -A "$dir/sbxctr.sh")" ]
-  [ ! -e "$dir/sbxctr" ]
-  rmdir "$dir/sbxctr.sh"
+  assert_error_hint "$dir/sbxctr is a folder" "$FOLDER_FIX"
+  [ -z "$(ls -A "$dir/sbxctr")" ]
+  rmdir "$dir/sbxctr"
   mkdir "$TMP/elsewhere"
   ln -s "$TMP/elsewhere" "$dir/sx"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
   assert_error_hint "$dir/sx is a folder" "$FOLDER_FIX"
-  [ ! -e "$dir/sbxctr.sh" ]
+  [ ! -e "$dir/sbxctr" ]
   [ -z "$(ls -A "$TMP/elsewhere")" ]
 }
 
@@ -1157,12 +1131,12 @@ $dir/sbx Linked" ]
   local dir
   dir=$(bash_dir)
   mkdir -p "$dir"
-  echo old >"$dir/sbxctr.sh"
+  echo old >"$dir/sbxctr"
   tag_version
   run --separate-stderr "$SCRIPT" completion bash --write
   assert_error_hint "completion: version 8-my_tag is a tagged build" \
     "use --force to continue"
-  [ "$(cat "$dir/sbxctr.sh")" = old ]
+  [ "$(cat "$dir/sbxctr")" = old ]
 }
 
 @test "CO-10 bash --write prints no PATH warning and no fpath hint" {
@@ -1184,7 +1158,7 @@ $dir/sbx Linked" ]
   [ "$(sed -n 3p <<<"$output")" = \
     "add this line to ~/.zshrc before compinit:" ]
   [ "$(sed -n 4p <<<"$output")" = "  fpath=($dir \$fpath)" ]
-  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr" ]
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr" ]
   [ "$(tail -n 1 "$dir/_sbxctr")" = '_sbxctr "$@"' ]
   [ "$(ls -A "$dir")" = _sbxctr ]
   zsh -n "$dir/_sbxctr"
@@ -1195,9 +1169,9 @@ $dir/sbx Linked" ]
   run "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   run zsh -f -c 'fpath=("$1" $fpath); autoload -Uz compinit && compinit -u -D
-    print -r -- "$_comps[sbxctr.sh] $_comps[sbxctr]"' _ "$dir"
+    print -r -- "$_comps[sbxctr]"' _ "$dir"
   [ "$status" -eq 0 ]
-  [ "$output" = "_sbxctr _sbxctr" ]
+  [ "$output" = _sbxctr ]
 }
 
 @test "CO-10 zsh --write: the file completes when run as the autoloaded function" {
@@ -1216,7 +1190,7 @@ $dir/sbx Linked" ]
         shift
       done
     }
-    words=(sbxctr.sh cf "")
+    words=(sbxctr cf "")
     CURRENT=3
     path=()
     source "$1"' _ "$f"
@@ -1234,7 +1208,7 @@ $dir/sbx Linked" ]
   [ "$(cat "$f")" = old ]
   run "$SCRIPT" completion zsh --write --force
   [ "$status" -eq 0 ]
-  [ "$(head -n 1 "$f")" = "#compdef sbxctr.sh sbxctr" ]
+  [ "$(head -n 1 "$f")" = "#compdef sbxctr" ]
   [ "$(ls -A "${f%/*}")" = _sbxctr ]
 }
 
@@ -1259,7 +1233,7 @@ $dir/sbx Linked" ]
   local dir=$XDG_DATA_HOME/zsh/site-functions
   run "$SCRIPT" completion zsh --write --aliases=sx,sbx
   [ "$status" -eq 0 ]
-  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr sx sbx" ]
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr sx sbx" ]
   [ "$(ls -A "$dir")" = _sbxctr ]
   [ "$(grep -c linked <<<"$output")" -eq 0 ]
 }
@@ -1281,28 +1255,24 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  output_has_line "complete -F _sbxctr sbxctr.sh sbxctr"
+  output_has_line "complete -F _sbxctr sbxctr"
   [ ! -e "$XDG_DATA_HOME" ]
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  output_has_line "$dir/sbxctr.sh Written"
-  output_has_line "$dir/sbxctr Linked"
+  output_has_line "$dir/sbxctr Written"
   output_has_line "$dir/sx Linked"
-  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
-  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
-  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
-  [ "$(tail -n 1 "$dir/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sx" ]
-  bash -n "$dir/sbxctr.sh"
-  echo old >"$dir/sbxctr.sh"
-  rm "$dir/sbxctr" "$dir/sx"
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsx' ]
+  [ "$(readlink "$dir/sx")" = sbxctr ]
+  [ "$(tail -n 1 "$dir/sbxctr")" = "complete -F _sbxctr sbxctr sx" ]
+  bash -n "$dir/sbxctr"
+  rm "$dir/sx"
   echo old >"$dir/sbxctr"
   ln -s nowhere "$dir/sx"
   run --separate-stderr "$SCRIPT" completion bash --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsbxctr.sh\nsx' ]
-  [ "$(readlink "$dir/sbxctr")" = sbxctr.sh ]
-  [ "$(readlink "$dir/sx")" = sbxctr.sh ]
-  [ "$(tail -n 1 "$dir/sbxctr.sh")" = "complete -F _sbxctr sbxctr.sh sbxctr sx" ]
+  [ "$(ls -A "$dir" | LC_ALL=C sort)" = $'sbxctr\nsx' ]
+  [ "$(readlink "$dir/sx")" = sbxctr ]
+  [ "$(tail -n 1 "$dir/sbxctr")" = "complete -F _sbxctr sbxctr sx" ]
 }
 
 @test "ISSUE-13 CO-11 zsh --write --force: a tagged build writes the file, then replaces it" {
@@ -1312,7 +1282,7 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion zsh
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  output_has_line "  compdef _sbxctr sbxctr.sh sbxctr"
+  output_has_line "  compdef _sbxctr sbxctr"
   [ ! -e "$XDG_DATA_HOME" ]
   run --separate-stderr "$SCRIPT" completion zsh --write --aliases=sx --force
   [ "$status" -eq 0 ]
@@ -1320,12 +1290,12 @@ $dir/sbx Linked" ]
   # The hint prints the folder with printf %q, which escapes spaces
   printf -v quoted_dir %q "$dir"
   output_has_line "  fpath=($quoted_dir \$fpath)"
-  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr sx" ]
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr sx" ]
   zsh -n "$dir/_sbxctr"
   echo old >"$dir/_sbxctr"
   run --separate-stderr "$SCRIPT" completion zsh --write --aliases=sx --force
   [ "$status" -eq 0 ]
-  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr.sh sbxctr sx" ]
+  [ "$(head -n 1 "$dir/_sbxctr")" = "#compdef sbxctr sx" ]
   [ "$(ls -A "$dir")" = _sbxctr ]
 }
 
@@ -1385,7 +1355,7 @@ $dir/sbx Linked" ]
   CMD=sx check_line "cf " $CONFIG_WORDS --help
   run zsh -f -c 'compdef() { print -r -- "compdef $*" }; source "$1"' \
     _ "$ZSH_COMP"
-  [ "$output" = "compdef _sbxctr sbxctr.sh sbxctr sx sbx" ]
+  [ "$output" = "compdef _sbxctr sbxctr sx sbx" ]
 }
 
 @test "IM-06 an invalid alias in the env warns and is skipped" {
@@ -1398,7 +1368,7 @@ $dir/sbx Linked" ]
   # HN-07: warnings in a row with the same hint share it
   [ "$(grep -c '^hint: ' <<<"$stderr")" -eq 1 ]
   [[ "$output" != *"bad/name"* && "$output" != *'$(x)'* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok.1" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr ok.1" ]
 }
 
 @test "IM-06 glob characters are not expanded; ., .., and -p are skipped" {
@@ -1413,18 +1383,17 @@ $dir/sbx Linked" ]
     [[ "$stderr" == *"warning: skipping alias '$n': the name is invalid"* ]]
   done
   [[ "$stderr" != *afile* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr ok" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr ok" ]
 }
 
 @test "IM-06 reserved and duplicate aliases in the env warn and are skipped" {
-  export SBXCTR_ALIASES="sx,sbxctr,sx,sbxctr.sh,sy"
+  export SBXCTR_ALIASES="sx,sbxctr,sx,sy"
   run --separate-stderr "$SCRIPT" completion zsh --write
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"warning: skipping alias 'sbxctr': the name is reserved"* ]]
-  [[ "$stderr" == *"warning: skipping alias 'sbxctr.sh': the name is reserved"* ]]
   [[ "$stderr" == *"warning: skipping alias 'sx': listed twice"* ]]
   [ "$(head -n 1 "$XDG_DATA_HOME/zsh/site-functions/_sbxctr")" = \
-    "#compdef sbxctr.sh sbxctr sx sy" ]
+    "#compdef sbxctr sx sy" ]
 }
 
 @test "IM-06 a bad alias in the key warns and the other items are used" {
@@ -1434,7 +1403,7 @@ $dir/sbx Linked" ]
   [[ "$stderr" == *"skipping alias 'bad/name'"* ]]
   [[ "$stderr" == *"skipping alias 'sbxctr': the name is reserved"* ]]
   [[ "$stderr" == *"skipping alias 'sx': listed twice"* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr sx" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr sx" ]
 }
 
 @test "CO-09 config.toml sets aliases; the environment wins" {
@@ -1461,7 +1430,7 @@ $dir/sbx Linked" ]
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"warning: $CONF:2: unknown key"*complete_names* ]]
   [[ "$output" != *oldname* && "$output" != *envold* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr" ]
 }
 
 @test "S3 the old user file sbxctr.conf is not read" {
@@ -1479,7 +1448,7 @@ $dir/sbx Linked" ]
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"warning: "*"sbxctr.toml:1:"* ]]
   [[ "$output" != *projname* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr" ]
 }
 
 @test "S3 aliases is a user key: in the project file it warns and is skipped" {
@@ -1489,6 +1458,6 @@ $dir/sbx Linked" ]
   run --separate-stderr "$SCRIPT" completion bash
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting"$'\n'"hint: put it in $(readlink -f "$CONF")"* ]]
-  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr userone" ]
+  [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr userone" ]
   [[ "$output" != *projone* ]]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh init, init --here, and the TOML config files that init
+# Tests of sbxctr init, init --here, and the TOML config files that init
 # reads; rule IDs come from docs/spec-cli.md (V7-14, which replaces IN-01 to
 # IN-12, and OP, ER, H), docs/spec-toml-config.md (S1, S4, S13), and
 # docs/spec-layout-v2.md (HN). The layout itself is in
@@ -25,7 +25,7 @@ teardown() {
   teardown_fixture
 }
 
-# Runs `sbxctr.sh init --here <args>` in $HERE with stdin from /dev/null;
+# Runs `sbxctr init --here <args>` in $HERE with stdin from /dev/null;
 # $output is stdout only, $stderr is stderr
 run_here() {
   cd "$HERE" || return 1
@@ -147,7 +147,7 @@ opt_line() {
   sbx init -h
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "${lines[0]}" = 'Usage: sbxctr.sh init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' ]
+  [ "${lines[0]}" = 'Usage: sbxctr init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' ]
   [ -z "$(sed -n 2p <<<"$output")" ]
   [ "$(sed -n 3p <<<"$output")" = 'Create a project folder with the repo.' ]
   output_has_line "Options:"
@@ -169,10 +169,10 @@ opt_line() {
   cd "$TMP"
   sbx init --bogus --name -h
   [ "$status" -eq 0 ]
-  [[ "$output" == "Usage: sbxctr.sh init "* ]]
+  [[ "$output" == "Usage: sbxctr init "* ]]
   sbx init --here --dir x --help
   [ "$status" -eq 0 ]
-  [[ "$output" == "Usage: sbxctr.sh init "* ]]
+  [[ "$output" == "Usage: sbxctr init "* ]]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -211,10 +211,10 @@ opt_line() {
 Next steps:
   cd $PROJ
   # put home mount sources in mnt-home/, then:
-  sbxctr.sh config mounts
-  sbxctr.sh up"
+  sbxctr config mounts
+  sbxctr up"
   [ "$(tail -n 6 <<<"$output")" = "$want" ]
-  [[ "$output" != *"./sbxctr.sh"* ]]
+  [[ "$output" != *"./sbxctr"* ]]
 }
 
 # --- init --dir ---
@@ -257,7 +257,7 @@ Next steps:
 @test "V7-14 --dir with an invalid name exits 1" {
   run_init --dir "$TMP/Bad_Name" --repo "$REPO"
   assert_error_hint "invalid project name 'Bad_Name'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --dir $TMP/Bad_Name --name bad_name"
+    "$NAME_RULE; choose a name: sbxctr init --dir $TMP/Bad_Name --name bad_name"
   [ ! -e "$TMP/Bad_Name" ]
 }
 
@@ -297,17 +297,17 @@ Next steps:
 @test "V7-14 RV-15 an invalid --name with --dir or --here gets a hint made from that name" {
   run_init --dir "$TMP/My.App" --name Bad.Name --repo "$REPO"
   assert_error_hint "invalid project name 'Bad.Name'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --dir $TMP/My.App --name bad-name"
+    "$NAME_RULE; choose a name: sbxctr init --dir $TMP/My.App --name bad-name"
   HERE=$TMP/here/plain
   mkdir -p "$HERE"
   run_here --name Other_1
   assert_error_hint "invalid project name 'Other_1'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --here --name other_1"
+    "$NAME_RULE; choose a name: sbxctr init --here --name other_1"
   HERE=$TMP/here/___
   mkdir -p "$HERE"
   run_here
   assert_error_hint "invalid project name '___'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --here --name <name>"
+    "$NAME_RULE; choose a name: sbxctr init --here --name <name>"
   [ -z "$(ls -A "$HERE")" ]
 }
 
@@ -330,8 +330,8 @@ Next steps:
 @test "V7-14 an empty --repo or --name exits 2 without reading stdin" {
   run_init_input $'demo\n'"$REPO"$'\ny' --name demo --repo ""
   [ "$status" -eq 2 ]
-  [ "$output" = "sbxctr.sh: error: init: --repo required, not empty
-hint: see 'sbxctr.sh help init'" ]
+  [ "$output" = "sbxctr: error: init: --repo required, not empty
+hint: see 'sbxctr help init'" ]
   [ ! -e "$SBXCTR_CODE_DIR" ]
   run_init_input $'demo\n'"$REPO"$'\ny' --name "" --repo "$TMP/_"
   [ "$status" -eq 2 ]
@@ -349,7 +349,7 @@ hint: see 'sbxctr.sh help init'" ]
   assert_usage_error 'init: --no-relative-worktrees given twice' init
   run_here --here
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: error: init: --here given twice"* ]]
+  [[ "$stderr" == "sbxctr: error: init: --here given twice"* ]]
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
@@ -448,7 +448,7 @@ hint: see 'sbxctr.sh help init'" ]
 @test "V7-14 RV-16 a folder of an interrupted init gets the hint to continue with --here" {
   mkdir -p "$PROJ/mnt-workspaces/worktrees"
   run_init --name demo --repo "$REPO"
-  assert_error_hint "$PROJ exists" "to continue, run 'cd $PROJ' and 'sbxctr.sh init --here' with your other options"
+  assert_error_hint "$PROJ exists" "to continue, run 'cd $PROJ' and 'sbxctr init --here' with your other options"
   # with an sbxctr.toml the project is complete
   : >"$PROJ/sbxctr.toml"
   run_init --name demo --repo "$REPO"
@@ -456,7 +456,7 @@ hint: see 'sbxctr.sh help init'" ]
     "choose another name with --name, or another folder with --dir"
   mkdir -p "$TMP/int/mnt-workspaces"
   run_init --dir "$TMP/int" --repo "$REPO"
-  assert_error_hint "$TMP/int exists" "to continue, run 'cd $TMP/int' and 'sbxctr.sh init --here' with your other options"
+  assert_error_hint "$TMP/int exists" "to continue, run 'cd $TMP/int' and 'sbxctr init --here' with your other options"
 }
 
 # --- init: the repo folder (O71) ---
@@ -511,8 +511,8 @@ Next steps:
   #   [agent]
   #   working_dir = \"/workspaces/nope\"
   # put home mount sources in mnt-home/, then:
-  sbxctr.sh config mounts
-  sbxctr.sh up"
+  sbxctr config mounts
+  sbxctr up"
   [ "$(tail -n 11 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
   # a relative local path would not work after the cd
   run_init --name rel --repo repos/nope.git
@@ -627,7 +627,7 @@ Next steps:
   assert_status_order "mnt-workspaces/nope/ Cloning $bad" "sbx-local/IMAGES.lock Created"
   # HN-01: the hint follows on stderr; no error line repeats the status line
   grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
-  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^sbxctr: error:' "$stderr"
   lacks_line_re '^error: ' "$stderr"
   [ ! -e "$PROJ/mnt-workspaces/nope" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-keep\nsbx-local' ]
@@ -704,7 +704,7 @@ Next steps:
   [ "$status" -eq 1 ]
   grep -Eq '^mnt-home/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -q '^hint: ' <<<"$stderr"
-  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^sbxctr: error:' "$stderr"
   lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/|\.hidden|sbxctr\.toml|mnt-workspaces/project/|sbx-local/IMAGES\.lock) '
   [ -z "$(ls -A "$HERE")" ]
 }
@@ -858,7 +858,7 @@ active_once() {
   write_conf '[project]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: 'code_dir' is not a key of [project]"$'\nhint: move it to [user]\n'* || \
+  [[ "$stderr" == *"sbxctr: warning: $CONF:2: 'code_dir' is not a key of [project]"$'\nhint: move it to [user]\n'* || \
     "$stderr" == *"$CONF:2: 'code_dir' is not a key of [project]"$'\nhint: move it to [user]' ]]
   [ ! -e "$TMP/fromfile" ]
 }
@@ -868,7 +868,7 @@ active_once() {
   write_conf '[general]' "code_dir = \"$TMP/fromfile\""
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:1: "* ]]
+  [[ "$stderr" == *"sbxctr: warning: $CONF:1: "* ]]
   [ ! -e "$TMP/fromfile" ]
 }
 
@@ -908,7 +908,7 @@ active_once() {
   write_conf '[user]' "code_dir = $TMP/fromfile"
   run_init --name demo --repo "$REPO" --code-dir "$TMP/c"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == "sbxctr.sh: error: $CONF:2: invalid TOML: "* ]]
+  [[ "$stderr" == "sbxctr: error: $CONF:2: invalid TOML: "* ]]
   [ ! -e "$TMP/c" ]
 }
 
@@ -943,9 +943,9 @@ active_once() {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ -d "$TMP/fromfile/demo/mnt-workspaces/project/.git" ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:6: "* ]]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:7: "* ]]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:8: "* ]]
+  [[ "$stderr" == *"sbxctr: warning: $CONF:6: "* ]]
+  [[ "$stderr" == *"sbxctr: warning: $CONF:7: "* ]]
+  [[ "$stderr" == *"sbxctr: warning: $CONF:8: "* ]]
   [ ! -e /elsewhere ]
 }
 
@@ -953,7 +953,7 @@ active_once() {
   write_conf '[project]' "sandbox_url = \"$REPO\""
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"sbxctr.sh: warning: $CONF:2: unknown key 'sandbox_url'"* ]]
+  [[ "$stderr" == *"sbxctr: warning: $CONF:2: unknown key 'sandbox_url'"* ]]
 }
 
 @test "S1 a missing config.toml gives no message" {
@@ -1082,8 +1082,8 @@ sbx-local/IMAGES.lock Created
 
 Next steps:
   # put home mount sources in mnt-home/, then:
-  sbxctr.sh config mounts
-  sbxctr.sh up"
+  sbxctr config mounts
+  sbxctr up"
   [ "$output" = "$want" ] || { diff -u <(echo "$want") <(echo "$output") >&2; return 1; }
 }
 
@@ -1204,7 +1204,7 @@ Next steps:
   export SBXCTR_CONSOLE=fancy
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'fancy'; using auto"
+  stderr_has_line "sbxctr: warning: SBXCTR_CONSOLE is 'fancy'; using auto"
   [ "$(grep -c "SBXCTR_CONSOLE is 'fancy'" <<<"$stderr")" -eq 1 ]
   output_has_line "mnt-home/ Created"
 }
@@ -1286,7 +1286,7 @@ Next steps:
   HERE=$TMP/here/_foo
   run_here --repo "$REPO"
   assert_error_hint "invalid project name '_foo'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --here --name foo"
+    "$NAME_RULE; choose a name: sbxctr init --here --name foo"
   [ -z "$(ls -A "$HERE")" ]
 }
 
@@ -1307,7 +1307,7 @@ Next steps:
   cd "$TMP/here/Bad"
   sbx init --here --repo "$REPO" </dev/null
   assert_error_hint "invalid project name 'Bad'" \
-    "$NAME_RULE; choose a name: sbxctr.sh init --here --name bad"
+    "$NAME_RULE; choose a name: sbxctr init --here --name bad"
   [ -z "$(ls -A "$TMP/here/Bad")" ]
 }
 
@@ -1331,8 +1331,8 @@ Next steps:
   #   [agent]
   #   working_dir = \"/workspaces/<repo>\"
   # put home mount sources in mnt-home/, then:
-  sbxctr.sh config mounts
-  sbxctr.sh up"
+  sbxctr config mounts
+  sbxctr up"
   [ "$(tail -n 10 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
   [[ "$output" != *"Clone the repo later"* ]]
   [ "$(grep -c '^Next steps:$' <<<"$output")" -eq 1 ]
@@ -1434,7 +1434,7 @@ Next steps:
   [ "$status" -eq 1 ]
   output_has_line "Project folder: $HERE"
   output_has_line "Clone:          $REPO into mnt-workspaces/project/"
-  [[ "$stderr" == *"sbxctr.sh: error: aborted"* ]]
+  [[ "$stderr" == *"sbxctr: error: aborted"* ]]
   [ -z "$(ls -A "$HERE")" ]
 }
 

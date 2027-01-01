@@ -26,7 +26,7 @@ Credentials (see '{prog} help cred'):
 
 Other:
   completion     print or install shell completion for bash or zsh
-  install        install sbxctr.sh, the sbxctr link, aliases, and completion
+  install        install sbxctr, its aliases, and completion
   help           show this text, or help for a group or command
 
 Options:

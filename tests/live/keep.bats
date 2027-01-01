@@ -12,8 +12,8 @@ setup_file() {
   export SBXCTR_PROXY_MODE=dedicated
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC
-  # SBXCTR_BIN as sbxctr.sh, the name in the messages
-  export SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr.sh
+  # SBXCTR_BIN as sbxctr, the name in the messages
+  export SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr
   mkdir "$BATS_FILE_TMPDIR/bin"
   cp "${SBXCTR_BIN:-$SRC/target/bats/sbxctr}" "$SBXCTR"
   export IMAGE=${KEEP_IMAGE:-docker.io/library/debian:trixie-slim}
@@ -297,7 +297,7 @@ big_file() { in_agent 'head -c 1500000000 /dev/zero >~/big'; }
 @test "KP-01 keep without a path prints its help, also outside a project" {
   local want words
   want=$("$SBXCTR" help keep)
-  [ "$want" = 'Usage: sbxctr.sh keep [--service agent|proxy] [--force] <path>...
+  [ "$want" = 'Usage: sbxctr keep [--service agent|proxy] [--force] <path>...
 
 Copy files and folders of a container to a new folder in sbx-keep/.
 A path is absolute, or relative to the home folder of the agent.
@@ -708,8 +708,8 @@ Next steps:
   cp -a $CHOME/.config/foo mnt-home/.config/foo
   # add these lines to mounts in [agent] of sbxctr.toml:
   #   ".config/foo:/home/vscode/.config/foo",
-  sbxctr.sh config mounts
-  sbxctr.sh up
+  sbxctr config mounts
+  sbxctr up
 WANT
   keep /etc/apt
   kept
@@ -789,7 +789,7 @@ r lines
 a\
 ]
 }' sbxctr.toml
-  grep -E '^  (mkdir|cp|sbxctr\.sh config mounts)' all >run
+  grep -E '^  (mkdir|cp|sbxctr config mounts)' all >run
   PATH=${SBXCTR%/*}:$PATH bash -e run
   while read -r l; do
     mounts+=(-v "$DIR/mnt-home/$l")

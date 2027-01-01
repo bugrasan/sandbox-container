@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh: init, workspaces, mounts, config validate, doctor, help,
+# Tests of sbxctr: init, workspaces, mounts, config validate, doctor, help,
 # completion, and hints. Rule IDs come from docs/spec-layout-v2.md (LY, WS,
 # CM, HN), docs/spec-cli.md (V7), and docs/spec-toml-config.md (S13); no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2153,SC2154
@@ -41,12 +41,6 @@ stub_tool() {
 # Option help line as H-08 lays it out: description starts in column 29
 opt_line() {
   printf '  %-26s%s\n' "$1" "$2"
-}
-
-# A copy of the script named sbxctr, so help text compares verbatim
-script_as_sbxctr() {
-  cp "$SCRIPT" "$TMP/bin/sbxctr"
-  SBXCTR=$TMP/bin/sbxctr
 }
 
 # Writes the bash completion code of the script to $TMP/comp.bash
@@ -295,7 +289,7 @@ no_container_action() {
   export STUB_UNAME=Darwin STUB_MACHINE_STATE=stopped STUB_PS_RC=125
   sbx down
   [ "$status" -eq 1 ]
-  [[ $stderr == "sbxctr.sh: error: podman machine is not running"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == "sbxctr: error: podman machine is not running"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 # --- update (CM-05) ---
@@ -512,14 +506,14 @@ APP_EMAIL_FIX="set git_app_email in [agent], then run '$RUN_HINT up' again"
   set_key agent git_author host
   STUB_EXEC_RC=1 sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^sbxctr.sh: warning: could not set user.name in the agent' <<<"$stderr"
-  grep -q '^sbxctr.sh: warning: could not set user.email in the agent' <<<"$stderr"
+  grep -q '^sbxctr: warning: could not set user.name in the agent' <<<"$stderr"
+  grep -q '^sbxctr: warning: could not set user.email in the agent' <<<"$stderr"
   [[ $output != *'git identity Set'* ]]
   # a failed removal too, unlike exit status 5
   git config --global --unset user.email
   STUB_EXEC_RC=1 sbx up
   [ "$status" -eq 0 ]
-  grep -q '^sbxctr.sh: warning: could not remove user.email from the agent' <<<"$stderr"
+  grep -q '^sbxctr: warning: could not remove user.email from the agent' <<<"$stderr"
 }
 
 @test "WS-08 a mounted git config is left alone" {
@@ -633,7 +627,7 @@ podman exec demo.agent git -C /workspaces/later config worktree.useRelativePaths
   # OUT-10 WS-04: one status line per repo on stdout
   output_has_line "mnt-workspaces/demo/ Set worktree.useRelativePaths"
   output_has_line "mnt-workspaces/later/ Set worktree.useRelativePaths"
-  [[ $output$stderr != *"sbxctr.sh: set worktree"* ]]
+  [[ $output$stderr != *"sbxctr: set worktree"* ]]
   [[ $output$stderr != *mnt-workspaces/fine* ]]
 }
 
@@ -682,7 +676,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ -z "$(relpath_calls)" ]
   local err=$stderr
-  run grep -c "^sbxctr.sh: warning: host git 2.43.0 is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container$" <<<"$err"
+  run grep -c "^sbxctr: warning: host git 2.43.0 is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container$" <<<"$err"
   [ "$output" = 1 ]
   [[ $err == *"install Git 2.48 or later on the host"* ]]
 }
@@ -836,7 +830,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   sbx config validate
   [ "$status" -eq 1 ]
   [ "$(error_count)" -eq 3 ]
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
   [[ $output != *"local files OK"* ]]
 }
 
@@ -852,8 +846,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 # --- help, usage, completion, version (V7) ---
 
 @test "V7-02 short help is verbatim" {
-  script_as_sbxctr
-  run --separate-stderr "$SBXCTR" -h
+  run --separate-stderr "$SCRIPT" -h
   [ "$status" -eq 0 ]
   cat >"$TMP/want" <<'EOF'
 Usage: sbxctr <command> [options]
@@ -884,7 +877,7 @@ Credentials (see 'sbxctr help cred'):
 
 Other:
   completion     print or install shell completion for bash or zsh
-  install        install sbxctr.sh, the sbxctr link, aliases, and completion
+  install        install sbxctr, its aliases, and completion
   help           show this text, or help for a group or command
 
 Options:
@@ -899,15 +892,13 @@ EOF
 }
 
 @test "V7-03 pm group help names its commands" {
-  script_as_sbxctr
-  run "$SBXCTR" help pm
+  run "$SCRIPT" help pm
   [ "$status" -eq 0 ]
   output_has_line "  proxy-restart  check squid.conf and restart the proxy"
 }
 
 @test "V7-04 V7-09 config group help has no policy command" {
-  script_as_sbxctr
-  run "$SBXCTR" help config
+  run "$SCRIPT" help config
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
   output_has_line "  validate  check the config and the mounts"
@@ -918,11 +909,10 @@ EOF
 }
 
 @test "V7-06 command help: usage and description of the new and changed rows" {
-  script_as_sbxctr
   local words usage desc
   while IFS='^' read -r words usage desc; do
     # shellcheck disable=SC2086
-    run --separate-stderr "$SBXCTR" help $words </dev/null
+    run --separate-stderr "$SCRIPT" help $words </dev/null
     [ "$status" -eq 0 ] || { echo "$words: $stderr" >&2; return 1; }
     [ "${lines[0]}" = "Usage: sbxctr $usage" ] || { echo "$words: ${lines[0]}" >&2; return 1; }
     [ "${lines[1]}" = "$desc" ] || { echo "$words: ${lines[1]}" >&2; return 1; }
@@ -937,8 +927,7 @@ EOF
 }
 
 @test "V7-07 option lines of init" {
-  script_as_sbxctr
-  run "$SBXCTR" help init
+  run "$SCRIPT" help init
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
 }
 
@@ -957,7 +946,7 @@ EOF
   sbx -v
   [ "$status" -eq 0 ]
   [ -n "$REPO_VERSION" ]
-  [[ $output =~ ^"sbxctr.sh version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
+  [[ $output =~ ^"sbxctr version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
 }
 
 # --- keys and sections (S13, V7-21) ---
@@ -1064,7 +1053,7 @@ EOF
 [user]
 # folder that holds the project folders
 #code_dir = "~/code"
-# folder that 'install' copies sbxctr.sh to
+# folder that 'install' copies sbxctr to
 #install_dir = "~/.local/bin"
 # extra command names for install and completion, comma-separated
 #aliases = ""
@@ -1117,7 +1106,7 @@ PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
   output_has_error_start "mnt-workspaces/nowhere missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   output_has_error "[proxy] pull_policy 'maybe' is invalid" 'use always, never, missing, daily, weekly, or every_<duration>'
   output_has_error "[project] relative_worktrees is 'no'" 'use "on" or "off"'
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
   no_hint
 }
 
@@ -1130,8 +1119,8 @@ PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
   hint_after "source missing: mnt-home/.gone" 'create it, or remove the entry'
   hint_after "source mnt-home/link is a symlink" 'use the real file or folder'
   # HN-07: errors in a row with the same hint share it
-  next_hint "sbxctr.sh: error: duplicate source '.dup'" 'remove one of them' "$stderr"
-  next_hint "sbxctr.sh: error: nested sources '.dup' and '.dup/sub'" 'remove one of them' "$stderr"
+  next_hint "sbxctr: error: duplicate source '.dup'" 'remove one of them' "$stderr"
+  next_hint "sbxctr: error: nested sources '.dup' and '.dup/sub'" 'remove one of them' "$stderr"
   [ "$(grep -c '^hint: remove one of them$' <<<"$stderr")" -eq 1 ]
   # every error has its own step, so there is no default hint
   [[ $stderr != *"to check the project"* ]]
@@ -1149,14 +1138,14 @@ PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
   write_conf '[user]' 'hints = "off"'
   sbx keep /proc
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: cannot copy /proc" ]
+  [ "$stderr" = "sbxctr: error: cannot copy /proc" ]
 }
 
 @test "HN-02 S13.3 env SBXCTR_HINTS=off drops the hint lines and beats the user file" {
   write_conf '[user]' 'hints = "on"'
   SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" keep /proc
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: cannot copy /proc" ]
+  [ "$stderr" = "sbxctr: error: cannot copy /proc" ]
 }
 
 @test "HN-02 an invalid hints value warns once and counts as on" {
@@ -1195,9 +1184,9 @@ PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
   write_conf '[nope]' '[user]' 'hints = "maybe"'
   sbx config show
   [ "$status" -eq 0 ] || { echo "$status $stderr" >&2; return 1; }
-  [ "$stderr" = "sbxctr.sh: warning: hints 'maybe' is invalid; using on
+  [ "$stderr" = "sbxctr: warning: hints 'maybe' is invalid; using on
 hint: set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off
-sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
+sbxctr: warning: $CONF:1: unknown section [nope]; skipping its keys
 hint: move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" ] ||
     { echo "$stderr" >&2; return 1; }
   # config validate shows it as a warning line; it is no error
@@ -1213,8 +1202,8 @@ hint: move the keys you need to a section listed by '$RUN_HINT config keys', the
   write_conf '[nope]' '[proxy]' 'proxy_timeout = 1.5' '[user]' 'hints = "off"'
   sbx config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $CONF:1: unknown section [nope]; skipping its keys
-sbxctr.sh: warning: $CONF:3: value must be text, a whole number, true, or false" ] || { echo "$stderr" >&2; return 1; }
+  [ "$stderr" = "sbxctr: warning: $CONF:1: unknown section [nope]; skipping its keys
+sbxctr: warning: $CONF:3: value must be text, a whole number, true, or false" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "HN-08 several unknown sections and keys of a file are one warning each" {
@@ -1238,12 +1227,12 @@ sbxctr.sh: warning: $CONF:3: value must be text, a whole number, true, or false"
   write_proj '[project]' 'runtime = 1.5' 'relative_worktrees = 2.5' '[agent]' 'code_dir = "x"' \
     'working_dir = [1]'
   sbx config show
-  [ "$stderr" = "sbxctr.sh: warning: $PROJFILE:2: value must be text, a whole number, true, or false
-sbxctr.sh: warning: $PROJFILE:3: value must be text, a whole number, true, or false
+  [ "$stderr" = "sbxctr: warning: $PROJFILE:2: value must be text, a whole number, true, or false
+sbxctr: warning: $PROJFILE:3: value must be text, a whole number, true, or false
 hint: put the value in double quotes
-sbxctr.sh: warning: $PROJFILE:6: 'code_dir' is a user setting
+sbxctr: warning: $PROJFILE:6: 'code_dir' is a user setting
 hint: put it in $CONF
-sbxctr.sh: warning: $PROJFILE:7: value must not be a list
+sbxctr: warning: $PROJFILE:7: value must not be a list
 hint: write one value in double quotes" ] || { echo "$stderr" >&2; return 1; }
   sbx config validate
   [ "$(head -n 8 <<<"$output" | tail -n 7)" = "$PROJFILE:2 Error value must be text, a whole number, true, or false
@@ -1353,15 +1342,15 @@ tty_colored() {
   # a runtime error, a usage error, and errors that are collected first
   run run_in_tty "'$SCRIPT' keep /proc"
   [ "$status" -eq 1 ]
-  tty_colored "sbxctr.sh: error: cannot copy /proc" 31
+  tty_colored "sbxctr: error: cannot copy /proc" 31
   run run_in_tty "'$SCRIPT' keep --bogus"
   [ "$status" -eq 2 ]
-  tty_colored "sbxctr.sh: error: keep: unknown option '--bogus'" 31
-  tty_colored "hint: see 'sbxctr.sh help keep'" 36
+  tty_colored "sbxctr: error: keep: unknown option '--bogus'" 31
+  tty_colored "hint: see 'sbxctr help keep'" 36
   set_mounts .gone
   run run_in_tty "'$SCRIPT' up"
   [ "$status" -eq 1 ]
-  tty_colored "sbxctr.sh: error: source missing: mnt-home/.gone" 31
+  tty_colored "sbxctr: error: source missing: mnt-home/.gone" 31
   tty_colored 'hint: create it, or remove the entry' 36
 }
 
@@ -1372,14 +1361,14 @@ tty_colored() {
   for a in 'keep /proc' 'keep --bogus' up; do
     run run_in_tty "NO_COLOR= '$SCRIPT' $a"
     [ "$status" -ne 0 ]
-    [[ $output == *'sbxctr.sh: error: '* ]]
+    [[ $output == *'sbxctr: error: '* ]]
     no_escape "$output" || { echo "NO_COLOR: $a" >&2; return 1; }
     run run_in_tty "env -u NO_COLOR SBXCTR_CONSOLE=plain '$SCRIPT' $a"
-    [[ $output == *'sbxctr.sh: error: '* ]]
+    [[ $output == *'sbxctr: error: '* ]]
     no_escape "$output" || { echo "plain: $a" >&2; return 1; }
     # shellcheck disable=SC2086 # words of a command
     run --separate-stderr env -u NO_COLOR "$SCRIPT" $a
-    [[ $stderr == *'sbxctr.sh: error: '* ]]
+    [[ $stderr == *'sbxctr: error: '* ]]
     no_escape "$stderr" || { echo "pipe: $a" >&2; return 1; }
   done
 }
@@ -1391,7 +1380,7 @@ tty_colored() {
   run run_in_cols 80 "'$SCRIPT' keep x"
   [ "$status" -eq 1 ]
   # one code before the text and one after it, on another line
-  [[ $(tty_lines) =~ $'\e[31m'"sbxctr.sh: error: no project root found: "[^$'\e']*$'\n'[^$'\e']*'or above'$'\e[0m' ]] ||
+  [[ $(tty_lines) =~ $'\e[31m'"sbxctr: error: no project root found: "[^$'\e']*$'\n'[^$'\e']*'or above'$'\e[0m' ]] ||
     { printf '%q\n' "$output" >&2; return 1; }
 }
 
@@ -1402,31 +1391,31 @@ tty_colored() {
     # shellcheck disable=SC2086 # words of a command
     sbx $a
     [ "$status" -eq 2 ] || { echo "$a: $status" >&2; return 1; }
-    [[ $(wc -l <<<"$stderr") -eq 1 && $stderr == 'sbxctr.sh: error: '* ]] ||
+    [[ $(wc -l <<<"$stderr") -eq 1 && $stderr == 'sbxctr: error: '* ]] ||
       { echo "$a: $stderr" >&2; return 1; }
   done
   write_conf '[user]' 'hints = "on"'
   SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: error: unknown command 'bogus'" ]
+  [ "$stderr" = "sbxctr: error: unknown command 'bogus'" ]
 }
 
 @test "ER-01 HN-02 an invalid hints value warns before the usage error, never below it" {
-  local warning="sbxctr.sh: warning: hints 'maybe' is invalid; using on
+  local warning="sbxctr: warning: hints 'maybe' is invalid; using on
 hint: set hints in [user] of $CONF, or SBXCTR_HINTS, to on or off"
   write_conf '[user]' 'hints = "maybe"'
   sbx bogus
   [ "$status" -eq 2 ]
   [ "$stderr" = "$warning
-sbxctr.sh: error: unknown command 'bogus'
-hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+sbxctr: error: unknown command 'bogus'
+hint: see 'sbxctr help'" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "ER-01 HN-03 a usage error never splits what the user typed into a hint" {
   run --separate-stderr "$SCRIPT" 'foo; use bar'
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: error: unknown command 'foo; use bar'
-hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+  [ "$stderr" = "sbxctr: error: unknown command 'foo; use bar'
+hint: see 'sbxctr help'" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "ER-01 a usage error without HOME keeps its text and exit code" {
@@ -1439,14 +1428,14 @@ hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
   write_conf '[user]' 'code_dir = "~/code"' 'hints = "off"'
   run --separate-stderr env -u HOME "$SCRIPT" keep --bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: error: keep: unknown option '--bogus'" ]
+  [ "$stderr" = "sbxctr: error: keep: unknown option '--bogus'" ]
 }
 
 @test "HN-02 without HOME and XDG_CONFIG_HOME no user file is read or named" {
   run --separate-stderr env -u HOME -u XDG_CONFIG_HOME SBXCTR_HINTS=zz "$SCRIPT" bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: warning: hints 'zz' is invalid; using on
+  [ "$stderr" = "sbxctr: warning: hints 'zz' is invalid; using on
 hint: set SBXCTR_HINTS to on or off
-sbxctr.sh: error: unknown command 'bogus'
-hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
+sbxctr: error: unknown command 'bogus'
+hint: see 'sbxctr help'" ] || { echo "$stderr" >&2; return 1; }
 }

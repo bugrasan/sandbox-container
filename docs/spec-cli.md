@@ -88,7 +88,6 @@ Every rule has an ID (for example `H-03`) so tests can cite it; IDs that are mis
 - H-02 `sbxctr -h <word>` and `sbxctr -v <word>` fail with `unexpected argument '<word>'` (exit 2, `hint: see 'sbxctr help'`)
 - H-03 Every help line has at most 80 columns
   - exception: the path lines in the group help of `config` (H-07), whose length depends on `$HOME` and `XDG_CONFIG_HOME`
-  - with `PROG` set to `sbxctr.sh` the limit still holds for all other lines
 - H-04 Every command and every option has a one-line description in its help
 - H-06 Group help of `pm` (`sbxctr help pm`, `sbxctr pm`, `sbxctr pm -h`, same for `podman`): the text of `src/help/pm.txt`
 - H-07 Group help of `config` and `cred`, in the same forms: the texts of `src/help/config.txt` and `src/help/cred.txt`
@@ -119,7 +118,7 @@ Every rule has an ID (for example `H-03`) so tests can cite it; IDs that are mis
 - H-11 `help` takes at most two topic words; an unknown topic is `help: unknown topic '<word>'`, exit 2, `hint: see 'sbxctr help'`
   - valid topics: every command, group, alias, and shortcut of TL-01, and `<group> <command>` pairs
 - H-12 Short help (`sbxctr -h`): the text of `src/help/short.txt`
-  - `sbxctr` is `PROG`, except in the `install` row: there `sbxctr.sh` and `sbxctr` are the literal installed names (IM-08)
+  - `sbxctr` is `PROG`, except in the `install` row: there it is the literal name of the installed file (IM-08)
 
 ## Top level
 
@@ -430,15 +429,15 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - CO-08 Syntax: `completion bash|zsh [--aliases <list>] [--write [--force]]`
   - `--aliases` works with and without `--write`; without it, only the printed code changes
   - the list syntax follows OP-12
-- CO-09 The completion code registers the command names `sbxctr.sh`, `sbxctr`, and then each alias in list order
+- CO-09 The completion code registers the command name `sbxctr`, and then each alias in list order
   - the aliases come from `--aliases` when given, even when empty; else from the `aliases` setting: env `SBXCTR_ALIASES`, then the user file, never the project file (spec-toml-config S13.2)
   - the option beats the key and env; with the option, the key is not read
   - each alias is checked as in IM-06: a bad item in `--aliases` is a usage error (exit 2), a bad item in the key or env is skipped with a warning
-  - bash output ends with `complete -F _sbxctr sbxctr.sh sbxctr <alias>...`; the zsh file starts with `#compdef sbxctr.sh sbxctr <alias>...`
+  - bash output ends with `complete -F _sbxctr sbxctr <alias>...`; the zsh file starts with `#compdef sbxctr <alias>...`
 - CO-10 `--write` installs instead of printing, through the install helper of IM-09
-  - bash file: `<dir>/completions/sbxctr.sh`
+  - bash file: `<dir>/completions/sbxctr`
     - `<dir>` is the first entry of `BASH_COMPLETION_USER_DIR` when set and not empty, else `${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion`
-    - plus one symlink `<dir>/completions/<name>` with the value `sbxctr.sh` for `sbxctr` and for each alias, in name order of CO-09
+    - plus one symlink `<dir>/completions/<alias>` with the value `sbxctr` for each alias, in name order of CO-09
   - zsh file: `${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_sbxctr`
   - output on stdout, in this order:
     - `<PROG>: wrote <file>`
@@ -447,7 +446,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - CO-11 `--write` runs every guard of IM-09 on the file and on each bash symlink, before it writes anything
   - a tagged build is refused without `--force`: `completion: version <VERSION> is a tagged build; use --force to continue`, exit 1; with `--force` the run goes on
   - without `--write` the code is printed on any build (CO-02), and `--force` alone stays a usage error (CO-05)
-  - an existing target, also a dangling symlink or a symlink that already points to `sbxctr.sh`, needs `--force`: `<target> exists; use --force to replace it`, exit 1
+  - an existing target, also a dangling symlink or a symlink that already points to `sbxctr`, needs `--force`: `<target> exists; use --force to replace it`, exit 1
   - a folder target is refused also with `--force`: `<target> is a folder`, exit 1, with the hint `remove or rename the folder, then run the command again`
   - `--force` allows a tagged build and replaces the file and every symlink; no backup is kept
   - this fixes two defects of the v4 logic: `--force` moved the file into a folder of the target name, and a dangling symlink was replaced without `--force`
@@ -553,7 +552,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - the list comes from `--aliases` when given, even when empty; else from the `aliases` setting (env `SBXCTR_ALIASES`, then the user file, never the project file); default empty
   - one list serves the command links of IM-08 and the completion names
   - a valid alias matches `^[A-Za-z0-9_+][A-Za-z0-9._+-]*$`: letters, digits, `.`, `_`, `+`, and `-`, no leading `.` or `-`, so no `/` and no whitespace
-  - reserved names: `sbxctr.sh` and `sbxctr`
+  - reserved name: `sbxctr`
   - in `--aliases`, a bad item is a usage error, exit 2:
     - invalid: `<cmd>: invalid alias '<n>'`, with the hint `use letters, digits, '.', '_', '+', and '-'; no leading '.' or '-'`
     - reserved: `<cmd>: alias '<n>' is reserved`
@@ -570,17 +569,16 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - any other basename, or `SHELL` unset or empty: no completion, and the warning `SHELL is '<value>', not bash or zsh; no completion installed` with the hint `use '--completion bash' or '--completion zsh'`; `<value>` may be empty
   - the detection reads only `$SHELL`, never `$BASH_VERSION` (the script always runs in bash) or the parent process
 - IM-08 Targets, in this order
-  1. `<dir>/sbxctr.sh`: a copy of `readlink -f "${BASH_SOURCE[0]}"`, mode 755
-  2. `<dir>/sbxctr`: a symlink with the relative value `sbxctr.sh`
-  3. `<dir>/<alias>` for each alias in list order: a symlink with the value `sbxctr.sh`
-  4. for each shell of IM-07, in order: the targets of CO-10, with the alias list of IM-06
-  - called through the `sbxctr` link, the installed copy reports `PROG` `sbxctr` (PR-02)
+  1. `<dir>/sbxctr`: a copy of the running program, mode 755 (AD-111)
+  2. `<dir>/<alias>` for each alias in list order: a symlink with the relative value `sbxctr`
+  3. for each shell of IM-07, in order: the targets of CO-10, with the alias list of IM-06
+  - called through an alias, the installed copy reports the alias as `PROG` (PR-02)
 - IM-09 Install helper, shared by `install` and `completion --write`
   - it checks every target of the run before it writes any; the first failed check dies, exit 1, and nothing is written
   - checks, in this order:
     1. tagged build, without `--force`: `<cmd>: version <VERSION> is a tagged build; use --force to continue`, before config is read
     2. folder: a target that is a folder, or a symlink to a folder: `<target> is a folder`, also with `--force`
-    3. same file (only the copy `<dir>/sbxctr.sh`): when `readlink -f <target>` is the source: `<target> and <src> are the same file`, also with `--force`
+    3. same file (only the copy `<dir>/sbxctr`): when `readlink -f <target>` is the source: `<target> and <src> are the same file`, also with `--force`
     4. existing: a target that exists or is a symlink (also dangling, also one that already has the wanted value): without `--force`, `<target> exists; use --force to replace it`
   - `--force` skips only check 1 and check 4: it allows a tagged build and replaces existing targets; check 2, check 3, and all other validation still apply
   - then it writes each target in order
@@ -588,7 +586,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
     - write a temp entry in the same folder (`mktemp "<folder>/.<name>.XXXXXX"`, for a symlink a temp link), then `mv -f` it onto the target
     - a trap removes a temp entry left by a failure
   - `--force` keeps no backup
-  - a tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy `<dir>/sbxctr.sh`, are replaced without a backup
+  - a tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy `<dir>/sbxctr`, are replaced without a backup
   - output per target on stdout (ER-05): the copy prints `<PROG>: installed <target>`, a completion file `<PROG>: wrote <target>`, each symlink `<PROG>: linked <target>`
 - IM-10 Hints
   - install, after all targets are written: when `<dir>` is not on `PATH` (compared as given and as `pwd -P`, a trailing `/` ignored), the warning `<dir> is not on PATH` with the hint `add this line to the startup file of your shell: 'export PATH="<dir>:$PATH"'`
@@ -597,11 +595,9 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - IM-11 Example: `HOME=/home/u`, `XDG_DATA_HOME` and `BASH_COMPLETION_USER_DIR` unset, `PROG` `sbxctr`, run `sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh`; stdout:
 
   ```text
-  sbxctr: installed /home/u/bin/sbxctr.sh
-  sbxctr: linked /home/u/bin/sbxctr
+  sbxctr: installed /home/u/bin/sbxctr
   sbxctr: linked /home/u/bin/sc
-  sbxctr: wrote /home/u/.local/share/bash-completion/completions/sbxctr.sh
-  sbxctr: linked /home/u/.local/share/bash-completion/completions/sbxctr
+  sbxctr: wrote /home/u/.local/share/bash-completion/completions/sbxctr
   sbxctr: linked /home/u/.local/share/bash-completion/completions/sc
   sbxctr: wrote /home/u/.local/share/zsh/site-functions/_sbxctr
   add this line to ~/.zshrc before compinit:
@@ -611,7 +607,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - when `/home/u/bin` is not on `PATH`, stderr gets `sbxctr: warning: /home/u/bin is not on PATH`
 - IM-12 `install` never removes or edits other files
   - an alias dropped from the list keeps its old link
-  - a plain file `<dir>/sbxctr` from an older install counts as existing (IM-09) and is replaced by the symlink only with `--force`
+  - the link `<dir>/sbxctr` of version 10 counts as existing (IM-09); `--force` replaces the link, and its file `<dir>/sbxctr.sh` stays
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
 - IM-16 `ps` runs `podman ps -a` with the columns of a table; its output passes through unchanged (OUT-09)
 - IM-14 `down --now` (`pm down`, `pm podman down`, `down`, and the aliases of the group)
@@ -667,7 +663,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
 - OUT-09 Output that comes from other tools (`podman`, `git`) is passed through unchanged
 - OUT-11 Width (AD-82): the `tty` form uses the width W of the terminal, at least 80 and at most 120 columns, and 120 when it is unknown; the `plain` form has no limit and never cuts or wraps
 - OUT-12 A table is the status lines of a command, or the lines of `config show`, `config path`, and `config keys`; in the `tty` form no line of a table is wider than W
-  - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr.sh`, because its end tells paths apart
+  - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr`, because its end tells paths apart
   - status lines: the object column leaves room for the longest detail or hint, but at most 40 columns, or 25 with the prefix `DRY-RUN MODE - `; without details it leaves room for the status word only
   - the details of `!` and `✘` lines, and all hints, are not cut but wrap at blanks, with later lines under the details column; a single longer word stays whole
   - `config show`: the VALUE column shrinks until KEY and SCOPE fit; the marks `[missing]` and the like stay whole

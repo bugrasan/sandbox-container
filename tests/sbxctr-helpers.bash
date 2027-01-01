@@ -3,8 +3,8 @@
 # Layout v2 (docs/spec-layout-v2.md, version 8); there is no v6 fixture
 # shellcheck shell=bash disable=SC2034,SC2154
 
-# RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
-RUN_HINT=sbxctr.sh
+# RUN of spec-cli PR-02 for PROG sbxctr: the hint text the user runs
+RUN_HINT=sbxctr
 # The program under test: the binary built for these tests, or another one
 SBXCTR_BIN=${SBXCTR_BIN:-$BATS_TEST_DIRNAME/../target/bats/sbxctr}
 
@@ -55,7 +55,7 @@ make_workspace_repo() {
 
 # Copies the template project to $TMP/_demo (LY-01) and starts the test
 # there, with the stubs first on PATH and HOME and XDG_* in the test's temp
-# dir; exports SCRIPT (SBXCTR_BIN as sbxctr.sh in $TMP/bin), DEMO, LOCAL
+# dir; exports SCRIPT (SBXCTR_BIN as sbxctr in $TMP/bin), DEMO, LOCAL
 # (sbx-local), and WS (mnt-workspaces)
 setup_fixture() {
   FIXTURE=$BATS_FILE_TMPDIR/fixture
@@ -88,8 +88,8 @@ setup_fixture() {
   # unset this for the default, the shared proxy (AD-103)
   export SBXCTR_PROXY_MODE=dedicated
   mkdir -p "$TMP/bin"
-  cp "$SBXCTR_BIN" "$TMP/bin/sbxctr.sh"
-  SCRIPT=$TMP/bin/sbxctr.sh
+  cp "$SBXCTR_BIN" "$TMP/bin/sbxctr"
+  SCRIPT=$TMP/bin/sbxctr
   # so the tests do not depend on the repository version, which can be a dev build
   set_version 8
   DEMO=$TMP/_demo
@@ -241,8 +241,8 @@ next_hint() {
 
 # Fails unless stderr has the warning $1 and its hint is $2 (HN-01, HN-07)
 warned() {
-  stderr_has_line "sbxctr.sh: warning: $1" &&
-    next_hint "sbxctr.sh: warning: $1" "$2" "$stderr"
+  stderr_has_line "sbxctr: warning: $1" &&
+    next_hint "sbxctr: warning: $1" "$2" "$stderr"
 }
 
 # Fails unless stdout has the status lines $@ (as output_has_status reads
@@ -312,7 +312,7 @@ error_count() {
 
 # Fails if a stdout line carries the program prefix (OUT-07)
 no_prog_prefix() {
-  if grep -q '^sbxctr\.sh: ' <<<"$output"; then
+  if grep -q '^sbxctr: ' <<<"$output"; then
     printf 'status line with the program prefix\nstdout:\n%s\n' "$output" >&2
     return 1
   fi
@@ -936,9 +936,9 @@ stderr_has_line() {
 # Asserts the usage error of spec-cli ER-01 after `run --separate-stderr`:
 # exit 2, empty stdout, and on stderr exactly the line "<PROG>: error: $1" and
 # the hint "see '<PROG> help $2'" ($2 may be empty), or the hint $4 if given;
-# $3 is PROG (default sbxctr.sh)
+# $3 is PROG (default sbxctr)
 assert_usage_error() {
-  local prog=${3:-sbxctr.sh} want
+  local prog=${3:-sbxctr} want
   want="$prog: error: $1"$'\n'"hint: ${4:-see '$prog help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
@@ -951,9 +951,9 @@ assert_usage_error() {
 # Asserts a runtime error (ER-03, HN-01) after `run --separate-stderr`:
 # exit 1, the stderr line "<PROG>: $1", then one "hint: " line, continued
 # only by lines indented two spaces (HN-03), and nothing else; $2 is PROG
-# (default sbxctr.sh); with $3 the hint line must be "hint: $3"
+# (default sbxctr); with $3 the hint line must be "hint: $3"
 assert_runtime_error() {
-  local want="${2:-sbxctr.sh}: error: $1" l n=0 bad=0
+  local want="${2:-sbxctr}: error: $1" l n=0 bad=0
   [ "$status" -eq 1 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   while IFS= read -r l; do
     n=$((n + 1))
@@ -972,7 +972,7 @@ assert_runtime_error() {
 }
 
 # assert_error_hint <message> <hint>: assert_runtime_error with PROG
-# sbxctr.sh and the hint line "hint: <hint>"
+# sbxctr and the hint line "hint: <hint>"
 assert_error_hint() {
   assert_runtime_error "$1" '' "$2"
 }
@@ -981,7 +981,7 @@ assert_error_hint() {
 # (HN-01; for errors that are not the only stderr line)
 hint_after() {
   local next
-  next=$(awk -v l="sbxctr.sh: error: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
+  next=$(awk -v l="sbxctr: error: $1" 'p { print; exit } $0 == l { p = 1 }' <<<"$stderr")
   [ "$next" = "hint: $2" ] || {
     printf 'line after "%s" is "%s", not "hint: %s"\nstderr:\n%s\n' "$1" \
       "$next" "$2" "$stderr" >&2
@@ -1084,13 +1084,13 @@ init_fixture() {
   PROJ=$SBXCTR_CODE_DIR/demo
 }
 
-# Runs `sbxctr.sh init <args>` from $TMP with stdin from /dev/null
+# Runs `sbxctr init <args>` from $TMP with stdin from /dev/null
 run_init() {
   cd "$TMP" || return 1
   run --separate-stderr "$SCRIPT" init "$@" </dev/null
 }
 
-# Runs `sbxctr.sh init <args>` from $TMP; stdin is $1, one answer per line
+# Runs `sbxctr init <args>` from $TMP; stdin is $1, one answer per line
 run_init_input() {
   local input=$1
   shift
@@ -1098,7 +1098,7 @@ run_init_input() {
   run bash -c 'printf "%s\n" "$1" | "$2" init "${@:3}"' _ "$input" "$SCRIPT" "$@"
 }
 
-# Runs `sbxctr.sh init <args>` like run_init, with stderr in file $ERR_FILE:
+# Runs `sbxctr init <args>` like run_init, with stderr in file $ERR_FILE:
 # bats strips the leading spaces of $stderr, which hides the indentation of
 # Git's lines when they come first (O54, O68)
 run_init_errfile() {

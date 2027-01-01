@@ -58,7 +58,7 @@ pub enum Cmd {
     )]
     Completion(CompletionArgs),
     #[command(
-        about = "Install sbxctr.sh, the sbxctr and alias links, and shell completion.",
+        about = "Install sbxctr, its aliases, and shell completion.",
         override_usage = "[--install-dir <dir>] [--aliases <list>] [options]"
     )]
     Install(InstallArgs),
