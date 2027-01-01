@@ -409,6 +409,10 @@ PY
   [ "$(vm echo second </dev/null)" = second ]
   [ $((SECONDS - start)) -lt 4 ]
   wait "$first"
+  # a program in the background does not hold it up when its output goes elsewhere
+  start=$SECONDS
+  vm sh -c 'sleep 30 >/tmp/log 2>&1 &' </dev/null
+  [ $((SECONDS - start)) -lt 15 ]
   # a terminal with its size
   run -5 script -qec "cd \"$T/$A\" && stty rows 40 cols 133 && '$SBXCTR' exec sh -c 'stty size; test -t 0 && echo terminal; exit 5'" /dev/null </dev/null
   [[ $output == *'40 133'*terminal* ]] || { echo "$output" >&2; return 1; }
