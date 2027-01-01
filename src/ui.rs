@@ -92,7 +92,13 @@ pub struct Ui {
 /// Text without control characters, except those of its layout: the agent names
 /// files and repos, and a terminal would act on their escape sequences
 pub fn printable(s: &str) -> String {
-    let bad = |c: char| c.is_control() && c != '\n' && c != '\t';
+    // also what has no width, or turns the direction of the text around: a line could
+    // look different from what it says
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let bad = |c: char| hidden(c) || c.is_control() && c != '\n' && c != '\t';
     s.replace(bad, "?")
 }
 

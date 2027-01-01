@@ -375,6 +375,7 @@ mod tests {
                 let d = load("/nowhere", folder, &n).unwrap().login();
                 assert_eq!(d.is_none(), n.ends_with("-no-cred"), "{n}");
                 assert!(n.len() <= max, "{n}");
+                assert!(max < 31 || !n.ends_with("-contrib"), "{n}");
             }
         }
     }

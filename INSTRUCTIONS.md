@@ -1128,7 +1128,7 @@ sbxctr cred install npm-no-cred claude       # show both, ask, and install and e
 sbxctr up
 ```
 
-The command shows the hosts of each file and the text of its script, and asks once.
+The command shows each file and its script, and asks once. The comments in a file say which secret it needs.
 Then it asks for the secrets of those with a login, which `age` encrypts.
 Run it again to get a new version of a file: it shows the changes, replaces your own ones too, and keeps the secret.
 
@@ -1148,7 +1148,7 @@ A file without a login needs no `age`.
 #### Files of the community
 
 The folder `credentials-contrib/` holds files of other people, who look after them themselves.
-**Nobody of this project checks what they do:** look at the hosts and at the script that `install` shows.
+**Nobody of this project checks what they do:** look at the hosts, the variables, and the script that `install` shows.
 
 ```bash
 sbxctr cred install --contrib                # list them

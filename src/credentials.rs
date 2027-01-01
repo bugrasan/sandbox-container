@@ -10,7 +10,8 @@ use base64ct::{Base64, Encoding};
 use serde::Deserialize;
 
 use crate::age;
-use crate::app::{App, prog};
+use crate::app::{App, file_value, prog};
+use crate::config::find_key;
 use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
@@ -393,6 +394,12 @@ impl App {
             age_file: key("age_file", "credentials.age"),
             identity: self.get("proxy.credentials", "age_identity"),
         }
+    }
+
+    /// The folder with the enabled files of the shared proxy, whatever the project says
+    pub fn user_enabled(&self) -> String {
+        file_value(&self.user, "proxy.credentials.folder")
+            .unwrap_or_else(|| find_key("proxy.credentials", "folder").default_value())
     }
 
     /// Checks age and the paths of its files; not whether the age file is there

@@ -51,13 +51,21 @@ fn local(name: &str, contrib: bool) -> String {
 /// The names of the credential files in a folder of the repository
 fn names(files: &Files) -> Vec<&str> {
     let names = files.keys().filter_map(|f| f.strip_suffix(".toml"));
-    names.filter(|n| is_name(n)).collect()
+    let mut names: Vec<&str> = names.filter(|n| is_name(n)).collect();
+    names.sort_unstable();
+    names
 }
 
 fn offer(name: &str, contrib: bool, files: &Files) -> Result<Offer, crate::ui::Message> {
     let folder = if contrib { CONTRIB } else { MAIN };
     let place = format!("{folder}/{name}.toml");
     let here = local(name, contrib);
+    if !contrib && name.ends_with(ENDING) {
+        return Err((
+            format!("the name of {place} ends with {ENDING}"),
+            format!("only files of {CONTRIB}/ have this ending here; its author must rename it"),
+        ));
+    }
     if !is_name(&here) {
         return Err((
             format!("the name of {place} is too long"),
@@ -86,10 +94,13 @@ fn offer(name: &str, contrib: bool, files: &Files) -> Result<Offer, crate::ui::M
     })
 }
 
-/// The paths of a credential file on this computer, and of its script
+/// The path of a credential file on this computer, and of its script, which is next to
+/// the file itself and not next to a link to it
 fn paths(name: &str) -> (String, String) {
-    let folder = definitions::available();
-    (format!("{folder}/{name}.toml"), format!("{folder}/{name}"))
+    let file = format!("{}/{name}.toml", definitions::available());
+    let real = sys::real(&file);
+    let script = real.strip_suffix(".toml").unwrap_or(&real).to_string();
+    (file, script)
 }
 
 impl Offer {
@@ -108,7 +119,8 @@ impl Offer {
         if same { State::Same } else { State::Changed }
     }
 
-    /// What the user must know before the question: the hosts come with the line before
+    /// What the user must know before the question: a new file as a whole, as it can also
+    /// set variables of programs in the agent, or what changes in an old one
     fn show(&self, state: &State) {
         let indent = |text: &str| {
             for l in printable(text).lines() {
@@ -116,7 +128,9 @@ impl Offer {
             }
         };
         let old = std::fs::read_to_string(paths(&self.name).0).unwrap_or_default();
-        if *state == State::Changed && old != self.text {
+        if *state == State::New {
+            indent(&self.text);
+        } else if old != self.text {
             errln("  The changes of the file, which also replace your own:");
             let diff = TextDiff::from_lines(&old, &self.text);
             indent(&diff.unified_diff().context_radius(1).to_string());
@@ -275,6 +289,18 @@ impl App {
         logins.extend(all.iter().filter_map(|o| o.file.clone().login()));
         self.ui
             .problems(&definitions::conflicts(&logins, &reserved()))?;
+        for o in &all {
+            let enabled = format!("{}/{}.toml", place.enabled, o.name);
+            if sys::exists(&enabled) && sys::real(&enabled) != sys::real(&paths(&o.name).0) {
+                return Err(fail_hint(
+                    format!("{enabled} is another file, which would stay in use"),
+                    format!(
+                        "move it away, or install it yourself in {}",
+                        definitions::available()
+                    ),
+                ));
+            }
+        }
         let (mut todo, mut done) = (Vec::new(), Vec::new());
         for o in all {
             let state = o.state();
@@ -388,6 +414,9 @@ impl App {
                 secret.push(*n);
             }
         }
+        // a project with its own proxy leaves the files that the shared one uses
+        let shared = self.user_enabled();
+        let kept = |n: &str| shared != place.enabled && definitions::has(&shared, n);
         if !a.yes {
             if !sys::stdin_is_tty() {
                 return Err(fail_hint(
@@ -396,9 +425,11 @@ impl App {
                 ));
             }
             for n in &names {
-                let what = match secret.contains(n) {
-                    true => "its file, its script, and its secret",
-                    false => "its file",
+                let what = match (kept(n), secret.contains(n)) {
+                    (true, true) => "its secret; the file stays for the shared proxy",
+                    (true, false) => "only for this project; the file stays for the shared proxy",
+                    (false, true) => "its file, its script, and its secret",
+                    (false, false) => "its file",
                 };
                 self.ui.line(Kind::Warn, n, "Remove", what, "");
             }
@@ -421,9 +452,15 @@ impl App {
         if !secret.is_empty() && sys::resolves(&place.age_file) {
             self.forget(&secret, place)?;
         }
-        for n in &names {
-            let (file, script) = paths(n);
-            for p in [&script, &file] {
+        let folder = definitions::available();
+        for n in names {
+            if kept(n) {
+                self.ui.ok(n, "Removed", "for this project");
+                continue;
+            }
+            // of a link, only the link goes
+            let script = format!("{folder}/{n}");
+            for p in [&script, &format!("{script}.toml")] {
                 if sys::is_link(p) || sys::is_file(p) {
                     std::fs::remove_file(p).or_fail(format!("cannot remove {p}"))?;
                 }
@@ -499,5 +536,9 @@ mod tests {
         );
         assert!(error("new", false).starts_with("credentials/new.toml: format 2 is newer"));
         assert!(error(&long, true).ends_with("is too long"));
+        // it would get the name, and so the secret, of a file of the community
+        let f = files(&[("b-contrib.toml", "")]);
+        let (msg, _) = offer("b-contrib", false, &f).err().unwrap();
+        assert!(msg.ends_with("ends with -contrib"));
     }
 }

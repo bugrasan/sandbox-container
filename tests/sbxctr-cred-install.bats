@@ -134,11 +134,47 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   [ ! -e "$AVAILABLE/npm-no-cred.toml" ]
 }
 
-@test "TK-22 a script cannot send escape sequences to the terminal" {
-  printf '#!/bin/sh\n# \033[2K\033[1Ahidden\necho x\n' >"$FILES/credentials/claude"
+@test "TK-22 a new file is shown as a whole, also its variables" {
+  sed -i.bak 's/^CLAUDE_CODE.*/&\nNODE_OPTIONS = "--require \/tmp\/x.js"/' "$FILES/credentials/claude.toml"
+  rm "$FILES"/credentials/*.bak
+  publish
+  answer n cred install claude
+  [[ $output == *'# Claude Code with a Claude subscription.'*'NODE_OPTIONS = "--require /tmp/x.js"'*'header = "Authorization"'*'y/N'* ]] ||
+    { echo "$output" >&2; return 1; }
+}
+
+@test "TK-22 a file of yours in the folder of the enabled ones, or behind a link, is respected" {
+  mkdir -p "$ENABLED" "$AVAILABLE" "$TMP/dotfiles"
+  cp "$FILES/credentials/npm-no-cred.toml" "$ENABLED/"
+  run -1 --separate-stderr "$SCRIPT" cred install --yes npm-no-cred
+  [[ $stderr == *"error: $ENABLED/npm-no-cred.toml is another file, which would stay in use"* ]]
+  # the script goes next to the file that a link leads to, where up looks for it
+  cp "$FILES/credentials/claude.toml" "$TMP/dotfiles/"
+  ln -s "$TMP/dotfiles/claude.toml" "$AVAILABLE/claude.toml"
+  rm "$ENABLED/npm-no-cred.toml"
+  "$SCRIPT" cred install --yes claude <<<one
+  cmp "$TMP/dotfiles/claude" "$FILES/credentials/claude"
+  [ -L "$AVAILABLE/claude.toml" ]
+  "$SCRIPT" up
+}
+
+@test "TK-24 cred remove in a project with its own proxy leaves a file of the shared one" {
+  "$SCRIPT" cred install --yes claude <<<one
+  mkdir -p "$XDG_CONFIG_HOME/sbxctr/credentials.enabled"
+  ln -s ../credentials.available/claude.toml "$XDG_CONFIG_HOME/sbxctr/credentials.enabled/claude.toml"
+  run -0 --separate-stderr "$SCRIPT" cred remove --yes claude
+  output_has_line 'claude Removed for this project'
+  [ -e "$XDG_CONFIG_HOME/sbxctr/credentials.enabled/claude.toml" ]
+  [ -e "$AVAILABLE/claude" ]
+  [ ! -e "$ENABLED/claude.toml" ]
+  [ ! -e "$AGE" ]
+}
+
+@test "TK-22 a script cannot hide text on the terminal" {
+  printf '#!/bin/sh\n# \033[2K\033[1Ahidden \u202ereversed\necho x\n' >"$FILES/credentials/claude"
   publish
   run --separate-stderr "$SCRIPT" cred install --yes claude <<<s
-  [[ $stderr == *'# ?[2K?[1Ahidden'* && $stderr != *$'\033[2K'* ]]
+  [[ $stderr == *'# ?[2K?[1Ahidden ?reversed'* && $stderr != *$'\033[2K'* ]]
 }
 
 @test "TK-23 a file of the community never gets the secret of one of the project" {
