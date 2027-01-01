@@ -84,6 +84,20 @@ install_podman_linux() {
   brew install podman
 }
 
+# Some runners send the names of GitHub to a proxy on the loopback address, which
+# a container cannot reach (#107, actions/runner-images#15583). This takes the
+# resolver of systemd then, as on the other runners
+use_public_dns() {
+  local name=api.github.com
+  [[ $(getent ahostsv4 "$name") == 127.* ]] || return 0
+  echo "gh-test-install: $name is a loopback address here; using the resolver of systemd"
+  sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  if [[ $(getent ahostsv4 "$name") == 127.* ]]; then
+    echo "$name is still a loopback address, which no container reaches (#107)" >&2
+    return 1
+  fi
+}
+
 # Rootless podman: user namespaces, subuid/subgid, config, systemd units
 setup_podman_rootless() {
   local user uid cfg unit conf sock
@@ -149,6 +163,7 @@ setup_podman_rootless() {
     echo "podman does not resolve to $brew_bin/podman" >&2
     return 1
   fi
+  use_public_dns
   podman --version
   podman info >/dev/null
   # Diagnostics only; errors are ignored

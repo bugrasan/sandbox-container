@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
-# gh-test-collect.sh, gh-test-deps.sh, and the run budget and e2e steps of gh-test-run.sh
+# gh-test-collect.sh, gh-test-deps.sh, use_public_dns of gh-test-install.sh, and the run budget and e2e steps of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
@@ -512,6 +512,38 @@ write_deps() {
 @test "deps: a wrong column argument exits 2" {
   run bash "$DEPS" "$BATS_TEST_TMPDIR/deps.tsv" yum
   [ "$status" -eq 2 ]
+}
+
+# --- gh-test-install.sh ----------------------------------------------
+
+# run_dns <first answer> <second answer>: runs use_public_dns; sudo is logged
+run_dns() {
+  local install="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-install.sh"
+  run bash -c '
+    set -euo pipefail
+    eval "$(sed -n "/^use_public_dns() {/,/^}/p" "$1")"
+    answer=$2 later=$3
+    getent() { printf "%s STREAM api.github.com\n" "$answer"; }
+    sudo() { echo "sudo $*"; answer=$later; }
+    use_public_dns' - "$install" "$1" "$2"
+}
+
+@test "install: a public address of api.github.com changes nothing (#107)" {
+  run_dns 140.82.121.6 unused
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "install: a loopback address of api.github.com takes the resolver of systemd (#107)" {
+  run_dns 127.0.0.2 140.82.121.6
+  [ "$status" -eq 0 ]
+  [[ $output == *"sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf" ]]
+}
+
+@test "install: a loopback address that stays fails the install (#107)" {
+  run_dns 127.0.0.2 127.0.0.2
+  [ "$status" -eq 1 ]
+  [[ $output == *"still a loopback address"* ]]
 }
 
 # --- gh-test-run.sh run budget ---------------------------------------
