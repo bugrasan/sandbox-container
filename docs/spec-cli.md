@@ -480,10 +480,11 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - stdin or stdout is no terminal: `attach needs a terminal`; each exit 1
   - `up` and `start` end with the hint `run '<RUN> attach' to open the terminal of the agent` for such an agent
 - EX-12 For an agent in a microVM whose image has the label `sbxctr.sshd=1`, `exec` replaces itself with `ssh` (AD-110, IS-12 of `docs/spec-layout-v2.md`): `podman unshare nsenter --net --target <pid> -- ssh -F none -p 2222 -i <key> -o <option>... -tt|-T vscode@<address of the agent> -- <command>`
-  - `<command>` is `cd <working directory of the container> && exec <words>`, each word in single quotes, so that it arrives byte by byte as with `podman exec`; without words it is `bash`. `-tt` only when stdin and stdout are terminals
+  - `<command>` is `cd <working directory of the container> && { <words>; exit $?; }`, each word in single quotes, so that it arrives byte by byte as with `podman exec`; without words it is `bash`. `-tt` only when stdin and stdout are terminals
   - `ssh` runs in `sbx-local/.ssh/`, as it gives a meaning to `%`, `$`, and quotes in the path of a key
   - all words are one argument of `ssh`, which Linux limits to 128 KiB: `the command is too long for an agent in a microVM: at most 128 KiB with its quotes`, exit 1
-  - the exit status is the one of the command, or 255 from `ssh`
+  - the exit status is the one of the command, 128 and the number for a signal, or 255 from `ssh`
+  - unlike `podman exec`, it returns without a terminal only when each process that the command left behind has closed its output
   - before each connection, `sbxctr` reads the host key from the container; without one: `<name>.agent has no host key for SSH`, and another text than one `ssh-ed25519` key: `the host key of <name>.agent is not valid`, each exit 1
 - EX-13 With such an agent, the hint at the end of `up` and `start` is `run '<RUN> exec' for a shell in the agent, or '<RUN> attach' for its terminal`
 

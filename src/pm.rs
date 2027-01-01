@@ -95,6 +95,13 @@ impl App {
                 self.check_runtimes()?;
                 let credentials = self.check_credentials()?;
                 self.ready_ca()?;
+                let agent = self.container(AGENT);
+                if !self.isolation(AGENT)?.has_exec()
+                    && self.containers(&self.owner())?.contains_key(AGENT)
+                    && container_has_sshd(&agent)?
+                {
+                    self.ready_login_key()?;
+                }
                 self.containers_start(&credentials)?;
                 self.wait_ssh()?;
                 self.provision_agent(&credentials, None)?;

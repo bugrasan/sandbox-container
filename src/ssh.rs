@@ -37,10 +37,11 @@ const ANSWER_SIZE: u64 = 64 * 1024;
 /// image or on the host; the public half comes last, so without it all is made again.
 /// sshd gives a session no variable of the container, so it gets them with SetEnv; only
 /// the first SetEnv counts. With SHLVL, bash does not take the session for a login over
-/// the network, for which it would read ~/.bashrc also without a terminal
+/// the network, for which it would read ~/.bashrc also without a terminal. MaxStartups:
+/// each exec is a connection, and by default sshd refuses some when 10 come at once
 pub const SSHD: &str = r#"d=/var/tmp/sbxctr-ssh; mkdir -p -m 700 "$d"; [ -s "$d/key.pub" ] || { rm -f "$d"/*; ssh-keygen -q -t ed25519 -N '' -C '' -f "$d/new" && mv "$d/new" "$d/key" && mv "$d/new.pub" "$d/key.pub"; }
 e=' "SHLVL=1"'; while IFS= read -r -d '' v; do case $v in *$'\n'*|TERM=*|HOSTNAME=*|PWD=*|OLDPWD=*|SHLVL=*|_=*) continue ;; esac; v=${v//\\/\\\\}; e+=" \"${v//\"/\\\"}\""; done < <(env -0)
-while :; do /usr/sbin/sshd -D -e -f /dev/null -p 2222 -h "$d/key" -o AuthorizedKeysFile=/etc/sbxctr/authorized_keys -o AuthenticationMethods=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UsePAM=no -o DisableForwarding=yes -o PermitUserRC=no -o PidFile=none -o LogLevel=ERROR -o "SetEnv=${e# }" 2>"$d/log"; sleep 1; done"#;
+while :; do /usr/sbin/sshd -D -e -f /dev/null -p 2222 -h "$d/key" -o AuthorizedKeysFile=/etc/sbxctr/authorized_keys -o AuthenticationMethods=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UsePAM=no -o DisableForwarding=yes -o MaxStartups=1000 -o PermitUserRC=no -o PidFile=none -o LogLevel=ERROR -o "SetEnv=${e# }" 2>"$d/log"; sleep 1; done"#;
 const HOST_KEY: &str = "/var/tmp/sbxctr-ssh/key.pub";
 
 /// The programs of this host that exec needs then
@@ -88,7 +89,8 @@ fn known_host(name: &str, key: &str) -> Option<String> {
 
 /// The command for the shell at the other side, as podman exec would run the words: in
 /// the folder `dir` of the container, and each word as it is. Every shell reads single
-/// quotes in the same way
+/// quotes in the same way. The shell stays, as ssh has only 255 for a command that a
+/// signal ended
 fn remote(dir: &str, words: &[OsString]) -> OsString {
     let quoted = |w: &[u8]| {
         let mut out = b"'".to_vec();
@@ -104,11 +106,12 @@ fn remote(dir: &str, words: &[OsString]) -> OsString {
     let dir = if dir.is_empty() { "/" } else { dir };
     let mut line = b"cd ".to_vec();
     line.extend(quoted(dir.as_bytes()));
-    line.extend(b" && exec");
+    line.extend(b" && {");
     for w in words {
         line.push(b' ');
         line.extend(quoted(w.as_bytes()));
     }
+    line.extend(b"; exit $?; }");
     OsString::from_vec(line)
 }
 
@@ -343,8 +346,8 @@ mod tests {
             assert_eq!(o.stdout, want, "{shell}");
         }
         let line = remote("/work's place", &["x".into()]);
-        assert_eq!(line, r"cd '/work'\''s place' && exec 'x'");
-        assert_eq!(remote("", &["x".into()]), "cd '/' && exec 'x'");
+        assert_eq!(line, r"cd '/work'\''s place' && { 'x'; exit $?; }");
+        assert_eq!(remote("", &["x".into()]), "cd '/' && { 'x'; exit $?; }");
     }
 
     #[test]

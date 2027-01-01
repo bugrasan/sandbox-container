@@ -814,6 +814,8 @@ The published images have no `sshd` yet ([issue #131](https://github.com/bugrasa
 - the user `vscode` with the ID 1000, and `bash`
 - `LABEL sbxctr.sshd=1`
 
+One difference to a container: a program that a command leaves in the background keeps `exec` waiting until it closes its output, so redirect it: `sbxctr exec sh -c 'npm run dev >/tmp/log 2>&1 &'`.
+
 Do not start `sshd` in the image: `sbxctr` does that, and only in a microVM. On the host, it needs `ssh`, `ssh-keygen`, and `nsenter`.
 
 A proxy in a microVM writes its requests only to a file. Copy it with `sbxctr keep --service proxy /tmp/log`. The folder holds 16 MB; when it is full, later requests are missing until the proxy starts again.

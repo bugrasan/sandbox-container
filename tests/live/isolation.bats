@@ -401,6 +401,9 @@ PY
   # input, the exit code, and two at once
   [ "$(vm cat <<<piped)" = piped ]
   run -7 vm sh -c 'exit 7' </dev/null
+  run -137 vm sh -c 'kill -9 $$' </dev/null
+  # more connections at the same time than sshd takes by default
+  [ "$(cd "$T/$A" && seq 30 | xargs -P 30 -I{} "$SBXCTR" exec echo n{} 2>/dev/null | grep -c '^n')" = 30 ]
   vm sleep 4 </dev/null 3>&- &
   local first=$! start=$SECONDS
   [ "$(vm echo second </dev/null)" = second ]

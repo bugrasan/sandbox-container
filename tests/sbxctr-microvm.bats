@@ -330,6 +330,11 @@ with_sshd() {
   : >"$KEYS/id_ed25519"
   "$SCRIPT" up
   ssh-keygen -y -P '' -f "$KEYS/id_ed25519" | cmp - "$KEYS/id_ed25519.pub"
+  # start repairs it, too
+  "$SCRIPT" stop
+  chmod 644 "$KEYS/id_ed25519"
+  "$SCRIPT" start
+  [ "$(mode "$KEYS/id_ed25519")" = 600 ]
 }
 
 # The mode of a file, also on macOS
@@ -342,6 +347,8 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   run -0 "$SCRIPT" exec printf '%s|' "a'b" '' '$HOME;x' 'two  blanks' $'tab\t' 'of=~/x' $'\xff' </dev/null
   [ "$output" = "a'b||\$HOME;x|two  blanks|"$'tab\t|of=~/x|\xff|' ] || { echo "$output" >&2; return 1; }
   run -7 "$SCRIPT" exec sh -c 'exit 7' </dev/null
+  # a signal, as podman exec reports it
+  run -137 "$SCRIPT" exec sh -c 'kill -9 $$' </dev/null
   [ "$("$SCRIPT" exec cat <<<piped)" = piped ]
   log_lacks 'podman exec'
   log_has 'podman unshare nsenter --net --target 4242 -- ssh -F none -p 2222 '
@@ -349,7 +356,7 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   local option
   for option in IdentitiesOnly=yes IdentityAgent=none BatchMode=yes StrictHostKeyChecking=yes HostKeyAlias=demo.agent \
     UpdateHostKeys=no ForwardAgent=no ClearAllForwardings=yes GlobalKnownHostsFile=/dev/null; do
-    grep -q -- "unshare .* -o $option .* -T vscode@10.89.0.3 -- cd '/' && exec " "$STUB_LOG" || { echo "$option" >&2; return 1; }
+    grep -q -- "unshare .* -o $option .* -T vscode@10.89.0.3 -- cd '/' && { " "$STUB_LOG" || { echo "$option" >&2; return 1; }
   done
   [ "$(cat "$KEYS/known_hosts")" = "demo.agent ssh-ed25519 $(printf 'A%.0s' {1..68})" ]
   # Linux takes no longer argument, and all words are one for ssh
