@@ -50,7 +50,7 @@ impl Isolation {
     /// The options of podman that start a container with this isolation. Podman does
     /// not store them: without rights, runsc can make no cgroup, and it would keep
     /// the changes to the root file system in an overlay that a stop deletes
-    fn start_options(self) -> &'static [&'static str] {
+    pub fn start_options(self) -> &'static [&'static str] {
         match self {
             Isolation::Container => &[],
             Isolation::GVisor => &[
@@ -113,17 +113,38 @@ pub fn isolation_of(container: &str) -> Result<Isolation> {
     Ok(Isolation::of_runtime(runtime.trim()))
 }
 
-/// Starts a container with `verb`, start or restart, and proves its isolation. One
-/// without it is stopped: nothing may run with less than the user asked for
+/// Starts a container with `verb`, start or restart, and proves its isolation
 pub fn start(verb: &str, container: &str) -> Result<()> {
     let isolation = isolation_of(container)?;
-    podman_out(
-        isolation.start_args(verb, container),
-        &format!("cannot {verb} {container}"),
-    )?;
-    if isolation == Isolation::Container {
-        return Ok(());
+    let args = isolation.start_args(verb, container);
+    let started = podman_out(args, &format!("cannot {verb} {container}")).map(|_| ());
+    match isolation {
+        Isolation::Container => started,
+        _ => stop_unless(
+            container,
+            started.and_then(|()| proof(container, isolation)),
+        ),
     }
+}
+
+/// Proves the isolation of a container that runs
+pub fn prove(container: &str) -> Result<()> {
+    match isolation_of(container)? {
+        Isolation::Container => Ok(()),
+        isolation => stop_unless(container, proof(container, isolation)),
+    }
+}
+
+/// Stops a container after any error, also a signal: nothing may run with less than
+/// the user asked for, or without a proof
+fn stop_unless(container: &str, proven: Result<()>) -> Result<()> {
+    if proven.is_err() {
+        let _ = podman_out(["stop", "--time=0", container], "");
+    }
+    proven
+}
+
+fn proof(container: &str, isolation: Isolation) -> Result<()> {
     let pid = podman_out(
         [
             "inspect",
@@ -134,29 +155,24 @@ pub fn start(verb: &str, container: &str) -> Result<()> {
         &format!("cannot read the process of {container}"),
     )?;
     let pid = pid.trim();
+    if pid == "0" {
+        return Err(fail_hint(
+            format!("{container} ended right after its start"),
+            format!("see 'podman logs {container}'"),
+        ));
+    }
     let program = std::fs::read_link(format!("{}/proc/{pid}/exe", sys::test_root()));
     let program = program.map(|p| p.to_string_lossy().into_owned());
     if program.is_ok_and(|p| isolation.is_proven_by(&p)) {
         return Ok(());
     }
-    let (msg, hint) = match pid {
-        "0" => (
-            format!("{container} ended right after its start"),
-            format!("see 'podman logs {container}'"),
+    Err(fail_hint(
+        format!(
+            "{container} does not run in {}; it is stopped",
+            isolation.name()
         ),
-        _ => (
-            format!(
-                "{container} does not run in {}; it is stopped",
-                isolation.name()
-            ),
-            format!("check the runtime with '{} doctor'", prog()),
-        ),
-    };
-    podman_out(
-        ["stop", "--time=0", container],
-        &format!("cannot stop {container}"),
-    )?;
-    Err(fail_hint(msg, hint))
+        format!("check the runtime with '{} doctor'", prog()),
+    ))
 }
 
 /// What Podman says about the runtime: its version, or why it cannot be used

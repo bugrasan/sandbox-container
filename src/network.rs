@@ -14,6 +14,14 @@ use crate::isolation::isolation_of;
 
 pub const PROXY_PORT: u16 = 3128;
 
+/// The hardware address of the proxy in the network of an agent. With another one, an
+/// agent that runs can send to that of the old proxy for 20 s and longer: it keeps what
+/// it knows, and can miss the message of the new proxy
+pub fn mac(ip: Ipv4Addr) -> String {
+    let [a, b, c, d] = ip.octets();
+    format!("02:42:{a:02x}:{b:02x}:{c:02x}:{d:02x}")
+}
+
 /// The fixed addresses in the network of the agent. Without them, Podman gives a
 /// restarted container the next free one
 #[derive(Debug, PartialEq, Eq)]
@@ -158,7 +166,8 @@ impl App {
         }
         let what = format!("cannot connect {proxy} to the network {network}");
         let ip = format!("--ip={at}");
-        podman_out(["network", "connect", &ip, network, proxy], &what)?;
+        let mac = format!("--mac-address={}", mac(at));
+        podman_out(["network", "connect", &ip, &mac, network, proxy], &what)?;
         match address()? {
             Some(a) if a == at.to_string() => Ok(()),
             _ => Err(fail(format!("{what} at {at}"))),
@@ -211,6 +220,7 @@ mod tests {
     fn both_containers_get_fixed_addresses() {
         let a = addresses("10.89.1.0/24").unwrap();
         assert_eq!(a.proxy.to_string(), "10.89.1.2");
+        assert_eq!(mac(a.proxy), "02:42:0a:59:01:02");
         assert_eq!(a.agent.to_string(), "10.89.1.3");
         for bad in ["", "10.89.1.0", "10.89.1.0/30", "fd00::/64", "x/24"] {
             assert_eq!(addresses(bad), None, "{bad}");

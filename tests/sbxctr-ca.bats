@@ -266,7 +266,7 @@ HINT="run 'sbxctr.sh config ca --replace'"
   # the CA is new, so a Podman that fails is only a warning
   STUB_FAIL="restart" sbx config ca --replace
   [ "$status" -eq 0 ]
-  stderr_has_line 'sbxctr.sh: warning: cannot restart demo.proxy; it still uses the old CA'
+  stderr_has_line 'sbxctr.sh: warning: cannot restart demo.proxy: stub: restart failed; until it starts again, it cannot use the new CA'
   STUB_FAIL="ps" sbx config ca --replace
   [ "$status" -eq 0 ]
   stderr_has_line 'sbxctr.sh: warning: cannot list the running proxies; they still use the old CA'

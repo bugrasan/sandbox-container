@@ -154,6 +154,21 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   [[ $stderr == *'error: demo.agent ended right after its start'* ]]
 }
 
+@test "a container that was not proven after its start is proven by the next up" {
+  write_proj '[agent]' 'isolation = "gvisor"'
+  "$SCRIPT" up
+  proof /run/podman-init
+  run -1 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'error: demo.agent does not run in gvisor; it is stopped'* ]] || { echo "$stderr" >&2; return 1; }
+  run ! running demo.agent
+}
+
+@test "Squid checks the files of a proxy in gVisor in gVisor too" {
+  both
+  "$SCRIPT" up
+  log_has "podman --runtime=runsc $FLAGS run --rm --network=none .* squid -k parse"
+}
+
 @test "a changed isolation makes new containers, and start refuses the old ones" {
   "$SCRIPT" up
   "$SCRIPT" stop
@@ -214,6 +229,40 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   no_change
 }
 
+@test "the permission also counts for an agent that started after the question" {
+  both
+  "$SCRIPT" up
+  second
+  # the first agent starts while this command waits for the lock
+  rm "$STUB_LOG.ctr/c/demo.agent/running"
+  hold_lock
+  : >"$STUB_LOG"
+  "$SCRIPT" up --allow-proxy-restart >"$TMP/out" 2>&1 9<&- &
+  local up=$! i
+  for ((i = 0; i < 100; i++)); do ! grep -q '^sleep\|^podman network inspect shop.agent' "$STUB_LOG" || break; command -p sleep 0.05; done
+  command -p sleep 0.5
+  : >"$STUB_LOG.ctr/c/demo.agent/running"
+  exec 9<&-
+  wait "$up" || { cat "$TMP/out" >&2; return 1; }
+  grep -q 'Interrupted.*demo' "$TMP/out"
+  running shop.agent
+}
+
+@test "update --rebuild asks before it takes the sandbox down" {
+  both
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up --allow-proxy-restart
+  : >"$STUB_LOG"
+  run -1 --separate-stderr "$SCRIPT" update --images --rebuild --yes
+  [[ $stderr == *'error: the shared proxy must be made new'*': demo'* ]] || { echo "$stderr" >&2; return 1; }
+  no_change
+  # a missing runtime is found before, too
+  STUB_NO_RUNTIME=runsc run -1 --separate-stderr "$SCRIPT" update --images --rebuild --yes
+  [[ $stderr == *'podman does not find runsc'* ]] || { echo "$stderr" >&2; return 1; }
+  no_change
+}
+
 @test "another isolation of the shared proxy does not wait behind a warning" {
   "$SCRIPT" up
   second
@@ -233,8 +282,8 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   write_proj
   : >"$STUB_LOG"
   "$SCRIPT" up
-  # the address is free before the shared proxy starts
-  assert_order '^podman rm .*demo.proxy$' "start $SHARED\$"
+  # the address is free before the shared proxy starts, and others do not wait for it
+  assert_order '^podman rm .*demo.proxy$' "create --name=$SHARED.new" "start $SHARED\$"
   log_lacks 'network connect'
   running "$SHARED"
 }

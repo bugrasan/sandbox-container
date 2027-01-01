@@ -1232,11 +1232,9 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 2. Enable and store both. `cred set github-git` also asks for the user; press Enter for the default:
 
    ```bash
-   sbxctr cred enable github-git
+   sbxctr cred enable github-git github-api github-no-cred
    sbxctr cred set github-git
-   sbxctr cred enable github-api
    sbxctr cred set github-api
-   sbxctr cred enable github-no-cred
    sbxctr up
    ```
 
@@ -1261,8 +1259,8 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 | `sbxctr cred list` | Show all credential files, whether they are enabled, and their hosts; `--check` decrypts the age file and also shows what is stored |
 | `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
 | `sbxctr cred unset <credential>` | Remove them from the age file |
-| `sbxctr cred enable <credential>` | Add a link, and show the hosts that the file opens; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
-| `sbxctr cred disable <credential>` | Remove the link. **The login works, and its hosts stay open, until the next `up` makes the proxy new**; when `up` warns that the shared proxy still uses its old settings, run `sbxctr proxy-restart`. The secret stays in the age file |
+| `sbxctr cred enable <credential>...` | Show the hosts that the files open, ask, and add a link for each; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
+| `sbxctr cred disable <credential>...` | Remove the links, and make the running proxy new at once, without these logins and their hosts. It asks first, as that interrupts the agents for a short time, and needs no passphrase. The secrets stay in the age file |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |
@@ -1287,6 +1285,8 @@ age_identity = "~/.config/sbxctr/key.txt"
 - With `age_identity`, `cred set` encrypts for your `age` key instead of a passphrase; it asks for an old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
 - To edit the age file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/credentials.age >"$XDG_RUNTIME_DIR/c"`, edit it, `age -p -o ~/.config/sbxctr/credentials.age "$XDG_RUNTIME_DIR/c"`, and remove it. Each credential is a section such as `[claude]` with `secret = "..."`, and `user = "..."` where it needs one
 - An enabled credential without a secret stops `up`
+- `enable` and `disable` take `--yes` to go on without the question, for scripts. Without a terminal and `--yes`, `enable` changes nothing, and `disable` removes the links but leaves the running proxy as it is, with a warning
+- A variable of a disabled credential, such as `GH_TOKEN`, stays in the agent until the next `up`; it is only a dummy
 
 ### Credential files
 

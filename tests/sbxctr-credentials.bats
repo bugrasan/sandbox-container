@@ -550,7 +550,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   [ "$status" -eq 1 ]
   assert_error_hint 'npm-no-cred only opens hosts and has no login' "run 'sbxctr.sh cred enable npm-no-cred', then 'sbxctr.sh up'"
   [ "$(asked)" = 0 ]
-  run -0 --separate-stderr "$SCRIPT" cred enable npm-no-cred
+  run -0 --separate-stderr "$SCRIPT" cred enable --yes npm-no-cred
   [ "$output" = 'npm-no-cred Enabled for this project; opens registry.npmjs.org' ]
   [[ $stderr != *'cred set'* ]]
   "$SCRIPT" up
@@ -563,32 +563,82 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
 
 @test "TK-15 cred enable and disable change only a link" {
   own mine a.example.org
-  run -0 --separate-stderr "$SCRIPT" cred enable mine
+  run -0 --separate-stderr "$SCRIPT" cred enable --yes mine
   [ "$output" = 'mine Enabled for this project; opens a.example.org' ]
   [[ $stderr == *"hint: run 'sbxctr.sh up' to apply it"* ]]
   [ "$(readlink "$ENABLED/mine.toml")" = "$AVAILABLE/mine.toml" ]
-  run -0 "$SCRIPT" credential enable mine
+  run -0 "$SCRIPT" credential enable --yes mine
   run -0 --separate-stderr "$SCRIPT" cred disable mine
   [ "$output" = 'mine Disabled for this project' ]
   [ ! -e "$ENABLED/mine.toml" ]
   [ -e "$AVAILABLE/mine.toml" ]
   run -0 "$SCRIPT" cred disable mine
   [[ $output == *'it was not enabled'* ]]
-  [ ! -s "$STUB_LOG" ]
+  no_change
   # one of the folders is a link, as with a folder of dotfiles
   mkdir "$TMP/dotfiles"
   mv "$AVAILABLE" "$TMP/dotfiles/files"
   ln -s "$TMP/dotfiles/files" "$AVAILABLE"
-  run -0 "$SCRIPT" cred enable mine
+  run -0 "$SCRIPT" cred enable --yes mine
   [ -e "$ENABLED/mine.toml" ]
+}
+
+@test "TK-19 cred enable takes several files with one question, all or none" {
+  disable claude
+  own mine a.example.org
+  own other b.example.org 'provision = true'
+  echo '#!/bin/sh' >"$AVAILABLE/other"
+  cp "$SHIPPED/npm-no-cred.toml" "$AVAILABLE/"
+  # a file that does not fit to the others, one that is missing, and a secret
+  own same a.example.org
+  local bad
+  for bad in same nobody gho_SECRET; do
+    run --separate-stderr "$SCRIPT" cred enable --yes mine "$bad"
+    [ "$status" -ne 0 ]
+    [[ $output$stderr != *SECRET* ]]
+    [ -z "$(ls "$ENABLED")" ]
+  done
+  run -1 --separate-stderr "$SCRIPT" cred enable mine other </dev/null
+  assert_error_hint 'no terminal for the question; nothing was changed' "run 'sbxctr.sh cred enable --yes mine other'"
+  [ -z "$(ls "$ENABLED")" ]
+  answer n cred enable mine npm-no-cred
+  [[ $output == *'mine New opens a.example.org'*'npm-no-cred New opens registry.npmjs.org'*'Enable? [y/N]'* ]] || { echo "$output" >&2; return 1; }
+  [ -z "$(ls "$ENABLED")" ]
+  answer y cred enable mine other npm-no-cred mine
+  [[ $output == *'opens b.example.org; runs its script in the agent'* ]]
+  [ "$(ls "$ENABLED" | paste -sd' ')" = 'mine.toml npm-no-cred.toml other.toml' ]
+  [[ $output == *"after 'sbxctr.sh cred set mine' and 'sbxctr.sh cred set other'"* ]]
+  # nothing new, so no question
+  run -0 --separate-stderr "$SCRIPT" cred enable mine other </dev/null
+  [[ $output == *'mine Enabled it was already'* ]]
+}
+
+@test "TK-20 cred disable with an own proxy makes this one new at once, without age" {
+  ship npm-no-cred
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes claude npm-no-cred
+  [ "$(asked)" = 0 ]
+  grep -q '^podman create --name=demo.proxy.new ' "$STUB_LOG"
+  log_lacks 'podman stop demo.agent'
+  [ -z "$(open)" ]
+  [ ! -s "$VOLUME/files/credentials" ]
+  grep -q "$SECRET" "$AGE"
+  # no proxy, nothing to do
+  enable claude
+  "$SCRIPT" down
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" cred disable claude </dev/null
+  [[ $stderr != *warning* ]]
+  no_change
 }
 
 @test "TK-15 cred enable refuses a file that does not fit, and disable a file that is no link" {
   own other api.anthropic.com
-  run -1 --separate-stderr "$SCRIPT" cred enable other
+  run -1 --separate-stderr "$SCRIPT" cred enable --yes other
   [[ $stderr == *'error: the credentials other and claude both name api.anthropic.com'* ]]
   [ ! -e "$ENABLED/other.toml" ]
-  run -1 --separate-stderr "$SCRIPT" cred enable nobody
+  run -1 --separate-stderr "$SCRIPT" cred enable --yes nobody
   [[ $stderr == *"error: there is no credential with this name"*"run 'sbxctr.sh cred list'"* ]]
   # a path does not lead out of the folder
   ln -s nowhere "$USERDIR/x.toml"

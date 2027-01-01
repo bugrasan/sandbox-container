@@ -75,6 +75,7 @@ impl App {
         let mode = self.stale_mode()?;
         self.check_relative_worktrees()?;
         self.check_proxy_timeout()?;
+        self.check_runtimes()?;
         self.check_proxy_settings()?;
         Ok(mode)
     }
@@ -472,7 +473,11 @@ impl App {
                 _ => self.pull_image(&i.image)?,
             }
         }
-        sys::must(self.own_command("up")?)
+        let mut up = self.own_command("up")?;
+        if self.rt.allow_proxy_restart {
+            up.arg("--allow-proxy-restart");
+        }
+        sys::must(up)
     }
 
     /// CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks once,
@@ -585,6 +590,7 @@ impl App {
             return Ok(());
         }
         if rebuild {
+            self.rt.allow_proxy_restart = self.ask_before_down()?;
             // TK-08: a wrong passphrase must not leave the sandbox down. up asks again, as
             // the secrets are never kept
             let c = self.check_credentials()?;

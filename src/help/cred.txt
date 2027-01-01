@@ -13,14 +13,15 @@ Commands:
   list       list the credential files, and which are enabled
   set        store the secret of a credential
   unset      remove the secret of a credential
-  enable     enable a credential file
-  disable    disable a credential file
+  enable     enable credential files, which opens their hosts
+  disable    disable credential files, at once when the proxy runs
   provision  set the variables of the agent, and run the scripts there again
 
 Options:
   --check      list: decrypt the age file, and show what is stored
+  -y, --yes    enable, disable: go on without the question
   -h, --help   show this help
 
-After set, unset, enable, or disable, run '{prog} up' to apply the change.
+After set, unset, or enable, run '{prog} up' to apply the change.
 Exit codes: 0 ok, 1 error, 2 usage
 Run '{prog} cred <command> -h' for the options of one command.

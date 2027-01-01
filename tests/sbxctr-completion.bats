@@ -772,8 +772,9 @@ bash_names() {
   check_line "cred set " --console --help
   mkdir -p "$XDG_CONFIG_HOME/sbxctr/credentials.available"
   touch "$XDG_CONFIG_HOME/sbxctr/credentials.available"/{claude,claude.toml,github-git.toml}
-  check_line "cred enable " claude github-git --console --help
-  check_line "cred enable claude " --console --help
+  check_line "cred enable " claude github-git --yes --console --help
+  check_line "cred enable claude " claude github-git --yes --console --help
+  check_line "cred set claude " --console --help
 }
 
 @test "CO-12 install offers its options once; --completion and --no-completion hide each other" {

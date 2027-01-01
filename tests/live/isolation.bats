@@ -90,7 +90,7 @@ settings() {
     "$AGENT_IMAGE" "$1" "$PROXY_IMAGE" "$2" "$BATS_FILE_TMPDIR/squid.conf" "$dir/key.txt" >"$dir/config.toml"
   printf 'format = 1\n[env]\nX_TOKEN = "nothing"\n[inject]\nhosts = ["registry.npmjs.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
     >"$dir/credentials.available/x.toml"
-  "$SBXCTR" cred enable x
+  "$SBXCTR" cred enable --yes x
   "$SBXCTR" cred set x <<<"$SECRET"
 }
 

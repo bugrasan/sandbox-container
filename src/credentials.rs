@@ -23,6 +23,8 @@ pub const TARGET: &str = "/run/credentials";
 /// The file for proxy-credential, and the one that says where it comes from
 const HEADERS: &str = "credentials";
 const SOURCE: &str = "source";
+/// The name of the credential file for each host, for a later proxy
+const OWNERS: &str = "owners";
 /// The user of the proxy, in the container and in the archive
 const PROXY_UID: u64 = 13;
 /// Without uid and gid, the proxy cannot open the volume after a stop and a start:
@@ -50,8 +52,8 @@ pub struct Place {
 #[derive(Default)]
 pub struct Credentials {
     pub enabled: Vec<Definition>,
-    /// The hosts of the enabled files without a login
-    open: Vec<String>,
+    /// The enabled files without a login, with their hosts
+    open: Vec<(String, Vec<String>)>,
     place: Place,
 }
 
@@ -67,8 +69,44 @@ pub fn same_logins(a: &str, b: &str) -> bool {
     a.split('/').next() == b.split('/').next()
 }
 
+/// Whether the proxy with this label was made for the file `name`
+pub fn uses(label: &str, name: &str) -> bool {
+    let names = label.split('/').filter_map(|p| p.split(':').next());
+    names.flat_map(|p| p.split(',')).any(|n| n == name)
+}
+
 /// The archive for the proxy and its source; none when the proxy has the credentials
 pub type Prepared = Option<(Vec<u8>, String)>;
+
+/// What the running proxy has: the lines for proxy-credential, their source, and the
+/// file that each host got its login from
+#[derive(Default)]
+pub struct Held {
+    lines: String,
+    source: String,
+    owners: String,
+}
+
+impl Held {
+    /// The lines without those of other files than `all`
+    fn of(&self, all: &[Definition]) -> String {
+        let owned = |host: &str| {
+            let mut of = all
+                .iter()
+                .filter(|d| d.inject.hosts.iter().any(|h| h == host));
+            of.any(|d| {
+                self.owners
+                    .lines()
+                    .any(|l| l == format!("{host} {}", d.name))
+            })
+        };
+        let kept = self
+            .lines
+            .lines()
+            .filter(|l| l.split_once(' ').is_some_and(|(h, _)| owned(h)));
+        kept.map(|l| format!("{l}\n")).collect::<String>() + "end\n"
+    }
+}
 
 /// A credential in the age file
 #[derive(Clone, Deserialize)]
@@ -132,11 +170,11 @@ pub fn lines(all: &[Definition], secrets: &Secrets, file: &str) -> Result<String
     Ok(out + "end\n")
 }
 
-/// The archive for podman volume import. Both files belong to the proxy; `source`
+/// The archive for podman volume import. All files belong to the proxy; `source`
 /// comes last, so it is never there without the credentials
-fn archive(lines: &str, source: &str) -> std::io::Result<Vec<u8>> {
+fn archive(lines: &str, owners: &str, source: &str) -> std::io::Result<Vec<u8>> {
     let mut tar = tar::Builder::new(Vec::new());
-    for (name, text) in [(HEADERS, lines), (SOURCE, source)] {
+    for (name, text) in [(HEADERS, lines), (OWNERS, owners), (SOURCE, source)] {
         let mut h = tar::Header::new_ustar();
         h.set_size(text.len() as u64);
         h.set_mode(0o600);
@@ -147,13 +185,13 @@ fn archive(lines: &str, source: &str) -> std::io::Result<Vec<u8>> {
     tar.into_inner()
 }
 
-/// The text of `source` in an archive of podman volume export
-fn source_in(archive: &[u8]) -> Option<String> {
+/// The text of the file `name` in an archive of podman volume export
+fn text_in(archive: &[u8], name: &str) -> Option<String> {
     let mut tar = tar::Archive::new(archive);
     for e in tar.entries().ok()? {
         let mut e = e.ok()?;
         // the folder itself can be an entry too, which has no name
-        if e.path().ok()?.file_name().is_some_and(|n| n == SOURCE) {
+        if e.path().ok()?.file_name().is_some_and(|n| n == name) {
             let mut text = String::new();
             e.read_to_string(&mut text).ok()?;
             return Some(text);
@@ -191,6 +229,14 @@ fn volume_problem(project: &str, text: &str) -> Option<&'static str> {
 }
 
 impl Credentials {
+    pub fn of(enabled: Vec<Definition>, place: Place) -> Self {
+        Self {
+            enabled,
+            place,
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.enabled.is_empty()
     }
@@ -202,22 +248,48 @@ impl Credentials {
         (!self.is_empty()).then(|| hosts.cloned().collect())
     }
 
+    /// A line per host with the name of its file
+    fn owners(&self) -> Vec<String> {
+        let of = |d: &Definition| {
+            let hosts = d.inject.hosts.iter();
+            hosts.map(|h| format!("{h} {}", d.name)).collect::<Vec<_>>()
+        };
+        self.enabled.iter().flat_map(of).collect()
+    }
+
     /// All hosts that the enabled files open, with and without a login (AD-104)
     pub fn open_hosts(&self) -> Vec<String> {
         let mut all = self.hosts().unwrap_or_default();
-        all.extend(self.open.iter().cloned());
+        all.extend(self.open.iter().flat_map(|(_, h)| h.iter().cloned()));
         all
     }
 
+    /// Leaves out the files that `stays` refuses, and returns their names
+    pub fn retain(&mut self, stays: impl Fn(&str) -> bool) -> Vec<String> {
+        let logins = self.enabled.iter().map(|d| &d.name);
+        let all = logins.chain(self.open.iter().map(|(n, _)| n));
+        let out = all.filter(|n| !stays(n)).cloned().collect();
+        self.enabled.retain(|d| stays(&d.name));
+        self.open.retain(|(n, _)| stays(n));
+        out
+    }
+
     /// What the proxy was made for: with another value it needs up, as start takes the
-    /// container as it is
+    /// container as it is. `<names>:<hash>` of the files with a login, and after a slash
+    /// of the others
     pub fn label(&self) -> String {
-        let hash = |h: &[String]| match h.is_empty() {
-            true => String::new(),
-            false => sys::sha256_text(&h.join("\0")),
+        let part = |all: Vec<(&String, &Vec<String>)>| {
+            if all.is_empty() {
+                return String::new();
+            }
+            let names: Vec<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+            let text = all.iter().map(|(n, h)| format!("{n} {}", h.join(" ")));
+            let text: Vec<String> = text.collect();
+            format!("{}:{}", names.join(","), sys::sha256_text(&text.join("\0")))
         };
-        let logins = hash(&self.hosts().unwrap_or_default());
-        match hash(&self.open) {
+        let logins = self.enabled.iter().map(|d| (&d.name, &d.inject.hosts));
+        let logins = part(logins.collect());
+        match part(self.open.iter().map(|(n, h)| (n, h)).collect()) {
             open if open.is_empty() => logins,
             open => format!("{logins}/{open}"),
         }
@@ -236,7 +308,7 @@ impl Credentials {
 
     /// A hash of all that decides about the headers in the proxy: the encrypted file
     /// and the definitions
-    fn source(&self) -> Result<String> {
+    pub fn source(&self) -> Result<String> {
         let mut parts = vec![sys::sha256(&self.place.age_file)?];
         for d in &self.enabled {
             parts.extend([d.name.clone(), d.user.clone().unwrap_or_default()]);
@@ -256,7 +328,20 @@ impl Credentials {
         let file = &self.place.age_file;
         let secrets = parse(file, &age::decrypt(file, self.place.identity.as_deref())?)?;
         let lines = lines(&self.enabled, &secrets, file)?;
-        archive(&lines, source).or_fail("cannot pack the credentials")
+        archive(&lines, &self.owners().join("\n"), source).or_fail("cannot pack the credentials")
+    }
+
+    /// The archive for a proxy that gets its credentials from `held`, without age. They
+    /// count as up to date only when they were, which `before` says: the credentials
+    /// with the files that were disabled. Else the next up must ask age
+    pub fn keep(&self, held: &Held, before: &Credentials) -> Result<(Vec<u8>, String)> {
+        let source = match (before.source(), self.source()) {
+            (Ok(old), Ok(new)) if old == held.source => new,
+            _ => held.source.clone(),
+        };
+        let owners = self.owners().join("\n");
+        let archive = archive(&held.of(&self.enabled), &owners, &source);
+        Ok((archive.or_fail("cannot pack the credentials")?, source))
     }
 }
 
@@ -381,6 +466,30 @@ impl App {
     /// Checks the enabled files and the settings of age, before any change. With a
     /// problem, config validate goes on without credentials
     pub fn check_credentials(&mut self) -> Result<Credentials> {
+        let c = self.check_credential_files()?;
+        // without a login, age is not needed
+        let Some(first) = c.enabled.first() else {
+            return Ok(c);
+        };
+        self.check_age(&c.place)?;
+        if !sys::is_file(&c.place.age_file) {
+            self.ui.problem(
+                format!(
+                    "there is no credential for {}: {} is missing",
+                    first.name, c.place.age_file
+                ),
+                format!(
+                    "run '{0} cred set {1}', or '{0} cred disable {1}'",
+                    prog(),
+                    first.name
+                ),
+            )?;
+        }
+        Ok(c)
+    }
+
+    /// Checks the enabled files alone
+    pub fn check_credential_files(&mut self) -> Result<Credentials> {
         self.check_credential_keys()?;
         let place = self.credential_place();
         let set = match self.own_credentials() {
@@ -400,7 +509,7 @@ impl App {
         for n in definitions::names(&place.enabled) {
             match definitions::load(&self.root, &place.enabled, &n) {
                 Ok(File::Login(d)) => found.push(d),
-                Ok(File::Open(hosts)) => open.extend(hosts),
+                Ok(File::Open(hosts)) => open.push((n, hosts)),
                 Err(p) => problems.push(p),
             }
         }
@@ -408,27 +517,6 @@ impl App {
         self.ui.problems(&problems)?;
         if !problems.is_empty() {
             return Ok(Credentials::default());
-        }
-        // without a login, age is not needed
-        if found.is_empty() {
-            return Ok(Credentials {
-                open,
-                ..Credentials::default()
-            });
-        }
-        self.check_age(&place)?;
-        if !sys::is_file(&place.age_file) {
-            self.ui.problem(
-                format!(
-                    "there is no credential for {}: {} is missing",
-                    found[0].name, place.age_file
-                ),
-                format!(
-                    "run '{0} cred set {1}', or '{0} cred disable {1}'",
-                    prog(),
-                    found[0].name
-                ),
-            )?;
         }
         Ok(Credentials {
             enabled: found,
@@ -495,7 +583,7 @@ impl App {
     /// and `source` with them, so nothing on the disk can be wrong about it
     fn has_credentials(&self, owner: &Owner, source: &str) -> Result<bool> {
         let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
-        Ok(o.code == 0 && source_in(o.out.as_bytes()).is_some_and(|s| s == source))
+        Ok(o.code == 0 && text_in(o.out.as_bytes(), SOURCE).is_some_and(|s| s == source))
     }
 
     /// Asks for the credentials, unless the proxy has them and `stays`. This comes before
@@ -515,6 +603,19 @@ impl App {
         }
         self.ui.close_work();
         Ok(Some((c.ask(&source)?, source)))
+    }
+
+    /// What the running proxy has of the credentials
+    pub fn held_credentials(&self, owner: &Owner) -> Result<Held> {
+        let name = owner.credential_volume();
+        let what = format!("cannot read the credentials in the volume {name}");
+        let text = podman_out(["volume", "export", &name], &what)?;
+        let file = |name| text_in(text.as_bytes(), name).unwrap_or_default();
+        Ok(Held {
+            lines: file(HEADERS),
+            source: file(SOURCE),
+            owners: file(OWNERS),
+        })
     }
 
     /// Gives a proxy that runs its credentials
@@ -746,8 +847,9 @@ mod tests {
 
     #[test]
     fn the_archive_belongs_to_the_proxy_and_names_its_source() {
-        let a = archive("x\nend\n", "hash").unwrap();
-        assert_eq!(source_in(&a).unwrap(), "hash");
+        let a = archive("x\nend\n", "h n", "hash").unwrap();
+        assert_eq!(text_in(&a, SOURCE).unwrap(), "hash");
+        assert_eq!(text_in(&a, HEADERS).unwrap(), "x\nend\n");
         let mut tar = tar::Archive::new(a.as_slice());
         let all: Vec<(String, u64, u64, u32)> = tar
             .entries()
@@ -767,11 +869,48 @@ mod tests {
             all,
             [
                 ("credentials".into(), 13, 13, 0o600),
+                ("owners".into(), 13, 13, 0o600),
                 ("source".into(), 13, 13, 0o600)
             ]
         );
-        assert_eq!(source_in(&archive("x", "").unwrap()[..512]), None);
-        assert_eq!(source_in(b""), None);
+        assert_eq!(text_in(&archive("x", "", "").unwrap()[..512], SOURCE), None);
+        assert_eq!(text_in(b"", SOURCE), None);
+    }
+
+    #[test]
+    fn the_label_names_the_files() {
+        let mut c = Credentials {
+            enabled: vec![definition("a", &["a.org"], "{secret}", None)],
+            open: vec![("o".into(), vec!["o.org".into()])],
+            ..Default::default()
+        };
+        let both = c.label();
+        assert!(uses(&both, "a") && uses(&both, "o") && !uses(&both, "b"));
+        assert_eq!(c.retain(|n| n == "a"), ["o"]);
+        assert!(same_logins(&c.label(), &both) && !uses(&c.label(), "o"));
+        assert_eq!(c.retain(|_| false), ["a"]);
+        assert_eq!(c.label(), "");
+        assert!(!uses("", "a"));
+    }
+
+    #[test]
+    fn a_login_stays_only_with_the_file_that_it_is_from() {
+        let all = "a.org Authorization: Bearer b.org x\nb.org X-Api-Key: y\nend\n";
+        let held = Held {
+            lines: all.into(),
+            owners: "a.org a\nb.org b".into(),
+            source: String::new(),
+        };
+        let d = |name: &str, host: &str| definition(name, &[host], "{secret}", None);
+        assert_eq!(held.of(&[d("b", "b.org")]), "b.org X-Api-Key: y\nend\n");
+        assert_eq!(
+            held.of(&[d("a", "a.org"), d("b", "b.org"), d("c", "c.org")]),
+            all
+        );
+        // another file for the same host, and none at all
+        assert_eq!(held.of(&[d("c", "a.org")]), "end\n");
+        assert_eq!(held.of(&[]), "end\n");
+        assert_eq!(Held::default().of(&[d("a", "a.org")]), "end\n");
     }
 
     #[test]

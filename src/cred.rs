@@ -1,5 +1,6 @@
 //! The commands of `cred`: which credential files are enabled, and their secrets in
-//! the age file (AD-102). They change only files; up brings a change into the proxy
+//! the age file (AD-102). They change only files, and up brings a change into the
+//! proxy; only disable makes a running proxy new itself
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -8,9 +9,11 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::age;
 use crate::app::{App, prog};
-use crate::cli::{CredCmd, CredListArgs};
-use crate::container::AGENT;
-use crate::credentials::{Place, Secrets, is_secret, lines, parse, reserved};
+use crate::cli::{CredCmd, CredListArgs, CredNamesArgs};
+use crate::container::{AGENT, Found, Kept, PROXY};
+use crate::credentials::{
+    Credentials, Held, Place, Secrets, is_secret, lines, parse, reserved, uses,
+};
 use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::sys;
@@ -54,6 +57,41 @@ fn known<'a>(args: &'a [String], place: &Place) -> Result<&'a str> {
     }
 }
 
+/// The names among the arguments, each once; each must have a file
+fn known_all<'a>(args: &'a [String], place: &Place) -> Result<Vec<&'a str>> {
+    if args.is_empty() {
+        return Err(usage("credential required"));
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for a in args {
+        let name = known(std::slice::from_ref(a), place)?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// What an enabled file does, for the one who enables it
+fn effect(file: &File) -> String {
+    let opens = format!("opens {}", file.hosts().join(", "));
+    match file {
+        File::Login(d) if d.script.is_some() => format!("{opens}; runs its script in the agent"),
+        _ => opens,
+    }
+}
+
+/// Where the link of an enabled file leads: short between neighbours, so that both
+/// folders can move together; one of them can be a link to another place
+fn link_target(name: &str, place: &Place) -> String {
+    let available = definitions::available();
+    let near = |p: &str| sys::parent(&sys::real(p));
+    match near(&available) == near(&place.enabled) {
+        true => format!("../{}/{name}.toml", sys::basename(&sys::real(&available))),
+        false => format!("{available}/{name}.toml"),
+    }
+}
+
 impl App {
     pub fn cred(&mut self, cmd: &CredCmd) -> Result<()> {
         self.load_config()?;
@@ -64,8 +102,8 @@ impl App {
             CredCmd::Set(a) => self.cred_set(known(&a.args, &place)?, &place),
             // also one without a file
             CredCmd::Unset(a) => self.cred_unset(one_name(&a.args)?, &place),
-            CredCmd::Enable(a) => self.cred_enable(known(&a.args, &place)?, &place),
-            CredCmd::Disable(a) => self.cred_disable(known(&a.args, &place)?, &place),
+            CredCmd::Enable(a) => self.cred_enable(a, &place),
+            CredCmd::Disable(a) => self.cred_disable(a, &place),
             CredCmd::Provision(a) if a.args.is_empty() => self.cred_provision(None),
             CredCmd::Provision(a) => self.cred_provision(Some(known(&a.args, &place)?)),
         }
@@ -233,64 +271,228 @@ impl App {
         Ok(())
     }
 
-    /// Puts a link into the folder of the enabled files, when the file fits to them
-    fn cred_enable(&mut self, name: &str, place: &Place) -> Result<()> {
-        let available = definitions::available();
-        let file = self.any_definition(name, place)?;
-        if !definitions::has(&place.enabled, name) {
-            let mut all = vec![file.clone()];
-            for n in definitions::names(&place.enabled) {
-                all.push(definitions::load(&self.root, &place.enabled, &n)?);
+    /// Puts links into the folder of the enabled files, when all files fit together
+    fn cred_enable(&mut self, a: &CredNamesArgs, place: &Place) -> Result<()> {
+        let mut new = Vec::new();
+        for name in known_all(&a.args, place)? {
+            let file = self.any_definition(name, place)?;
+            match definitions::has(&place.enabled, name) {
+                true => self
+                    .ui
+                    .line(Kind::Skip, name, "Enabled", "it was already", ""),
+                false => new.push((name, file)),
             }
-            let all: Vec<Definition> = all.into_iter().filter_map(File::login).collect();
-            self.ui
-                .problems(&definitions::conflicts(&all, &reserved()))?;
-            sys::mkdir(&place.enabled)?;
-            let link = format!("{}/{name}.toml", place.enabled);
-            // short between neighbours, so that both folders can move together; one of
-            // them can be a link to another place
-            let near = |p: &str| sys::parent(&sys::real(p));
-            let target = match near(&available) == near(&place.enabled) {
-                true => format!("../{}/{name}.toml", sys::basename(&sys::real(&available))),
-                false => format!("{available}/{name}.toml"),
-            };
-            std::os::unix::fs::symlink(&target, &link).or_fail(format!("cannot create {link}"))?;
         }
-        // the file can come from somebody else, and the agent can send data there
-        let opens = format!("opens {}", file.hosts().join(", "));
-        let details = match self.cred_scope() {
-            "" => opens,
-            scope => format!("{scope}; {opens}"),
-        };
-        self.ui.ok(name, "Enabled", &details);
+        if new.is_empty() {
+            return Ok(());
+        }
+        let mut all: Vec<File> = new.iter().map(|(_, f)| f.clone()).collect();
+        for n in definitions::names(&place.enabled) {
+            all.push(definitions::load(&self.root, &place.enabled, &n)?);
+        }
+        let all: Vec<Definition> = all.into_iter().filter_map(File::login).collect();
+        self.ui
+            .problems(&definitions::conflicts(&all, &reserved()))?;
+        // the files can come from somebody else, and the agent can send data there
         let run = prog();
-        self.ui.print_hint(&match file {
-            File::Login(_) => format!(
-                "run '{run} up' to apply it, after '{run} cred set {name}' if it has no secret yet"
+        if !a.yes {
+            if !sys::stdin_is_tty() {
+                return Err(fail_hint(
+                    "no terminal for the question; nothing was changed",
+                    format!("run '{run} cred enable --yes {}'", a.args.join(" ")),
+                ));
+            }
+            for (name, file) in &new {
+                self.ui.line(Kind::Warn, name, "New", &effect(file), "");
+            }
+            self.ui.close_work();
+            if !self.ui.confirm("Enable? [y/N] ")? {
+                return Ok(());
+            }
+        }
+        sys::mkdir(&place.enabled)?;
+        let mut done: Vec<String> = Vec::new();
+        for (name, _) in &new {
+            let link = format!("{}/{name}.toml", place.enabled);
+            if let Err(e) = std::os::unix::fs::symlink(link_target(name, place), &link) {
+                // all or none
+                for l in &done {
+                    let _ = std::fs::remove_file(l);
+                }
+                return Err(e).or_fail(format!("cannot create {link}"));
+            }
+            done.push(link);
+        }
+        let scope = self.cred_scope();
+        for (name, file) in &new {
+            let effect = effect(file);
+            let details = match scope {
+                "" => effect,
+                scope => format!("{scope}; {effect}"),
+            };
+            self.ui.ok(name, "Enabled", &details);
+        }
+        let logins = new.iter().filter(|(_, f)| matches!(f, File::Login(_)));
+        let logins: Vec<String> = logins
+            .map(|(n, _)| format!("'{run} cred set {n}'"))
+            .collect();
+        self.ui.print_hint(&match logins.is_empty() {
+            true => format!("run '{run} up' to apply it"),
+            false => format!(
+                "run '{run} up' to apply it, after {} if it has no secret yet",
+                logins.join(" and ")
             ),
-            File::Open(_) => format!("run '{run} up' to apply it"),
         });
         Ok(())
     }
 
-    fn cred_disable(&mut self, name: &str, place: &Place) -> Result<()> {
-        let link = format!("{}/{name}.toml", place.enabled);
-        if !definitions::has(&place.enabled, name) {
-            self.ui
-                .line(Kind::Skip, name, "Disabled", "it was not enabled", "");
+    /// Removes links, and applies that at once to the proxy that runs. The secrets
+    /// stay in the age file
+    fn cred_disable(&mut self, a: &CredNamesArgs, place: &Place) -> Result<()> {
+        let names = known_all(&a.args, place)?;
+        let link = |name: &str| format!("{}/{name}.toml", place.enabled);
+        let enabled = |name: &str| definitions::has(&place.enabled, name);
+        for name in names.iter().filter(|n| enabled(n)) {
+            if !sys::is_link(link(name)) {
+                return Err(fail_hint(
+                    format!("{} is a file, not a link", link(name)),
+                    format!("move it to {} yourself", definitions::available()),
+                ));
+            }
+        }
+        // a file that is not valid must not keep another one from being disabled
+        let load = |n: &String| definitions::load(&self.root, &place.enabled, n).ok();
+        let all = definitions::names(&place.enabled);
+        let before = all.iter().filter_map(load).filter_map(File::login);
+        let before = Credentials::of(before.collect(), place.clone());
+        let mut failed = Ok(());
+        for name in &names {
+            if !enabled(name) {
+                self.ui
+                    .line(Kind::Skip, name, "Disabled", "it was not enabled", "");
+                continue;
+            }
+            failed =
+                std::fs::remove_file(link(name)).or_fail(format!("cannot remove {}", link(name)));
+            if failed.is_err() {
+                break;
+            }
+            self.ui.ok(name, "Disabled", self.cred_scope());
+        }
+        let done = self.close_at_once(&names, &before, a.yes);
+        failed.and(done)
+    }
+
+    /// The proxy that runs for the enabled files of this place
+    fn running_proxy(&mut self) -> Result<Option<Found>> {
+        if self.own_credentials() {
+            self.enter_project()?;
+            self.project_name()?;
+            self.check_container_folder()?;
+        }
+        let found = self.containers(&self.proxy_owner())?.remove(PROXY);
+        Ok(found.filter(|f| f.running))
+    }
+
+    /// Makes the running proxy new when it uses one of the disabled files, and warns
+    /// when it stays. `before`: the credentials with the files that were disabled
+    fn close_at_once(&mut self, names: &[&str], before: &Credentials, yes: bool) -> Result<()> {
+        if !sys::has("podman") {
             return Ok(());
         }
-        if !sys::is_link(&link) {
-            return Err(fail_hint(
-                format!("{link} is a file, not a link"),
-                format!("move it to {} yourself", definitions::available()),
+        let run = prog();
+        if !self.own_credentials() && !self.is_shared() {
+            self.ui.print_hint(&format!(
+                "each project has its own proxy; run '{run} up' in those whose folder names these files"
             ));
+            return Ok(());
         }
-        std::fs::remove_file(&link).or_fail(format!("cannot remove {link}"))?;
-        self.ui.ok(name, "Disabled", self.cred_scope());
-        self.ui
-            .print_hint(&format!("run '{} up' to apply it", prog()));
-        Ok(())
+        let mut old = self.running_proxy();
+        if matches!(old, Ok(None)) && !self.own_credentials() {
+            // another command can be about to start it
+            let _lock = self.lock_shared()?;
+            old = self.running_proxy();
+        }
+        let in_use = |f: &Found| -> Vec<&str> {
+            let used = names.iter().filter(|n| uses(&f.credentials, n));
+            used.copied().collect()
+        };
+        let (used, result) = match old {
+            Ok(old) => {
+                let used = old.as_ref().map(in_use).unwrap_or_default();
+                if used.is_empty() {
+                    return Ok(());
+                }
+                let result = self.renew_without(&used, before, yes);
+                (used, result)
+            }
+            Err(e) => (names.to_vec(), Err(e)),
+        };
+        // a failure can also come from the new proxy, which has not the login any more.
+        // When nobody can tell, for example after Ctrl-C, the warning is right
+        let stays = match &result {
+            Ok(done) => !done,
+            Err(_) => match self.running_proxy() {
+                Ok(now) => now.is_some_and(|f| !in_use(&f).is_empty()),
+                Err(_) => true,
+            },
+        };
+        if stays {
+            let again = format!("run '{run} cred disable --yes {}'", used.join(" "));
+            self.ui.warn(
+                format!("the running proxy still uses {}", used.join(", ")),
+                match result {
+                    Ok(_) => format!("{again} when an interruption is fine"),
+                    Err(_) => format!("correct the error, then {again}"),
+                },
+            );
+        }
+        result.map(|_| ())
+    }
+
+    /// Returns false when the user wants no interruption now
+    fn renew_without(&mut self, used: &[&str], before: &Credentials, yes: bool) -> Result<bool> {
+        let projects = match self.own_credentials() {
+            false => self.shared_users()?.1,
+            true if self.is_running(AGENT)? => vec![self.name.clone()],
+            true => Vec::new(),
+        };
+        if !yes && !projects.is_empty() {
+            let why = format!("The running proxy still uses {}", used.join(", "));
+            if !sys::stdin_is_tty() || !self.ask_interruption(&why, &projects)? {
+                return Ok(false);
+            }
+        }
+        // the answer can take long, so all is read after it, and under the lock
+        let lock = match self.own_credentials() {
+            true => {
+                self.acquire_lock()?;
+                None
+            }
+            false => Some(self.lock_shared()?),
+        };
+        let old = self.running_proxy()?;
+        let Some(old) = old.filter(|f| used.iter().any(|n| uses(&f.credentials, n))) else {
+            return Ok(true);
+        };
+        self.check_proxy_timeout()?;
+        self.resolve_proxy_image()?;
+        let mut c = self.check_credential_files()?;
+        let held = match old.has_logins() {
+            true => self.held_credentials(&self.proxy_owner())?,
+            false => Held::default(),
+        };
+        // the others wait for up: the proxy has no secret for them
+        let waiting = c.retain(|n| uses(&old.credentials, n));
+        let credentials = c.keep(&held, before)?;
+        let files = self.check_proxy_files()?;
+        let files = self.open_hosts(files, &c);
+        self.proxy_restart(&files, &c, Some(Kept { credentials, lock }))?;
+        if !waiting.is_empty() {
+            let text = format!("run '{} up' to apply {}", prog(), waiting.join(", "));
+            self.ui.print_hint(&text);
+        }
+        Ok(true)
     }
 
     /// Sets the variables of the agent of this project again, and runs the scripts

@@ -102,7 +102,7 @@ impl App {
                 self.check_runtimes()?;
                 self.resolve_images(Mode::Check)?;
                 let (files, credentials) = self.check_proxy_settings()?;
-                self.proxy_restart(&files, &credentials)
+                self.proxy_restart(&files, &credentials, None)
             }
             RunCmd::Test(_) => {
                 self.check_working_dir()?;

@@ -14,7 +14,7 @@ use crate::credentials::{self, Credentials, Prepared, same_logins};
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::isolation::{self, Isolation};
-use crate::network::{Addresses, PROXY_PORT};
+use crate::network::{Addresses, PROXY_PORT, mac};
 use crate::proxy::ProxyFiles;
 use crate::shared::{self, not_renewed};
 use crate::sys::{self, env, re, real};
@@ -104,6 +104,8 @@ pub struct Spec {
     image: String,
     /// What the user set, for ps
     reference: String,
+    /// Whether the name can stand for another image now, so that only the ID counts
+    by_id: bool,
     uid: u32,
     /// Whether this user is you on the host, for files that both sides edit. Else
     /// it is an unprivileged user there, so a way out of the container gives nothing
@@ -214,6 +216,19 @@ pub struct Found {
     pub running: bool,
     pub config: String,
     pub credentials: String,
+}
+
+/// What a new proxy takes over from the old one, and the lock under which it was read
+pub struct Kept {
+    pub credentials: (Vec<u8>, String),
+    pub lock: Option<shared::SharedLock>,
+}
+
+impl Found {
+    /// Whether the proxy was made for credentials with a login
+    pub fn has_logins(&self) -> bool {
+        !same_logins(&self.credentials, "")
+    }
 }
 
 /// What podman inspect says about the walls of a container
@@ -607,6 +622,7 @@ impl App {
             isolation,
             image,
             reference: self.image_of(AGENT).image.clone(),
+            by_id: false,
             uid: 1000,
             keep_id: true,
             // the only way out is the proxy
@@ -639,6 +655,7 @@ impl App {
             isolation: self.isolation(PROXY)?,
             image,
             reference: self.image_of(PROXY).image.clone(),
+            by_id: false,
             uid: 13,
             keep_id: false,
             networks: vec![(owner.container(PROXY), None)],
@@ -792,10 +809,13 @@ impl App {
         }
         args.extend(spec.options());
         let joined = spec.joined.iter();
-        args.extend(joined.map(|(net, ip)| format!("--network={net}:ip={ip}")));
+        args.extend(joined.map(|(net, ip)| format!("--network={net}:ip={ip},mac={}", mac(*ip))));
         // the reference keeps the name of the image in ps; the check compares its ID
         args.push("--".into());
-        args.push(spec.reference.clone());
+        args.push(match spec.by_id {
+            true => spec.image.clone(),
+            false => spec.reference.clone(),
+        });
         args.extend(spec.command.iter().map(|c| c.to_string()));
         podman_out(&args, &format!("cannot create {name}"))?;
         let text = podman_out(
@@ -877,7 +897,10 @@ impl App {
     /// mounts of `spec`; `files` are mounted instead of the files at their places.
     /// Returns whether Squid takes them, and its messages
     pub fn squid_check(&self, spec: &Spec, files: &[Bind]) -> Result<(bool, String)> {
-        let mut c = podman([
+        // also this one runs the image of the proxy
+        let mut c = podman(spec.isolation.runtime());
+        c.args(spec.isolation.start_options());
+        c.args([
             "run",
             "--rm",
             "--network=none",
@@ -926,7 +949,8 @@ impl App {
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
         let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files, c)?;
-        let renew = !shared || self.ask_renewal(&proxy, files)?;
+        let allowed = self.rt.allow_proxy_restart;
+        let renew = !shared || allowed || self.ask_renewal(&proxy, files)?;
         let own = self.owner();
         // age asks before any change, and before the lock
         let prepared = match self.credential_need(&proxy, files, renew)? {
@@ -972,10 +996,16 @@ impl App {
             None => None,
         };
         let same = unfit.is_none() && before.is_some_and(|f| proxy.is_up_to_date(f, files));
-        let others = match &old {
-            Some(o) if !same && !renew => self.other_users(o)?,
+        let mut others = match &old {
+            Some(o) if !same => self.other_users(o)?,
             _ => Vec::new(),
         };
+        if allowed && !others.is_empty() {
+            self.say_interrupted(&others);
+        }
+        if renew {
+            others.clear();
+        }
         // another agent can have started since the question
         if let Some(why) = unfit.filter(|_| !others.is_empty()) {
             return Err(not_renewed(why, &others));
@@ -983,6 +1013,7 @@ impl App {
         self.network(&proxy.owner, PROXY)?;
         let name = proxy.name();
         let make = !same && others.is_empty();
+        let mut moved = shared && own_proxy.is_some();
         // an old proxy that stays has no place for other credentials
         let load = make || before.is_some_and(|f| same_logins(&f.credentials, &proxy.credentials));
         if make {
@@ -990,6 +1021,11 @@ impl App {
                 self.ready_credential_volume(&proxy.owner)?;
             }
             self.ready_proxy_files(files, &proxy)?;
+            // it has the address, and others wait as soon as their old proxy is gone
+            if moved && !later {
+                self.remove_own_proxy(&own)?;
+                moved = false;
+            }
             // before the project leaves the shared proxy, so that a failure here
             // costs nothing
             self.create(&proxy, before.is_some())?;
@@ -1000,16 +1036,12 @@ impl App {
         if !others.is_empty() {
             self.warn_old_proxy(&others);
         }
-        let moved = shared && own_proxy.is_some();
-        if moved && !later {
-            self.remove_own_proxy(&own)?;
-        }
         self.ensure_running(&name, before.filter(|_| !make))?;
         match load {
             true => self.proxy_started(&proxy.owner, c, prepared)?,
             false => self.wait_proxy(&name)?,
         }
-        if moved && later {
+        if moved {
             self.remove_own_proxy(&own)?;
         }
         self.join(&name, &network, at.proxy)?;
@@ -1057,6 +1089,8 @@ impl App {
 
     fn ensure_running(&mut self, name: &str, found: Option<&Found>) -> Result<()> {
         if found.is_some_and(|f| f.running) {
+            // a signal can have ended the command that started it
+            isolation::prove(name)?;
             self.ui.ok(name, "Running", "");
             return Ok(());
         }
@@ -1164,24 +1198,41 @@ impl App {
         sys::must(podman(["ps", "-a", &filter, &form]))
     }
 
-    /// Checks the files of the proxy with Squid, then makes the proxy new
-    pub fn proxy_restart(&mut self, files: &ProxyFiles, c: &Credentials) -> Result<()> {
+    /// Checks the files of the proxy with Squid, then makes the proxy new. With `kept`,
+    /// it has the credentials and the image of the old one
+    pub fn proxy_restart(
+        &mut self,
+        files: &ProxyFiles,
+        c: &Credentials,
+        kept: Option<Kept>,
+    ) -> Result<()> {
         let shared = self.is_shared();
         let owner = self.proxy_owner();
         let name = owner.container(PROXY);
         if !self.containers(&owner)?.contains_key(PROXY) {
             return Err(missing(&name));
         }
-        let image = self.ready_image(self.image_of(PROXY), false)?;
-        let mut spec = self.proxy_spec(owner.clone(), image, files, c)?;
-        // the shared proxy runs only with an agent
-        let prepared = match !shared || self.shared_users()?.0 {
-            true => self.prepare_credentials(&owner, c, false)?,
-            false => None,
+        let image = match &kept {
+            Some(_) => {
+                let what = format!("cannot read the image of {name}");
+                let args = ["inspect", "--type=container", "--format={{.Image}}", &name];
+                podman_out(args, &what)?.trim().to_string()
+            }
+            None => self.ready_image(self.image_of(PROXY), false)?,
         };
-        let _lock = match shared {
-            true => Some(self.lock_shared()?),
-            false => None,
+        let mut spec = self.proxy_spec(owner.clone(), image, files, c)?;
+        spec.by_id = kept.is_some();
+        // the shared proxy runs only with an agent
+        let (prepared, lock) = match kept {
+            Some(k) => (Some(k.credentials), k.lock),
+            None if !shared || self.shared_users()?.0 => {
+                (self.prepare_credentials(&owner, c, false)?, None)
+            }
+            None => (None, None),
+        };
+        let _lock = match lock {
+            None if shared => Some(self.lock_shared()?),
+            lock => lock,
         };
         let mut used = true;
         if shared {
@@ -1298,6 +1349,7 @@ mod tests {
             isolation: Isolation::Container,
             image: "id".into(),
             reference: "r:1".into(),
+            by_id: false,
             uid: 1000,
             keep_id: true,
             networks: vec![("d.agent".into(), Some(Ipv4Addr::new(10, 89, 1, 3)))],

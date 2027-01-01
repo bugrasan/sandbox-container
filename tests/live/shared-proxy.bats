@@ -25,6 +25,9 @@ setup_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
+  # Podman copies the image once for the user of the agent, which can take longer than
+  # one test may
+  podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$AGENT_IMAGE" true
   # the rules of the image, but Squid does not wait 15 s at its end: one test may
   # take 60 s
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
@@ -177,8 +180,10 @@ reach() {
 @test "AD-103 new hosts wait for proxy-restart while another agent runs" {
   sbx "$A" up
   sbx "$B" up
-  local before a b
+  local before a b hardware='{{range .NetworkSettings.Networks}}{{.MacAddress}} {{end}}' old
   before=$(life "$SHARED") a=$(address "$SHARED" "$A.agent") b=$(address "$SHARED" "$B.agent")
+  old=$(podman inspect --format "$hardware" "$SHARED" | tr ' ' '\n' | grep '^02:42:' | sort)
+  [ "$(wc -l <<<"$old")" = 2 ]
   HOSTS='"example.com"' settings
   run -0 sbx "$B" up
   [[ $output == *"agents of other projects run: $A"* ]]
@@ -186,6 +191,8 @@ reach() {
   [ "$(get "$A" https://example.com/) $(get "$B" "$URL")" = '403 200' ]
   run -0 sbx "$B" proxy-restart
   [ "$(address "$SHARED" "$A.agent") $(address "$SHARED" "$B.agent")" = "$a $b" ]
+  # also the hardware address, or the agents send to the old proxy for a while
+  [ "$(podman inspect --format "$hardware" "$SHARED" | tr ' ' '\n' | grep '^02:42:' | sort)" = "$old" ]
   local p
   for p in "$A" "$B"; do [ "$(get "$p" https://example.com/) $(get "$p" "$URL")" = '200 403' ]; done
 }
@@ -255,7 +262,7 @@ reach() {
   settings '[proxy.credentials]' "age_identity = \"$dir/key.txt\""
   printf 'format = 1\n[env]\nX_TOKEN = "nothing"\n[inject]\nhosts = ["registry.npmjs.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
     >"$dir/credentials.available/x.toml"
-  "$SBXCTR" cred enable x
+  "$SBXCTR" cred enable --yes x
   "$SBXCTR" cred set x <<<"$secret"
   : >"$T/age.log"
   held() { podman exec "$SHARED" cat /run/credentials/credentials 2>/dev/null || true; }
@@ -280,6 +287,15 @@ reach() {
   sbx "$B" up
   [ "$(held)" = "registry.npmjs.org X-Api-Key: new$secret"$'\nend' ]
   [ "$(life "$SHARED") $(life "$A.agent")" = "$before" ]
+
+  # disable takes it from both agents at once, and enable and up bring it back
+  before="$(life "$A.agent") $(life "$B.agent")"
+  "$SBXCTR" cred disable --yes x
+  for p in "$A" "$B"; do [ "$(get "$p" "$URL")" = 200 ]; done
+  [ -z "$(held)" ]
+  [ "$(life "$A.agent") $(life "$B.agent")" = "$before" ]
+  "$SBXCTR" cred enable --yes x
+  sbx "$A" proxy-restart
 
   # the project that ends does not take it along, and the last agent does
   sbx "$A" down --now

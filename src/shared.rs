@@ -59,18 +59,29 @@ pub struct SharedLock {
     _folder: File,
 }
 
+/// Why the shared proxy cannot stay as it is
+const OTHER_ISOLATION: &str = "it has another isolation than the settings";
+const NO_JOIN: &str = "it runs in gVisor and cannot join the network of a new agent";
+
+fn must_be_new(why: &str) -> String {
+    format!("The shared proxy must be made new, as {why}")
+}
+
 /// The error when the shared proxy has to be made new, and may not
 pub fn not_renewed(why: &str, others: &[String]) -> Error {
-    fail_hint(
-        format!(
-            "the shared proxy must be made new, as {why}; this would interrupt agents of other projects: {}",
-            others.join(", ")
-        ),
-        format!(
-            "run '{} up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]",
-            prog()
-        ),
-    )
+    let hint = format!(
+        "run '{} up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]",
+        prog()
+    );
+    interrupts(why, others, hint)
+}
+
+fn interrupts(why: &str, others: &[String], hint: String) -> Error {
+    let others = others.join(", ");
+    let text = format!(
+        "the shared proxy must be made new, as {why}; this would interrupt agents of other projects: {others}"
+    );
+    fail_hint(text, hint)
 }
 
 impl App {
@@ -230,23 +241,13 @@ impl App {
         if others.is_empty() {
             return Ok(false);
         }
-        if self.rt.allow_proxy_restart {
-            self.say_interrupted(&others);
-            return Ok(true);
-        }
         let mut yes = false;
         if sys::stdin_is_tty() {
             let why = match unfit {
-                Some(why) => format!("The shared proxy must be made new, as {why}"),
+                Some(why) => must_be_new(why),
                 None => "The settings of the shared proxy have changed".into(),
             };
-            let text = format!(
-                "{why}. Making it new interrupts the agents of these projects for a short time: {}",
-                others.join(", ")
-            );
-            self.ui.close_work();
-            errln(&wrap(&text, self.ui.columns(), 0, false));
-            yes = self.ui.confirm("Do it now? [y/N] ")?;
+            yes = self.ask_interruption(&why, &others)?;
         }
         match unfit {
             Some(why) if !yes => Err(not_renewed(why, &others)),
@@ -254,20 +255,56 @@ impl App {
         }
     }
 
+    /// The question before a proxy is made new that agents use
+    pub fn ask_interruption(&mut self, why: &str, projects: &[String]) -> Result<bool> {
+        let text = format!(
+            "{why}. Making it new interrupts the agents of these projects for a short time: {}",
+            projects.join(", ")
+        );
+        self.ui.close_work();
+        errln(&wrap(&text, self.ui.columns(), 0, false));
+        self.ui.confirm("Do it now? [y/N] ")
+    }
+
     /// Why this project cannot use the shared proxy as it is, so that up cannot go on
     /// with the old one. In gVisor, it joins a network only at its start
     pub fn unfit(&self, spec: &Spec, old: &Shared) -> Result<Option<&'static str>> {
         if isolation_of(&name())? != spec.isolation {
-            return Ok(Some("it has another isolation than the settings"));
+            return Ok(Some(OTHER_ISOLATION));
         }
         let later = spec.isolation.joins_while_running();
-        Ok((!later && !old.projects.contains(&self.name))
-            .then_some("it runs in gVisor and cannot join the network of a new agent"))
+        Ok((!later && !old.projects.contains(&self.name)).then_some(NO_JOIN))
+    }
+
+    /// Whether the up that follows a down has to make the shared proxy new while
+    /// others use it. Asks before the down, as the sandbox would stay away after a "no"
+    pub fn ask_before_down(&mut self) -> Result<bool> {
+        if !self.is_shared() {
+            return Ok(false);
+        }
+        let others = self.shared_users()?.1;
+        if others.is_empty() {
+            return Ok(false);
+        }
+        let wanted = self.isolation(PROXY)?;
+        let why = match isolation_of(&name())? == wanted {
+            false => OTHER_ISOLATION,
+            true if !wanted.joins_while_running() => NO_JOIN,
+            true => return Ok(false),
+        };
+        if sys::stdin_is_tty() && self.ask_interruption(&must_be_new(why), &others)? {
+            return Ok(true);
+        }
+        Err(interrupts(
+            why,
+            &others,
+            "run the command in a terminal and answer with yes, or when the other agents have stopped".into(),
+        ))
     }
 
     /// Names the projects whose agents lose their connections to the shared proxy
     pub fn say_interrupted(&mut self, others: &[String]) {
-        let text = format!("of other projects, for a short time: {}", others.join(", "));
+        let text = format!("for a short time, those of {}", others.join(", "));
         self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
     }
 
