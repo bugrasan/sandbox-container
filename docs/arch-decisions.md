@@ -1942,7 +1942,7 @@ The first files:
 - `github-no-cred` has the hosts of downloads. GitHub answers with a link to them that is signed already; with the login, the token would go to two more hosts, and a storage server can refuse a request that has both
 - `claude-api-key` has a script: Claude Code asks whether to use `ANTHROPIC_API_KEY` and suggests no, until `~/.claude.json` has the last 20 characters of the key in `customApiKeyResponses.approved` (tested with 2.1.358)
 - No file for Copilot: the proxy removes its login (AD-102). No file for the logs and artifacts of GitHub Actions: they are on changing hosts below `.blob.core.windows.net`, which would open the storage of everybody at Azure
-- The agent image 2.0.0 has no client of the former broker, no wrapper for `gh`, and no credential helper of the system any more, and no `socat`
+- The agent image 2.0.0 has no client of the former broker, no wrapper for `gh`, and no credential helper of the system any more. It does not install `socat`, which the base image has anyway
 
 Rejected:
 - A second list of hosts inside of a file with a login: one file would then do two things, and npm or VS Code would still need another way
@@ -1954,4 +1954,6 @@ Consequences:
 - A credential file of somebody else can open a host and send it your secret. `cred enable` is the barrier: read the file before, and the hosts that it shows
 - `gh release download` needs two files, `github-api` and `github-no-cred`
 - `sbxctr test` skips the checks of an open host (AT-01, AT-16) when `api.github.com` is not open
-- A disabled credential works until `up` or `proxy-restart` makes the proxy new; that `cred disable` applies it at once is [issue #120](https://github.com/bugrasan/sandbox-container/issues/120)
+- `cred enable` and `cred disable` take several names and ask once (issue #120): with one question per file, 20 files are 20 questions
+- `cred disable` makes the running proxy new at once, as a login that is taken away must not work any more; an enabled one can wait for `up`. It asks first, because that ends the open connections of all agents of the proxy
+- The credentials go with the old container, so `sbxctr` reads them from its volume before, drops those of the disabled files, and sends the rest to the new one: a passphrase for taking something away would be a reason not to do it. They keep the mark of what they were made from when they were not up to date, so that the next `up` asks `age`

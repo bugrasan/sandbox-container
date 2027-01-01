@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
+use crate::credentials;
 use crate::error::{Result, fail_hint};
 use crate::images::{Image, Mode};
 use crate::sys::{self, re, real, sh_word};
@@ -96,7 +97,7 @@ impl App {
                 self.check_proxy_timeout()?;
                 self.resolve_images(Mode::Check)?;
                 let (files, credentials) = self.check_proxy_settings()?;
-                self.proxy_restart(&files, &credentials)
+                self.proxy_restart(&files, &credentials, credentials::Supply::Age)
             }
             RunCmd::Test(_) => {
                 self.check_working_dir()?;

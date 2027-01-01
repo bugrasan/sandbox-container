@@ -164,15 +164,15 @@ pub enum CredCmd {
     )]
     Unset(CredArgs),
     #[command(
-        about = "Enable a credential file; the next up applies it.",
-        override_usage = "<credential>"
+        about = "Enable credential files; the next up applies them.",
+        override_usage = "[--yes] <credential>..."
     )]
-    Enable(CredArgs),
+    Enable(CredNamesArgs),
     #[command(
-        about = "Disable a credential file; the next up applies it.",
-        override_usage = "<credential>"
+        about = "Disable credential files, at once when the proxy runs.",
+        override_usage = "[--yes] <credential>..."
     )]
-    Disable(CredArgs),
+    Disable(CredNamesArgs),
     #[command(
         about = "Set the variables of the agent, and run the scripts there again.",
         override_usage = "[<credential>]"
@@ -437,6 +437,15 @@ pub struct CredListArgs {
     pub check: bool,
     #[command(flatten)]
     common: Common,
+}
+
+#[derive(Args)]
+pub struct CredNamesArgs {
+    #[arg(long, short = 'y', help = "go on without the question")]
+    pub yes: bool,
+    #[command(flatten)]
+    pub con: Console,
+    pub args: Vec<String>,
 }
 
 #[derive(Args)]

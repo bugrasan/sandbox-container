@@ -69,6 +69,25 @@ pub fn same_logins(a: &str, b: &str) -> bool {
 /// The archive for the proxy and its source; none when the proxy has the credentials
 pub type Prepared = Option<(Vec<u8>, String)>;
 
+/// Where a new proxy gets its credentials from
+pub enum Supply {
+    /// The age file, which asks for the passphrase or the key
+    Age,
+    /// The proxy that it replaces; with the source that the credentials had before
+    /// some of them were disabled
+    Old(Option<String>),
+}
+
+/// The lines for proxy-credential without those of other hosts than `hosts`
+fn only(lines: &str, hosts: &[String]) -> String {
+    let of = |l: &&str| {
+        l.split_once(' ')
+            .is_some_and(|(h, _)| hosts.iter().any(|x| x == h))
+    };
+    let kept: String = lines.lines().filter(of).map(|l| format!("{l}\n")).collect();
+    kept + "end\n"
+}
+
 /// A credential in the age file
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -146,13 +165,13 @@ fn archive(lines: &str, source: &str) -> std::io::Result<Vec<u8>> {
     tar.into_inner()
 }
 
-/// The text of `source` in an archive of podman volume export
-fn source_in(archive: &[u8]) -> Option<String> {
+/// The text of the file `name` in an archive of podman volume export
+fn text_in(archive: &[u8], name: &str) -> Option<String> {
     let mut tar = tar::Archive::new(archive);
     for e in tar.entries().ok()? {
         let mut e = e.ok()?;
         // the folder itself can be an entry too, which has no name
-        if e.path().ok()?.file_name().is_some_and(|n| n == SOURCE) {
+        if e.path().ok()?.file_name().is_some_and(|n| n == name) {
             let mut text = String::new();
             e.read_to_string(&mut text).ok()?;
             return Some(text);
@@ -190,6 +209,14 @@ fn volume_problem(project: &str, text: &str) -> Option<&'static str> {
 }
 
 impl Credentials {
+    pub fn of(enabled: Vec<Definition>, place: Place) -> Self {
+        Self {
+            enabled,
+            place,
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.enabled.is_empty()
     }
@@ -224,7 +251,7 @@ impl Credentials {
 
     /// A hash of all that decides about the headers in the proxy: the encrypted file
     /// and the definitions
-    fn source(&self) -> Result<String> {
+    pub fn source(&self) -> Result<String> {
         let mut parts = vec![sys::sha256(&self.place.age_file)?];
         for d in &self.enabled {
             parts.extend([d.name.clone(), d.user.clone().unwrap_or_default()]);
@@ -483,7 +510,7 @@ impl App {
     /// and `source` with them, so nothing on the disk can be wrong about it
     fn has_credentials(&self, owner: &Owner, source: &str) -> Result<bool> {
         let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
-        Ok(o.code == 0 && source_in(o.out.as_bytes()).is_some_and(|s| s == source))
+        Ok(o.code == 0 && text_in(o.out.as_bytes(), SOURCE).is_some_and(|s| s == source))
     }
 
     /// Asks for the credentials, unless the proxy has them and `stays`. This comes before
@@ -503,6 +530,26 @@ impl App {
         }
         self.ui.close_work();
         Ok(Some((c.ask(&source)?, source)))
+    }
+
+    /// The credentials of `c` that the running proxy has already, for the one that
+    /// replaces it. They get the new source only when they were up to date: else the
+    /// next up must ask age
+    pub fn keep_credentials(
+        &self,
+        owner: &Owner,
+        c: &Credentials,
+        before: Option<&str>,
+    ) -> Result<Prepared> {
+        let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
+        let held = |name| text_in(o.out.as_bytes(), name).unwrap_or_default();
+        let mut source = held(SOURCE);
+        if before.is_some_and(|b| b == source) {
+            source = c.source()?;
+        }
+        let lines = only(&held(HEADERS), &c.hosts().unwrap_or_default());
+        let archive = archive(&lines, &source).or_fail("cannot pack the credentials")?;
+        Ok(Some((archive, source)))
     }
 
     /// Gives a proxy that runs its credentials
@@ -727,7 +774,8 @@ mod tests {
     #[test]
     fn the_archive_belongs_to_the_proxy_and_names_its_source() {
         let a = archive("x\nend\n", "hash").unwrap();
-        assert_eq!(source_in(&a).unwrap(), "hash");
+        assert_eq!(text_in(&a, SOURCE).unwrap(), "hash");
+        assert_eq!(text_in(&a, HEADERS).unwrap(), "x\nend\n");
         let mut tar = tar::Archive::new(a.as_slice());
         let all: Vec<(String, u64, u64, u32)> = tar
             .entries()
@@ -750,8 +798,18 @@ mod tests {
                 ("source".into(), 13, 13, 0o600)
             ]
         );
-        assert_eq!(source_in(&archive("x", "").unwrap()[..512]), None);
-        assert_eq!(source_in(b""), None);
+        assert_eq!(text_in(&archive("x", "").unwrap()[..512], SOURCE), None);
+        assert_eq!(text_in(b"", SOURCE), None);
+    }
+
+    #[test]
+    fn only_lines_of_the_given_hosts_stay() {
+        let all = "a.org Authorization: Bearer b.org x\nb.org X-Api-Key: y\nend\n";
+        let hosts = |h: &[&str]| h.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        assert_eq!(only(all, &hosts(&["b.org"])), "b.org X-Api-Key: y\nend\n");
+        assert_eq!(only(all, &hosts(&["a.org", "b.org", "c.org"])), all);
+        assert_eq!(only(all, &[]), "end\n");
+        assert_eq!(only("", &hosts(&["a.org"])), "end\n");
     }
 
     #[test]

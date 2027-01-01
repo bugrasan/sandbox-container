@@ -32,7 +32,7 @@ setup_file() {
   local dir=$XDG_CONFIG_HOME/sbxctr
   sed -i.bak "s|^\[proxy\.credentials\]\$|&\nfolder = \"$dir/credentials.enabled\"\nage_file = \"$dir/credentials.age\"|" sbxctr.toml
   grep -q '^age_file = ' sbxctr.toml
-  "$SBXCTR" cred enable github-git
+  "$SBXCTR" cred enable --yes github-git
   "$SBXCTR" up
 }
 
@@ -94,7 +94,7 @@ lacks() {
 }
 
 @test "AD-102 without the credential, the same repository is closed" {
-  "$SBXCTR" cred disable github-git
+  "$SBXCTR" cred disable --yes github-git
   "$SBXCTR" up
   run ! agent git clone -q "$URL" three
 }

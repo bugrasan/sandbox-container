@@ -1119,7 +1119,12 @@ impl App {
     }
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
-    pub fn proxy_restart(&mut self, files: &ProxyFiles, c: &Credentials) -> Result<()> {
+    pub fn proxy_restart(
+        &mut self,
+        files: &ProxyFiles,
+        c: &Credentials,
+        from: credentials::Supply,
+    ) -> Result<()> {
         let shared = self.is_shared();
         let owner = self.proxy_owner();
         let name = owner.container(PROXY);
@@ -1129,14 +1134,20 @@ impl App {
         let image = self.ready_image(self.image_of(PROXY), false)?;
         let mut spec = self.proxy_spec(owner.clone(), image, files, c);
         // the shared proxy runs only with an agent
-        let prepared = match !shared || self.shared_users()?.0 {
-            true => self.prepare_credentials(&owner, c, false)?,
-            false => None,
-        };
+        let mut prepared = None;
+        if matches!(from, credentials::Supply::Age) && (!shared || self.shared_users()?.0) {
+            prepared = self.prepare_credentials(&owner, c, false)?;
+        }
         let _lock = match shared {
             true => Some(self.lock_shared()?),
             false => None,
         };
+        // they are gone with the old container
+        if let credentials::Supply::Old(before) = &from
+            && !c.is_empty()
+        {
+            prepared = self.keep_credentials(&owner, c, before.as_deref())?;
+        }
         let mut used = true;
         if shared {
             let old = self.shared_proxy()?.ok_or_else(|| missing(&name))?;
@@ -1144,7 +1155,7 @@ impl App {
             let others;
             (used, others) = self.shared_users()?;
             if !others.is_empty() {
-                let text = format!("of other projects, for a short time: {}", others.join(", "));
+                let text = format!("for a short time, those of {}", others.join(", "));
                 self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
             }
         } else {

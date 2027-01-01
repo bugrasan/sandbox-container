@@ -522,7 +522,7 @@ credentials() {
       "${n^^}" "$n" >"$USERDIR/credentials.available/$n.toml"
   done
   seal one
-  "$SCRIPT" cred enable a
+  "$SCRIPT" cred enable --yes a
 }
 
 # seal <secret of a> [folder]: writes an age file, as the stub of age reads it
@@ -590,7 +590,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   second
   "$SCRIPT" up
   printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
-  "$SCRIPT" cred enable open
+  "$SCRIPT" cred enable --yes open
   seal new
   : >"$STUB_LOG"
   run -0 --separate-stderr "$SCRIPT" up
@@ -608,7 +608,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   "$SCRIPT" up
   second
   "$SCRIPT" up
-  "$SCRIPT" cred enable a
+  "$SCRIPT" cred enable --yes a
   : >"$STUB_LOG"
   # the old proxy has not even a volume
   run -0 --separate-stderr "$SCRIPT" up
@@ -616,9 +616,84 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(asked)" = 0 ]
   "$SCRIPT" proxy-restart
   [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
-  "$SCRIPT" cred enable b
+  "$SCRIPT" cred enable --yes b
   run --separate-stderr "$SCRIPT" start
   assert_error_hint "container $SHARED was made for other enabled credentials" "run 'sbxctr.sh up'"
+}
+
+# Both credentials, and a file without a login, for two projects that run
+both() {
+  credentials
+  printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
+  "$SCRIPT" cred enable --yes b open
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+}
+open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
+
+@test "TK-20 cred disable takes a login and its hosts from the shared proxy at once, without age" {
+  both
+  # also outside of a project
+  cd "$HOME"
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes a open
+  [[ $output == *'a Disabled'*'open Disabled'*'Interrupted'*'demo, shop'* ]] || { echo "$output" >&2; return 1; }
+  [[ $stderr != *warning* ]]
+  [ "$(asked)" = 0 ]
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ "$(open)" = b.example.org ]
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  run ! grep -E '^podman (stop|rm|create) [^ ]*(demo|shop)[.]agent' "$STUB_LOG"
+  # the proxy is as up would make it
+  cd "$DEMO"
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'old settings'* ]]
+  no_change
+  [ "$(asked)" = 0 ]
+  # the secret is still stored
+  "$SCRIPT" cred enable --yes a
+  "$SCRIPT" proxy-restart
+  grep -q 'a.example.org Authorization: Bearer one' <<<"$(given)"
+}
+
+@test "TK-20 cred disable asks before it interrupts the agents, and names them" {
+  both
+  answer n cred disable a
+  [[ $output == *'The running proxy still uses a. Making it new interrupts the agents of these projects for a short time: demo, shop'* ]] || { echo "$output" >&2; return 1; }
+  [[ $output == *'warning: the running proxy still uses a'*"run 'sbxctr.sh cred disable --yes a' when an interruption is fine"* ]]
+  [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
+  no_change
+  # without a terminal, the same without the question
+  run -0 --separate-stderr "$SCRIPT" cred disable b </dev/null
+  [[ $stderr == *'warning: the running proxy still uses b'* ]]
+  no_change
+  # the link is gone already, and the proxy still has the login
+  answer y cred disable a
+  [[ $output != *warning* ]]
+  # no login is left, and nothing of it in the memory of the proxy
+  run ! given
+  [ "$(open)" = open.example.org ]
+}
+
+@test "TK-20 after cred disable, up asks age when a secret was changed before" {
+  both
+  seal new
+  "$SCRIPT" cred disable --yes b
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+  "$SCRIPT" up
+  [ "$(asked)" = 1 ]
+  [ "$(given)" = $'a.example.org Authorization: Bearer new\nend' ]
+}
+
+@test "TK-20 cred disable says so when the proxy cannot be made new" {
+  both
+  echo nonsense >"$USERDIR/credentials.available/b.toml"
+  run -1 --separate-stderr "$SCRIPT" cred disable --yes a
+  [[ $stderr == *'error: '*b.toml*'warning: the running proxy still uses a'*"hint: correct the error, then run 'sbxctr.sh cred disable --yes a'"* ]] || { echo "$stderr" >&2; return 1; }
+  [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
+  no_change
 }
 
 @test "credentials that are lost while age asks are asked for again" {
@@ -676,7 +751,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   run -0 "$SCRIPT" config show
   grep -Eq "^proxy\.credentials\.age_file +$LOCAL/credentials\.age " <<<"$output"
   # its own ones
-  run -0 "$SCRIPT" cred enable b
+  run -0 "$SCRIPT" cred enable --yes b
   [ "$output" = $'b Enabled for this project' ] || [[ $output == 'b Enabled for this project'* ]]
   seal own "$LOCAL"
   "$SCRIPT" up

@@ -169,7 +169,10 @@ _sbxctr_pick() {
       _sbxctr_K=words
       case $verb in
         list) _sbxctr_opt --check; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        set|unset|enable|disable|provision)
+        enable|disable)
+          _sbxctr_creds
+          _sbxctr_opt --yes; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        set|unset|provision)
           if (( n == 3 )); then _sbxctr_creds; fi
           _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then

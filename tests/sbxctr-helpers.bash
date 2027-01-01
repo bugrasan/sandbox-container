@@ -1350,8 +1350,11 @@ run_in_tty() {
 
 # Runs up on a terminal and types $1 at its question; sets output and status. The
 # input ends after up, as a terminal stays open, too
-up_answer() {
-  local out=$TMP/tty.out i
+up_answer() { answer "$1" up; }
+
+# answer <text> <argument>...: the same for another command
+answer() {
+  local text=$1 out=$TMP/tty.out i
   : >"$out"
   rm -f "$TMP/tty.end"
   {
@@ -1359,12 +1362,12 @@ up_answer() {
       ! grep -qF '[y/N]' "$out" || break
       command -p sleep 0.05
     done
-    echo "$1"
+    echo "$text"
     for ((i = 0; i < 400; i++)); do
       [ ! -e "$TMP/tty.end" ] || break
       command -p sleep 0.05
     done
-  } | { run_in_tty "'$SCRIPT' up --console plain" >"$out" && status=0 || status=$?
+  } | { run_in_tty "'$SCRIPT' ${*:2} --console plain" >"$out" && status=0 || status=$?
     touch "$TMP/tty.end"; exit "$status"; } && status=0 || status=$?
   output=$(<"$out")
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }

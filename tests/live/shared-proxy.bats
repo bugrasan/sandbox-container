@@ -255,7 +255,7 @@ reach() {
   settings '[proxy.credentials]' "age_identity = \"$dir/key.txt\""
   printf 'format = 1\n[env]\nX_TOKEN = "nothing"\n[inject]\nhosts = ["registry.npmjs.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
     >"$dir/credentials.available/x.toml"
-  "$SBXCTR" cred enable x
+  "$SBXCTR" cred enable --yes x
   "$SBXCTR" cred set x <<<"$secret"
   : >"$T/age.log"
   held() { podman exec "$SHARED" cat /run/credentials/credentials 2>/dev/null || true; }
@@ -280,6 +280,15 @@ reach() {
   sbx "$B" up
   [ "$(held)" = "registry.npmjs.org X-Api-Key: new$secret"$'\nend' ]
   [ "$(life "$SHARED") $(life "$A.agent")" = "$before" ]
+
+  # disable takes it from both agents at once, and enable and up bring it back
+  before="$(life "$A.agent") $(life "$B.agent")"
+  "$SBXCTR" cred disable --yes x
+  for p in "$A" "$B"; do [ "$(get "$p" "$URL")" = 200 ]; done
+  [ -z "$(held)" ]
+  [ "$(life "$A.agent") $(life "$B.agent")" = "$before" ]
+  "$SBXCTR" cred enable --yes x
+  sbx "$A" proxy-restart
 
   # the project that ends does not take it along, and the last agent does
   sbx "$A" down --now

@@ -94,7 +94,7 @@ setup() {
   age-keygen -o "$XDG_CONFIG_HOME/sbxctr/key.txt" 2>/dev/null
   mkdir "$XDG_CONFIG_HOME/sbxctr/credentials.available"
   cp "$SRC"/credentials-config/* "$XDG_CONFIG_HOME/sbxctr/credentials.available/"
-  "$SBXCTR" cred enable claude
+  "$SBXCTR" cred enable --yes claude
   give "$SECRET"
 }
 
@@ -157,12 +157,12 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
 # login <name> <secret>: a file of credentials-config/ instead of claude; an empty
 # line takes its user
 login() {
-  "$SBXCTR" cred disable claude
+  "$SBXCTR" cred disable --yes claude
   case $1 in
     github-git) printf '\n%s\n' "$2" ;;
     *) printf '%s\n' "$2" ;;
   esac | "$SBXCTR" cred set "$1"
-  "$SBXCTR" cred enable "$1"
+  "$SBXCTR" cred enable --yes "$1"
 }
 
 @test "AD-104 git and gh each use their own secret, and the agent has only a dummy" {
@@ -193,14 +193,14 @@ status() { agent curl -s -o /dev/null -m 20 -w '%{http_code}' -H 'Authorization:
   "$SBXCTR" up
   start_stub
   [ "$(status https://codeload.github.com/closed)" = 403 ]
-  "$SBXCTR" cred enable github-no-cred
+  "$SBXCTR" cred enable --yes github-no-cred
   "$SBXCTR" up
   [ "$(status https://codeload.github.com/open)" = 200 ]
   podman logs "$P.stub" 2>/dev/null | grep -qF '"path": "/open"'
   [ -z "$(logins /open)" ]
   [ "$(status https://uploads.github.com/closed)" = 403 ]
-  "$SBXCTR" cred disable github-no-cred
-  "$SBXCTR" up
+  # at once, without up
+  "$SBXCTR" cred disable --yes github-no-cred
   [ "$(status https://codeload.github.com/closed)" = 403 ]
   run ! grep -F /closed <<<"$(podman logs "$P.stub" 2>/dev/null)"
 }
@@ -341,7 +341,7 @@ mine() {
   printf 'format = 1\n[env]\nMINE = "a b"\n[inject]\nhosts = ["github.com"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
     >"$XDG_CONFIG_HOME/sbxctr/credentials.available/mine.toml"
   "$SBXCTR" cred set mine <<<"$SECRET-mine"
-  "$SBXCTR" cred enable mine
+  "$SBXCTR" cred enable --yes mine
 }
 
 @test "AD-102 enable reaches new sessions of the running agent, which stays the same" {
@@ -362,10 +362,30 @@ mine() {
   "$SBXCTR" up
   local id
   id=$(podman inspect -f '{{.Id}} {{.State.StartedAt}}' "$P.agent")
-  "$SBXCTR" cred disable mine
+  "$SBXCTR" cred disable --yes mine
   "$SBXCTR" up
   run ! agent printenv MINE
   run -0 agent printenv CLAUDE_CODE_OAUTH_TOKEN
+  [ "$(podman inspect -f '{{.Id}} {{.State.StartedAt}}' "$P.agent")" = "$id" ]
+}
+
+@test "TK-20 disable takes one login from the proxy at once, and keeps the other without age" {
+  mine
+  "$SBXCTR" up
+  start_stub
+  agent curl -sS -m 20 https://github.com/before >/dev/null
+  [ "$(logins /before)" = "[\"X-Api-Key\", \"$SECRET-mine\"]" ]
+  local id before
+  id=$(podman inspect -f '{{.Id}} {{.State.StartedAt}}' "$P.agent") before=$(asked)
+  "$SBXCTR" cred disable --yes mine
+  # github.com stays open, as allowed_hosts names it, and gets no login any more
+  [ "$(status https://github.com/after)" = 200 ]
+  [ -z "$(logins /after)" ]
+  [[ $(ask /after-claude) == *200 ]]
+  [ "$(logins /after-claude)" = "[\"Authorization\", \"Bearer $SECRET\"]" ]
+  run ! grep -aF "$SECRET-mine" <(podman volume export "$P.proxy.credentials")
+  "$SBXCTR" up
+  [ "$(asked)" = "$before" ]
   [ "$(podman inspect -f '{{.Id}} {{.State.StartedAt}}' "$P.agent")" = "$id" ]
 }
 

@@ -258,6 +258,13 @@ impl App {
         Ok(())
     }
 
+    /// The image of the proxy alone, which needs no project for the shared one
+    pub fn resolve_proxy_image(&mut self) -> Result<()> {
+        let lock = ImageLock::read(&self.root)?;
+        self.rt.images = vec![self.resolve_image(PROXY, Mode::Check, &lock)?];
+        Ok(())
+    }
+
     fn resolve_image(&mut self, name: &'static str, mode: Mode, lock: &ImageLock) -> Result<Image> {
         let mut pull = self.setting(name, "pull_policy");
         if !valid_policy(&pull) {

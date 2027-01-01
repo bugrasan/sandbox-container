@@ -25,7 +25,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
   - `up`, `start`, and `proxy-restart` ask for the passphrase and send the credentials to the proxy, where they are only in memory
   - Credential files are small TOML files with hosts, header, dummy variables, and optionally a script that runs in the agent; the repository has them in `credentials-config/`
-  - An enabled file also opens its hosts, and a disabled one closes them with the next `up`. Files with `[allow]` open hosts without a login, such as `npm-no-cred` and `vscode-no-cred`
+  - An enabled file also opens its hosts, and a disabled one closes them. `cred enable` and `cred disable` take several files and ask once; `disable` makes the running proxy new at once, without the passphrase. Files with `[allow]` open hosts without a login, such as `npm-no-cred` and `vscode-no-cred`
   - `git` and `gh` have a token each, so they can have different rights
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
@@ -37,7 +37,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - **No host is open by default** (AD-104): the agent reaches only those of `allowed_hosts` and of the enabled credential files. Proxy image 2.4.0 has an empty list
   - The files of `config gen` show hosts of common tools as a comment
   - `sbxctr test` skips AT-01 and AT-16 when `api.github.com` is not open
-- Agent image 2.0.0: `git` and `gh` are those of the base image, without the client of the token broker, its credential helper, and `socat`; the default of `[agent] image` names `sbx-agent:2`
+- Agent image 2.0.0: `git` and `gh` are those of the base image, without the client of the token broker and its credential helper; the default of `[agent] image` names `sbx-agent:2`
 - `sbxctr` makes the containers itself with Podman; `docker-compose` is no longer needed, and `age` only for credentials (AD-97)
   - The networks are `<name>.agent` and `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
   - `up` makes a container new only when its settings or its image changed

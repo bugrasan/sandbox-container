@@ -595,11 +595,16 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - TK-12 `cred set <credential>` stores one secret in `age_file` and keeps the others. It decrypts an existing file, asks for the secret without showing it, or reads one line of stdin without a terminal, and encrypts with a new passphrase, or for `age_identity`; an old file with a passphrase is decrypted with it, also when `age_identity` is set. It replaces the file by a rename, with mode `0600`; a failure keeps the old one. `cred unset <credential>` removes one; without any left, the file goes
 - TK-13 For a credential with `{basic}`, `cred set` first asks for the user; an empty answer takes the one of the credential file
 - TK-14 An input of several lines is refused, a long line is not cut, and no error of `cred` quotes an argument that is no known name, as it can be the secret; INT and TERM end `age` at once, and the terminal shows input again
-- TK-15 `cred enable` and `cred disable` add and remove a link from `folder` to `credentials.available/`, and nothing else; `enable` refuses a file that TK-03 refuses, also together with the enabled ones, and `disable` refuses to remove a file that is no link
+- TK-15 `cred enable` and `cred disable` add and remove links from `folder` to `credentials.available/`; no secret and no config file changes; `enable` refuses a file that TK-03 refuses, also together with the enabled ones, and `disable` refuses to remove a file that is no link
   - `enable` shows the hosts: `<name>  Enabled  opens <hosts>`, after `for this project; ` with a proxy of its own
 - TK-16 `cred list` prints one line per file of both folders: `<name>  Enabled` or `Disabled`, with the hosts; a wrong file is a warning. `--check` decrypts `age_file` and adds `stored` or `not stored`; a file without a login shows `no login`
 - TK-17 The agent reaches the hosts of `allowed_hosts` or `allowed_hosts_file`, and those of all enabled files, and no others (AD-104). `up` and `proxy-restart` compute them each time; no config file changes. A host with and without a login gets the login
 - TK-18 `cred set` and `cred provision <name>` refuse a file without a login
+- TK-19 `cred enable [--yes] <credential>...` checks all files together, shows a line `<name>  New  opens <hosts>` for each new one, and asks once; a script is named too. All links are made, or none. Without a terminal it needs `--yes`, else exit 1 and no change. Without a new file there is no question; the next `up` applies the change
+- TK-20 `cred disable [--yes] <credential>...` removes the links first, then makes the running proxy new, when it was made for other files: the shared one, also outside of a project, or that of the project with `mode = "dedicated"`
+  - it asks before, with the names of the projects whose agents run, in the words of `up` (SP-11); `--yes`, or no running agent, means no question
+  - with "no", or without a terminal and `--yes`, the proxy stays, with a warning whose hint is the same command with `--yes`; this works also when the link is gone already. A failure gives the warning too, and exit 1
+  - `age` is not asked: the new proxy gets the other logins from the old one, and those of the disabled files are left out. When they were not up to date, for example after `cred set`, the next `up` asks `age`
 
 ## IN – `init`
 
