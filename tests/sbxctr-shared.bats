@@ -687,6 +687,47 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   [ "$(given)" = $'a.example.org Authorization: Bearer new\nend' ]
 }
 
+@test "TK-20 cred disable needs neither age, nor its files, nor the registry" {
+  both
+  hide_command age
+  rm "$USERDIR/credentials.age"
+  write_conf '[proxy]' 'pull_policy = "always"' '[proxy.credentials]' 'age_identity = "/nowhere"'
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes a
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  log_lacks 'podman pull'
+}
+
+@test "TK-20 a disabled login does not stay behind another file for the same host" {
+  both
+  sed 's/a_TOKEN/C_TOKEN/; s/A_TOKEN/C_TOKEN/; s/Authorization/X-Api-Key/; s/Bearer //' \
+    "$USERDIR/credentials.available/a.toml" >"$USERDIR/credentials.available/c.toml"
+  "$SCRIPT" cred disable a </dev/null
+  "$SCRIPT" cred enable --yes c
+  # the proxy has a still, now under the host of c
+  : >"$STUB_LOG"
+  "$SCRIPT" cred disable --yes open
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ "$(open)" = b.example.org ]
+  [ "$(asked)" = 0 ]
+  # up brings the new one
+  printf '[c]\nsecret = "three"\n' >>"$USERDIR/credentials.age"
+  "$SCRIPT" proxy-restart
+  grep -qx 'a.example.org X-Api-Key: three' <<<"$(given)"
+}
+
+@test "TK-20 cred disable leaves a login that waits for up out of the proxy" {
+  both
+  "$SCRIPT" cred disable --yes b
+  write_conf '[proxy]' 'allowed_hosts = ["b.example.org"]'
+  "$SCRIPT" cred enable --yes b
+  "$SCRIPT" cred disable --yes open
+  # open without a login, as before, and not refused for a missing one
+  [ "$(open)" = "b.example.org a.example.org" ]
+  [ "$(grep -v '^#' "$USERDIR/proxy/credential-hosts")" = a.example.org ]
+  "$SCRIPT" proxy-restart
+  grep -q 'b.example.org Authorization: Bearer two' <<<"$(given)"
+}
+
 @test "TK-20 cred disable says so when the proxy cannot be made new" {
   both
   echo nonsense >"$USERDIR/credentials.available/b.toml"

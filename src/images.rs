@@ -242,11 +242,7 @@ impl App {
         self.check_mode()?;
         let lock = ImageLock::read(&self.root)?;
         if mode == Mode::Check {
-            for n in &lock.bad {
-                let hint = format!("run '{} update --images'", prog());
-                self.ui
-                    .problem(format!("{LOCK_FILE}:{n}: malformed record"), hint)?;
-            }
+            self.check_lock(&lock)?;
         }
         self.ui.warn_hold();
         let mut images = Vec::new();
@@ -258,9 +254,21 @@ impl App {
         Ok(())
     }
 
+    fn check_lock(&mut self, lock: &ImageLock) -> Result<()> {
+        for n in &lock.bad {
+            let hint = format!("run '{} update --images'", prog());
+            self.ui
+                .problem(format!("{LOCK_FILE}:{n}: malformed record"), hint)?;
+        }
+        Ok(())
+    }
+
     /// The image of the proxy alone, which needs no project for the shared one
     pub fn resolve_proxy_image(&mut self) -> Result<()> {
         let lock = ImageLock::read(&self.root)?;
+        if !self.is_shared() {
+            self.check_lock(&lock)?;
+        }
         self.rt.images = vec![self.resolve_image(PROXY, Mode::Check, &lock)?];
         Ok(())
     }

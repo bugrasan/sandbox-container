@@ -210,6 +210,13 @@ pub struct Found {
     pub credentials: String,
 }
 
+impl Found {
+    /// Whether the proxy was made for credentials with a login
+    pub fn has_logins(&self) -> bool {
+        !same_logins(&self.credentials, "")
+    }
+}
+
 /// What podman inspect says about the walls of a container
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -1118,12 +1125,13 @@ impl App {
         sys::must(podman(["ps", "-a", &filter, &form]))
     }
 
-    /// Checks the files of the proxy with Squid, then makes the proxy new
+    /// Checks the files of the proxy with Squid, then makes the proxy new. `kept`:
+    /// the credentials of the old one, so that neither age nor a registry is asked
     pub fn proxy_restart(
         &mut self,
         files: &ProxyFiles,
         c: &Credentials,
-        from: credentials::Supply,
+        kept: Prepared,
     ) -> Result<()> {
         let shared = self.is_shared();
         let owner = self.proxy_owner();
@@ -1131,23 +1139,27 @@ impl App {
         if !self.containers(&owner)?.contains_key(PROXY) {
             return Err(missing(&name));
         }
-        let image = self.ready_image(self.image_of(PROXY), false)?;
+        let image = self.image_of(PROXY);
+        let here = match kept {
+            Some(_) => image_id(&image.image)?,
+            None => None,
+        };
+        let image = match here {
+            Some(id) => id,
+            None => self.ready_image(image, false)?,
+        };
         let mut spec = self.proxy_spec(owner.clone(), image, files, c);
         // the shared proxy runs only with an agent
-        let mut prepared = None;
-        if matches!(from, credentials::Supply::Age) && (!shared || self.shared_users()?.0) {
-            prepared = self.prepare_credentials(&owner, c, false)?;
-        }
+        let prepared = match kept {
+            None if !shared || self.shared_users()?.0 => {
+                self.prepare_credentials(&owner, c, false)?
+            }
+            kept => kept,
+        };
         let _lock = match shared {
             true => Some(self.lock_shared()?),
             false => None,
         };
-        // they are gone with the old container
-        if let credentials::Supply::Old(before) = &from
-            && !c.is_empty()
-        {
-            prepared = self.keep_credentials(&owner, c, before.as_deref())?;
-        }
         let mut used = true;
         if shared {
             let old = self.shared_proxy()?.ok_or_else(|| missing(&name))?;
