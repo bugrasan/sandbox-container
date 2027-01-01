@@ -31,11 +31,14 @@ on:
 permissions: {}
 
 # Only dispatch and /gh-test comments from trusted authors share a group per PR;
-# every other event gets a unique group so it never cancels a run
+# every other event gets a unique group so it never cancels a run. A partial run
+# has a group of its own: it does not report the status of a full run it cancels
 concurrency:
   group: >-
     ${{
-      (github.event_name == 'workflow_dispatch' && format('gh-test-{0}', inputs.pr))
+      (github.event_name == 'workflow_dispatch' && inputs.tests != '' && inputs.tests != 'all'
+          && format('gh-test-partial-{0}', inputs.pr))
+      || (github.event_name == 'workflow_dispatch' && format('gh-test-{0}', inputs.pr))
       || (github.event_name == 'issue_comment'
           && github.event.issue.pull_request
           && (github.event.comment.body == '/gh-test'

@@ -106,13 +106,17 @@ for word in "${words[@]}"; do
   fi
 done
 
-# Chosen tests are few, so one macOS cell runs them all
-if [[ "$tests" != all ]]; then
-  first=""
+# A macOS cell has only a part of all tests, so a full run has both. Chosen tests
+# are few, so one of the two runs them all
+macos=false
+for ((i = 0; i < ${#CELLS[@]}; i++)); do
+  [[ ${selected[i]} -eq 1 && "${CELLS[i]}" == macos:* ]] || continue
+  [[ "$tests" == all ]] || ! $macos || selected[i]=0
+  macos=true
+done
+if $macos && [[ "$tests" == all ]]; then
   for ((i = 0; i < ${#CELLS[@]}; i++)); do
-    [[ ${selected[i]} -eq 1 && "${CELLS[i]}" == macos:* ]] || continue
-    [[ -z "$first" ]] || selected[i]=0
-    first=$i
+    [[ "${CELLS[i]}" != macos:* ]] || selected[i]=1
   done
 fi
 

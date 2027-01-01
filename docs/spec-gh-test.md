@@ -62,7 +62,7 @@ Selection words, combined as a union, in table order, without duplicates:
 - empty selection or `default` → `linux-amd64:unit`, `linux-amd64:podman`, and `linux-arm64:podman`; docker cells only on request while `dk` is not implemented
 - `all` → all seven cells
 - `unit` → the unit cells: `linux-amd64:unit` and both macOS cells
-- a cell id → that cell
+- a cell id → that cell; in a full run, one of the macOS cells brings the other one, as each has only a part of the tests
 - a platform (`linux-amd64`, `linux-arm64`, `macos`) → its cells
 - a runtime (`podman`, `docker`) → its cells; the macOS runtime `none` is not a selection word
 - `linux` → the five Linux cells
@@ -72,7 +72,7 @@ Selection words, combined as a union, in table order, without duplicates:
 
 Tests (`gh-test-select.sh "<words>" <files> <changed>`, AD-105), at most 20 words:
 - empty or `all` → the full run: everything that the cells have, except files that only check what the PR does not change
-  - `broker` runs only when `images/broker/`, `tests/broker.bats`, or `tests/mock-github-api.py` changes
+  - `broker` runs only when `images/broker/`, `tests/broker.bats`, `tests/mock-github-api.py`, or what installs its tools changes: `tests/deps.tsv` and `gh-test-install.sh`, `gh-test-deps.sh`, and `gh-test-run.sh`
   - `ci-scripts` only when `.github/`, `images/`, `sbx-base/`, `src/config.rs`, or `tests/ci-scripts.bats` changes
   - `gh-test` only when `.github/`, `images/`, `tests/gh-test.bats`, or `tests/deps.tsv` changes
   - all three run when the list of changed files is not known, for example with 3000 files or more, where GitHub cuts it
@@ -203,7 +203,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - status words shown as `pass`, `fail`, `not implemented`, `error`, `no result`
   - a column that does not apply to the cell kind shows `–`: e2e on unit cells; tests, failed, and skipped on e2e cells
   - per cell with failing tests in `bats.tap` or `e2e.log` (the live tests), whatever its status, a `<details>` block with up to 20 failing test names (`not ok <n> <name>` lines, the name only, without the time of `--timing`), then `and <k> more` when there are more
-  - a `<details>` block "slowest tests" with the 10 slowest tests per cell, in full seconds, when the lines have times
+  - a `<details>` block "slowest tests" with the 10 slowest tests per cell, in seconds, when the lines have times
   - a `<details>` block "tool versions" with one sub-list per cell
   - `|` in names is escaped as `\|`; names are cut to 200 characters
   - test names and version values are shown in code spans (a backtick inside becomes `'`), so links, images, and mentions stay inert
@@ -212,7 +212,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 ## G7 – workflow jobs
 
 - `permissions: {}` at the top; each job sets its own
-- `concurrency`: group `gh-test-<pr>` with `cancel-in-progress: true` for dispatch and matching `/gh-test` comments; every other event gets a unique group (`gh-test-ignore-<run id>`) so an unrelated comment never cancels a run
+- `concurrency`: group `gh-test-<pr>` (a partial run: `gh-test-partial-<pr>`, so it never cancels a full one, whose status it does not set) with `cancel-in-progress: true` for dispatch and matching `/gh-test` comments; every other event gets a unique group (`gh-test-ignore-<run id>`) so an unrelated comment never cancels a run
 - Job `setup` (`ubuntu-26.04`, 5 min; `contents: read`, `pull-requests: write`, `statuses: write`)
   - checks out the branch of the workflow (scripts only)
   - for comments: runs `gh-test-cells.sh --comment` with the body passed through an env variable, never inlined into the script; a non-matching comment or a non-allowed author ends with `run=false`

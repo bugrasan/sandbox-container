@@ -174,7 +174,8 @@ for id in "${ids[@]}"; do
       mapfile -t sorted < <(printf '%s' "$times" | sort -k1,1nr)
       slowest+="- $(clean "$id")"$'\n'
       for line in "${sorted[@]:0:10}"; do
-        slowest+="  - $((${line%% *} / 1000)) s: $(code "${line#* }")"$'\n'
+        ms=$((10#${line%% *}))
+        slowest+="  - $((ms / 1000)).$((ms % 1000 / 100)) s: $(code "${line#* }")"$'\n'
       done
     fi
     if [[ $count -gt 20 ]]; then

@@ -34,9 +34,10 @@ for word in "${words[@]}"; do
   [[ " $tests " == *" $word "* ]] || tests+=${tests:+ }$word
 done
 
-# Test files that only check what these paths hold; all other files always run
+# Test files that only check what these paths hold, or need the tools that they
+# install; all other files always run
 RULES=(
-  'broker|^(images/broker/|tests/(broker\.bats|mock-github-api\.py)$)'
+  'broker|^(images/broker/|\.github/scripts/gh-test-(deps|install|run)\.sh$|tests/(broker\.bats|deps\.tsv|mock-github-api\.py)$)'
   'ci-scripts|^(\.github/|images/|sbx-base/|src/config\.rs$|tests/ci-scripts\.bats$)'
   'gh-test|^(\.github/|images/|tests/(gh-test\.bats|deps\.tsv)$)'
 )

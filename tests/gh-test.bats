@@ -14,6 +14,12 @@ L5="linux-amd64:unit $L4"
 MAC="macos:1 macos:2"
 DEF="linux-amd64:unit linux-amd64:podman linux-arm64:podman"
 
+# gh-test itself sets these for the cell that runs this file
+setup() {
+  local v
+  for v in $(compgen -e GH_TEST_); do unset "$v"; done
+}
+
 # Needs jq; skips the test when it is missing
 need_jq() {
   command -v jq >/dev/null || skip "jq missing"
@@ -224,6 +230,12 @@ state() {
   [ "$(c macos:2)" = macos:2 ]
 }
 
+@test "cells: a full run has both macOS cells, or none" {
+  run bash "$CELLS" "default macos:2"
+  [ "$status" -eq 0 ]
+  [ "$(out_val cells)" = "$DEF $MAC" ]
+}
+
 @test "cells: no cell for the tests is an error" {
   run bash "$CELLS" --tests live/keep macos
   [ "$status" -eq 2 ]
@@ -258,8 +270,9 @@ run_select() {
   [ "$(left images/proxy/squid.conf)" = broker ]
   [ "$(left tests/mock-github-api.py)" = "ci-scripts gh-test" ]
   [ "$(left .github/workflows/gh-test.yaml)" = broker ]
+  [ "$(left .github/scripts/gh-test-install.sh)" = "" ]
   [ "$(left sbx-base/acceptance.sh)" = "broker gh-test" ]
-  [ "$(left tests/deps.tsv)" = "broker ci-scripts" ]
+  [ "$(left tests/deps.tsv)" = ci-scripts ]
 }
 
 @test "select: without the list of changes, everything runs" {
@@ -478,14 +491,14 @@ collect() {
     'ok 3 takes in 5 in 7100ms' 'ok 4 off in 3ms # skip why')"
   run_report linux-amd64:unit
   [[ $output == *$'\n- `hangs # timeout after 60s`\n'* ]]
-  [[ $output == *$'slowest tests</summary>\n\n- linux-amd64:unit\n  - 60 s: `hangs`\n  - 7 s: `takes in 5`\n  - 0 s: `fast`\n  - 0 s: `off`\n'* ]]
+  [[ $output == *$'slowest tests</summary>\n\n- linux-amd64:unit\n  - 60.0 s: `hangs`\n  - 7.1 s: `takes in 5`\n  - 0.9 s: `fast`\n  - 0.0 s: `off`\n'* ]]
 }
 
 @test "report: at most 10 slowest tests, and none without times" {
   make_cell linux-amd64-unit pass "$(for i in {1..12}; do echo "ok $i t$i in ${i}000ms"; done)"
   run_report linux-amd64:unit
-  [ "$(grep -c '^  - [0-9]* s: ' <<<"$output")" -eq 10 ]
-  [[ $output == *'12 s: `t12`'* && $output != *'`t2`'* ]]
+  [ "$(grep -c '^  - [0-9.]* s: ' <<<"$output")" -eq 10 ]
+  [[ $output == *'12.0 s: `t12`'* && $output != *'`t2`'* ]]
   make_cell linux-amd64-unit pass 'ok 1 a'
   run_report linux-amd64:unit
   [[ $output != *"slowest tests"* ]]
