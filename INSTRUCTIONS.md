@@ -80,6 +80,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `git_app_name`, `git_app_email` | `agent` | user, project | empty | Name and email for `git_author = "app"` |
 | `base_image` | `agent` | user, project | empty | Base image for an agent build; empty means the Dockerfile default (section 7) |
 | `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
+| `isolation` | `agent`, `proxy` | user, project | `container` | What separates the service from the host: `container`, or `gvisor` (section 7, "Isolation with gVisor") |
 | `mode` | `proxy` | user, project | `shared` | `shared`: one proxy for all projects; `dedicated`: one for this project (section 7, "One proxy for all projects") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | `proxy` | user, project | empty | List of the hosts that the agent may reach, besides those of the enabled credential files (section 9) |
@@ -734,6 +735,7 @@ sbxctr start
 ```
 
 Do not stop the containers for a file in `/tmp` of `proxy`: stopping deletes it.
+An agent in gVisor must be stopped first (section 7, "Isolation with gVisor").
 
 To mount a copy, follow the next steps that `keep` prints for paths in the agent's home folder:
 1. Copy it from `sbx-keep/` to the same path in `mnt-home/`.
@@ -801,6 +803,8 @@ It writes nothing.
 | `sbxctr pm build [--pull]` | Build the services that have a `build` key (see "Local builds"); `--pull` pulls newer base images |
 | `sbxctr pm up` | Run the `config validate` checks and the stale shadow check, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
 | `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
+| `sbxctr pm up --allow-proxy-restart` | Make the shared proxy new without the question, although agents of other projects use it; only when that is needed |
+| `sbxctr pm up --allow-proxy-pull` | Pull a newer image for the shared proxy without the question, if there is one |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
 | `sbxctr pm stop` | Stop the agent, then the proxy, unless other projects use it; keep the containers and the networks |
 | `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
@@ -835,7 +839,7 @@ The first `up` starts it, the others only connect to it, and it stops with the l
 - **All agents that use it reach the same hosts and can use the same credentials** (section 8)
 - After a change of its settings or its image, the proxy must be made new. That interrupts the connections of all its agents, for up to 20 seconds; the agents keep running
   - `up` asks first when agents of other projects run. Without a terminal, or with "no", the old proxy stays, and `up` warns
-  - `proxy-restart` does it at once
+  - `up --allow-proxy-restart` answers the question, for example in a script; `proxy-restart` always makes the proxy new, without a question
   - Until then the old settings apply: a host that you removed from the list is still reachable, and a credential that you enabled does not work yet
 - `pm test` also checks that the agent does not reach the other projects that use the proxy at this moment (`AT-23`)
 
@@ -869,6 +873,36 @@ The agent finds the proxy through `HTTPS_PROXY` and the related variables; the p
 Podman chooses free subnets for all networks. It does not know networks that the host reaches only through a route, such as a VPN; that matters only for a host that you allow with `acl lan` in `squid.conf`.
 
 The agent never sees `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
+
+### Isolation with gVisor
+
+A normal container shares the kernel of the host, so a bug in this kernel can be a way out.
+[gVisor](https://gvisor.dev) puts a second kernel in between, which runs as a process without rights. It needs no virtualization.
+
+```toml
+# in the user file, for all projects; [agent] also works in sbxctr.toml
+[agent]
+isolation = "gvisor"
+
+[proxy]
+isolation = "gvisor"
+```
+
+Agent and proxy choose on their own; each combination works. The agent runs code that you do not control, so it gains the most.
+
+It needs Linux and the program `runsc`. Follow the [installation guide](https://gvisor.dev/docs/user_guide/install/), and put `runsc` and the folder `gvisor-bin/` of the release into `/usr/local/bin/`. No setting of Podman is needed. `sbxctr doctor` checks it.
+
+`sbxctr` never starts a normal container instead: without `runsc`, `up` stops before any change, and a container that does not really run in gVisor is stopped.
+
+What is different in gVisor:
+
+- **The shared proxy cannot join the network of a new agent while it runs.** The first `up` of a project, and the first one after a `down`, therefore makes the proxy new, which interrupts the agents of other projects for up to 20 seconds. `up` asks first; without a terminal, or with "no", it stops with an error. `--allow-proxy-restart` allows it. `stop` and `start` keep the connection, so use them instead of `down` and `up` when other agents run
+- **Variables of a credential file** are set when the agent is made. When they change, the next `up` makes the agent new, and the files that are only inside it are lost
+- **`keep` needs a stopped agent:** run `sbxctr stop`, then `keep`, then `sbxctr start`. For a proxy, `podman logs` shows what it did; its files in `/tmp` are gone after a stop
+- After a crash, or a reboot, the container stays stopped until `up` or `start`: Podman does not know the options that gVisor needs. For the same reason, `podman start` by hand fails
+- Programs that need special features of the kernel can fail, and programs that open many files are slower
+
+The limits for variables and `keep` are to be looked at again ([issue #125](https://github.com/bugrasan/sandbox-container/issues/125)).
 
 ### Images
 
@@ -1500,6 +1534,7 @@ swap: no swap
   - With `runtime = "docker"`, `podman` is optional
 - `git` older than 2.48 gives a warning, not a failure: relative worktrees need 2.48 or later
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
+- Required with `isolation = "gvisor"`: `runsc`, where Podman finds it
 - Required on macOS: a running Podman machine
 - Optional: `bash` 4 or later (for `sbxctr test`; on macOS also the GNU `find`), `shellcheck`, `bats`, and `timeout` (GNU coreutils 9); the last three are for the tests of this repository
 - Info only: swap encryption; swap can write memory to disk

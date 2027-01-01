@@ -32,8 +32,8 @@ proof() {
   ln -sfn "$1" "$SBXCTR_ROOT/proc/4242/exe"
 }
 
-# both [<line for the user file>]: agent and shared proxy in gVisor
-both() { write_conf '[agent]' 'isolation = "gvisor"' '[proxy]' 'isolation = "gvisor"' "$@"; }
+# Agent and shared proxy in gVisor
+both() { write_conf '[agent]' 'isolation = "gvisor"' '[proxy]' 'isolation = "gvisor"'; }
 
 second() {
   cp -a "$DEMO" "$TMP/shop"
