@@ -8,6 +8,7 @@ use crate::cli::RunCmd;
 use crate::container::{AGENT, podman_out};
 use crate::error::{Result, fail_hint};
 use crate::images::Image;
+use crate::ssh::{SSHD, container_has_sshd};
 use crate::sys::{self, re, real, sh_word};
 
 /// The last word of the command of an agent in a microVM, which makes its start script set
@@ -95,6 +96,7 @@ impl App {
                 let credentials = self.check_credentials()?;
                 self.ready_ca()?;
                 self.containers_start(&credentials)?;
+                self.wait_ssh()?;
                 self.provision_agent(&credentials, None)?;
                 self.hint_attach()
             }
@@ -124,6 +126,7 @@ impl App {
                 }
                 self.set_relative_worktrees()?;
                 self.set_git_identity()?;
+                self.wait_ssh()?;
                 self.provision_agent(&credentials, None)?;
                 self.ui.end();
                 self.hint_attach()?;
@@ -237,11 +240,12 @@ impl App {
     /// The main process of an agent without exec: it sets what up sets in others with
     /// git config, and then becomes the login shell of the one terminal. Another identity
     /// makes the agent new
-    pub fn shell_command(&mut self) -> Result<Vec<String>> {
-        const START: &str = r#"repos=$1; shift; while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$repos $1" = "on relative" ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; exec bash -l"#;
+    pub fn shell_command(&mut self, sshd: bool) -> Result<Vec<String>> {
+        const START: &str = r#"repos=$1 sshd=$2; shift 2; while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$repos $1" = "on relative" ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; [ -z "$sshd" ] || setsid bash -c "$sshd" </dev/null >/dev/null 2>&1 & exec bash -l"#;
         // the setting counts, and the version of Git on the host does not: see late
         let repos = self.setting("project", "relative_worktrees");
-        let mut command: Vec<String> = ["bash", "-c", START, "sbxctr", &repos]
+        let script = if sshd { SSHD } else { "" };
+        let mut command: Vec<String> = ["bash", "-c", START, "sbxctr", &repos, script]
             .map(String::from)
             .to_vec();
         // a mounted Git config is the user's own file
@@ -284,7 +288,13 @@ impl App {
     /// How to reach an agent without exec
     fn hint_attach(&mut self) -> Result<()> {
         if !self.isolation(AGENT)?.has_exec() {
-            let hint = format!("run '{} attach' to open the terminal of the agent", prog());
+            let run = prog();
+            let hint = match container_has_sshd(&self.container(AGENT))? {
+                true => format!(
+                    "run '{run} exec' for a shell in the agent, or '{run} attach' for its terminal"
+                ),
+                false => format!("run '{run} attach' to open the terminal of the agent"),
+            };
             self.ui.print_hint(&hint);
         }
         Ok(())

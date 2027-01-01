@@ -83,6 +83,7 @@ teardown() {
   podman rm -f -t 0 "$A.agent" "$B.agent" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
   podman volume rm "$SHARED.credentials" "$SHARED.credentials-vm" >/dev/null 2>&1 || true
   podman network rm "$A.agent" "$B.agent" "$SHARED" >/dev/null 2>&1 || true
+  [ -z "${SSH_IMAGE-}" ] || podman rmi "$SSH_IMAGE" >/dev/null 2>&1 || true
   chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
@@ -271,6 +272,22 @@ closed_walls() {
   closed_walls microvm gvisor
 }
 
+# An agent image with sshd as issue #131 describes it, small, from that of Debian. It has
+# no host key and no group tty, and nothing in it starts sshd
+ssh_image() {
+  SSH_IMAGE=localhost/$ID-ssh:test
+  podman build -q -t "$SSH_IMAGE" - >/dev/null <<'EOF'
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server git curl ca-certificates \
+  && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && sed -i /^tty:/d /etc/group \
+  && useradd -m -u 1000 -s /bin/bash vscode && ! ls /etc/ssh/ssh_host_*
+ENV PATH=/opt/own:/usr/local/bin:/usr/bin:/bin QUOTED="a \"b\" \\ c"
+LABEL sbxctr.sshd=1
+USER vscode
+EOF
+  sed -i "s|^image = .*sbx-agent.*|image = \"$SSH_IMAGE\"|" "$T/xdg/sbxctr/config.toml"
+}
+
 # terminal <project> <line> <text>: types a line after attach, waits for the text, and
 # leaves with Ctrl-P Ctrl-Q; fails when the text does not come
 terminal() {
@@ -350,4 +367,76 @@ PY
   run acceptance "$A"
   [[ $output == *'PASS AT-01'*'PASS AT-16-denied'*'SKIP AT-22'* ]] || { echo "$output" >&2; return 1; }
   run ! grep '^FAIL' <<<"$output"
+}
+
+# --- exec over SSH (AD-110) ---
+
+@test "AD-110 exec works in a microVM over SSH as podman exec does in a container" {
+  settings microvm container
+  ssh_image
+  # the script of a credential runs, too
+  local available=$T/xdg/sbxctr/credentials.available
+  sed -i 's/^format = 1$/format = 1\nprovision = true/' "$available/x.toml"
+  printf '#!/bin/sh\necho "$X_TOKEN" >~/provisioned\n' >"$available/x"
+  mkdir "$T/$A/mnt-workspaces/repo"
+  printf '[agent]\nworking_dir = "/workspaces/repo"\n' >>"$T/$A/sbxctr.toml"
+  run -0 sbx "$A" up
+  [[ $output == *"$A.agent Ready for exec, over SSH"*'x Provisioned'* ]] || { echo "$output" >&2; return 1; }
+  has_isolation "$A.agent" microvm
+
+  vm() { sbx "$A" exec "$@"; }
+  [ "$(vm cat /home/vscode/provisioned </dev/null)" = nothing ]
+  # words, variables, and the folder
+  [ "$(vm printf '%s|' "a'b" '' '$HOME;x' 'two  blanks' </dev/null)" = "a'b||\$HOME;x|two  blanks|" ]
+  [ "$(vm sh -c 'echo "$PATH $QUOTED $X_TOKEN"; pwd' </dev/null)" = '/opt/own:/usr/local/bin:/usr/bin:/bin a "b" \ c nothing'$'\n/workspaces/repo' ]
+  [[ $(vm env </dev/null) == *HTTPS_PROXY=http://*:3128* ]]
+  [ "$(vm curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL" </dev/null)" = 200 ]
+  # input, the exit code, and two at once
+  [ "$(vm cat <<<piped)" = piped ]
+  run -7 vm sh -c 'exit 7' </dev/null
+  vm sleep 4 </dev/null 3>&- &
+  local first=$! start=$SECONDS
+  [ "$(vm echo second </dev/null)" = second ]
+  [ $((SECONDS - start)) -lt 4 ]
+  wait "$first"
+  # a terminal with its size
+  run -5 script -qec "cd '$T/$A' && stty rows 40 cols 133 && '$SBXCTR' exec sh -c 'stty size; test -t 0 && echo terminal; exit 5'" /dev/null </dev/null
+  [[ $output == *'40 133'*terminal* ]] || { echo "$output" >&2; return 1; }
+
+  # a stop keeps the host key, and nothing of it is on the host
+  local key=$T/$A/sbx-local/.ssh
+  [ "$(stat -c %a "$key" "$key/id_ed25519" | paste -sd' ')" = '700 600' ]
+  cp "$key/known_hosts" "$T/first"
+  sbx "$A" stop
+  sbx "$A" start
+  vm true </dev/null
+  cmp "$key/known_hosts" "$T/first"
+  [ "$(find "$key" -type f -printf '%f\n' | sort | paste -sd' ')" = 'id_ed25519 id_ed25519.pub known_hosts' ]
+}
+
+@test "AD-110 only the login key of the project opens an agent, and each has its own host key" {
+  settings microvm container
+  ssh_image
+  sbx "$A" up
+  sbx "$B" up
+  sbx "$A" exec true </dev/null
+  sbx "$B" exec true </dev/null
+  local a=$T/$A/sbx-local/.ssh b=$T/$B/sbx-local/.ssh pid address
+  [ "$(cut -d' ' -f3 "$a/known_hosts")" != "$(cut -d' ' -f3 "$b/known_hosts")" ]
+  # the key of the other project, and a password
+  pid=$(podman inspect --format '{{.State.Pid}}' "$B.agent") address=$(address "$B.agent" "$B.agent")
+  login() { timeout 15 podman unshare nsenter --net --target "$pid" -- ssh -F none -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes "$@" "vscode@$address" true 2>&1; }
+  login -i "$b/id_ed25519"
+  run -255 login -i "$a/id_ed25519"
+  [[ $output == *'Permission denied (publickey)'* ]] || { echo "$output" >&2; return 1; }
+  # no other agent and no program of the host reaches the port
+  run sbx "$A" exec bash -c ": <'/dev/tcp/$address/2222'" </dev/null
+  [ "$status" -ne 0 ]
+  run ! timeout 4 bash -c ": <'/dev/tcp/$address/2222'"
+  # a container with another isolation never starts sshd
+  sed -i 's/^isolation = "microvm"/isolation = "container"/' "$T/xdg/sbxctr/config.toml"
+  sbx "$A" up
+  run ! podman exec "$A.agent" bash -c ': </dev/tcp/127.0.0.1/2222'
+  run podman exec "$A.agent" ls /var/tmp
+  [[ $output != *sbxctr* ]]
 }

@@ -18,6 +18,7 @@ use crate::network::{Addresses, PROXY_PORT, mac};
 use crate::pm::RELATIVE;
 use crate::proxy::ProxyFiles;
 use crate::shared::{self, not_renewed};
+use crate::ssh::image_has_sshd;
 use crate::sys::{self, env, re, real};
 use crate::ui::Kind;
 
@@ -632,6 +633,10 @@ impl App {
         binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
         let isolation = self.isolation(AGENT)?;
+        let sshd = !isolation.has_exec() && image_has_sshd(&image)?;
+        if sshd {
+            binds.push(self.login_bind());
+        }
         let mut env = agent_env(&at.proxy.to_string());
         if !isolation.changes_env() {
             env.extend(c.env());
@@ -660,7 +665,7 @@ impl App {
             health: None,
             command: match isolation.has_exec() {
                 true => ["sleep", "infinity"].map(String::from).to_vec(),
-                false => self.shell_command()?,
+                false => self.shell_command(sshd)?,
             },
             late: match !isolation.has_exec() && self.sets_relative_worktrees() {
                 true => vec![RELATIVE.into()],
@@ -1014,6 +1019,9 @@ impl App {
         // both images first, so that a failed pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY))?;
         let agent = self.ready_image(self.image_of(AGENT))?;
+        if !self.isolation(AGENT)?.has_exec() && image_has_sshd(&agent)? {
+            self.ready_login_key()?;
+        }
         let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files, c)?;
         let allowed = self.rt.allow_proxy_restart;
         let renew = !shared || allowed || self.ask_renewal(&proxy, files)?;

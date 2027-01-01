@@ -10,11 +10,12 @@ use std::process::{Command, Stdio};
 use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
 use crate::container::AGENT;
-use crate::error::{Result, fail, fail_hint, usage_hint};
+use crate::error::{Result, fail, fail_hint, reason, usage_hint};
 use crate::images::SERVICES;
 use crate::isolation::isolation_of;
 use crate::mounts::{AGENT_HOME, mount_entry};
 use crate::shared;
+use crate::ssh::container_has_sshd;
 use crate::sys::{self, normalize, overlaps, re, sh_word, within};
 use crate::ui::out;
 
@@ -185,11 +186,19 @@ impl App {
         self.warn_ca();
         let ctr = self.service_container(service)?;
         // without such a container, podman exec says so
+        let tty = sys::stdin_is_tty() && std::io::IsTerminal::is_terminal(&std::io::stdout());
         if isolation_of(&ctr).is_ok_and(|i| !i.has_exec()) {
+            if service == AGENT && container_has_sshd(&ctr)? {
+                let e = self.exec_over_ssh(&ctr, words, tty)?.exec();
+                return Err(fail(format!("cannot run podman: {}", reason(&e))));
+            }
             return Err(fail_hint(
                 format!("{ctr} runs in a microVM, which has no exec"),
                 match service {
-                    "agent" => format!("run '{} attach' to open its one terminal", prog()),
+                    "agent" => format!(
+                        "run '{} attach' to open its one terminal; with sshd in the image, exec works too",
+                        prog()
+                    ),
                     _ => format!(
                         "see 'podman logs {ctr}', or copy its log with '{} keep --service proxy /tmp/log'",
                         prog()
@@ -199,7 +208,7 @@ impl App {
         }
         let mut c = Command::new("podman");
         c.args(["exec", "-i"]);
-        if sys::stdin_is_tty() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        if tty {
             c.arg("-t");
         }
         c.arg(ctr);
@@ -207,10 +216,7 @@ impl App {
             c.arg("bash");
         }
         let e = c.args(words).exec();
-        Err(fail(format!(
-            "cannot run podman: {}",
-            crate::error::reason(&e)
-        )))
+        Err(fail(format!("cannot run podman: {}", reason(&e))))
     }
 
     /// EX-10: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
@@ -245,10 +251,7 @@ impl App {
         let mut c = Command::new("podman");
         c.args(["attach", "--detach-keys=ctrl-p,ctrl-q", &ctr]);
         let e = c.exec();
-        Err(fail(format!(
-            "cannot run podman: {}",
-            crate::error::reason(&e)
-        )))
+        Err(fail(format!("cannot run podman: {}", reason(&e))))
     }
 
     /// KP-07, KP-08: whether container `ctr` runs; fails if it is missing or a
