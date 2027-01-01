@@ -862,6 +862,7 @@ Project:
   init           create a project folder (--here: use the current folder)
   update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
+  attach         open the terminal of an agent in a microVM
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
 

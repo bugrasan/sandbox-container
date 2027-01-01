@@ -53,6 +53,7 @@ Project:
   init           create a project folder (--here: use the current folder)
   update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
+  attach         open the terminal of an agent in a microVM
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
 
@@ -202,7 +203,7 @@ EOF
 
 @test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update exec keep doctor completion install config cf pm podman dk docker \
+  for w in help init update exec attach keep doctor completion install config cf pm podman dk docker \
     up ps stop start down proxy-restart; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }

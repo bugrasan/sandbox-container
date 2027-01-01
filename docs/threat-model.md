@@ -76,14 +76,18 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B4 | Tampering: names that the agent chose send escape sequences to the host terminal | Mitigate: messages and status lines print `?` for a control character | WS-04 |
 | All | Elevation of privilege: Linux capabilities in the agent | Mitigate: all capabilities dropped and `no-new-privileges`, for both containers | IV-01 |
 | All | Elevation of privilege: Podman makes a container without a setting that was asked for, for example through `containers.conf` or a changed default | Mitigate: `sbxctr` compares `podman inspect` with its settings, also the mounts, before the container gets its name and can start | IV-02 |
-| All | Elevation of privilege: a container runs with less isolation than the user asked for, because the runtime is missing or Podman ignores it | Mitigate: `up` and `start` stop without the runtime; `sbxctr` compares the runtime in `podman inspect` before the first start, and looks at the program of the main process after each start; a wrong value in the config is an error, never the default | IS-01 to IS-05, AD-106 |
+| All | Elevation of privilege: a container runs with less isolation than the user asked for, because the runtime is missing or Podman ignores it | Mitigate: `up` and `start` stop without the runtime; `sbxctr` compares the runtime in `podman inspect` before the first start, and looks at the main process after each start; a wrong value in the config is an error, never the default | IS-01 to IS-05, AD-106 |
+| B2 | Elevation of privilege: a way out of a proxy in a microVM gives the rights of the host user, as this proxy has the user ID of the one who can open `/dev/kvm` | Accept: the VM is between them. The process of the VM has no capabilities, sees only the read-only root of the container and its mounts, and is in the networks of the proxy only | IS-08, AD-107 |
+| B2 | Information disclosure: `passt`, which gives a microVM its network card, opens a way to the host or to other networks | Mitigate: it runs in the network namespace of the container, without the way to the host that it has by default (`--no-map-gw` of `crun`); a live test checks the host, the internet, and the other agents for each pair | AD-107, `tests/live/isolation.bats` |
+| All | Elevation of privilege: an agent in a microVM gets root in the VM, where `no-new-privileges` and the empty set of capabilities do not apply | Accept: it is root of its own VM only; on the host, the process of the VM keeps the walls of IV-01 | AD-107 |
+| B4 | Information disclosure: the terminal of an agent in a microVM is written to the journal of the host | Mitigate: this container has no log | IS-08 |
 | B5 | Denial of service: a new agent interrupts the others, as a shared proxy in gVisor must be made new for it | Accept: only you can start one, and `up` asks first | SP-13 |
 | B2 | Elevation of privilege: a way out of the proxy, which the agent can talk to | Mitigate: no capabilities, a read-only root, and a UID that has no rights on the host. Accept: the rest needs a bug of TM-05 | IV-01 |
 | All | Denial of service inside the container (CPU, disk, a fetch that fails) | Accept | – |
 
 ## TM-05 – Out of scope (trusted by assumption)
 
-- you, the host, the kernel, and the container runtime; container escapes through their bugs. With `isolation = "gvisor"`, a way out needs a bug in gVisor, and then one in the few functions of the kernel that it uses (AD-106)
+- you, the host, the kernel, and the container runtime; container escapes through their bugs. With `isolation = "gvisor"`, a way out needs a bug in gVisor, and then one in the few functions of the kernel that it uses (AD-106). With `isolation = "microvm"`, it needs a bug in the kernel of the VM for more rights there, and then one in KVM, `libkrun`, or `passt` (AD-107)
 - the rules in your own `squid_file`
 - setups you build by hand on the host, for example symlinks inside a `.git` folder, or `git-new-workdir` copies
 - the sources you choose: `repo` and `branch` of `cred install`, GHCR, and the base images

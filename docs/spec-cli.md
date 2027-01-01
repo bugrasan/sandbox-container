@@ -475,6 +475,11 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - a container that is not running yields the podman error and its status; the script adds no message
 - EX-10 It warns when the CA expires soon (CF-81)
 - EX-09 No config key is read except `[project] name` (EX-05) and `runtime`-independent behavior: `exec` always uses `podman`, whatever the `runtime` key says
+- EX-10 `attach` opens the one terminal of an agent in a microVM (AD-107): it replaces itself with `podman attach --detach-keys=ctrl-p,ctrl-q <name>.agent`, after the hint `press Ctrl-P, then Ctrl-Q, to leave; the agent goes on. 'herdr' opens more windows`
+  - without a running agent: `container <name>.agent does not run`, with the hint `run '<RUN> up'`
+  - an agent with another isolation: `<name>.agent does not run in a microVM, so it has no terminal of its own`, with the hint `run '<RUN> exec' to open a shell`
+  - stdin or stdout is no terminal: `attach needs a terminal`; each exit 1
+  - `up` and `start` end with the hint `run '<RUN> attach' to open the terminal of the agent` for such an agent
 
 ## KP – `keep` (AD-87)
 
@@ -693,6 +698,9 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | a tool is `Missing` or `Outdated` | `install <tool> with the package manager of your system`, with `<version> or later` after the tool when it has a minimum |
   | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
   | `runsc  Missing` (only with `isolation = "gvisor"`) | `install gVisor, with runsc in /usr/local/bin` |
+  | `krun  Missing` (the last three only with `isolation = "microvm"`) | `install crun with libkrun, as krun in /usr/local/bin`; without libkrun: `build crun with libkrun, or install a package that has it`; before 1.31: `install crun 1.31 or later, built with libkrun` |
+  | `/dev/kvm  Missing` | `turn on virtualization, and make your user the owner with a udev rule (INSTRUCTIONS.md, "microVM")` |
+  | `/usr/bin/passt  Missing` | `install passt with the package manager of your system` |
   | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |
   | `XDG_RUNTIME_DIR  Missing  not set` | `log in as this user, not with su or sudo` |
 

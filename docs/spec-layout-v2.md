@@ -171,15 +171,30 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 ### Isolation (IS, AD-106)
 
-- IS-01 `isolation` in `[agent]` and `[proxy]` is `container` (default) or `gvisor`. Another value, or one of a wrong type, stops `up`, `start`, `proxy-restart`, and `config validate`, exit 1; it never counts as `container`. Another value than `container` on macOS is an error: `[<service>] isolation = "<value>" works on Linux only`
-- IS-02 With `gvisor`, `up`, `start`, and `proxy-restart` ask `podman --runtime=runsc info` before any change; without the runtime: `podman does not find runsc, which isolation = "gvisor" needs`, exit 1
-- IS-03 Podman makes the container with `--runtime=runsc`. Each start and restart by `sbxctr` has `--runtime-flag=ignore-cgroups` and `--runtime-flag=overlay2=none`; Podman does not store them, so the container has `--restart=no`
-- IS-04 The runtime in `podman inspect` is one of the walls of IV-02. After each start, `/proc/<pid>/exe` of the main process must be the program of gVisor; else the container is stopped: `<container> does not run in gvisor; it is stopped`, exit 1
+- IS-01 `isolation` in `[agent]` and `[proxy]` is `container` (default), `gvisor`, or `microvm`. Another value, or one of a wrong type, stops `up`, `start`, `proxy-restart`, and `config validate`, exit 1; it never counts as `container`. Another value than `container` on macOS is an error: `[<service>] isolation = "<value>" works on Linux only`
+- IS-02 `up`, `start`, `proxy-restart`, and `cred disable` (only for the proxy) check before any change what the isolation needs: `<name>, which isolation = "<value>" needs, cannot be used: <reason>`, exit 1; `doctor` shows the same as `<name>  Missing  needed for isolation = "<value>"; <reason>`
+  - `gvisor`: `runsc`, and `microvm`: `krun`, as `podman --runtime=<name> info` finds it; `krun` must have `+LIBKRUN` in its version, and be `crun` 1.31 or later: older ones ignore the size and `passt`, give the VM a way to the host (until 1.28), or open files at fixed paths of the root file system, which the agent can write (until 1.30)
+  - `microvm` also: `/dev/kvm`, which opens for reading and writing, but not only through a group of the user, as a container has none of them, and the file `/usr/bin/passt`, which `crun` calls with this path
+- IS-03 gVisor: Podman makes the container with `--runtime=runsc`. Each start and restart by `sbxctr` has `--runtime-flag=ignore-cgroups` and `--runtime-flag=overlay2=none`; Podman does not store them, so the container has `--restart=no`
+- IS-04 The runtime in `podman inspect` is one of the walls of IV-02. After each start, `/proc/<pid>/exe` of the main process must be the program of gVisor, or the process must have an open `anon_inode:kvm-vm` in `/proc/<pid>/fd` within 3 seconds for a microVM; else the container is stopped: `<container> does not run in <value>; it is stopped`, exit 1
   - any other error after the start, also a signal, stops the container too
   - `up` and `start` prove a container that runs already in the same way. One start has no proof of its own: the one that gives the other agents a proxy again after Ctrl-C
 - IS-05 `start` refuses a container that was made with another isolation than the settings say: `[<service>] isolation has changed since <container> was made`, with the hint `run '<RUN> up'`, exit 1
-- IS-06 An agent in gVisor gets the variables of the enabled credentials when it is made, as `podman update` cannot change them; they are part of its settings (CT-03). `start` and `cred provision` stop when they differ: the hint names `up`
+- IS-06 An agent in gVisor or in a microVM gets the variables of the enabled credentials when it is made, as `podman update` cannot change them; they are part of its settings (CT-03). `start` and `cred provision` stop when they differ: the hint names `up`
 - IS-07 `keep` refuses a container in gVisor that runs: `podman cannot copy files out of <container> while it runs, as it is in gVisor`; the hint names `stop` for the agent, `/workspaces` for its files in `/tmp`, which can be in memory, and `podman logs` for a proxy
+- IS-08 microVM (AD-107): Podman makes the container with `--runtime=krun` and the annotations `krun.cpus`, `krun.ram_mib`, and `krun.use_passt=1`
+  - `vm_cpus` (1 to 64) and `vm_memory` (MiB, 256 to 1048576) of the section; another value: `[<service>] <key> '<value>' is invalid`. They are part of the settings of a container only in a microVM
+  - the proxy has `--userns=keep-id:uid=13,gid=13`, as only the host user can open `/dev/kvm`, and `--stop-signal=INT`. Its volume is `<proxy>.credentials-vm`, with `uid=0,gid=0`; `up` and `proxy-restart` remove the volume of the other kind when the new proxy has its credentials; a failure is a warning
+  - the agent has `--interactive --tty --log-driver=none --stop-signal=KILL`
+- IS-09 The proxy in a microVM has no health command. After its start, a container with the same image, without rights, in the network `<proxy>` that only the proxy uses, sends `GET / HTTP/1.0` to port 3128 until Squid answers, at most `proxy_timeout` seconds. An open port is no answer, as `passt` opens it before
+- IS-10 The main process of an agent in a microVM is `bash -c <start script> sbxctr on|off [<key> <value>]... [relative]`: it runs `git config --global` for each pair, `--unset-all` with an empty value, and then `exec bash -l`
+  - the pairs are `user.name` and `user.email` of `git_author`; none when a Git config is mounted (WS-08). They are part of the settings, so another value makes the agent new
+  - the word before the pairs is `relative_worktrees`, a part of the settings too. One more word at the end, `relative`, stands for Git 2.48 or later on the host; it is no part of the settings, so that another Git on the host does not make the agent new. With `on` and `relative`, the script sets `worktree.useRelativePaths` in each repo of `/workspaces` (WS-04)
+  - for a repo that came after the start of the VM, or when the agent was made without `relative`, `up` warns with the command for the host
+- IS-11 Without `exec` (microVM):
+  - `exec`: `<container> runs in a microVM, which has no exec`; the hint names `attach`, for a proxy `podman logs` and `keep`
+  - `acceptance.sh` ends with `<container> runs in a microVM, which has no exec for the tests`. With only the proxy in a microVM it runs: it reads the open hosts and the log with `podman cp`, and skips AT-22
+  - `cred provision`: an error; `up` and `start` warn for each credential with a script
 
 
 ## IV – walls (D20, AD-97)

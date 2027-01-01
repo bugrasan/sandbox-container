@@ -73,7 +73,9 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 | `git_app_email` | agent | user, project | empty | git author email when `git_author` is app |
 | `image` | agent, proxy | user, project | the published image | image of the service |
 | `pull_policy` | agent, proxy | user, project | `missing` | when `up` pulls the image: always, never, missing, daily, weekly, every_<d> |
-| `isolation` | agent, proxy | user, project | `container` | what separates the service from the host: `container`, or `gvisor` (AD-106); in `config keys`, the row of `[agent]` comes before `mode`, that of `[proxy]` after the images |
+| `isolation` | agent, proxy | user, project | `container` | what separates the service from the host: `container`, `gvisor` (AD-106), or `microvm` (AD-107); in `config keys`, the row of `[agent]` comes before `mode`, that of `[proxy]` after the images |
+| `vm_memory` | agent, proxy | user, project | agent `4096`, proxy `512` | MiB of memory of the microVM; after `isolation` in each section |
+| `vm_cpus` | agent, proxy | user, project | agent `2`, proxy `1` | CPUs of the microVM |
 | `mode` | proxy | user, project | `shared` | `shared`: one proxy for all projects, with the settings of the user file; `dedicated`: one for this project (AD-103) |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | proxy | user, project | empty | list of the hosts that the agent may reach, besides those of the enabled credential files (AD-99, AD-104) |
@@ -103,7 +105,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `runtime` → `SBXCTR_RUNTIME`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
-  - `pull_policy` → `SBXCTR_AGENT_PULL_POLICY`, `SBXCTR_PROXY_PULL_POLICY`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `isolation` → `SBXCTR_AGENT_ISOLATION`, `SBXCTR_PROXY_ISOLATION`; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
+  - `pull_policy` → `SBXCTR_AGENT_PULL_POLICY`, `SBXCTR_PROXY_PULL_POLICY`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `isolation` → `SBXCTR_AGENT_ISOLATION`, `SBXCTR_PROXY_ISOLATION`, and `vm_memory` and `vm_cpus` likewise; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
   - `name` and the lists `mounts` and `allowed_hosts` have no env name: an exported name would apply to every project, but it belongs to exactly one (WS-07 of `docs/spec-layout-v2.md`); `config keys` prints `env:       none` for them
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 

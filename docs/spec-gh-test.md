@@ -106,7 +106,7 @@ Linux podman cells:
 - Homebrew on Linux: installed when `brew` is missing; then `brew install podman` (latest; Ubuntu ships an older one)
   - the reason: podman publishes no official `.deb`, and Ubuntu 26.04 ships podman 5.7.0 while upstream is at 6.x; the tests need the latest podman (`docs/arch-decisions.md`, AD-42)
 - the Homebrew `bin` folder is put first on `PATH` for later steps (`$GITHUB_PATH`); this happens only on podman and macOS cells
-- amd64 only: gVisor, release 20261230.0, checked against the SHA-512 in the script, as `runsc` and `gvisor-bin/` in `/usr/local/bin`, for `tests/live/isolation.bats` (AD-106). On arm64 these tests are exempt and show as skipped; on amd64, a missing `runsc` fails them
+- amd64 only: gVisor, release 20261230.0, checked against the SHA-512 in the script, as `runsc` and `gvisor-bin/` in `/usr/local/bin`, for `tests/live/isolation.bats` (AD-106). On arm64 these tests are exempt and show as skipped; on amd64, a missing `runsc` fails them. Its tests with a microVM (AD-107) are exempt in all cells, as the `crun` of Homebrew is built without libkrun; the development host runs them
 - rootless setup:
   - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` when the key exists (Ubuntu limits user namespaces for binaries without a profile)
   - subordinate IDs for the runner user in `/etc/subuid` and `/etc/subgid` when missing

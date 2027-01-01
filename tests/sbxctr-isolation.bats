@@ -88,7 +88,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
     for cmd in up start proxy-restart; do
       : >"$STUB_LOG"
       run -1 --separate-stderr "$SCRIPT" "$cmd"
-      assert_error_hint "[agent] isolation is '$value'" 'use "container" or "gvisor"'
+      assert_error_hint "[agent] isolation is '$value'" 'use "container", "gvisor", or "microvm"'
       no_change
     done
   done
@@ -114,7 +114,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   for cmd in up start; do
     : >"$STUB_LOG"
     run -1 --separate-stderr "$SCRIPT" "$cmd"
-    [[ $stderr == *'error: podman does not find runsc, which isolation = "gvisor" needs'* ]]
+    [[ $stderr == *'error: runsc, which isolation = "gvisor" needs, cannot be used: podman does not find it'* ]]
     no_change
   done
   run "$SCRIPT" doctor
@@ -295,7 +295,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   no_change
   def two
   run -1 --separate-stderr "$SCRIPT" cred provision
-  [[ $stderr == *'the variables of demo.agent are not those of the enabled credentials, and gVisor cannot change them'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *'the variables of demo.agent are not those of the enabled credentials, and cannot change with isolation = "gvisor"'* ]] || { echo "$stderr" >&2; return 1; }
   "$SCRIPT" up
   args demo.agent | grep -qx -- --env=X_TOKEN=two
   log_lacks 'podman update'

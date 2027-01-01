@@ -73,8 +73,9 @@ const fn key(
 }
 
 const IMAGE: &str = "image of the service";
-const ISOLATION: &str =
-    "what separates the service from the host: container, or gvisor (needs runsc; Linux only)";
+const ISOLATION: &str = "what separates the service from the host: container, gvisor (needs runsc), or microvm (needs krun and KVM); the last two on Linux only";
+const VM_MEMORY: &str = "MiB of memory of the microVM, with isolation = \"microvm\"";
+const VM_CPUS: &str = "CPUs of the microVM, with isolation = \"microvm\"";
 const PULL: &str = "when up pulls the image: always, never, missing, daily, weekly, every_<d>";
 
 /// The key table (S13.2) in table order; a key of several sections has one row
@@ -181,6 +182,8 @@ pub const KEYS: &[Key] = {
             IMAGE,
         ),
         key("isolation", Both, "agent", "container", ISOLATION),
+        key("vm_memory", Both, "agent", "4096", VM_MEMORY),
+        key("vm_cpus", Both, "agent", "2", VM_CPUS),
         key(
             "mode",
             Both,
@@ -196,6 +199,8 @@ pub const KEYS: &[Key] = {
             IMAGE,
         ),
         key("isolation", Both, "proxy", "container", ISOLATION),
+        key("vm_memory", Both, "proxy", "512", VM_MEMORY),
+        key("vm_cpus", Both, "proxy", "1", VM_CPUS),
         key("pull_policy", Both, "agent", "missing", PULL),
         key("pull_policy", Both, "proxy", "missing", PULL),
         key(
@@ -320,7 +325,7 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "pull_policy" | "working_dir" | "mode" | "isolation" => {
+            "pull_policy" | "working_dir" | "mode" | "isolation" | "vm_memory" | "vm_cpus" => {
                 Some(format!("SBXCTR_{sec}_{name}"))
             }
             "folder" | "age_file" | "age_identity" | "repo" | "branch" => {

@@ -23,7 +23,7 @@ _sbxctr_pick() {
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update exec keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version'
+    _sbxctr_R='init update exec attach keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -94,7 +94,7 @@ _sbxctr_pick() {
       _sbxctr_opt --console
       _sbxctr_opt --help ;;
     up) _sbxctr_K=words; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    doctor) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    doctor|attach) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     ps|stop|start|proxy-restart)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
@@ -151,7 +151,7 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update exec keep completion install doctor help dk docker config cf cred credential pm podman up ps stop start down proxy-restart'
+        _sbxctr_R='init update exec attach keep completion install doctor help dk docker config cf cred credential pm podman up ps stop start down proxy-restart'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;

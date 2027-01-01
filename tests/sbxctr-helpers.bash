@@ -426,6 +426,9 @@ assert_tty_columns() {
 #   STUB_NET            the same for podman network inspect
 #   STUB_RUNTIME        the runtime of each new container, whatever was asked for
 #   STUB_NO_RUNTIME     words: runtimes that podman does not find
+#   STUB_LIBKRUN        empty: krun was built without libkrun
+#   STUB_KRUN_VERSION   its version, default 1.32
+#   STUB_PROBE_RC       124: a proxy in a microVM does not answer
 #   STUB_PID            the process of a running container; $SBXCTR_ROOT/proc/<pid>
 #                       proves its runtime
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
@@ -603,11 +606,11 @@ case $sub in
           d=${d%/}
           [ ! -e "$d" ] || ! grep -q -- "--label=${last#--filter=label=} " "$d/args" || echo "${d##*/vol.}"
         done ;;
-      rm) rm -r "$v" ;;
+      rm) ! failing volume:rm || fail 'stub: volume rm failed'; rm -r "$v" ;;
       import)
         [ -d "$v" ] || fail "no such volume $2"
         # Podman says nothing when the volume is not mounted
-        [ -e "$ctr/c/${2%.credentials}/running" ] || { cat >/dev/null; exit 0; }
+        [ -e "$ctr/c/${2%.credentials*}/running" ] || { cat >/dev/null; exit 0; }
         tar -xf - -C "$v/files" ;;
       export)
         [ -d "$v" ] || fail "no such volume $last"
@@ -648,6 +651,7 @@ case $sub in
     known
     case $* in
       *'{{.OCIRuntime}}'*) cat "$ctr/c/$last/runtime"; exit 0 ;;
+      *'{{json .Config.Cmd}}'*) sed '1,/^--$/d' "$ctr/c/$last/args" | tail -n +2 | jq -Rnc '[inputs]'; exit 0 ;;
       *'{{.State.Running}}'*) [ -e "$ctr/c/$last/running" ] && echo true || echo false; exit 0 ;;
       *'{{.State.Pid}}'*) [ -e "$ctr/c/$last/running" ] && echo "${STUB_PID:-4242}" || echo 0; exit 0 ;;
     esac
@@ -731,11 +735,14 @@ case $sub in
   restart) known; runsc_flags ;;
   info)
     [[ " ${STUB_NO_RUNTIME-} " != *" $runtime "* ]] || fail "default OCI runtime \"$runtime\" not found: invalid argument"
-    printf '%s|%s version release-20261230.0\nspec: 1.2.1\n' "$runtime" "$runtime" ;;
+    case $runtime in
+      krun) printf 'krun|crun version %s\ncommit: c5854df\n+SYSTEMD %s\n' "${STUB_KRUN_VERSION:-1.32}" "${STUB_LIBKRUN-+LIBKRUN}" ;;
+      *) printf '%s|%s version release-20261230.0\nspec: 1.2.1\n' "$runtime" "$runtime" ;;
+    esac ;;
   stop)
     known
     stub_hold stop
-    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials/files/"*
+    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials"*/files/*
     rm -f "$ctr/c/$last/running" ;;
   rm)
     [[ " $* " != *" --ignore "* ]] || [ -d "$ctr/c/$last" ] || exit 0
@@ -752,6 +759,8 @@ case $sub in
     [ "$word" = healthy ] ;;
   container) [ -d "$ctr/c/$last" ] || exit 1 ;;
   run)
+    # the question to a proxy in a microVM
+    [[ " $* " != *' timeout '*'/dev/tcp/'* ]] || exit "${STUB_PROBE_RC:-0}"
     # Squid names each rule that it reads
     [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
       echo 'Processing: acl credential_host dstdomain -n "/config/credential-hosts"' >&2

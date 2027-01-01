@@ -76,7 +76,9 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `git_author` | `agent` | user, project | `none` | Git identity in the agent: `none`, `host`, or `app` (section 2, "Git identity of the agent") |
 | `git_app_name`, `git_app_email` | `agent` | user, project | empty | Name and email for `git_author = "app"` |
 | `image`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name and pull policy of the service (section 7, "Images") |
-| `isolation` | `agent`, `proxy` | user, project | `container` | What separates the service from the host: `container`, or `gvisor` (section 7, "Isolation with gVisor") |
+| `isolation` | `agent`, `proxy` | user, project | `container` | What separates the service from the host: `container`, `gvisor`, or `microvm` (section 7, "Isolation") |
+| `vm_memory` | `agent`, `proxy` | user, project | agent `4096`, proxy `512` | Memory of a microVM in MiB, 256 to 1048576 |
+| `vm_cpus` | `agent`, `proxy` | user, project | agent `2`, proxy `1` | CPUs of a microVM, 1 to 64 |
 | `mode` | `proxy` | user, project | `shared` | `shared`: one proxy for all projects; `dedicated`: one for this project (section 7, "One proxy for all projects") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | `proxy` | user, project | empty | List of the hosts that the agent may reach, besides those of the enabled credential files (section 9) |
@@ -612,7 +614,7 @@ sbxctr start
 ```
 
 Do not stop the containers for a file in `/tmp` of `proxy`: stopping deletes it.
-An agent in gVisor must be stopped first (section 7, "Isolation with gVisor").
+An agent in gVisor must be stopped first (section 7, "Isolation").
 
 To mount a copy, follow the next steps that `keep` prints for paths in the agent's home folder:
 1. Copy it from `sbx-keep/` to the same path in `mnt-home/`.
@@ -731,10 +733,20 @@ Podman chooses free subnets for all networks. It does not know networks that the
 
 The agent never sees `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
 
-### Isolation with gVisor
+### Isolation
 
-A normal container shares the kernel of the host, so a bug in this kernel can be a way out.
-[gVisor](https://gvisor.dev) puts a second kernel in between, which runs as a process without rights. It needs no virtualization.
+A normal container shares the kernel of the host, so a bug in this kernel can be a way out. Two other kinds of `isolation` put a second kernel in between; both need Linux:
+
+| | `container` | `gvisor` | `microvm` |
+|---|---|---|---|
+| Kernel | that of the host | [gVisor](https://gvisor.dev), a process without rights | a Linux of its own in a small virtual machine |
+| Needs | – | `runsc` | `krun`, KVM, and `passt` |
+| `exec` | yes | yes | **no**: one terminal, with `sbxctr attach` |
+| `keep` from a running agent | yes | no, `stop` first | yes |
+| Shared proxy and a new agent | joins at once | the proxy must be made new | joins at once |
+| Scripts of credential files | yes | yes | no |
+| Changed variables of credential files | at once | the agent is made new | the agent is made new |
+| After a crash | starts again | stays stopped | starts again |
 
 ```toml
 # in the user file, for all projects; [agent] also works in sbxctr.toml
@@ -747,9 +759,12 @@ isolation = "gvisor"
 
 Agent and proxy choose on their own; each combination works. The agent runs code that you do not control, so it gains the most.
 
-It needs Linux and the program `runsc`. Follow the [installation guide](https://gvisor.dev/docs/user_guide/install/), and put `runsc` and the folder `gvisor-bin/` of the release into `/usr/local/bin/`. No setting of Podman is needed. `sbxctr doctor` checks it.
+`sbxctr` never starts a normal container instead: `up` stops before any change when something is missing, and a container that does not really have the isolation is stopped. `sbxctr doctor` checks what your settings need.
+One short helper is always a normal container: it asks a proxy in a microVM whether it is ready, and gets no credential.
 
-`sbxctr` never starts a normal container instead: without `runsc`, `up` stops before any change, and a container that does not really run in gVisor is stopped.
+#### gVisor
+
+It needs the program `runsc`. Follow the [installation guide](https://gvisor.dev/docs/user_guide/install/), and put `runsc` and the folder `gvisor-bin/` of the release into `/usr/local/bin/`. No setting of Podman is needed.
 
 What is different in gVisor:
 
@@ -760,6 +775,38 @@ What is different in gVisor:
 - Programs that need special features of the kernel can fail, and programs that open many files are slower
 
 The limits for variables and `keep` are to be looked at again ([issue #125](https://github.com/bugrasan/sandbox-container/issues/125)).
+
+#### microVM
+
+```toml
+[agent]
+isolation = "microvm"
+vm_memory = "4096"    # MiB, the default
+vm_cpus = "2"
+```
+
+It needs:
+
+- `crun` 1.31 or later built with libkrun, under the name `krun`, for example in `/usr/local/bin/`. Fedora has the package `crun-krun`; the `crun` of Homebrew and that of Debian 13 are built without libkrun
+- `/dev/kvm`, which belongs to your user, for example through the udev rule `KERNEL=="kvm", OWNER="<you>"` in `/etc/udev/rules.d/`. The group `kvm` is not enough, as a container gets none of your groups, and a permission set with `setfacl` is lost again
+- `/usr/bin/passt`
+
+**An agent in a microVM has one terminal**, a login shell that runs from the start:
+
+```bash
+sbxctr up
+sbxctr attach      # Ctrl-P, then Ctrl-Q leaves it; the shell and its programs go on
+```
+
+- `herdr` opens more windows in it. Start it from the shell
+- `exit` ends the shell and with it the VM, which then starts again with a new shell
+- `exec` and `cred provision` stop with an error, as `crun` has no `exec` for a microVM. Scripts of credential files do not run; `up` names them
+- The Git identity and relative worktrees are set when the VM starts. For a repo that you clone later, `up` prints the command to run on the host, or use `stop` and `start`
+- Another identity, or another variable of a credential file, makes the agent new: the files that are only inside it are lost
+- `stop` and `down` end the VM at once, like switching off a computer. Save your work before
+- Nothing of the terminal is in `podman logs`
+
+A proxy in a microVM writes its requests only to a file. Copy it with `sbxctr keep --service proxy /tmp/log`. The folder holds 16 MB; when it is full, later requests are missing until the proxy starts again.
 
 ### Images
 
@@ -947,6 +994,7 @@ sbxctr exec --service agent -- ls -l     # -- ends the options
 - Options end at the first operand or at `--`, so `--service` after the command belongs to the command
 - `exec` runs `podman exec -i[t] <container> <command>`; it adds `-t` only when stdin and stdout are terminals
 - It always uses `podman`, whatever `runtime` says
+- An agent in a microVM has no `exec`: `sbxctr attach` opens its one terminal (section 7, "Isolation")
 - It stops when the containers belong to another project folder with the same name (section 2, "Project names must be unique on a machine")
 - The exit status is the one of the command; a container that is not running gives the Podman error
 
@@ -1325,6 +1373,7 @@ swap: no swap
 - `git` older than 2.48 gives a warning, not a failure: relative worktrees need 2.48 or later
 - Required on Linux: `systemctl` and `XDG_RUNTIME_DIR`
 - Required with `isolation = "gvisor"`: `runsc`, where Podman finds it
+- Required with `isolation = "microvm"`: `krun` with libkrun, where Podman finds it, `/dev/kvm`, and `/usr/bin/passt`
 - Required on macOS: a running Podman machine
 - Optional: `shellcheck`, `bats`, and `timeout` (GNU coreutils 9), all for the tests of this repository
 - Info only: swap encryption; swap can write memory to disk

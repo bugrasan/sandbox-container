@@ -61,6 +61,7 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
         Cmd::Init(a) => app.init(a),
         Cmd::Update(a) => app.update(a),
         Cmd::Exec(a) => app.exec(a, words),
+        Cmd::Attach(_) => app.attach(),
         Cmd::Keep(a) => app.keep(a),
         Cmd::Completion(a) => app.completion(a),
         Cmd::Install(a) => app.install(a),

@@ -15,6 +15,25 @@ fi
 project=$SBXI_ROOT
 working_dir=${SBX_WORKING_DIR:-}
 agent() { podman exec "$SBXI_NAME.agent" "$@"; }
+# A microVM (AD-107) has no exec: these tests need it in the agent, and take other
+# ways to the proxy
+in_vm() { [ "$(podman inspect --format '{{.OCIRuntime}}' "$1" 2>/dev/null)" = krun ]; }
+if in_vm "$SBXI_NAME.agent"; then
+  echo "acceptance.sh: $SBXI_NAME.agent runs in a microVM, which has no exec for the tests" >&2
+  exit 1
+fi
+proxy_exec=yes
+! in_vm "$SBXI_PROXY" || proxy_exec=no
+# The open hosts and the log of the proxy. In a microVM, Squid cannot write its log
+# to the output of the container, only to the file
+open_hosts() {
+  if [ "$proxy_exec" = yes ]; then podman exec "$SBXI_PROXY" cat /config/allowed-hosts
+  else podman cp "$SBXI_PROXY:/config/allowed-hosts" - | tar -xO; fi
+}
+proxy_log() {
+  if [ "$proxy_exec" = yes ]; then podman logs "$SBXI_PROXY"
+  else podman cp "$SBXI_PROXY:/tmp/log/access.log" - | tar -xO; fi
+}
 
 fail=0
 check() { # name, expected, actual
@@ -29,7 +48,7 @@ refused() { case $(c "$@") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
 
 # AT-01 and AT-16 need an open host; without this one, nothing else is asked (AD-104)
 open=no at01='' way=''
-if podman exec "$SBXI_PROXY" grep -qxE '(api)?\.github\.com' /config/allowed-hosts 2>/dev/null; then
+if open_hosts 2>/dev/null | grep -qxE '(api)?\.github\.com'; then
   open=yes
   headers=$(agent curl -s -o /dev/null -D - --suppress-connect-headers --connect-timeout 6 --max-time 15 https://api.github.com | tr -d '\r')
   at01=$(awk '/^HTTP\// { s = $2 } END { print s }' <<< "$headers")
@@ -46,8 +65,8 @@ check AT-01-issuer "sbxctr CA" "$(agent curl -sv -o /dev/null --max-time 15 http
 # squid.conf refuses an allowed name that resolves to a private address, so a
 # failure shows the addresses the proxy gets and what it logged
 if [ "$open" = yes ] && [ "$way" != 200 ]; then
-  echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
-  podman logs "$SBXI_PROXY" 2>&1 | grep -F 'api.github.com' | tail -n 6 | sed 's/^/INFO AT-01: proxy log: /'
+  [ "$proxy_exec" = no ] || echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
+  proxy_log 2>&1 | grep -F 'api.github.com' | tail -n 6 | sed 's/^/INFO AT-01: proxy log: /'
 fi
 check AT-02 yes "$(refused https://example.com)"
 check AT-03 403/000 "$(c http://github.com:22/)"
@@ -77,7 +96,7 @@ check AT-10-all "" "$(grep -E '^(ALL_PROXY|all_proxy|FTP_PROXY|ftp_proxy)=.+' <<
 check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
 # Only the lines of this agent
-logs=$(podman logs "$SBXI_PROXY" 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
+logs=$(proxy_log 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
 [ "$open" = no ] || check AT-16-request yes "$(grep -q "/$at01 .* GET https://api.github.com/" <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q '/403 .* GET https://example.com/' <<< "$logs" && echo yes || echo no)"
 
@@ -91,7 +110,11 @@ agent rm -f "$f"
 # AT-21, AT-22: Squid shows the agent no requests of others, and the proxy passes
 # no packets from one network to another
 check AT-21 403 "$(c --noproxy '*' "http://$proxy_ip:3128/squid-internal-mgr/active_requests" | cut -d/ -f1)"
-check AT-22 0 "$(podman exec "$SBXI_PROXY" cat /proc/sys/net/ipv4/ip_forward 2>&1)"
+if [ "$proxy_exec" = yes ]; then
+  check AT-22 0 "$(podman exec "$SBXI_PROXY" cat /proc/sys/net/ipv4/ip_forward 2>&1)"
+else
+  echo "SKIP AT-22: the proxy runs in a microVM, which has no exec"
+fi
 # AT-23: the agent reaches no other project on its proxy, neither directly nor
 # through Squid
 others=0
