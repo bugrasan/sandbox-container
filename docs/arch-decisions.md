@@ -2009,6 +2009,34 @@ Consequences:
 - `stop` and `start` keep the connection to the shared proxy, `down` ends it
 - `tests/live/isolation.bats` checks the three pairs with gVisor; on GitHub only the amd64 cell runs it, as only this one installs `runsc`
 
+## AD-107 – a microVM as a choice for agent and proxy
+
+Context:
+- gVisor (AD-106) still runs on functions of the host kernel. A virtual machine has a Linux of its own, and only KVM is between
+- `crun` with libkrun starts one from a normal image, and Podman drives it like a container. Tested on 2027-01-01 with `crun` 1.32, libkrun 1.19.8, and rootless Podman 6.2.1
+
+Decision:
+- `isolation = "microvm"` for agent and proxy, in each pair with the other two; the checks against a fall back are those of AD-106. The proof is the open virtual machine of the main process, as there is no `exec` to ask inside
+- `crun` has no `exec` for a microVM ([crun #2090](https://github.com/containers/crun/issues/2090)). The main process of the agent is a login shell; the new command `attach` connects to it, and `exec` is an error that names it
+- A short start script sets the Git identity before the shell, as `up` cannot do it later
+- Both use `passt`. Without it, a server on a random port of `127.0.0.1` is not reachable inside the VM: Squid cannot start its helper, and many development tools in the agent fail. The network stays closed with it
+- The agent stops with KILL. TERM, HUP, and QUIT do not arrive, and INT is only a Ctrl-C in its shell. All files that were written were complete in the tests. The shells of a normal agent get a KILL at a stop, too
+- The proxy has `keep-id`, as only the host user can open `/dev/kvm`; so its credentials belong to user 0 of Podman, in a volume with another name
+- `up` asks the proxy from a small container whether it is ready. It waits for an answer, because `passt` opens the port before Squid runs
+
+Rejected:
+- A shell behind a port with `socat`: rejected by the user. `exec` over SSH comes as a pull request of its own ([#91](https://github.com/bugrasan/sandbox-container/issues/91))
+- `podman cp` of a Git config into the VM: the host would edit a file of the agent
+- The sizes of `krun` as the default: 1 GiB is too little for an agent
+
+Consequences:
+- One terminal per agent, which `herdr` can divide; `exit` in it starts the VM again
+- Another Git identity, or another variable of a credential, makes the agent new
+- Scripts of credential files and `sbxctr test` need `exec`, so they do not work with an agent in a microVM
+- A proxy in a microVM has its requests only in `/tmp/log/access.log`, not in `podman logs`
+- The `crun` of Homebrew, which the runners of GitHub use, is built without libkrun, so `tests/live/isolation.bats` checks the five pairs with a microVM on the development host only
+- Linux only
+
 ## AD-108 – `cred install` takes credential files from a Git repository
 
 Context:

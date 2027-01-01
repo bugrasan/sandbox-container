@@ -185,8 +185,9 @@ impl Spec {
                 _ => "--stop-signal=KILL".into(),
             });
             if self.role == AGENT {
-                // its one terminal, for attach
-                o.extend(["--interactive".into(), "--tty".into()]);
+                // its one terminal, for attach. Podman would write all that is on it
+                // to the journal of the host
+                o.extend(["--interactive", "--tty", "--log-driver=none"].map(String::from));
             }
         }
         if !self.memory.is_empty() {

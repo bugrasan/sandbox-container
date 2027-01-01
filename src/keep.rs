@@ -184,7 +184,7 @@ impl App {
         self.check_container_folder()?;
         self.warn_ca();
         let ctr = self.service_container(service)?;
-        if self.runs(&ctr)? && !isolation_of(&ctr)?.has_exec() {
+        if self.there_is(&ctr)? && !isolation_of(&ctr)?.has_exec() {
             return Err(fail_hint(
                 format!("{ctr} runs in a microVM, which has no exec"),
                 match service {
@@ -213,7 +213,7 @@ impl App {
     }
 
     /// Whether there is such a container; else podman says what is missing
-    fn runs(&self, ctr: &str) -> Result<bool> {
+    fn there_is(&self, ctr: &str) -> Result<bool> {
         Ok(sys::capture(podman(["container", "exists", ctr]))?.code == 0)
     }
 

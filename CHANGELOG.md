@@ -23,6 +23,11 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - It needs `runsc` on a Linux host; `doctor` checks it, and `up` never starts a normal container instead
   - A shared proxy in gVisor must be made new for each new agent; `up` asks before it interrupts the others
   - `keep` needs a stopped agent, and changed variables of a credential make the agent new
+- `isolation = "microvm"` in `[agent]` and `[proxy]` runs them in a small virtual machine, with `krun` (AD-107)
+  - It needs `crun` with libkrun, KVM, and `passt`; `doctor` checks them
+  - `vm_memory` and `vm_cpus` set its size
+  - An agent in a microVM has no `exec`, but one terminal: the new command `attach` opens it, Ctrl-P Ctrl-Q leaves it, and the agent goes on
+  - Scripts of credential files do not run there, and another Git identity or variable makes the agent new
 - `up --allow-proxy-restart` and `up --allow-proxy-pull` answer the two questions about the shared proxy in advance, for example in scripts (AD-106)
 - `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
 - `[proxy] allowed_hosts` opens hosts for the agent; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)

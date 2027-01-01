@@ -123,7 +123,7 @@ in_agent() {
   dir=$T/$p/mnt-workspaces n=.t$((CALLS += 1))$BASHPID
   { printf 'set --'; printf ' %q' "$@"; printf '\n%s\n' "$script"; } >"$dir/$n"
   printf 'bash /workspaces/%s >/workspaces/%s.out 2>/dev/null; echo $? >/workspaces/%s.end\n' "$n" "$n" "$n" |
-    timeout 3 podman attach --sig-proxy=false "$p.agent" >/dev/null 2>&1 || true
+    timeout 1 podman attach --sig-proxy=false "$p.agent" >/dev/null 2>&1 || true
   for ((i = 0; i < 300; i++)); do [ ! -s "$dir/$n.end" ] || break; sleep 0.1; done
   cat "$dir/$n.out"
   return "$(cat "$dir/$n.end")"
@@ -267,26 +267,31 @@ closed_walls() {
   closed_walls microvm gvisor
 }
 
-# terminal <project> <line>: types a line after attach, leaves with Ctrl-P Ctrl-Q, and
-# prints what was on the screen
+# terminal <project> <line> <text>: types a line after attach, waits for the text, and
+# leaves with Ctrl-P Ctrl-Q; fails when the text does not come
 terminal() {
-  (cd "$T/$1" && python3 -I - "$SBXCTR" "$2" 3>&- <<'PY'
+  (cd "$T/$1" && python3 -I - "$SBXCTR" "$2" "$3" 3>&- <<'PY'
 import fcntl, os, pty, select, struct, sys, termios, time
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[1], [sys.argv[1], "attach"])
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 133, 0, 0))
-def read(seconds):
+screen = ""
+def read(seconds, text=None):
+    global screen
     end = time.time() + seconds
-    while time.time() < end:
+    while time.time() < end and not (text and text in screen):
         if select.select([fd], [], [], 0.1)[0]:
             try:
-                sys.stdout.write(os.read(fd, 65536).decode(errors="replace"))
+                screen += os.read(fd, 65536).decode(errors="replace")
             except OSError:
                 return
-read(2)
+read(1)
 os.write(fd, sys.argv[2].encode() + b"\r")
-read(2)
+read(20, sys.argv[3])
+if sys.argv[3] not in screen:
+    os.kill(pid, 9)
+    sys.exit("not on the screen: " + sys.argv[3] + "\n" + ascii(screen))
 # one key after the other, as Podman reads them
 for key in b"\x10", b"\x11":
     os.write(fd, key)
@@ -307,10 +312,11 @@ PY
   settings microvm microvm
   sed -i '/^vm_memory/a git_author = "app"\ngit_app_name = "Me"\ngit_app_email = "me@example.org"' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
-  run -0 terminal "$A" 'V=kept; stty size; git config --global user.name'
-  [[ $output == *'40 133'* && $output == *Me* ]] || { echo "$output" >&2; return 1; }
-  run -0 terminal "$A" 'echo "still $V"; echo kept >~/f'
-  [[ $output == *'still kept'* ]] || { echo "$output" >&2; return 1; }
+  terminal "$A" 'V=kept; echo "$(git config --global user.name) $(stty size)"' 'Me 40 133'
+  terminal "$A" 'echo "still $V"' 'still kept'
+  run podman logs "$A.agent"
+  [[ $output != *'still kept'* ]]
+  in_agent "$A" 'echo kept >~/f'
   # a server on a random port, as test runners use it
   [ "$(in_agent "$A" 'node -e "const s=require(\"net\").createServer(c=>c.end(\"hi\")).listen(0,\"127.0.0.1\",()=>require(\"net\").connect(s.address().port,\"127.0.0.1\").on(\"data\",d=>{console.log(String(d));process.exit()}))"')" = hi ]
   sbx "$A" keep f

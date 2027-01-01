@@ -53,6 +53,8 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   has demo.agent --stop-signal=KILL
   has demo.agent --tty
   has demo.agent --interactive
+  # the terminal is not written to the journal of the host
+  has demo.agent --log-driver=none
   has "$SHARED" --annotation=krun.ram_mib=512
   has "$SHARED" --annotation=krun.cpus=1
   has "$SHARED" --stop-signal=INT
