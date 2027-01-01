@@ -164,16 +164,30 @@ refused() {
 }
 
 # websocket <host> <path> [header] [name of the protocol]: asks for a WebSocket
-# through the proxy, then sends a line; prints everything that comes back
+# through the proxy, then sends a line; prints everything that comes back. Without
+# -no_ign_eof, an open connection lasts until the timeout
 websocket() {
+  local out=$BATS_TEST_TMPDIR/websocket
+  : >"$out"
   {
     printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n' "$2" "$1" "${4:-websocket}"
     printf 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eA==\r\n%s\r\n' "${3:+$3$'\r\n'}"
-    sleep 1
+    came ' 101 | 403 '
     echo secret-frame
-    sleep 1
-  } | timeout 20 openssl s_client -quiet -verify_quiet -verify_return_error \
-    -CAfile "$CERTS/proxy.pem" -proxy "$ADDRESS" -connect "$1:443" -servername "$1" 2>&1
+    came 'echo secret-frame| 403 '
+  } | timeout 20 openssl s_client -quiet -no_ign_eof -verify_quiet -verify_return_error \
+    -CAfile "$CERTS/proxy.pem" -proxy "$ADDRESS" -connect "$1:443" -servername "$1" >"$out" 2>&1
+  cat "$out"
+}
+
+# came <pattern>: waits up to 10 s until the answer for websocket has it; the end of
+# the input would end the connection before
+came() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    ! grep -qE "$1" "$BATS_TEST_TMPDIR/websocket" || return 0
+    sleep 0.1
+  done
 }
 
 @test "the image works without a mount except the CA, and Squid gives no warning" {
