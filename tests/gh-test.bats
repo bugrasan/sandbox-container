@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
-# Tests of gh-test-cells.sh (spec G3), gh-test-report.sh (spec G6),
+# Tests of gh-test-cells.sh and gh-test-select.sh (spec G3), gh-test-report.sh (spec G6),
 # gh-test-collect.sh, gh-test-deps.sh, use_public_dns of gh-test-install.sh, and the run budget and e2e steps of gh-test-run.sh
 
 CELLS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-cells.sh"
+SELECT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-select.sh"
 REPORT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-report.sh"
 DEPS="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-deps.sh"
 RUN="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-run.sh"
@@ -10,7 +11,15 @@ COLLECT="$BATS_TEST_DIRNAME/../.github/scripts/gh-test-collect.sh"
 
 L4="linux-amd64:podman linux-amd64:docker linux-arm64:podman linux-arm64:docker"
 L5="linux-amd64:unit $L4"
+MAC="macos:1 macos:2"
 DEF="linux-amd64:unit linux-amd64:podman linux-arm64:podman"
+
+# gh-test itself sets these for the cell that runs this file
+setup() {
+  local v
+  unset CELL
+  for v in $(compgen -e GH_TEST_); do unset "$v"; done
+}
 
 # Needs jq; skips the test when it is missing
 need_jq() {
@@ -72,16 +81,16 @@ state() {
   [ "$(out_val cells)" = "$DEF" ]
 }
 
-@test "cells: all gives six cells" {
+@test "cells: all gives seven cells" {
   run bash "$CELLS" all
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L5 macos" ]
+  [ "$(out_val cells)" = "$L5 $MAC" ]
 }
 
-@test "cells: unit gives the Linux unit cell and macos" {
+@test "cells: unit gives the Linux unit cell and both macOS cells" {
   run bash "$CELLS" unit
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "linux-amd64:unit macos" ]
+  [ "$(out_val cells)" = "linux-amd64:unit $MAC" ]
 }
 
 @test "cells: a cell id selects that cell" {
@@ -111,7 +120,7 @@ state() {
 @test "cells: union keeps table order without duplicates" {
   run bash "$CELLS" "macos podman linux-amd64:podman docker unit"
   [ "$status" -eq 0 ]
-  [ "$(out_val cells)" = "$L5 macos" ]
+  [ "$(out_val cells)" = "$L5 $MAC" ]
 }
 
 @test "cells: unknown word exits 2 with the exact message" {
@@ -194,7 +203,7 @@ state() {
   run bash "$CELLS" all
   [ "$status" -eq 0 ]
   m=$(out_val matrix)
-  [ "$(jq -r '.include | length' <<<"$m")" = "6" ]
+  [ "$(jq -r '.include | length' <<<"$m")" = "7" ]
   [ "$(jq -c '.include[0]' <<<"$m")" = \
     '{"cell":"linux-amd64:unit","slug":"linux-amd64-unit","platform":"linux-amd64","runtime":"none","runner":"ubuntu-26.04"}' ]
   [ "$(jq -c '.include[1]' <<<"$m")" = \
@@ -202,9 +211,91 @@ state() {
   [ "$(jq -c '.include[3]' <<<"$m")" = \
     '{"cell":"linux-arm64:podman","slug":"linux-arm64-podman","platform":"linux-arm64","runtime":"podman","runner":"ubuntu-26.04-arm"}' ]
   [ "$(jq -c '.include[5]' <<<"$m")" = \
-    '{"cell":"macos","slug":"macos","platform":"macos","runtime":"none","runner":"macos-26"}' ]
+    '{"cell":"macos:1","slug":"macos-1","platform":"macos","runtime":"none","runner":"macos-26"}' ]
   # compact: a single line without spaces after separators
   [[ "$m" != *": "* ]]
+}
+
+@test "cells: --tests keeps only the cells that run one of the tests" {
+  c() { bash "$CELLS" --tests "$1" "$2" | sed -n 's/^cells=//p'; }
+  [ "$(c all "default macos")" = "$DEF $MAC" ]
+  [ "$(c sbxctr-init default)" = linux-amd64:unit ]
+  [ "$(c live/keep all)" = "linux-amd64:podman linux-arm64:podman" ]
+  [ "$(c e2e all)" = "$L4" ]
+  [ "$(c "sbxctr live/keep" default)" = "$DEF" ]
+}
+
+@test "cells: with chosen tests, one macOS cell is enough" {
+  c() { bash "$CELLS" --tests sbxctr "$1" | sed -n 's/^cells=//p'; }
+  [ "$(c macos)" = macos:1 ]
+  [ "$(c macos:2)" = macos:2 ]
+}
+
+@test "cells: a full run has both macOS cells, or none" {
+  run bash "$CELLS" "default macos:2"
+  [ "$status" -eq 0 ]
+  [ "$(out_val cells)" = "$DEF $MAC" ]
+}
+
+@test "cells: no cell for the tests is an error" {
+  run bash "$CELLS" --tests live/keep macos
+  [ "$status" -eq 2 ]
+  [ "$output" = "gh-test-cells.sh: no selected cell runs the tests 'live/keep'" ]
+}
+
+# --- gh-test-select.sh -----------------------------------------------
+
+# run_select <words> <changed path>...: the PR head has three test files
+run_select() {
+  local words=$1
+  shift
+  printf '%s\n' src/sbxctr.bats tests/sbxctr.bats tests/broker.bats tests/live/keep.bats \
+    >"$BATS_TEST_TMPDIR/files"
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/changed"
+  run bash "$SELECT" "$words" "$BATS_TEST_TMPDIR/files" "$BATS_TEST_TMPDIR/changed"
+}
+
+@test "select: empty and all run everything, except what the PR cannot change" {
+  local words
+  for words in "" all "sbxctr all"; do
+    run_select "$words" src/config.rs docs/x.md
+    [ "$status" -eq 0 ]
+    [ "$output" = $'tests=all\nleft_out=broker gh-test' ]
+  done
+}
+
+@test "select: a change of what a file checks brings it back" {
+  left() { run_select all "$1"; out_val left_out; }
+  [ "$(left docs/x.md)" = "broker ci-scripts gh-test" ]
+  [ "$(left images/broker/Dockerfile)" = "" ]
+  [ "$(left images/proxy/squid.conf)" = broker ]
+  [ "$(left tests/mock-github-api.py)" = "ci-scripts gh-test" ]
+  [ "$(left .github/workflows/gh-test.yaml)" = broker ]
+  [ "$(left .github/scripts/gh-test-install.sh)" = "" ]
+  [ "$(left sbx-base/acceptance.sh)" = "broker gh-test" ]
+  [ "$(left tests/deps.tsv)" = ci-scripts ]
+}
+
+@test "select: without the list of changes, everything runs" {
+  run bash "$SELECT" all /dev/null "$BATS_TEST_TMPDIR/missing"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'tests=all\nleft_out=' ]
+}
+
+@test "select: chosen files and e2e, once each, and nothing is left out" {
+  run_select "live/keep e2e broker live/keep" docs/x.md
+  [ "$status" -eq 0 ]
+  [ "$output" = $'tests=live/keep e2e broker\nleft_out=' ]
+}
+
+@test "select: an unknown file is an error, and the message is safe" {
+  local w
+  for w in missing keep live/sbxctr ../sbxctr sbxctr.bats 'sbxctr;x' '*'; do
+    run_select "$w" docs/x.md
+    [ "$status" -eq 2 ] || { echo "accepted: $w" >&2; return 1; }
+  done
+  run_select '$(x)|`' docs/x.md
+  [[ $output == "gh-test-select.sh: unknown tests 'x'; use all, e2e, or files of tests/"* ]]
 }
 
 # --- gh-test-report.sh -----------------------------------------------
@@ -396,6 +487,50 @@ collect() {
   [[ "$output" != *" more"* ]]
 }
 
+@test "report: times of bats --timing are in a list of their own, not in the names" {
+  make_cell linux-amd64-unit fail "$(printf '%s\n' 'ok 1 fast in 900ms' 'not ok 2 hangs in 60012ms # timeout after 60s' \
+    'ok 3 takes in 5 in 7100ms' 'ok 4 off in 3ms # skip why')"
+  run_report linux-amd64:unit
+  [[ $output == *$'\n- `hangs # timeout after 60s`\n'* ]]
+  [[ $output == *$'slowest tests</summary>\n\n- linux-amd64:unit\n  - 60.0 s: `hangs`\n  - 7.1 s: `takes in 5`\n  - 0.9 s: `fast`\n  - 0.0 s: `off`\n'* ]]
+}
+
+@test "report: at most 10 slowest tests, and none without times" {
+  make_cell linux-amd64-unit pass "$(for i in {1..12}; do echo "ok $i t$i in ${i}000ms"; done)"
+  run_report linux-amd64:unit
+  [ "$(grep -c '^  - [0-9.]* s: ' <<<"$output")" -eq 10 ]
+  [[ $output == *'12.0 s: `t12`'* && $output != *'`t2`'* ]]
+  make_cell linux-amd64-unit pass 'ok 1 a'
+  run_report linux-amd64:unit
+  [[ $output != *"slowest tests"* ]]
+}
+
+@test "report: failed live tests come from e2e.log" {
+  make_cell linux-amd64-podman fail
+  printf '%s\n' '+ bats' 'ok 1 a in 1ms' 'not ok 2 live one in 2ms' >"$BATS_TEST_TMPDIR/res/linux-amd64-podman/e2e.log"
+  run_report linux-amd64:podman
+  [[ $output == *'linux-amd64:podman: failing tests'*'- `live one`'* ]]
+}
+
+@test "report: a partial run has its own marker and names its tests" {
+  make_cell linux-amd64-unit pass
+  run_report linux-amd64:unit --tests "sbxctr-init live/keep"
+  [ "${lines[0]}" = "<!-- gh-test-partial -->" ]
+  [[ $output == *"Only these tests, so this is no result for the merge: \`sbxctr-init live/keep\`"* ]]
+  run_report linux-amd64:unit --tests sbxctr-init --running
+  [ "${lines[0]}" = "<!-- gh-test-partial -->" ]
+  [[ $output == *'`sbxctr-init`'* ]]
+}
+
+@test "report: a full run names the files that it left out" {
+  make_cell linux-amd64-unit pass
+  run_report linux-amd64:unit --left-out "broker gh-test"
+  [ "${lines[0]}" = "<!-- gh-test-report -->" ]
+  [[ $output == *'Left out, as the PR does not change what they check: `broker gh-test`'* ]]
+  run_report linux-amd64:unit
+  [[ $output != *"Left out"* ]]
+}
+
 @test "report: pipe in a name is escaped" {
   make_cell linux-amd64-podman fail $'1..1\nnot ok 1 a|b'
   run_report "linux-amd64:podman"
@@ -559,11 +694,12 @@ run_cell() {
   printf '#!/usr/bin/env bash\necho "$*" >"%s/bats.args"\n%s\n' \
     "$BATS_TEST_TMPDIR" "$body" >"$BATS_TEST_TMPDIR/bin/bats"
   chmod +x "$BATS_TEST_TMPDIR/bin/bats"
+  [ -e "$src/tests/a.bats" ] || printf '@test "a" { true; }\n' >"$src/tests/a.bats"
   git init -q "$src"
   git -C "$src" -c user.name=t -c user.email=t@example.test \
     commit -q --allow-empty -m init
   PATH=$BATS_TEST_TMPDIR/bin:$PATH RUNNER_TEMP=$BATS_TEST_TMPDIR \
-    run bash "$RUN" "linux-amd64:$runtime" "$runtime" "$src" \
+    run bash "$RUN" "${CELL:-linux-amd64:$runtime}" "$runtime" "$src" \
     "$BATS_TEST_TMPDIR/out"
 }
 
@@ -579,7 +715,7 @@ meta_val() {
   [ "$(meta_val timeout)" = "" ]
   [[ "$(meta_val bats_seconds)" =~ ^[0-9]+$ ]]
   [[ "$(meta_val e2e_seconds)" =~ ^[0-9]+$ ]]
-  [[ "$(cat "$BATS_TEST_TMPDIR/bats.args")" == "--jobs 3 --formatter tap tests" ]]
+  [[ "$(cat "$BATS_TEST_TMPDIR/bats.args")" == "--jobs 3 --timing --formatter tap tests/a.bats" ]]
 }
 
 @test "run: bats over the run budget is killed and the cell fails" {
@@ -645,13 +781,64 @@ meta_val() {
   grep -q '^+ .*/target/release/sbxctr init ' "$BATS_TEST_TMPDIR/out/e2e.log"
 }
 
+# unit_files <name>=<number of tests>...: files of src/tests, without the default one
+unit_files() {
+  local f n dir=$BATS_TEST_TMPDIR/src/tests
+  mkdir -p "$dir"
+  for f in a=1 "$@"; do
+    for ((n = 0; n < ${f#*=}; n++)); do echo "@test \"$n\" { true; }"; done >"$dir/${f%=*}.bats"
+  done
+}
+
+# live_files <name>...: files of src/tests/live
+live_files() {
+  local f
+  mkdir -p "$BATS_TEST_TMPDIR/src/tests/live"
+  for f in "$@"; do : >"$BATS_TEST_TMPDIR/src/tests/live/$f.bats"; done
+}
+
+# The test files of the last call of bats
+ran() { grep -oE 'tests/[a-z0-9/-]+\.bats' "$BATS_TEST_TMPDIR/bats.args" | tr '\n' ' '; }
+
+@test "run: a unit cell runs the chosen files, or all but those left out" {
+  unit_files b=1 c=1
+  live_files keep
+  GH_TEST_TESTS="c live/keep e2e a" run_cell none 'printf "1..1\nok 1 a\n"'
+  [ "$status" -eq 0 ]
+  [ "$(ran)" = "tests/c.bats tests/a.bats " ]
+  GH_TEST_LEFT_OUT="b d" run_cell none 'printf "1..1\nok 1 a\n"'
+  [ "$status" -eq 0 ]
+  [ "$(ran)" = "tests/a.bats tests/c.bats " ]
+}
+
+@test "run: the two macOS cells share out all files by their number of tests" {
+  unit_files b=9 c=6 d=5 e=4
+  local ok='printf "1..1\nok 1 a\n"' one
+  CELL=macos:1 run_cell none "$ok"
+  [ "$status" -eq 0 ]
+  one=$(ran)
+  CELL=macos:2 run_cell none "$ok"
+  [ "$one" = "tests/b.bats tests/e.bats " ]
+  [ "$(ran)" = "tests/c.bats tests/d.bats tests/a.bats " ]
+  # chosen files are all in one cell
+  CELL=macos:2 GH_TEST_TESTS="b c" run_cell none "$ok"
+  [ "$(ran)" = "tests/b.bats tests/c.bats " ]
+}
+
+@test "run: a unit cell without a test file is an error" {
+  GH_TEST_LEFT_OUT=a run_cell none 'printf "1..0\n"'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val bats)" = error ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+}
+
 @test "run: budgets per kind and runtime" {
   local f=$BATS_TEST_TMPDIR/budget
   # print the budget instead of running; the case sits before any step
   sed -n '/^case \$cell:\$runtime in/,/^esac/p' "$RUN" >"$f"
   b() { cell=$1 runtime=$2; source "$f"; echo "$budget_minutes"; }
   [ "$(b linux-amd64:unit none)" = 9 ]
-  [ "$(b macos none)" = 16 ]
+  [ "$(b macos:1 none)" = 10 ]
   [ "$(b linux-amd64:podman podman)" = 10 ]
   [ "$(b linux-arm64:podman podman)" = 10 ]
   [ "$(b linux-amd64:docker docker)" = 1 ]
@@ -774,12 +961,31 @@ build = "elsewhere"
 
 @test "run: a podman cell runs the live tests, and a failure fails the cell" {
   e2e_stub "$TOML_SECTIONS"
+  live_files keep
   GH_TEST_BATS_JOBS=3 run_cell podman 'echo "not ok 1 live"; exit 1'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = fail ]
-  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 $BATS_TEST_TMPDIR/src/tests/live" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 --timing $BATS_TEST_TMPDIR/src/tests/live/keep.bats" ]
   grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
   grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "run: chosen live tests run without the e2e test, and e2e without them" {
+  e2e_stub "$TOML_SECTIONS"
+  live_files ca keep
+  GH_TEST_TESTS="sbxctr live/keep" run_cell podman 'exit 0'
+  [ "$status" -eq 0 ]
+  [ "$(meta_val e2e)" = pass ]
+  [ "$(ran)" = "tests/live/keep.bats " ]
+  [ ! -e "$BATS_TEST_TMPDIR/calls" ]
+  GH_TEST_TESTS=live/keep run_cell podman 'exit 1'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  rm "$BATS_TEST_TMPDIR/bats.args"
+  GH_TEST_TESTS=e2e run_cell podman 'exit 1'
+  [ "$status" -eq 0 ]
+  grep -q '|pm test$' "$BATS_TEST_TMPDIR/calls"
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
 }
 
 @test "run: a failing up skips test, still runs down, and fails the cell" {

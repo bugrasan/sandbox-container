@@ -5,14 +5,16 @@ set -euo pipefail
 
 # Cell table: id|platform|runtime|runner, in table order. Runtime none is a
 # unit cell (bats only); podman and docker are e2e cells (no bats). bats is
-# runtime-independent, so it runs once per OS; linux-arm64 has no unit cell
+# runtime-independent, so it runs once per OS; linux-arm64 has no unit cell.
+# The two macOS cells share out the test files, as macOS is the slowest
 CELLS=(
   "linux-amd64:unit|linux-amd64|none|ubuntu-26.04"
   "linux-amd64:podman|linux-amd64|podman|ubuntu-26.04"
   "linux-amd64:docker|linux-amd64|docker|ubuntu-26.04"
   "linux-arm64:podman|linux-arm64|podman|ubuntu-26.04-arm"
   "linux-arm64:docker|linux-arm64|docker|ubuntu-26.04-arm"
-  "macos|macos|none|macos-26"
+  "macos:1|macos|none|macos-26"
+  "macos:2|macos|none|macos-26"
 )
 
 die() {
@@ -21,19 +23,43 @@ die() {
 }
 
 usage() {
-  die "usage: gh-test-cells.sh [--comment] <text>"
+  die "usage: gh-test-cells.sh [--comment] [--tests <tests>] <text>"
 }
 
-comment=false
+comment=false tests=all
 if [[ "${1:-}" == "--comment" ]]; then
   comment=true
   shift
+fi
+if [[ "${1:-}" == "--tests" && $# -ge 2 ]]; then
+  tests=$2
+  shift 2
 fi
 [[ $# -eq 1 ]] || usage
 text=$1
 
 # Never glob-expand untrusted words
 set -f
+
+# The kinds of cells that the tests of gh-test-select.sh need
+unit=false live=false e2e=false
+for word in $tests; do
+  case "$word" in
+    all) unit=true live=true e2e=true ;;
+    e2e) e2e=true ;;
+    live/*) live=true ;;
+    *) unit=true ;;
+  esac
+done
+
+# True when a cell with runtime $1 runs one of the tests
+has_tests() {
+  case "$1" in
+    none) $unit ;;
+    podman) $live || $e2e ;;
+    *) $e2e ;;
+  esac
+}
 
 if $comment; then
   # Only the first line counts; drop a trailing CR
@@ -80,15 +106,32 @@ for word in "${words[@]}"; do
   fi
 done
 
+# A macOS cell has only a part of all tests, so a full run has both. Chosen tests
+# are few, so one of the two runs them all
+macos=false
+for ((i = 0; i < ${#CELLS[@]}; i++)); do
+  [[ ${selected[i]} -eq 1 && "${CELLS[i]}" == macos:* ]] || continue
+  [[ "$tests" == all ]] || ! $macos || selected[i]=0
+  macos=true
+done
+if $macos && [[ "$tests" == all ]]; then
+  for ((i = 0; i < ${#CELLS[@]}; i++)); do
+    [[ "${CELLS[i]}" != macos:* ]] || selected[i]=1
+  done
+fi
+
 ids=()
 json=""
 for ((i = 0; i < ${#CELLS[@]}; i++)); do
   [[ ${selected[i]} -eq 1 ]] || continue
   IFS='|' read -r id platform runtime runner <<<"${CELLS[i]}"
+  has_tests "$runtime" || continue
   slug=${id//:/-}
   ids+=("$id")
   json+="${json:+,}{\"cell\":\"$id\",\"slug\":\"$slug\",\"platform\":\"$platform\",\"runtime\":\"$runtime\",\"runner\":\"$runner\"}"
 done
+
+[[ ${#ids[@]} -gt 0 ]] || die "no selected cell runs the tests '$tests'"
 
 echo "run=true"
 echo "cells=${ids[*]}"
