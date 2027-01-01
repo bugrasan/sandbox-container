@@ -1957,3 +1957,26 @@ Consequences:
 - `cred enable` and `cred disable` take several names and ask once (issue #120): with one question per file, 20 files are 20 questions
 - `cred disable` makes the running proxy new at once, as a login that is taken away must not work any more; an enabled one can wait for `up`. It asks first, because that ends the open connections of all agents of the proxy
 - The credentials go with the old container, so `sbxctr` reads them from its volume before, drops those of the disabled files, and sends the rest to the new one: a passphrase for taking something away would be a reason not to do it. They keep the mark of what they were made from when they were not up to date, so that the next `up` asks `age`. The volume also holds the name of the file for each login: two files can have a login for the same host, such as `claude` and `claude-api-key`
+
+## AD-105 – `gh-test` runs chosen tests, and macOS in two cells
+
+Context:
+- On 2026-12-31, a full run took 14 min because of macOS, and 10 of 23 runs failed; after each fix, all tests ran again
+- The 4 runs with a real failure in the code or its tests showed it in the Linux unit cell too
+- `gh-test` recorded no time per test, so nobody knew the slow ones
+
+Decision:
+- The input `tests` chooses files of `tests/` and `tests/live/`, and the end-to-end test. Such a partial run has its own comment and the status `gh-test-partial`
+- A full run on the final state, with macOS, stays the condition for a merge (`CLAUDE.md`)
+- A full run leaves out `broker`, `ci-scripts`, and `gh-test` when the PR changes nothing that they check
+- macOS runs in two cells, which share out the files by their number of tests
+- `bats --timing` records the time of each test, and the report shows the slowest
+
+Rejected:
+- A map from source files to test files, for an automatic choice: a wrong entry skips tests without notice; decided again with the measured times ([#72](https://github.com/bugrasan/sandbox-container/issues/72))
+- A cache of the crates: most of the build time is `sbxctr` itself
+
+Consequences:
+- A side effect on a file that nobody chose shows up only in the full run before the merge
+- A problem of macOS shows up late, and can cost another run
+- Two macOS cells install and build twice, for about 2 more minutes of runner time

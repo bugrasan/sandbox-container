@@ -11,7 +11,11 @@
 
 ## Testing
 - Run only the tests newly created for the requested code changes.
-- Run the full test suite only when the user explicitly requests it.
+- Locally, run the full test suite only when the user explicitly requests it.
+- On GitHub, after a change, run only the affected files:
+  `gh workflow run gh-test.yaml --ref <branch> -f pr=<n> -f cells="linux-amd64:unit podman" -f tests="sbxctr-init live/keep"`
+- Before a merge, one full run on the final state: the same with `-f cells="default macos"` and without `tests`. macOS earlier only for changes to terminal input
+- After a full run, when only tests changed since and nothing in `src/` or `images/`: a run of the affected files is enough
 
 ## Rust
 - `sbxctr` is a Rust binary; the bats suite is the specification

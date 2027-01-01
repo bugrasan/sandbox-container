@@ -4,6 +4,8 @@
 # Env: GH_TEST_INSTALL_FAILED=true when the install step failed
 #      GH_TEST_RUN_MINUTES or GH_TEST_RUN_SECONDS override the run budget
 #      GH_TEST_BATS_JOBS overrides the number of parallel bats jobs
+#      GH_TEST_TESTS: all (default), or the chosen tests (gh-test-select.sh)
+#      GH_TEST_LEFT_OUT: files of tests/ that do not run with all
 set -euo pipefail
 
 if [[ $# -ne 4 ]]; then
@@ -17,6 +19,8 @@ out=$4
 runner=${GH_TEST_RUNNER:-${RUNNER_NAME:-unknown}}
 tmp=${RUNNER_TEMP:-/tmp}
 install_failed=${GH_TEST_INSTALL_FAILED:-false}
+read -r -a chosen <<<"${GH_TEST_TESTS:-all}"
+left_out=" ${GH_TEST_LEFT_OUT:-} "
 # A unit cell (no runtime) runs bats only; an e2e cell runs the e2e test only
 if [[ $runtime == none ]]; then kind=unit; else kind=e2e; fi
 mkdir -p "$out"
@@ -42,7 +46,7 @@ timed_out=""
 
 # Run budget: recent average of the cell plus 20 %, in full minutes
 case $cell:$runtime in
-  macos*) budget_minutes=16 ;;
+  macos*) budget_minutes=10 ;;
   *:podman) budget_minutes=10 ;;
   *:docker) budget_minutes=1 ;;
   *) budget_minutes=9 ;;
@@ -104,9 +108,51 @@ write_meta() {
   [[ $status == pass || $status == not-implemented ]]
 }
 
+# Prints the chosen files of tests/$1*.bats, relative to <src>, one per line
+chosen_files() {
+  local dir=$1 word f
+  for word in "${chosen[@]}"; do
+    if [[ $word == all ]]; then
+      for f in "$src/tests/$dir"*.bats; do
+        f=${f#"$src/"}
+        [[ ! -f $src/$f || $left_out == *" $(basename "$f" .bats) "* ]] || echo "$f"
+      done
+    elif [[ $word != e2e && ${word%"${word##*/}"} == "$dir" ]]; then
+      echo "tests/$word.bats"
+    fi
+  done
+}
+
+# Prints part $1 of 2 of the files on stdin, with about the same number of tests
+# in both; the same files always give the same parts
+part_of() {
+  local part=$1 n f a=0 b=0
+  while read -r f; do
+    echo "$(grep -c '^@test' "$src/$f" || true) $f"
+  done | LC_ALL=C sort -k1,1nr -k2 | while read -r n f; do
+    if [[ $a -le $b ]]; then
+      a=$((a + n))
+      [[ $part -ne 1 ]] || echo "$f"
+    else
+      b=$((b + n))
+      [[ $part -ne 2 ]] || echo "$f"
+    fi
+  done
+}
+
 # Step 1: bats in the PR checkout; the exit code is kept, TAP is the proof
 run_bats() {
-  local rc=0 left start=$SECONDS
+  local rc=0 left start=$SECONDS list
+  local -a files
+  list=$(chosen_files "")
+  if [[ ${chosen[0]} == all && $cell == macos:[12] ]]; then
+    list=$(part_of "${cell#macos:}" <<<"$list")
+  fi
+  mapfile -t files <<<"$list"
+  if [[ -z $list ]]; then
+    echo "gh-test: no test file for this cell" >"$out/bats.tap"
+    return 0
+  fi
   left=$(remaining)
   if [[ $left -le 0 ]]; then
     echo "gh-test: bats not started, run budget of ${budget}s used up" \
@@ -116,7 +162,7 @@ run_bats() {
     return 0
   fi
   (cd "$src" && timeout -k 30s "${left}s" \
-    bats --jobs "$bats_jobs" --formatter tap tests) >"$out/bats.tap" 2>&1 ||
+    bats --jobs "$bats_jobs" --timing --formatter tap "${files[@]}") >"$out/bats.tap" 2>&1 ||
     rc=$?
   bats_seconds=$((SECONDS - start))
   if is_timeout "$rc"; then
@@ -244,6 +290,19 @@ unpublished_image() {
   return 1
 }
 
+# The chosen tests with containers of their own (KP); they need podman, not the
+# sandbox, and a program with test-hooks, for a shared proxy of their own (AD-103)
+run_live() {
+  local list
+  local -a files
+  [[ $runtime == podman ]] || return 0
+  list=$(chosen_files live/)
+  [[ -n $list ]] || return 0
+  mapfile -t files <<<"$list"
+  e2e_step env SBXCTR_BIN="$live_sbxctr" \
+    bats --jobs "$bats_jobs" --timing "${files[@]/#/$src/}" || true
+}
+
 # Step 2: end-to-end test in a throwaway project whose base snapshot and
 # local images come from the PR checkout (base_repo <src> at its HEAD)
 run_e2e() {
@@ -264,6 +323,11 @@ run_e2e() {
   e2e_status=error
   if [[ ! -x $sbxctr ]]; then
     echo "no program $sbxctr; its build failed" >>"$out/e2e.log"
+    return 0
+  fi
+  if [[ " ${chosen[*]} " != *" all "* && " ${chosen[*]} " != *" e2e "* ]]; then
+    e2e_status=pass
+    run_live
     return 0
   fi
   {
@@ -298,10 +362,7 @@ run_e2e() {
     # exec and keep have no group form, and keep needs podman (KP-03)
     [[ $group != pm ]] || e2e_keep || true
   fi
-  # Tests with containers of their own (KP); they need podman, not the sandbox
-  # and a program with test-hooks, for a shared proxy of their own (AD-103)
-  [[ $group != pm ]] || e2e_step env SBXCTR_BIN="$live_sbxctr" \
-    bats --jobs "$bats_jobs" "$src/tests/live" || true
+  run_live
   # The sandbox is always taken down, whatever the outcome or budget
   timeout -k 10s 120s "$sbxctr" "$group" down >>"$out/e2e.log" 2>&1 ||
     true
