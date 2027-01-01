@@ -17,6 +17,7 @@ DEF="linux-amd64:unit linux-amd64:podman linux-arm64:podman"
 # gh-test itself sets these for the cell that runs this file
 setup() {
   local v
+  unset CELL
   for v in $(compgen -e GH_TEST_); do unset "$v"; done
 }
 
