@@ -60,6 +60,12 @@ pub fn reserved() -> Vec<String> {
     own.chain([ENV_NAMES.to_string()]).collect()
 }
 
+/// Whether proxies with these labels give a login to the same hosts, so that one can
+/// take the credentials for the other
+pub fn same_logins(a: &str, b: &str) -> bool {
+    a.split('/').next() == b.split('/').next()
+}
+
 /// The archive for the proxy and its source; none when the proxy has the credentials
 pub type Prepared = Option<(Vec<u8>, String)>;
 
@@ -205,10 +211,14 @@ impl Credentials {
     /// What the proxy was made for: with another value it needs up, as start takes the
     /// container as it is
     pub fn label(&self) -> String {
-        let hosts = [self.hosts().unwrap_or_default(), self.open.clone()];
-        match hosts.iter().all(Vec::is_empty) {
+        let hash = |h: &[String]| match h.is_empty() {
             true => String::new(),
-            false => sys::sha256_text(&hosts.map(|h| h.join("\0")).join("\0\0")),
+            false => sys::sha256_text(&h.join("\0")),
+        };
+        let logins = hash(&self.hosts().unwrap_or_default());
+        match hash(&self.open) {
+            open if open.is_empty() => logins,
+            open => format!("{logins}/{open}"),
         }
     }
 

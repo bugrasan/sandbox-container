@@ -1228,7 +1228,7 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 | `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
 | `sbxctr cred unset <credential>` | Remove them from the age file |
 | `sbxctr cred enable <credential>` | Add a link, and show the hosts that the file opens; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
-| `sbxctr cred disable <credential>` | Remove the link. **The login works, and its hosts stay open, until the next `up`**. The secret stays in the age file |
+| `sbxctr cred disable <credential>` | Remove the link. **The login works, and its hosts stay open, until the next `up` makes the proxy new**; when `up` warns that the shared proxy still uses its old settings, run `sbxctr proxy-restart`. The secret stays in the age file |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |

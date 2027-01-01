@@ -584,6 +584,24 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   run ! grep -E '^podman (create|stop|start|restart) ' "$STUB_LOG"
 }
 
+@test "AD-104 a new secret reaches the old proxy, although a new host without a login must wait" {
+  credentials
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
+  "$SCRIPT" cred enable open
+  seal new
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'the shared proxy still uses its old settings'* ]]
+  no_change
+  [[ $(given) == *'Bearer new'* ]]
+  run ! grep open.example.org "$USERDIR/proxy/allowed-hosts"
+  "$SCRIPT" proxy-restart
+  grep -qx open.example.org "$USERDIR/proxy/allowed-hosts"
+}
+
 @test "another enabled credential waits for proxy-restart, and up asks for no secret until then" {
   credentials
   rm "$USERDIR/credentials.enabled/a.toml"
