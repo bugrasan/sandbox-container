@@ -1767,10 +1767,11 @@ Context:
 
 Decision:
 - Every command that `sbxctr` runs in the agent by itself has the limits of the scripts: 60 seconds, and 64 KiB of output. At the time limit, `up` warns with the name of the command and goes on
+- The agent decides how many repos there are, so after the first one that takes too long, `up` tries no other. The `git config` on the host that reads these repos has the limit of 60 seconds for all of them
 - `stop --now` uses `down_now_timeout`, as `down --now` does; there is no second key
 - `config path` is gone
 
 Consequences:
-- The time limit is for each command, so an agent that holds up all of them delays `up` by 60 seconds for each one
+- The time limit is for each other command, so an agent that holds up all of them, and the scripts, delays `up` by some minutes
 - The limit ends `podman exec` on the host; the process in the agent can go on
 - A script that needs a path takes it from the first line of `config show --user` or `config show --project`

@@ -41,6 +41,8 @@ pub const PROXY: &str = "proxy";
 
 /// How much is kept of the output of a command that sbxctr runs in the agent by itself
 pub const AGENT_OUTPUT: u64 = 64 * 1024;
+/// The exit status of such a command that took too long, as that of timeout
+pub const TIMED_OUT: i32 = 124;
 
 /// How long such a command may take. The agent decides what it does, so it must not hold
 /// up sbxctr or fill the memory of the host
@@ -1496,7 +1498,7 @@ impl App {
         let limit = agent_time();
         let o = sys::feed_limited(c, Vec::new(), limit, AGENT_OUTPUT)?;
         Ok(o.unwrap_or_else(|| Output {
-            code: 124,
+            code: TIMED_OUT,
             out: String::new(),
             err: format!(
                 "'git {}' did not end in the agent within {}s",

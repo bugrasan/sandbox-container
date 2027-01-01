@@ -3,7 +3,7 @@
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
-use crate::container::{AGENT, podman_out};
+use crate::container::{AGENT, TIMED_OUT, podman_out};
 use crate::error::{Result, fail_hint};
 use crate::images::Image;
 use crate::ssh::{SSHD, container_has_sshd};
@@ -233,16 +233,20 @@ impl App {
             .map(|r| format!("mnt-workspaces/{r}/"))
             .collect();
         self.ui.columns_for(&objects, &[]);
+        // the agent decides how many repos there are, so after one that takes too long, the
+        // others get no try
+        let mut held = false;
+        let mut reason = String::new();
         for (r, object) in repos.iter().zip(&objects) {
             let repo = format!("/workspaces/{r}");
-            let mut reason = String::new();
-            if has_exec {
+            if has_exec && !held {
                 let set = ["-C", &repo, "config", "worktree.useRelativePaths", "true"];
                 let o = self.agent_git(&set)?;
                 if o.code == 0 {
                     self.ui.ok(object, "Set", "worktree.useRelativePaths");
                     continue;
                 }
+                held = o.code == TIMED_OUT;
                 reason = why(&o);
             }
             self.ui.warn(
