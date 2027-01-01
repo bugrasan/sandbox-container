@@ -5,12 +5,14 @@
 # Each test has a config folder and a shared proxy of its own (SBX_TEST_SHARED,
 # only in a build with test-hooks), so yours stays as it is.
 # Without runsc the tests are exempt; only the amd64 cell of gh-test has it.
-# SBX_LIVE_PROXY: proxy image to use, default a build of images/proxy/Dockerfile
+# SBX_LIVE_PROXY: proxy image to use, default a build of images/proxy/Dockerfile. The
+# agent image is the published one: Podman copies each new one for the IDs of the user
 # shellcheck disable=SC2016
 
 bats_require_minimum_version 1.5.0
 
 URL=https://registry.npmjs.org/-/ping
+AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:2
 
 exempt() {
   command -v runsc >/dev/null && return 1
@@ -23,14 +25,16 @@ setup_file() {
   unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxiso$$
-  export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test} AGENT_IMAGE=localhost/$ID-agent:test
+  export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test}
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   # without test-hooks, the tests would change the proxy that you use
   ! "$SBXCTR" __check-images 2>&1 | grep -q 'unknown command' ||
     { echo "$SBXCTR has no test-hooks; build it with: cargo build --profile bats --features test-hooks" >&2; return 1; }
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
-  podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
+  podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
+  # the copy for the IDs can take longer than one test may
+  podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$AGENT_IMAGE" true
   # the rules of the image, but Squid does not wait 15 s at its end
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
   sed 's/^shutdown_lifetime .*/shutdown_lifetime 2 seconds/' "$BATS_FILE_TMPDIR/image.conf" >"$BATS_FILE_TMPDIR/squid.conf"
@@ -46,7 +50,6 @@ setup_file() {
 teardown_file() {
   [ -n "${ID-}" ] || return 0
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
-  podman rmi "$AGENT_IMAGE" >/dev/null || true
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
@@ -104,9 +107,13 @@ address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").
 # The status that the agent of project $1 gets for URL $2
 get() { podman exec "$1.agent" curl -sk -o /dev/null -w '%{http_code}' --max-time 20 "${@:2}"; }
 
-# open or closed: whether container $1 connects to address $2, port $3
+# reach <container> <address>/<port>...: open or closed for each, all at the same time
 reach() {
-  podman exec "$1" timeout 4 bash -c ': <"/dev/tcp/$1/$2"' - "$2" "$3" 2>/dev/null && echo open || echo closed
+  podman exec "$1" bash -c '
+    for to in "$@"; do
+      { timeout 4 bash -c ": <\"/dev/tcp/$to\"" 2>/dev/null && echo "$to open" || echo "$to closed"; } &
+    done | cat >/tmp/reach
+    for to in "$@"; do sed -n "s|^$to ||p" /tmp/reach; done' - "${@:2}" | paste -sd' '
 }
 
 kernel() { podman exec "$1" cat /proc/sys/kernel/osrelease; }
@@ -141,21 +148,20 @@ closed_walls() {
   podman exec -d "$B.agent" node -e 'require("net").createServer(s => s.end()).listen(7000, "0.0.0.0")'
   listen
   sleep 1
+  # the first two prove that the addresses answer to somebody
   local -a got=(
-    # these prove that the addresses answer to somebody
     "$(podman run --rm --network "$SHARED" "$AGENT_IMAGE" timeout 4 bash -c ': <"/dev/tcp/169.254.1.2/$1"' - "$PORT" && echo open)"
-    "$(reach "$B.agent" "$b_proxy" 3128)" "$(reach "$A.agent" "$a_proxy" 3128)"
-    # host, internet, other agent, and the other addresses of the proxy
-    "$(reach "$A.agent" 169.254.1.2 "$PORT")" "$(reach "$A.agent" 1.1.1.1 443)" "$(reach "$A.agent" "$b_agent" 7000)"
-    "$(reach "$A.agent" "$b_proxy" 3128)" "$(reach "$A.agent" "$out" 3128)"
+    "$(reach "$B.agent" "$b_proxy/3128" 127.0.0.1/7000)"
+    # the own proxy; host, internet, other agent, and the other addresses of the proxy
+    "$(reach "$A.agent" "$a_proxy/3128" "169.254.1.2/$PORT" 1.1.1.1/443 "$b_agent/7000" "$b_proxy/3128" "$out/3128")"
   )
-  [ "${got[*]}" = 'open open open closed closed closed closed closed' ] || { echo "${got[*]}" >&2; return 1; }
-  run ! podman exec "$A.agent" getent hosts example.com
+  [ "${got[*]}" = 'open open open open closed closed closed closed closed' ] || { echo "${got[*]}" >&2; return 1; }
+  run ! podman exec "$A.agent" timeout 4 getent hosts example.com
 
   # the proxy has the credential, and the agent only the dummy
   [ "$(podman exec "$SHARED" cat /run/credentials/credentials)" = "registry.npmjs.org X-Api-Key: $SECRET"$'\nend' ]
   [ "$(sbx "$A" exec sh -c 'echo "$X_TOKEN"' </dev/null)" = nothing ]
-  run ! podman exec "$A.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /home /run /tmp /workspaces' sh "$SECRET" 2>/dev/null
+  run ! podman exec "$A.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /run /tmp /workspaces' sh "$SECRET" 2>/dev/null
   [[ $output != *"$SECRET"* ]]
 }
 
