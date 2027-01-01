@@ -30,9 +30,7 @@ pub fn image_var(service: &str) -> String {
 /// How `resolve_images` treats invalid settings
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// An invalid key counts as unset, and a malformed record is skipped
-    Lax,
-    /// up and validate: both are problems, and a lock that differs from the key or
+    /// up, proxy-restart, and validate: both are problems, and a lock that differs from the key or
     /// the base warns
     Check,
     /// Keys only
@@ -261,15 +259,12 @@ impl App {
     }
 
     fn resolve_image(&mut self, name: &'static str, mode: Mode, lock: &ImageLock) -> Result<Image> {
-        let keys = mode != Mode::Lax;
         let mut pull = self.setting(name, "pull_policy");
         if !valid_policy(&pull) {
-            if keys {
-                self.ui.problem(
-                    format!("[{name}] pull_policy '{pull}' is invalid"),
-                    "use always, never, missing, build, daily, weekly, or every_<duration>",
-                )?;
-            }
+            self.ui.problem(
+                format!("[{name}] pull_policy '{pull}' is invalid"),
+                "use always, never, missing, build, daily, weekly, or every_<duration>",
+            )?;
             pull = "missing".into();
         }
         let mut i = Image {
@@ -288,15 +283,13 @@ impl App {
         }
         let mut key = self.get(name, "image");
         if let Some(v) = key.clone().filter(|v| v.contains(char::is_whitespace)) {
-            if keys {
-                let (msg, hint) = bad_image_key(name, &v);
-                self.ui.problem(msg, hint)?;
-            }
+            let (msg, hint) = bad_image_key(name, &v);
+            self.ui.problem(msg, hint)?;
             key = None;
         }
         let key = key.map(|k| full_name(&k));
         let build = self.get(name, "build");
-        if build.is_none() && keys && self.is_set_in_file(name, "build") {
+        if build.is_none() && self.is_set_in_file(name, "build") {
             self.ui.problem(
                 format!("[{name}] build '' is invalid"),
                 "use a folder that holds a Dockerfile",
@@ -304,7 +297,7 @@ impl App {
         }
         // step 2: a build
         if let Some(b) = build {
-            let mut strict = keys;
+            let mut strict = true;
             // CM-05: before the fetch of update --rebuild, the new base may add a
             // Dockerfile in sbx-base/ or a folder below it, which is checked later
             if mode == Mode::Prefetch

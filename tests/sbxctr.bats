@@ -588,6 +588,19 @@ calls() {
   no_change
 }
 
+@test "pm: proxy-restart takes no other image when the settings of the images are wrong" {
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  write_proj '[proxy]' 'image = "a b"'
+  run --separate-stderr "$SCRIPT" proxy-restart
+  assert_error_hint "[proxy] image 'a b' is invalid" 'use an image name without whitespace'
+  write_proj
+  echo broken >sbx-local/IMAGES.lock
+  run --separate-stderr "$SCRIPT" proxy-restart
+  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update --images'"
+  no_change
+}
+
 @test "pm: proxy-restart without containers names up" {
   run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint 'container demo.proxy does not exist' "run '$RUN_HINT up'"

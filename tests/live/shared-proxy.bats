@@ -26,6 +26,11 @@ setup_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
+  # the rules of the image, but Squid does not wait 15 s at its end: one test may
+  # take 60 s
+  podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
+  sed 's/^shutdown_lifetime .*/shutdown_lifetime 2 seconds/' "$BATS_FILE_TMPDIR/image.conf" >"$BATS_FILE_TMPDIR/squid.conf"
+  ! cmp -s "$BATS_FILE_TMPDIR/image.conf" "$BATS_FILE_TMPDIR/squid.conf" || return 1
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
@@ -65,7 +70,7 @@ teardown() {
 
 # Writes the user file with more lines for [proxy]
 settings() {
-  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\n' "$AGENT_IMAGE" "$PROXY_IMAGE" >"$T/xdg/sbxctr/config.toml"
+  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\nsquid_file = "%s"\n' "$AGENT_IMAGE" "$PROXY_IMAGE" "$BATS_FILE_TMPDIR/squid.conf" >"$T/xdg/sbxctr/config.toml"
   [ $# -eq 0 ] || printf '%s\n' "$@" >>"$T/xdg/sbxctr/config.toml"
 }
 
@@ -183,8 +188,6 @@ reach() {
   for p in "$A" "$B"; do [ "$(get "$p" https://example.com/) $(get "$p" "$URL")" = '200 403' ]; done
 }
 
-# Squid waits 15 s for open connections, and a test may take 60 s, so these two are
-# apart, and the tests use down --now where the end does not matter
 @test "AD-103 a project can leave the shared proxy for its own, and the user file can ask for that" {
   sbx "$A" up
   sbx "$B" up
