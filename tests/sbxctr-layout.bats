@@ -922,7 +922,7 @@ update^update [--dry-run] [--yes]^Show newer images, then ask and apply.
 config validate^config validate [--user|--project]^Check the config files; in a project also the mounts.
 config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
 pm up^pm up [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
-pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
+pm proxy-restart^pm proxy-restart [--allow-all-hosts]^Check squid.conf with squid and restart the proxy.
 EOF
 }
 

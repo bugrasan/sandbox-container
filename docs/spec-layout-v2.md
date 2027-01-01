@@ -41,7 +41,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 
 ## RS – the files of the proxy, and the working folder
 
-- RS-05 The proxy uses the files of its image (AD-99). `up` always writes the open hosts (TK-17 of `docs/spec-cli.md`) to `sbx-local/allowed-hosts`, also when there are none, and mounts it at `/config/allowed-hosts`, so the list of the image never counts (AD-104); with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Those of the shared proxy are in `~/.config/sbxctr/proxy/` (SP-02). Files on the disk that differ from the settings make the proxy new
+- RS-05 The proxy uses the files of its image (AD-99). `up` always writes the open hosts (TK-17 of `docs/spec-cli.md`) to `sbx-local/allowed-hosts`, also when there are none, and mounts it at `/config/allowed-hosts`, so the list of the image never counts (AD-104); with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); for an open proxy, it writes `sbx-local/mode.conf` and mounts that at `/config/mode.conf` (PO-02); all read-only. Those of the shared proxy are in `~/.config/sbxctr/proxy/` (SP-02). Files on the disk that differ from the settings make the proxy new
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
 
 ## WS – workspaces and home mounts
@@ -168,6 +168,15 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - without a running agent of another project, `up` does it without a question
   - else `up` asks as in SP-08; with "no" or without a terminal it stops before any change: `the shared proxy must be made new, as <reason>; this would interrupt agents of other projects: <projects>`, with the hint `run '<RUN> up --allow-proxy-restart' when that is fine, or set mode = "dedicated" in [proxy]`, exit 1
   - `start` never makes it new; its error names `up`
+
+The open proxy (AD-112), for the shared proxy and that of a project:
+- PO-01 With `allow_all_hosts = true` in `[proxy]`, or after `proxy-restart --allow-all-hosts`, the agent reaches all public hosts on all ports, with HTTPS only. Still refused: requests without TLS, private, loopback, and link-local addresses, `TRACE`, a second `CONNECT` in a tunnel, and the pages of Squid
+  - the headers `Authorization` and `X-Api-Key` of the agent pass, except when the request or its tunnel names a host with a credential; that host gets the login of the user on port 443, and none on another port
+- PO-02 The file `/config/mode.conf` of the proxy image (2.5.0) defines the ACL `open`, which matches nothing; for an open proxy, `sbxctr` mounts another one, in which it matches everything. An image that does not read this file: `the proxy image cannot open all hosts; the proxy is not changed`, exit 1
+- PO-03 The label `sbxctr.open` of the proxy is empty, `always` (the key), or `until-stop` (the option). `up` and `cred disable` make a new proxy open when the running one has `until-stop`; `proxy-restart` without the option does not
+- PO-04 A stopped proxy with `until-stop` is never used again: `up` makes a new one without a question, `start` stops with `container <proxy> was open for all hosts only until it stopped`. Its restart policy is `on-failure`, so Podman starts it after a crash, but not after a reboot
+- PO-05 `proxy-restart --allow-all-hosts` stops before any change when no agent uses the shared proxy, and with `squid_file`; so does `up` with a new `squid_file` while the proxy has `until-stop`
+- PO-06 `up`, `start`, `ps`, and `proxy-restart` warn each time while the proxy is open: `the shared proxy is open: the agents of all projects reach all public hosts`, or `the proxy is open: the agent reaches all public hosts`; the hint says how to close it
 
 ### Isolation (IS, AD-106)
 

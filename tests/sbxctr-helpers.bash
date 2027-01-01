@@ -437,6 +437,7 @@ assert_tty_columns() {
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
 #                       podman exec
 #   STUB_PARSE_RC       status of `squid -k parse`
+#   STUB_NO_MODE        the proxy image has no /config/mode.conf
 #   STUB_HOLD           words of hold points (create, start, stop); the stub
 #                       touches $TMP/held and waits for $TMP/release
 #   STUB_PODMAN_CLIENT, STUB_PODMAN_SERVER  versions, default 6.2.1; an empty
@@ -734,7 +735,7 @@ case $sub in
       case $form in
         table) basename "$d" ;;
         *root*) cat "$d/label.sbxctr.root"; echo ;;
-        *) printf '%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.credentials")" ;;
+        *) printf '%s|%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.credentials")" "$(<"$d/label.sbxctr.open")" ;;
       esac
     done ;;
   start)
@@ -785,6 +786,8 @@ case $sub in
     # Squid names each rule that it reads
     [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
       echo 'Processing: acl credential_host dstdomain -n "/config/credential-hosts"' >&2
+    [ -n "${STUB_NO_MODE-}${STUB_PARSE_RC-}" ] ||
+      echo 'Processing Configuration File: /config/mode.conf (depth 1)' >&2
     exit "${STUB_PARSE_RC:-0}" ;;
   exec)
     # a script of a credential comes through a pipe

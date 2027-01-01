@@ -33,6 +33,12 @@ setup_file() {
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
   sed 's/^shutdown_lifetime .*/shutdown_lifetime 2 seconds/' "$BATS_FILE_TMPDIR/image.conf" >"$BATS_FILE_TMPDIR/squid.conf"
   ! cmp -s "$BATS_FILE_TMPDIR/image.conf" "$BATS_FILE_TMPDIR/squid.conf" || return 1
+  # the same inside an image, for a proxy without squid_file
+  export FAST_IMAGE=localhost/$ID-fast:test
+  mkdir "$BATS_FILE_TMPDIR/fast"
+  cp "$BATS_FILE_TMPDIR/squid.conf" "$BATS_FILE_TMPDIR/fast/"
+  printf 'FROM %s\nCOPY --chmod=0644 squid.conf /config/\n' "$PROXY_IMAGE" >"$BATS_FILE_TMPDIR/fast/Dockerfile"
+  podman build -q --pull=never -t "$FAST_IMAGE" "$BATS_FILE_TMPDIR/fast"
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
@@ -41,6 +47,7 @@ setup_file() {
 }
 
 teardown_file() {
+  podman rmi "$FAST_IMAGE" >/dev/null || true
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
   podman rmi "$AGENT_IMAGE" >/dev/null || true
 }
@@ -319,4 +326,23 @@ held() { podman exec "$SHARED" cat /run/credentials/credentials 2>/dev/null || t
   [ "$(held)" = "registry.npmjs.org X-Api-Key: $SECRET"$'\nend' ]
   sbx "$B" down --now
   run ! podman volume exists "$SHARED.credentials"
+}
+
+@test "AD-112 proxy-restart --allow-all-hosts opens the proxy for all projects, until the next restart" {
+  local proxy other=https://example.com/
+  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\nallowed_hosts = ["registry.npmjs.org"]\n' \
+    "$AGENT_IMAGE" "$FAST_IMAGE" >"$T/xdg/sbxctr/config.toml"
+  sbx "$A" up
+  [ "$(get "$A" "$other")" = 403 ]
+  run -0 sbx "$A" proxy-restart --allow-all-hosts
+  [[ $output == *'the shared proxy is open: the agents of all projects reach all public hosts'* ]]
+  [ "$(get "$A" "$other") $(get "$A" http://example.com/) $(get "$A" https://169.254.1.2/)" = '200 403 403' ]
+  proxy=$(life "$SHARED")
+  run -0 sbx "$B" up
+  [[ $output == *'the shared proxy is open'* ]]
+  [ "$(life "$SHARED")" = "$proxy" ]
+  [ "$(get "$B" "$other")" = 200 ]
+  run -0 sbx "$B" proxy-restart
+  [[ $output != *'proxy is open'* ]]
+  [ "$(get "$A" "$other") $(get "$B" "$other") $(get "$B" "$URL")" = '403 403 200' ]
 }

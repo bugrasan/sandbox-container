@@ -526,6 +526,8 @@ Options:
                  up: make the shared proxy new although others use it
   --allow-proxy-pull
                  up: pull a newer image for the shared proxy
+  --allow-all-hosts
+                 proxy-restart: open all public hosts until the proxy stops
   --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
@@ -855,8 +857,9 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT" "$CONSOLE_OPT"
-  check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
-    'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
+  check_cmd_help 'pm proxy-restart' 'pm proxy-restart [--allow-all-hosts]' \
+    'Check squid.conf with squid and restart the proxy.' \
+    '--allow-all-hosts|open all public hosts until the proxy stops' "$CONSOLE_OPT"
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
@@ -869,8 +872,9 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
     "$NOW_OPT" "$CONSOLE_OPT"
-  check_cmd_help proxy-restart proxy-restart \
-    'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
+  check_cmd_help proxy-restart 'proxy-restart [--allow-all-hosts]' \
+    'Check squid.conf with squid and restart the proxy.' \
+    '--allow-all-hosts|open all public hosts until the proxy stops' "$CONSOLE_OPT"
 }
 
 @test "H-09 aliases are shown as config and pm in the command help" {

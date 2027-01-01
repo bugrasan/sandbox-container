@@ -3,7 +3,7 @@
 
 use crate::app::{App, agent_folder, file_value, prog};
 use crate::config::{find_key, user_config_path};
-use crate::container::{Bind, Spec};
+use crate::container::{Bind, Owner, PROXY, Spec};
 use crate::credentials::Credentials;
 use crate::error::{IoContext, Result, fail_hint};
 use crate::hosts;
@@ -20,9 +20,41 @@ const HOSTS_FILE: &str = "allowed-hosts";
 const CREDENTIAL_HOSTS_TARGET: &str = "/config/credential-hosts";
 const CREDENTIAL_HOSTS_FILE: &str = "credential-hosts";
 const SQUID_FILE: &str = "squid-in-use.conf";
+/// The file of the image that decides whether the proxy is open, and what opens it
+const MODE_TARGET: &str = "/config/mode.conf";
+const MODE_FILE: &str = "mode.conf";
+const OPEN_MODE: &str = "acl open any-of all\n";
+
+/// Whether the agent reaches all public hosts (AD-112)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Open {
+    #[default]
+    No,
+    /// With allow_all_hosts
+    Always,
+    /// With 'proxy-restart --allow-all-hosts'
+    UntilStop,
+}
+
+impl Open {
+    /// The value of the label of the container
+    pub fn label(self) -> &'static str {
+        match self {
+            Open::No => "",
+            Open::Always => "always",
+            Open::UntilStop => "until-stop",
+        }
+    }
+
+    pub fn of_label(label: &str) -> Open {
+        let all = [Open::Always, Open::UntilStop];
+        let found = all.into_iter().find(|o| o.label() == label);
+        found.unwrap_or_default()
+    }
+}
 
 /// What replaces the files of the proxy image
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProxyFiles {
     /// The allowed hosts; an empty list allows none
     pub hosts: Option<Vec<String>>,
@@ -30,6 +62,7 @@ pub struct ProxyFiles {
     pub credential_hosts: Option<Vec<String>>,
     /// The path of the user's own squid.conf, and its text
     pub squid: Option<(String, String)>,
+    pub open: Open,
 }
 
 impl ProxyFiles {
@@ -39,10 +72,12 @@ impl ProxyFiles {
         let hosts = self.hosts.as_deref().map(hosts::file_text);
         let credential_hosts = self.credential_hosts.as_deref().map(hosts::file_text);
         let squid = self.squid.as_ref().map(|(_, text)| text.clone());
+        let open = (self.open != Open::No).then(|| OPEN_MODE.to_string());
         let all = [
             hosts.map(|t| (HOSTS_FILE, HOSTS_TARGET, t)),
             credential_hosts.map(|t| (CREDENTIAL_HOSTS_FILE, CREDENTIAL_HOSTS_TARGET, t)),
             squid.map(|t| (SQUID_FILE, "/config/squid.conf", t)),
+            open.map(|t| (MODE_FILE, MODE_TARGET, t)),
         ];
         all.into_iter().flatten().collect()
     }
@@ -185,7 +220,7 @@ impl App {
         })
     }
 
-    /// Checks allowed_hosts, allowed_hosts_file, and squid_file, and returns what
+    /// Checks allowed_hosts, allowed_hosts_file, squid_file, and allow_all_hosts, and returns what
     /// they say. A value that cannot be used ends the command
     pub fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
         // config validate has a line for each of them already
@@ -225,12 +260,81 @@ impl App {
             }
         }
         files.squid = self.check_squid_file()?;
+        match self.setting("proxy", "allow_all_hosts").as_str() {
+            "false" => {}
+            "true" => {
+                files.open = Open::Always;
+                if self.get("proxy", "squid_file").is_some() {
+                    self.ui.problem(
+                        "allow_all_hosts and squid_file in [proxy] exclude each other, as sbxctr does not change your rules",
+                        "remove one of them; with squid_file, its own rules decide which hosts are open",
+                    )?;
+                }
+            }
+            v => self.ui.problem(
+                format!("[proxy] allow_all_hosts is '{v}'"),
+                "use true or false",
+            )?,
+        }
         Ok(files)
+    }
+
+    /// The files for 'proxy-restart --allow-all-hosts'
+    pub fn opened(&self, mut files: ProxyFiles) -> Result<ProxyFiles> {
+        if let Some((path, _)) = &files.squid {
+            return Err(fail_hint(
+                format!(
+                    "--allow-all-hosts does not work with squid_file {path}, as sbxctr does not change your rules"
+                ),
+                "remove squid_file from [proxy], or open the hosts in your file",
+            ));
+        }
+        if files.open == Open::No {
+            files.open = Open::UntilStop;
+        }
+        Ok(files)
+    }
+
+    /// The files for a proxy that takes the place of the one that `owner` has: while
+    /// that runs, it stays open after 'proxy-restart --allow-all-hosts'. A stopped one
+    /// does not open the next
+    pub fn still_open(&self, files: &ProxyFiles, owner: &Owner) -> Result<ProxyFiles> {
+        let mut files = files.clone();
+        let old = self.containers(owner)?.remove(PROXY);
+        if files.open == Open::No && old.is_some_and(|f| f.running && f.open == Open::UntilStop) {
+            if let Some((path, _)) = &files.squid {
+                return Err(fail_hint(
+                    format!(
+                        "the proxy is open until it stops, and squid_file {path} cannot change that"
+                    ),
+                    format!("run '{} proxy-restart' to use squid_file", prog()),
+                ));
+            }
+            files.open = Open::UntilStop;
+        }
+        Ok(files)
+    }
+
+    /// The warning while a proxy runs that is open
+    pub fn warn_open(&mut self, open: Open) {
+        if open == Open::No {
+            return;
+        }
+        let text = match self.is_shared() {
+            true => "the shared proxy is open: the agents of all projects reach all public hosts",
+            false => "the proxy is open: the agent reaches all public hosts",
+        };
+        let run = format!("run '{} proxy-restart'", prog());
+        let hint = match self.setting("proxy", "allow_all_hosts") == "true" {
+            true => format!("to close it, remove allow_all_hosts from [proxy], and {run}"),
+            false => format!("to close it, {run}"),
+        };
+        self.ui.warn(text, hint);
     }
 
     /// A setting must not name a file that sbxctr overwrites
     fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
-        let made = [HOSTS_FILE, CREDENTIAL_HOSTS_FILE, SQUID_FILE]
+        let made = [HOSTS_FILE, CREDENTIAL_HOSTS_FILE, SQUID_FILE, MODE_FILE]
             .map(|f| real(&format!("{}/{f}", self.proxy_owner().files)));
         made.contains(&real(path)).then(|| {
             (
@@ -293,7 +397,8 @@ impl App {
         // Squid names each rule that it reads. Rules of an older image or of
         // squid_file would let requests pass without a credential
         let unused = files.credential_hosts.is_some() && !why.contains(CREDENTIAL_HOSTS_TARGET);
-        if !ok || unused {
+        let no_mode = files.open != Open::No && !why.contains(MODE_TARGET);
+        if !ok || unused || no_mode {
             for (file, _) in &paths {
                 let _ = std::fs::remove_file(format!("{file}.new"));
             }
@@ -311,6 +416,12 @@ impl App {
                     format!("run '{} update' to get version 2.3.0 or later", prog()),
                 ),
             });
+        }
+        if ok && no_mode {
+            return Err(fail_hint(
+                "the proxy image cannot open all hosts; the proxy is not changed",
+                format!("run '{} update' to get version 2.5.0 or later", prog()),
+            ));
         }
         if !ok {
             let named = |l: &&str| ["ERROR", "FATAL", "Error"].iter().any(|w| l.contains(w));

@@ -80,6 +80,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | proxy | user, project | empty | list of the hosts that the agent may reach, besides those of the enabled credential files (AD-99, AD-104) |
 | `allowed_hosts_file` | proxy | user, project | empty | file with the allowed hosts, one per line |
+| `allow_all_hosts` | proxy | user, project | `false` | `true` opens all public hosts on all ports, HTTPS only (AD-112) |
 | `squid_file` | proxy | user, project | empty | own `squid.conf` |
 | `folder` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.enabled` | folder with the enabled credential files (AD-102) |
 | `age_file` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials |
@@ -97,6 +98,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
   - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
   - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the agent would have other hosts than you want
   - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
+- `allow_all_hosts` (AD-112) is `true` or `false`, also in double quotes. Another value, one of a wrong type, or the key outside of `[proxy]` ends `up`, and so does `true` together with `squid_file`
 - `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` and any key of `[proxy.credentials]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
 - `repo` and `branch` of `[proxy.credentials]` (AD-108) are only in the user file, as the files of `cred install` are for all projects; the shared proxy does not depend on them
 - `folder`, `age_file`, and `age_identity` of `[proxy.credentials]` (AD-102), a section inside of `[proxy]`: TK-01 to TK-16 of `docs/spec-cli.md`; a value of a wrong type, or a key in another section, ends `up`
@@ -106,7 +108,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `runtime` → `SBXCTR_RUNTIME`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
   - `pull_policy` → `SBXCTR_AGENT_PULL_POLICY`, `SBXCTR_PROXY_PULL_POLICY`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `isolation` → `SBXCTR_AGENT_ISOLATION`, `SBXCTR_PROXY_ISOLATION`, and `vm_memory` and `vm_cpus` likewise; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
-  - `name` and the lists `mounts` and `allowed_hosts` have no env name: an exported name would apply to every project, but it belongs to exactly one (WS-07 of `docs/spec-layout-v2.md`); `config keys` prints `env:       none` for them
+  - `name` and the lists `mounts` and `allowed_hosts` have no env name: an exported name would apply to every project, but it belongs to exactly one (WS-07 of `docs/spec-layout-v2.md`); `config keys` prints `env:       none` for them. `allow_all_hosts` has none either, so that no forgotten variable opens the proxy
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 
 ### S13.4 Precedence

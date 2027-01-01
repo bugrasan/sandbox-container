@@ -89,6 +89,7 @@ KEY_TABLE=(
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
   'allowed_hosts|none|user,project|proxy||hosts the agent may reach, besides those of the enabled credential files; .example.org also allows all subdomains'
   'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
+  'allow_all_hosts|none|user,project|proxy|false|open all public hosts on all ports, HTTPS only, for everything in the agent: true or false'
   'squid_file|SBXCTR_SQUID_FILE|user,project|proxy||own squid.conf that replaces the one of the proxy image; you are responsible for its rules'
   "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
   "age_file|SBXCTR_CREDENTIALS_AGE_FILE|user,project|proxy.credentials|~/.config/sbxctr/credentials.age|age file with the credentials; 'cred set' writes it"

@@ -70,7 +70,8 @@ refused() {
 @test "a project cannot change the shared proxy, and the error names mode = \"dedicated\"" {
   local key value
   for key in 'image = "x:1"' 'pull_policy = "never"' 'proxy_timeout = "30"' 'squid_file = "a"' \
-    'allowed_hosts = ["a.org"]' 'allowed_hosts = []' 'allowed_hosts_file = "f"'; do
+    'allowed_hosts = ["a.org"]' 'allowed_hosts = []' 'allowed_hosts_file = "f"' \
+    'allow_all_hosts = true' 'allow_all_hosts = false'; do
     write_proj '[proxy]' "$key"
     value=${key%% *}
     refused "$value in [proxy] of $PROJFILE cannot change the shared proxy" \
@@ -832,4 +833,88 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   write_proj
   run --separate-stderr "$SCRIPT" start
   assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr up'"
+}
+
+# --- the open proxy (AD-112) ---
+
+OPEN='the shared proxy is open: the agents of all projects reach all public hosts'
+
+shared_open() { sed -n 's/^--label=sbxctr\.open=//p' "$STUB_LOG.ctr/c/$SHARED/args"; }
+
+@test "AD-112 an open shared proxy stays open for the up of another project, and up warns" {
+  "$SCRIPT" up
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  second
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  warned "$OPEN" "to close it, run 'sbxctr proxy-restart'"
+  log_lacks "create --name=$SHARED.new"
+  # also when it keeps its old settings
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'still uses its old settings'* ]]
+  warned "$OPEN" "to close it, run 'sbxctr proxy-restart'"
+  "$SCRIPT" proxy-restart
+  [ -z "$(shared_open)" ]
+  # the setting is gone, and the proxy has to wait for it
+  write_conf '[proxy]' 'allow_all_hosts = true'
+  "$SCRIPT" proxy-restart
+  [ "$(shared_open)" = always ]
+  write_conf '[proxy]'
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'still uses its old settings'* ]]
+  warned "$OPEN" "to close it, run 'sbxctr proxy-restart'"
+}
+
+@test "AD-112 cred disable leaves the proxy open" {
+  both
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes a
+  warned "$OPEN" "to close it, run 'sbxctr proxy-restart'"
+  [ "$(shared_open)" = until-stop ]
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+}
+
+@test "AD-112 the open mode ends with the last agent, and a stopped proxy is made new" {
+  "$SCRIPT" up
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  "$SCRIPT" stop
+  # nothing keeps the proxy running
+  : >"$STUB_LOG"
+  run -1 --separate-stderr "$SCRIPT" proxy-restart --allow-all-hosts
+  assert_error_hint 'no agent uses the shared proxy, so it would stop at once, and not stay open' "run 'sbxctr up' first"
+  no_change
+  run -1 "$SCRIPT" start
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'is open'* ]]
+  [ -z "$(shared_open)" ]
+  # a proxy that ended while an agent of another project runs
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  rm "$STUB_LOG.ctr/c/$SHARED/running"
+  second
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'is open'* && $stderr != *'old settings'* ]] || { echo "$stderr" >&2; return 1; }
+  [ -z "$(shared_open)" ]
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+}
+
+@test "AD-112 an up that waited for the lock sees that the proxy was closed meanwhile" {
+  local closed
+  "$SCRIPT" up
+  closed=$(<"$STUB_LOG.ctr/c/$SHARED/label.sbxctr.config")
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  second
+  hold_lock
+  : >"$STUB_LOG"
+  "$SCRIPT" up >"$TMP/out" 2>&1 9<&- &
+  local up=$! i
+  for ((i = 0; i < 100; i++)); do ! grep -q '^sleep\|^podman network inspect shop.agent' "$STUB_LOG" || break; command -p sleep 0.05; done
+  command -p sleep 0.5
+  # as the other command leaves it
+  : >"$STUB_LOG.ctr/c/$SHARED/label.sbxctr.open"
+  printf %s "$closed" >"$STUB_LOG.ctr/c/$SHARED/label.sbxctr.config"
+  exec 9<&-
+  wait "$up" || { cat "$TMP/out" >&2; return 1; }
+  run ! grep 'is open\|old settings' "$TMP/out"
+  log_lacks "create --name=$SHARED.new"
 }

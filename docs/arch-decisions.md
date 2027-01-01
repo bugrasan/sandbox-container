@@ -1684,3 +1684,36 @@ Decision:
 
 Consequences:
 - `install --force` replaces the link `sbxctr` of version 10 by the file. The old `sbxctr.sh` and its completion stay, and the change notes tell the user to delete them
+
+## AD-112 – the proxy can be opened for all public hosts
+
+Context:
+- No host is open by default (AD-104), and a task such as research on the web needs hosts that nobody can list before
+- The only way was an own `squid_file`, which then misses each change of the rules in the image
+
+Decision of the user (2027-01-01):
+- `allow_all_hosts = true` in `[proxy]` opens the proxy for good, with the files and rules of `allowed_hosts`
+- `proxy-restart --allow-all-hosts` opens it for now: until the next `proxy-restart` without the option, or until the proxy stops. An `up` in between keeps it open
+- Open means all public hosts on all ports, with HTTPS only. Private addresses and the host stay closed
+- A login that the agent makes itself passes, except to the hosts for which the proxy adds one
+- The shared proxy is open for all projects. Each `up` and `proxy-restart` warns
+
+How:
+- `squid.conf` has one set of rules, and the ACL `open` in the few that differ. It comes from `/config/mode.conf`: that of the image matches nothing, and `sbxctr` mounts one that matches everything (proxy image 2.5.0)
+- A label of the container says whether it is open, and until when, so there is no file of a state that could be left behind. A stopped proxy that was open for now is made new, never started; `start` names `up`
+- Podman restarts such a proxy after a crash only (`on-failure`), so a reboot ends the open mode
+- Without TLS the proxy sees no name, and a server of the LAN has no valid certificate for the name of an attacker; so HTTPS only is a wall, too
+- A credential goes to its host only on port 443, in `CONNECT` and in the request, as Squid sends a request to the port of its tunnel
+- Squid refuses its own pages (`manager`), which show the requests of all agents; before, the list of hosts did that
+
+Rejected:
+- A second `squid.conf` in the image: two sets of rules that must stay the same
+- An environment variable: a forgotten one would open the proxy
+- `squid_file` together with the open mode: `sbxctr` cannot change the rules of the user, so it is an error
+- SSH and other protocols without TLS: the proxy could not check them
+
+Consequences:
+- With an open proxy, a prompt injection can send code and secrets to any host
+- The open mode needs the proxy image 2.5.0; with an older one, `up` stops and names `update`
+- `start` and `ps` warn as well
+- By its IP address, the agent can reach a host with a credential with a login of its own; the login of the user never goes there

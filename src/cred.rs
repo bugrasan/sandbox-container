@@ -544,6 +544,7 @@ impl App {
         let credentials = c.keep(id, &held, before)?;
         let files = self.check_proxy_files()?;
         let files = self.open_hosts(files, &c);
+        let files = self.still_open(&files, &self.proxy_owner())?;
         self.proxy_restart(&files, &c, Some(Kept { credentials, lock }))?;
         if !waiting.is_empty() {
             let text = format!("run '{} up' to apply {}", prog(), waiting.join(", "));
