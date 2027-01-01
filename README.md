@@ -61,7 +61,8 @@ sandbox-container/
 ├── src/, Cargo.toml           # the command sbxctr; a release carries one binary per target
 ├── sbxctr.sh                  # the script before the port to Rust
 ├── sbx-base/                  # base files, without MANIFEST
-├── credentials-config/        # credential files for users to copy
+├── credentials/               # credential files for 'sbxctr cred install'
+├── credentials-contrib/       # the same, from the community
 ├── images/
 │   ├── agent/                 # Dockerfile, VERSION
 │   ├── proxy/                 # Dockerfile, VERSION
@@ -202,14 +203,14 @@ Change a base file with a shadow:
 - Details: `INSTRUCTIONS.md`, section 4 and "Update the sandbox"
 
 Open hosts for the agent; without that, it reaches none:
-- Copy `credentials-config/*` to `~/.config/sbxctr/credentials.available/`. Each of these files opens hosts, with or without a login: run, for example, `sbxctr cred enable npm-no-cred`, then `sbxctr up`
+- Credential files open hosts, with or without a login: `sbxctr cred install` lists them, and, for example, `sbxctr cred install npm-no-cred` and `sbxctr up` open npm. `--contrib` has those of the community
 - For other hosts, set `allowed_hosts = ["example.com", ".example.org"]` in `[proxy]` of `~/.config/sbxctr/config.toml`, then run `sbxctr up`; it applies to all projects
 - For a list of one project, set it in `sbxctr.toml` together with `mode = "dedicated"`; the project then gets a proxy of its own
 - For own Squid rules, set `squid_file` to a `squid.conf` of your own
 - Details: `INSTRUCTIONS.md`, sections 8 and 9
 
 Use your logins without giving the agent the credentials:
-- Claude subscription: on the host, run `claude setup-token`, then `sbxctr cred enable claude`, `sbxctr cred set claude`, and `sbxctr up`; never log in inside the agent
+- Claude subscription: on the host, run `claude setup-token`, then `sbxctr cred install claude` and `sbxctr up`; never log in inside the agent
 - GitHub: the same with `github-git` for `git` and `github-api` for `gh`, each with a fine-grained token of its own
 - Details, the rights of these tokens, and the API key of Claude: `INSTRUCTIONS.md`, section 8
 

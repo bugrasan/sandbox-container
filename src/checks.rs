@@ -110,7 +110,7 @@ impl App {
         let repo = self.setting("project", "base_repo");
         let problems = [
             repo_problem(&repo, "base_repo")
-                .or_else(|| writable_problem(&base_url(&repo), &self.root)),
+                .or_else(|| writable_problem(&base_url(&repo), &self.root, "base_repo")),
             ref_problem(&self.setting("project", "base_ref"), "base_ref"),
         ];
         for (msg, hint) in problems.into_iter().flatten() {

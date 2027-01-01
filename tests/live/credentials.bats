@@ -96,7 +96,7 @@ setup() {
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" "$XDG_CONFIG_HOME/sbxctr/key.txt" >sbxctr.toml
   age-keygen -o "$XDG_CONFIG_HOME/sbxctr/key.txt" 2>/dev/null
   mkdir "$XDG_CONFIG_HOME/sbxctr/credentials.available"
-  cp "$SRC"/credentials-config/* "$XDG_CONFIG_HOME/sbxctr/credentials.available/"
+  cp "$SRC"/credentials/* "$XDG_CONFIG_HOME/sbxctr/credentials.available/"
   "$SBXCTR" cred enable --yes claude
   give "$SECRET"
 }
@@ -157,7 +157,7 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
   [ -z "$(logins /other)" ]
 }
 
-# login <name> <secret>: a file of credentials-config/ instead of claude; an empty
+# login <name> <secret>: a file of credentials/ instead of claude; an empty
 # line takes its user
 login() {
   "$SBXCTR" cred disable --yes claude
@@ -406,13 +406,11 @@ mine() {
   run -0 "$SBXCTR" up
 }
 
-@test "AD-102 a file with a passphrase can change to a key" {
-  # with a passphrase, as age itself makes it; it asks on a terminal
-  local age=$PWD/sbx-local/credentials.age
-  printf '[claude]\nsecret = "old"\n' >"$BATS_TEST_TMPDIR/plain"
+# term: writes term.py, which runs a command on a terminal
+term() {
   cat >"$BATS_TEST_TMPDIR/term.py" <<'PY'
 import os, pty, select, sys, time
-# answers each question for a passphrase, and one for a secret
+# answers each question for a passphrase, one for a secret, and with y
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[1], sys.argv[1:])
@@ -423,14 +421,44 @@ while time.time() < end:
             out += os.read(fd, 4096)
     except OSError:
         break
-    if b"assphrase" in out or b"not shown" in out:
-        time.sleep(0.3)
-        os.write(fd, b"tok-new\n" if b"not shown" in out else b"pass\n")
-        out = b""
+    for question, answer in (b"not shown", b"tok-new"), (b"assphrase", b"pass"), (b"[y/N]", b"y"):
+        if question in out:
+            time.sleep(0.3)
+            os.write(fd, answer + b"\n")
+            out = b""
+            break
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 PY
+}
+
+@test "AD-102 a file with a passphrase can change to a key" {
+  # with a passphrase, as age itself makes it; it asks on a terminal
+  local age=$PWD/sbx-local/credentials.age
+  printf '[claude]\nsecret = "old"\n' >"$BATS_TEST_TMPDIR/plain"
+  term
   python3 -I "$BATS_TEST_TMPDIR/term.py" age -p -o "$age" "$BATS_TEST_TMPDIR/plain"
   grep -aq '^-> scrypt' "$age"
   python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" cred set claude
   [ "$(age -d -i "$XDG_CONFIG_HOME/sbxctr/key.txt" "$age")" = $'[claude]\nsecret = "tok-new"' ]
+}
+
+@test "AD-108 cred install and remove work on a terminal, with a passphrase" {
+  term
+  "$SBXCTR" cred disable --yes claude
+  rm -f sbx-local/credentials.age
+  sed -i.bak '/^age_identity/d' sbxctr.toml
+  printf '[proxy.credentials]\nrepo = "%s"\nbranch = "%s"\n' "$SRC" "$(git -C "$SRC" rev-parse HEAD)" >"$XDG_CONFIG_HOME/sbxctr/config.toml"
+  rm "$XDG_CONFIG_HOME"/sbxctr/credentials.available/*
+  run -0 python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" cred install claude npm-no-cred
+  [ -L sbx-local/credentials/claude.toml ] && [ -L sbx-local/credentials/npm-no-cred.toml ]
+  grep -aq '^-> scrypt' sbx-local/credentials.age
+  # enabled without a question: the proxy gets the login, with the passphrase
+  run -0 python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" up
+  [[ $(podman exec "$P.proxy" cat /run/credentials/credentials) == *'Authorization: Bearer tok-new'* ]]
+  # one question, and the passphrase for the rest of the file, which is empty here
+  run -0 python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" cred remove claude npm-no-cred
+  [ -z "$(ls sbx-local/credentials)$(ls "$XDG_CONFIG_HOME/sbxctr/credentials.available")" ]
+  [ ! -e sbx-local/credentials.age ]
+  [ "$(podman inspect -f '{{.State.Status}}' "$P.proxy")" = running ]
+  run ! podman exec "$P.proxy" test -s /run/credentials/credentials
 }

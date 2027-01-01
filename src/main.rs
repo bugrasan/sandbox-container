@@ -10,6 +10,7 @@ mod cli;
 mod config;
 mod container;
 mod cred;
+mod cred_install;
 mod credentials;
 mod definitions;
 mod doctor;

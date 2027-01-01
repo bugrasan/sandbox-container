@@ -29,7 +29,8 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - The proxy adds your credentials to the requests of the agent, which has only dummies; there are files for a Claude subscription, a Claude API key, `git` with GitHub, and `gh` (AD-102, AD-104)
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
   - `up`, `start`, and `proxy-restart` ask for the passphrase and send the credentials to the proxy, where they are only in memory
-  - Credential files are small TOML files with hosts, header, dummy variables, and optionally a script that runs in the agent; the repository has them in `credentials-config/`
+  - Credential files are small TOML files with hosts, header, dummy variables, and optionally a script that runs in the agent; `cred install <name>` fetches them from `credentials/` of the repository, shows their hosts and scripts, and asks for the secrets; `cred remove` takes everything away again (AD-108)
+  - `cred install --contrib` takes files of the community from `credentials-contrib/`; they get a name and a secret of their own
   - An enabled file also opens its hosts, and a disabled one closes them. `cred enable` and `cred disable` take several files and ask once; `disable` makes the running proxy new at once, without the passphrase. Files with `[allow]` open hosts without a login, such as `npm-no-cred` and `vscode-no-cred`
   - `git` and `gh` have a token each, so they can have different rights
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key

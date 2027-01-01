@@ -1854,7 +1854,7 @@ Context:
 
 Decision:
 - A credential is an optional user and a secret; the word "token" is not used, as a password is one too
-- One file per form of login says which hosts get which header; it holds no secret and can be shared. `sbxctr` knows no provider itself: the repository has the files in `credentials-config/`
+- One file per form of login says which hosts get which header; it holds no secret and can be shared. `sbxctr` knows no provider itself: the repository has the files in `credentials/` (`credentials-config/` until AD-108)
 - Links in `credentials.enabled/` switch files of `credentials.available/` on, as in `sites-enabled` of Apache; the config has no list
 - The secrets are in one `age` file. `cred set` writes it; `age` asks for the passphrase or key itself, on the terminal
 - A credential file has a format string, no Squid rule: a shared file could open the sandbox with one (AD-99). It never allows a host. `format = 1` lets an older `sbxctr` refuse a newer file
@@ -2008,3 +2008,28 @@ Consequences:
 - Changed variables of a credential make the agent new; this and `keep` are to be looked at again ([#125](https://github.com/bugrasan/sandbox-container/issues/125))
 - `stop` and `start` keep the connection to the shared proxy, `down` ends it
 - `tests/live/isolation.bats` checks the three pairs with gVisor; on GitHub only the amd64 cell runs it, as only this one installs `runsc`
+
+## AD-108 – `cred install` takes credential files from a Git repository
+
+Context:
+- Users copied the credential files by hand, and then ran `cred enable` and `cred set` for each
+- Other people will offer files for more providers. Such a file opens hosts, sends a secret there, and can run a script in the agent
+
+Decision of the user (2027-01-01):
+- `cred install <name>` fetches the file from `credentials/`, shows its hosts and its script, asks, asks for the secret, and enables it last. Without a name it lists the files. `cred remove` takes the login out of the proxy, and deletes the secret and the files
+- Files of the community are in `credentials-contrib/`, and only `--contrib` installs them: who types it knows that nobody of the project checks them. Git and PostgreSQL have such a folder in the same repository, too, and Homebrew asks for trust in a repository of somebody else
+- On the computer, a file of the community has the ending `-contrib`. Else one with the name of an installed file would replace it, and get its stored secret for its own hosts
+- The folders were `credentials-config/` before; the shorter name fits to `cred` and `credentials.available/`. Their README says that they hold no secrets
+- `repo` and `branch` are keys of the user file only, as `credentials.available/` is for all projects. The default branch is `main`, which has no such folder until version 11 is merged; the error names the key
+
+How:
+- The fetch is that of `sbx-base/` (SY-03): `git` with a depth of 1, into a temporary folder. It needs no HTTP library
+- Nothing remembers where a file came from: the ending says it, and a new version shows its differences before it replaces the file, also your own changes
+
+Rejected:
+- An update of installed files by `update`: a new host or a new script needs a look at it
+- A separate repository for the community: more to look after, and `repo` makes it possible later
+
+Consequences:
+- A stored secret stays when a new version names other hosts; the differences show them before the question
+- `cred remove` needs the passphrase, as `age` encrypts the rest again. `sbxctr` has no list of the projects, so it cannot say which ones with their own proxy use the files

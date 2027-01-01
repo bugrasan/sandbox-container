@@ -344,7 +344,7 @@ impl App {
     fn init_fetch(&mut self, p: &mut Plan, repo: &str, reference: &str) -> Result<()> {
         self.ui
             .working("sbx-base/", "Fetching", &format!("{repo} at {reference}"));
-        let done = check_source(&p.dir, repo, reference)
+        let done = check_source(&p.dir, repo, reference, ["base_repo", "base_ref"])
             .and_then(|src| fetch(&p.dir, &src))
             .and_then(|snapshot| snapshot.install(&p.dir));
         match done {

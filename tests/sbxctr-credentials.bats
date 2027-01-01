@@ -8,7 +8,7 @@ bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
 SECRET=sk-ant-oat01-SECRET
-SHIPPED=$BATS_TEST_DIRNAME/../credentials-config
+SHIPPED=$BATS_TEST_DIRNAME/../credentials
 
 setup_file() {
   fixture_template
@@ -445,7 +445,7 @@ refused() {
   refused 'the credential other sets the variable HTTPS_PROXY of sbxctr'
 }
 
-# --- the files of credentials-config/ ---
+# --- the files of credentials/ ---
 
 # ship <name>...: enables files of the repository
 ship() {
@@ -749,7 +749,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   local cmd secret
   # one that looks like a token, and one that looks like a name
   for secret in "$SECRET" abcdef0123456789; do
-    for cmd in set unset enable disable provision; do
+    for cmd in set unset enable disable provision remove; do
       run "$SCRIPT" cred "$cmd" "$secret" </dev/null
       [ "$status" -ne 0 ] || { echo "$cmd: $status" >&2; return 1; }
       [[ $output != *"$secret"* ]] || { echo "$cmd shows it: $output" >&2; return 1; }

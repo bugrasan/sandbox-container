@@ -289,7 +289,7 @@ Statements marked "unverified" or "untested" have not been run.
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
 - `shared-proxy.bats` (AD-103) uses two projects with one proxy, a build of the agent image, and the internet; each test has a config folder and a proxy name of its own (`SBX_TEST_SHARED`, only in a build with `test-hooks`), so yours stays as it is
 - `ca.bats` (AD-98) checks the CA of `config ca` with builds of the agent and the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
-- `credentials.bats` (AD-102) runs `up` with the files of `credentials-config/`, `age` with a throwaway key, and `claude`, `git`, and `gh` of a build of the agent image against a stub that plays their hosts; it needs `age`, `jq`, and `openssl`
+- `credentials.bats` (AD-102) runs `up` with the files of `credentials/`, `age` with a throwaway key, and `claude`, `git`, and `gh` of a build of the agent image against a stub that plays their hosts; it needs `age`, `jq`, and `openssl`
 - `tests/remote/` has the tests with a real login, which nothing runs by itself: `gh workflow run gh-test.yaml --ref <branch> -f pr=<n> -f cells=unit -f credential=true` (`docs/spec-gh-test.md`, G7)
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells

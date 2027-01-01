@@ -765,11 +765,13 @@ bash_names() {
 
 @test "CO-07 cred offers its commands, and the names of the credential files" {
   gen_completion
-  check_line "cred " list set unset enable disable provision --help
+  check_line "cred " list install remove set unset enable disable provision --help
   check_line "credential e" enable
-  check_line "help cred " list set unset enable disable provision
+  check_line "help cred " list install remove set unset enable disable provision
   check_line "cred list " --check --console --help
   check_line "cred set " --console --help
+  check_line "cred install " --contrib --all --yes --console --help
+  check_line "cred install --contrib " --yes --console --help
   mkdir -p "$XDG_CONFIG_HOME/sbxctr/credentials.available"
   touch "$XDG_CONFIG_HOME/sbxctr/credentials.available"/{claude,claude.toml,github-git.toml}
   check_line "cred enable " claude github-git --yes --console --help

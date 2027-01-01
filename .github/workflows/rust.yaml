@@ -12,7 +12,8 @@ on:
       - "src/**"
       # compiled in (src/hosts.rs)
       - "images/proxy/allowed-hosts"
-      - "credentials-config/**"
+      - "credentials/**"
+      - "credentials-contrib/**"
       - ".github/workflows/rust.yaml"
   push:
     branches: [main]
