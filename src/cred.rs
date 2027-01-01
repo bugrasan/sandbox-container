@@ -8,29 +8,49 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::age;
 use crate::app::{App, prog};
-use crate::cli::{CredArgs, CredCmd, CredListArgs};
+use crate::cli::{CredCmd, CredListArgs};
 use crate::container::AGENT;
 use crate::credentials::{Place, Secrets, is_secret, lines, parse, reserved};
 use crate::definitions::{self, Definition, USER_HINT};
-use crate::error::{IoContext, Result, fail, fail_hint, usage, usage_hint};
+use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::sys;
 use crate::ui::Kind;
 
-/// The one name among the arguments. A further one is not quoted, as it can be the
-/// secret
+/// The error for a name that no file has. It is not quoted, as it can be the secret:
+/// somebody forgot the name, and a token can look like one
+fn unknown() -> Error {
+    fail_hint(
+        "there is no credential with this name",
+        format!(
+            "run '{} cred list' to see the names; give no secret as an argument",
+            prog()
+        ),
+    )
+}
+
+/// The one name among the arguments; for the same reason, no error quotes one
 fn one_name(args: &[String]) -> Result<&str> {
     match args {
-        // a path would lead out of the folders
-        [name] if name.contains('/') => Err(usage_hint(
-            "a credential is a name, not a path",
+        [name] if definitions::is_name(name) => Ok(name),
+        [] => Err(usage("credential required")),
+        [_] => Err(usage_hint(
+            "this is not the name of a credential",
             format!("run '{} cred list' to see the names", prog()),
         )),
-        [name] => Ok(name),
-        [] => Err(usage("credential required")),
         _ => Err(usage_hint(
             "unexpected argument after the credential",
             "give no secret as an argument: 'cred set' asks for it, or reads it from stdin",
         )),
+    }
+}
+
+/// The one name among the arguments, which must have a file
+fn known<'a>(args: &'a [String], place: &Place) -> Result<&'a str> {
+    let name = one_name(args)?;
+    let there = |folder: &str| definitions::has(folder, name);
+    match there(&place.enabled) || there(&definitions::available()) {
+        true => Ok(name),
+        false => Err(unknown()),
     }
 }
 
@@ -41,11 +61,13 @@ impl App {
         let place = self.credential_place();
         match cmd {
             CredCmd::List(a) => self.cred_list(a, &place),
-            CredCmd::Set(a) => self.cred_set(one_name(&a.args)?, &place),
+            CredCmd::Set(a) => self.cred_set(known(&a.args, &place)?, &place),
+            // also one without a file
             CredCmd::Unset(a) => self.cred_unset(one_name(&a.args)?, &place),
-            CredCmd::Enable(a) => self.cred_enable(one_name(&a.args)?, &place),
-            CredCmd::Disable(a) => self.cred_disable(one_name(&a.args)?, &place),
-            CredCmd::Provision(a) => self.cred_provision(a),
+            CredCmd::Enable(a) => self.cred_enable(known(&a.args, &place)?, &place),
+            CredCmd::Disable(a) => self.cred_disable(known(&a.args, &place)?, &place),
+            CredCmd::Provision(a) if a.args.is_empty() => self.cred_provision(None),
+            CredCmd::Provision(a) => self.cred_provision(Some(known(&a.args, &place)?)),
         }
     }
 
@@ -61,7 +83,8 @@ impl App {
     /// The text of the age file; empty when there is none
     fn age_text(&mut self, place: &Place) -> Result<String> {
         self.check_age(place)?;
-        match sys::exists(&place.age_file) {
+        // a link that leads to nothing is no file yet
+        match sys::resolves(&place.age_file) {
             true => age::decrypt(&place.age_file, place.identity.as_deref()),
             false => Ok(String::new()),
         }
@@ -87,7 +110,7 @@ impl App {
             let d = match self.any_definition(n, place) {
                 Ok(d) => d,
                 Err(e) => {
-                    let crate::error::Error::Fail { msg, hint, .. } = e else {
+                    let Error::Fail { msg, hint, .. } = e else {
                         return Err(e);
                     };
                     let hint = hint.unwrap_or_default();
@@ -161,6 +184,10 @@ impl App {
         let mut doc = document(place, &old)?;
         let file = &place.age_file;
         if doc.remove(name).is_none() {
+            let there = |folder: &str| definitions::has(folder, name);
+            if !there(&place.enabled) && !there(&definitions::available()) {
+                return Err(unknown());
+            }
             let details = format!("no credential for {name}");
             self.ui.line(Kind::Skip, file, "Unchanged", &details, "");
             return Ok(());
@@ -182,7 +209,7 @@ impl App {
     /// Encrypts the text and replaces the age file
     fn seal(&mut self, place: &Place, text: &str, name: &str) -> Result<()> {
         let sealed = age::encrypt(text, place.identity.as_deref())?;
-        let word = match sys::exists(&place.age_file) {
+        let word = match sys::resolves(&place.age_file) {
             true => "Updated",
             false => "Created",
         };
@@ -243,11 +270,7 @@ impl App {
     }
 
     /// Sets the variables of the agent of this project again, and runs the scripts
-    fn cred_provision(&mut self, a: &CredArgs) -> Result<()> {
-        let only = match a.args.as_slice() {
-            [] => None,
-            args => Some(one_name(args)?),
-        };
+    fn cred_provision(&mut self, only: Option<&str>) -> Result<()> {
         self.load_context()?;
         self.check_container_folder()?;
         let c = self.check_credentials()?;

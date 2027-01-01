@@ -91,6 +91,11 @@ pub fn names(folder: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a text has the form of a name
+pub fn is_name(name: &str) -> bool {
+    re!("^[a-z0-9][a-z0-9_-]{0,30}$").is_match(name)
+}
+
 /// Whether `folder` has the definition, also as a link that leads to nothing
 pub fn has(folder: &str, name: &str) -> bool {
     sys::exists(file(folder, name))
@@ -100,7 +105,7 @@ pub fn has(folder: &str, name: &str) -> bool {
 /// refused before it is read: `root` is the project, if any
 pub fn load(root: &str, folder: &str, name: &str) -> Result<Definition, Message> {
     let path = file(folder, name);
-    if !re!("^[a-z0-9][a-z0-9_-]{0,30}$").is_match(name) {
+    if !is_name(name) {
         return Err((
             format!("the name {} is not valid", quoted(name)),
             format!("rename {path}; {}", crate::app::NAME_HINT),

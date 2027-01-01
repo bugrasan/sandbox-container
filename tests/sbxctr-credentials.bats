@@ -168,6 +168,21 @@ refused() {
   done
 }
 
+@test "TK-08 update --rebuild checks the secrets before it takes the sandbox down" {
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  STUB_AGE_FAIL=1 run -1 --separate-stderr "$SCRIPT" update --base --rebuild --yes
+  [[ $stderr == *"error: cannot decrypt $AGE"* ]]
+  no_change
+  seal '[other]' 'secret = "x"'
+  run -1 --separate-stderr "$SCRIPT" update --base --rebuild --yes
+  [[ $stderr == *"error: there is no credential for claude in $AGE"* ]]
+  no_change
+  seal '[claude]' 'secret = "a"'
+  run -0 "$SCRIPT" update --base --rebuild --yes
+  assert_order "^age -d $AGE\$" '^podman stop .*demo.agent$' "^age -d $AGE\$" '^podman start demo.agent$'
+}
+
 @test "TK-08 credentials that do not arrive are an error, as Podman reports none" {
   "$SCRIPT" up
   "$SCRIPT" stop
@@ -248,6 +263,15 @@ refused() {
 @test "TK-11 a script that fails is only a warning, without its control characters" {
   STUB_SCRIPT_ERR=$'first\nno \e[31mjq' run -0 --separate-stderr "$SCRIPT" up
   [[ $stderr == *'warning: the script of the credential claude failed in the agent: no ?[31mjq'* ]]
+}
+
+@test "TK-11 a script that does not end is only a warning, as the agent can hold it up" {
+  export STUB_SCRIPT_HANG=1 SBXCTR_TEST_SCRIPT_TIME=1
+  local start=$SECONDS
+  run -0 --separate-stderr "$SCRIPT" up
+  [ $((SECONDS - start)) -lt 20 ]
+  [[ $stderr == *'warning: the script of the credential claude did not end in the agent within 1s'* ]]
+  run -0 --separate-stderr "$SCRIPT" cred provision
 }
 
 @test "TK-11 the script for claude sets one key, and keeps all others" {
@@ -425,11 +449,11 @@ refused() {
   [[ $stderr == *'error: the credentials other and claude both name api.anthropic.com'* ]]
   [ ! -e "$ENABLED/other.toml" ]
   run -1 --separate-stderr "$SCRIPT" cred enable nobody
-  [[ $stderr == *"error: there is no credential file $AVAILABLE/nobody.toml"*"run 'sbxctr.sh cred list'"* ]]
+  [[ $stderr == *"error: there is no credential with this name"*"run 'sbxctr.sh cred list'"* ]]
   # a path does not lead out of the folder
   ln -s nowhere "$USERDIR/x.toml"
   run -2 --separate-stderr "$SCRIPT" cred disable ../x
-  [[ $stderr == *'error: cred disable: a credential is a name, not a path'* ]]
+  [[ $stderr == *'error: cred disable: this is not the name of a credential'* ]]
   [ -L "$USERDIR/x.toml" ]
   own mine a.example.org
   cp "$AVAILABLE/mine.toml" "$ENABLED/"
@@ -482,9 +506,9 @@ refused() {
   # also without its file
   run -0 "$SCRIPT" cred unset old
   run ! grep -q 'old\|"b"' "$AGE"
-  run -0 "$SCRIPT" cred unset old
-  [[ $output == *'Unchanged no credential for old'* ]]
   run -0 "$SCRIPT" cred unset mine
+  run -0 "$SCRIPT" cred unset mine
+  [[ $output == *'Unchanged no credential for mine'* ]]
   run -0 --separate-stderr "$SCRIPT" cred unset claude
   [[ $stderr == *"run 'sbxctr.sh cred disable claude'"* ]]
   [ ! -e "$AGE" ]
@@ -529,6 +553,30 @@ refused() {
   run -2 "$SCRIPT" cred set
   run -2 "$SCRIPT" cred set claude "$SECRET"
   [[ $output == *'unexpected argument after the credential'* && $output != *SECRET* ]]
+}
+
+@test "TK-12 no error shows the secret when the name is forgotten" {
+  local cmd secret
+  # one that looks like a token, and one that looks like a name
+  for secret in "$SECRET" abcdef0123456789; do
+    for cmd in set unset enable disable provision; do
+      run "$SCRIPT" cred "$cmd" "$secret" </dev/null
+      [ "$status" -ne 0 ] || { echo "$cmd: $status" >&2; return 1; }
+      [[ $output != *"$secret"* ]] || { echo "$cmd shows it: $output" >&2; return 1; }
+    done
+  done
+}
+
+@test "TK-12 cred set follows a link whose file is missing, as cred unset leaves it" {
+  mkdir "$TMP/dotfiles"
+  mv "$AGE" "$TMP/dotfiles/c.age"
+  ln -s "$TMP/dotfiles/c.age" "$AGE"
+  run -0 "$SCRIPT" cred unset claude
+  [ ! -e "$TMP/dotfiles/c.age" ]
+  run -0 "$SCRIPT" cred set claude <<<new
+  [[ $output == *"$AGE Created claude"* ]]
+  [ -L "$AGE" ]
+  grep -q '"new"' "$TMP/dotfiles/c.age"
 }
 
 # on_terminal go|hang <keys>: cred set claude on a terminal of its own; the keys
