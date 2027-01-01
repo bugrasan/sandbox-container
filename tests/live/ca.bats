@@ -5,7 +5,7 @@
 # throwaway CA; no real token, no internet except for the images. Not part of
 # `bats tests`; run: bats tests/live/ca.bats
 # SBX_PROXY_IMAGE: image to test, default a build of images/proxy/Dockerfile
-# SBX_AGENT_IMAGE: image to test, default the published one
+# SBX_AGENT_IMAGE: image to test, default the published one of tests/live/agent-image
 # shellcheck disable=SC2016
 
 bats_require_minimum_version 1.5.0
@@ -21,7 +21,7 @@ setup_file() {
   export SRC ID=sbxca$$ CERTS=$BATS_FILE_TMPDIR/certs CONF=$BATS_FILE_TMPDIR/squid.conf
   export SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr}
   export PROXY_IMAGE=${SBX_PROXY_IMAGE:-localhost/$ID:test}
-  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}
+  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-$(<"$BATS_TEST_DIRNAME/agent-image")}
   # root in the container is root on the host then, which proves nothing
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   local i

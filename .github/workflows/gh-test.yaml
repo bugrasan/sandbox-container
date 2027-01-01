@@ -15,6 +15,11 @@ on:
         required: false
         default: default
         type: string
+      tests:
+        description: Tests to run (all, e2e, or files of tests/ without .bats, such as sbxctr-init or live/keep)
+        required: false
+        default: all
+        type: string
       credential:
         description: Also test a real login, with the secret of the environment credential-test
         required: false
@@ -60,8 +65,10 @@ jobs:
       run: ${{ steps.pr.outputs.run == 'true' && 'true' || 'false' }}
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
-      cells: ${{ steps.select.outputs.cells }}
-      matrix: ${{ steps.select.outputs.matrix }}
+      cells: ${{ steps.tests.outputs.cells }}
+      matrix: ${{ steps.tests.outputs.matrix }}
+      tests: ${{ steps.tests.outputs.tests }}
+      left_out: ${{ steps.tests.outputs.left_out }}
       trigger: ${{ steps.select.outputs.trigger }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -151,21 +158,51 @@ jobs:
             echo "sha=$sha"
           } >>"$GITHUB_OUTPUT"
 
+      # A comment has no choice of tests
+      - name: Select tests
+        id: tests
+        if: steps.pr.outputs.run == 'true'
+        env:
+          PR: ${{ steps.pr.outputs.pr }}
+          SHA: ${{ steps.pr.outputs.sha }}
+          CELLS: ${{ steps.select.outputs.cells }}
+          TESTS_INPUT: ${{ inputs.tests }}
+        run: |
+          files=$RUNNER_TEMP/files changed=$RUNNER_TEMP/changed
+          gh api "repos/$REPO/git/trees/$SHA?recursive=1" --jq '.tree[].path' >"$files"
+          # Without this list, or with one that GitHub cuts, every test runs
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' >"$changed" || rm -f "$changed"
+          [[ ! -f $changed || $(wc -l <"$changed") -lt 3000 ]] || rm -f "$changed"
+          result=$(.github/scripts/gh-test-select.sh "$TESTS_INPUT" "$files" "$changed")
+          printf '%s\n' "$result" | tee -a "$GITHUB_OUTPUT"
+          tests=$(sed -n 's/^tests=//p' <<<"$result")
+          result=$(.github/scripts/gh-test-cells.sh --tests "$tests" "$CELLS")
+          printf '%s\n' "$result" >>"$GITHUB_OUTPUT"
+
       - name: Post the running comment and the pending status
         if: steps.pr.outputs.run == 'true'
         continue-on-error: true
         env:
           PR: ${{ steps.pr.outputs.pr }}
           SHA: ${{ steps.pr.outputs.sha }}
-          CELLS: ${{ steps.select.outputs.cells }}
+          CELLS: ${{ steps.tests.outputs.cells }}
+          TESTS: ${{ steps.tests.outputs.tests }}
+          LEFT_OUT: ${{ steps.tests.outputs.left_out }}
           TRIGGER: ${{ steps.select.outputs.trigger }}
         run: |
           .github/scripts/gh-test-report.sh --running --cells "$CELLS" \
             --pr "$PR" --sha "$SHA" --trigger "$TRIGGER" \
             --run-url "$RUN_URL" --state "$RUNNER_TEMP/state" \
+            --tests "$TESTS" --left-out "$LEFT_OUT" \
             >"$RUNNER_TEMP/body.md"
+          # A full and a partial run each have a comment and a status of their own
+          context=gh-test
+          [[ $TESTS == all ]] || context=gh-test-partial
+          MARKER=$(head -n 1 "$RUNNER_TEMP/body.md")
+          export MARKER
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- gh-test-report -->"))) | .id' |
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' |
             tail -n 1)
           if [[ -n $id ]]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$id" \
@@ -175,7 +212,7 @@ jobs:
               -F body=@"$RUNNER_TEMP/body.md" >/dev/null
           fi
           gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending \
-            -f context=gh-test -f description="gh-test is running" \
+            -f context="$context" -f description="$context is running" \
             -f target_url="$RUN_URL" >/dev/null
 
   test:
@@ -244,6 +281,8 @@ jobs:
           CELL: ${{ matrix.cell }}
           RUNTIME: ${{ matrix.runtime }}
           GH_TEST_RUNNER: ${{ matrix.runner }}
+          GH_TEST_TESTS: ${{ needs.setup.outputs.tests }}
+          GH_TEST_LEFT_OUT: ${{ needs.setup.outputs.left_out }}
           GH_TEST_INSTALL_FAILED: ${{ steps.install.outcome == 'failure' }}
         run: |
           ci/.github/scripts/gh-test-run.sh "$CELL" "$RUNTIME" \
@@ -353,6 +392,8 @@ jobs:
       PR: ${{ needs.setup.outputs.pr }}
       SHA: ${{ needs.setup.outputs.sha }}
       CELLS: ${{ needs.setup.outputs.cells }}
+      TESTS: ${{ needs.setup.outputs.tests }}
+      LEFT_OUT: ${{ needs.setup.outputs.left_out }}
       TRIGGER: ${{ needs.setup.outputs.trigger }}
     steps:
       - name: Check out the branch of this workflow (scripts only)
@@ -373,13 +414,19 @@ jobs:
           .github/scripts/gh-test-report.sh --results results \
             --cells "$CELLS" --pr "$PR" --sha "$SHA" --trigger "$TRIGGER" \
             --run-url "$RUN_URL" --state "$RUNNER_TEMP/state" \
+            --tests "$TESTS" --left-out "$LEFT_OUT" \
             >"$RUNNER_TEMP/body.md"
           cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Update the comment and set the status
         run: |
+          # A full and a partial run each have a comment and a status of their own
+          context=gh-test
+          [[ $TESTS == all ]] || context=gh-test-partial
+          MARKER=$(head -n 1 "$RUNNER_TEMP/body.md")
+          export MARKER
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- gh-test-report -->"))) | .id' |
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' |
             tail -n 1)
           if [[ -n $id ]]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$id" \
@@ -390,5 +437,5 @@ jobs:
           fi
           state=$(<"$RUNNER_TEMP/state")
           gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" \
-            -f context=gh-test -f description="gh-test: $state" \
+            -f context="$context" -f description="$context: $state" \
             -f target_url="$RUN_URL" >/dev/null

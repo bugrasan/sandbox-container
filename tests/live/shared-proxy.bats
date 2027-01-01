@@ -9,7 +9,7 @@
 
 bats_require_minimum_version 1.5.0
 
-AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:1
+AGENT_IMAGE=$(<"$BATS_TEST_DIRNAME/agent-image")
 # not api.github.com, which limits the requests without a login
 URL=https://registry.npmjs.org/-/ping
 

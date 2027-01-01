@@ -6,15 +6,16 @@ set -euo pipefail
 usage() {
   echo "usage: gh-test-report.sh --results <dir> --cells \"<ids>\" --pr <n>" \
     "--sha <sha> --trigger <text> --run-url <url> --state <file>" \
-    "[--running]" >&2
+    "[--tests <tests>] [--left-out <files>] [--running]" >&2
   exit 2
 }
 
 results="" cells="" pr="" sha="" trigger="" run_url="" state="" running=false
+tests=all left_out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --running) running=true; shift ;;
-    --results | --cells | --pr | --sha | --trigger | --run-url | --state)
+    --results | --cells | --pr | --sha | --trigger | --run-url | --state | --tests | --left-out)
       [[ $# -ge 2 ]] || usage
       case "$1" in
         --results) results=$2 ;;
@@ -24,6 +25,8 @@ while [[ $# -gt 0 ]]; do
         --trigger) trigger=$2 ;;
         --run-url) run_url=$2 ;;
         --state) state=$2 ;;
+        --tests) tests=$2 ;;
+        --left-out) left_out=$2 ;;
       esac
       shift 2
       ;;
@@ -58,13 +61,32 @@ code() {
   printf '%s%s%s' "$bt" "${s//"$bt"/"$sq"}" "$bt"
 }
 
-echo "<!-- gh-test-report -->"
+# A partial run has a comment of its own, so the last full result stays
+if [[ "$tests" == all ]]; then
+  echo "<!-- gh-test-report -->"
+  title="gh-test"
+else
+  echo "<!-- gh-test-partial -->"
+  title="gh-test (partial)"
+fi
+
+# Which tests ran, when not all did
+print_scope() {
+  if [[ "$tests" != all ]]; then
+    echo
+    echo "Only these tests, so this is no result for the merge: $(code "$tests")"
+  elif [[ -n "$left_out" ]]; then
+    echo
+    echo "Left out, as the PR does not change what they check: $(code "$left_out")"
+  fi
+}
 
 if $running; then
   echo "pending" >"$state"
-  echo "## gh-test running"
+  echo "## $title running"
   echo
   echo "Testing \`$short\` (PR #$pr) on: ${ids[*]}"
+  print_scope
   echo
   echo "State: pending – [run]($run_url)"
   exit 0
@@ -82,15 +104,17 @@ meta_get() {
   done <"$file"
 }
 
-echo "## gh-test results"
+echo "## $title results"
 echo
 echo "\`$short\` – trigger: $(clean "$trigger") – [run]($run_url)"
+print_scope
 echo
 echo "| cell | status | tests | failed | skipped | e2e |"
 echo "|---|---|---|---|---|---|"
 
 overall=success
 details=""
+slowest=""
 versions=""
 for id in "${ids[@]}"; do
   slug=${id//:/-}
@@ -126,17 +150,33 @@ for id in "${ids[@]}"; do
   esac
   echo "| $(clean "$id") | $status | $tests | $failed | $skipped | $e2e |"
 
-  # Failing test names from the TAP file, whatever the cell status
-  if [[ -n "$dir" && -f "$dir/bats.tap" ]]; then
-    count=0 block=""
+  # Failing test names and times from the TAP lines, whatever the cell status;
+  # e2e.log has those of the live tests
+  for log in "$dir/bats.tap" "$dir/e2e.log"; do
+    [[ -n "$dir" && -f "$log" ]] || continue
+    count=0 block="" times=""
     while IFS= read -r line || [[ -n "$line" ]]; do
-      if [[ "$line" =~ ^not\ ok\ [0-9]+\ (.*)$ ]]; then
+      [[ "$line" =~ ^(not\ )?ok\ [0-9]+\ (.*)$ ]] || continue
+      failed_test=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
+      # bats --timing: "<name> in <n>ms", then a note such as "# timeout after 60s"
+      if [[ "$name" =~ ^(.*)\ in\ ([0-9]{1,9})ms(\ #.*)?$ ]]; then
+        times+="${BASH_REMATCH[2]} ${BASH_REMATCH[1]}"$'\n'
+        name=${BASH_REMATCH[1]}${BASH_REMATCH[3]}
+      fi
+      if [[ -n "$failed_test" ]]; then
         count=$((count + 1))
         if [[ $count -le 20 ]]; then
-          block+="- $(code "${BASH_REMATCH[1]}")"$'\n'
+          block+="- $(code "$name")"$'\n'
         fi
       fi
-    done <"$dir/bats.tap"
+    done <"$log"
+    if [[ -n "$times" ]]; then
+      mapfile -t sorted < <(printf '%s' "$times" | sort -k1,1nr)
+      slowest+="- $(clean "$id")"$'\n'
+      for line in "${sorted[@]:0:10}"; do
+        slowest+="  - $((${line%% *} / 1000)) s: $(code "${line#* }")"$'\n'
+      done
+    fi
     if [[ $count -gt 20 ]]; then
       block+="- and $((count - 20)) more"$'\n'
     fi
@@ -144,7 +184,7 @@ for id in "${ids[@]}"; do
       details+=$'\n'"<details><summary>$(clean "$id"): failing tests</summary>"
       details+=$'\n\n'"$block"$'\n'"</details>"$'\n'
     fi
-  fi
+  done
 
   # Tool versions of the cell
   if [[ -n "$meta" ]]; then
@@ -160,6 +200,14 @@ for id in "${ids[@]}"; do
 done
 
 printf '%s' "$details"
+if [[ -n "$slowest" ]]; then
+  echo
+  echo "<details><summary>slowest tests</summary>"
+  echo
+  printf '%s' "$slowest"
+  echo
+  echo "</details>"
+fi
 echo
 echo "<details><summary>tool versions</summary>"
 echo

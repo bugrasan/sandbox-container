@@ -230,11 +230,21 @@ Statements marked "unverified" or "untested" have not been run.
 - Comment `/gh-test` on the PR to run the default cells: `linux-amd64:unit` (bats) plus `linux-amd64:podman` and `linux-arm64:podman` (end-to-end)
 - Comment `/gh-test linux-arm64:podman` to run that single cell
 - Words combine as a union: `/gh-test linux-arm64 podman` runs `linux-amd64:podman`, `linux-arm64:podman`, and `linux-arm64:docker`
-- The unit cells (`linux-amd64:unit`, `macos`) run bats only; the podman and docker cells run the end-to-end test only (AD-51)
-- Or open the Actions tab, pick `gh-test`, choose "Run workflow", and fill in `pr` (the PR number) and `cells`
+- The unit cells (`linux-amd64:unit`, `macos:1`, `macos:2`) run bats only; the podman and docker cells run the end-to-end test only (AD-51)
+- Or open the Actions tab, pick `gh-test`, choose "Run workflow", and fill in `pr` (the PR number), `cells`, and `tests`
 - For a PR against `feat/rust-port`, use this second way and pick the branch `feat/rust-port`, or run `gh workflow run gh-test.yaml --ref feat/rust-port -f pr=<n> -f cells=default`; a comment runs the scripts of `main`, which do not build the Rust binary (AD-96)
 - The comment must start with `/gh-test` as its first word; `/gh-testing` does nothing
 - Selection words are in `INSTRUCTIONS.md`, "Testing a pull request on GitHub"
+
+**How do I run only some of the tests?**
+- `gh workflow run gh-test.yaml --ref <branch> -f pr=<n> -f cells="linux-amd64:unit podman" -f tests="sbxctr-init live/keep"` runs these two files; the names are those of `tests/` without `.bats`, and `e2e` is the end-to-end test
+- Such a partial run has its own comment and the commit status `gh-test-partial`; the status `gh-test` comes only from a full run (AD-105)
+- Before the merge, a full run on the final state: `-f cells="default macos"`, without `tests`
+- The full run leaves out the tests of the broker and of the CI scripts when the PR does not change what they check; the comment names them
+
+**Why do the live tests name an agent image with a digest?**
+- `tests/live/agent-image` pins it, so that a newly published image cannot change the result on all branches at once
+- To use a newer one, change this file in a PR of its own and run `-f cells=podman`; `SBX_AGENT_IMAGE` names another image for `ca.bats` and `credentials.bats`
 
 **Who may start a run?**
 - A comment starts a run only when its author is the owner, a member, or a collaborator; other comments are ignored
@@ -247,13 +257,13 @@ Statements marked "unverified" or "untested" have not been run.
 - The bot posts one comment and updates it: first a `pending` note, then a table with one row per cell
 - Columns: status (`pass`, `fail`, `not implemented`, `error`, `no result`), tests, failed, skipped, and e2e; `–` marks a column that does not apply to the cell kind
 - `error` means the install step failed or bats produced no output; `no result` means the cell left no result
-- A `<details>` block under the table lists up to 20 failing test names per failing cell
+- A `<details>` block under the table lists up to 20 failing test names per failing cell, and another one the 10 slowest tests of each cell
 - The block "tool versions" lists the versions each cell used; compare them when a run breaks without a code change
 - The full logs are in the run linked in the comment; the commit status `gh-test` shows the overall result
 
 **Why does macOS have no Podman or Docker?**
 - arm64 macOS runners have no nested virtualization, so no container engine can start a VM
-- The macOS cell runs bats only
+- The macOS cells run bats only, each with about half of the tests
 - The macOS setup puts Homebrew bash and the GNU `gnubin` folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`, because the tests and `sbxctr.sh`, the reference, need them
 - The install also adds `gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and `sbxctr.sh` needs util-linux `getopt` (AD-27)
 
@@ -265,7 +275,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Check a manifest locally: `.github/scripts/gh-test-deps.sh tests/deps.tsv apt`
 
 **Why did a cell time out, and where are the limits?**
-- `gh-test-run.sh` gives each cell a budget: Linux unit 9 min, macOS 16 min, podman 10 min, docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
+- `gh-test-run.sh` gives each cell a budget: Linux unit 9 min, macOS 10 min per cell, podman 10 min, docker 1 min; one test may take 60 s (`BATS_TEST_TIMEOUT`)
 - A timeout fails the cell and adds a `gh-test: ... timed out` line to `bats.tap` or `e2e.log`; the meta key `timeout` names the phase
 - The meta keys `bats_seconds` and `e2e_seconds` hold the durations; recompute the limits from them as average plus 20 %, rounded up (AD-46)
 - Override for one run with `GH_TEST_RUN_MINUTES`, or the parallel jobs with `GH_TEST_BATS_JOBS`

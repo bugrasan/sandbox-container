@@ -1449,14 +1449,16 @@ No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot
 
 ## Testing a pull request on GitHub
 
-Comment `/gh-test <cells>` on a pull request, or start the workflow `gh-test` in the Actions tab with the inputs `pr` and `cells`.
+Comment `/gh-test <cells>` on a pull request, or start the workflow `gh-test` in the Actions tab with the inputs `pr`, `cells`, and `tests`.
 The words in `<cells>` combine as a union:
 - empty or `default` – `linux-amd64:unit` (bats), `linux-amd64:podman`, and `linux-arm64:podman` (end-to-end)
-- `all` – all six cells, including docker and macOS
-- `unit` – the bats cells: `linux-amd64:unit` and `macos`
+- `all` – all seven cells, including docker and macOS
+- `unit` – the bats cells: `linux-amd64:unit`, `macos:1`, and `macos:2`
 - `linux`, `linux-amd64`, `linux-arm64`, `macos` – the cells of that platform
 - `podman`, `docker` – the cells of that runtime
 - a cell id such as `linux-arm64:podman`
+
+`tests` is `all`, or some files of `tests/` without `.bats`, such as `sbxctr-init live/keep`, and `e2e`; such a partial run is no result for the merge.
 
 Only an owner, member, or collaborator can start a run, and fork PRs are not supported.
 The bot reports the result in one comment on the PR.

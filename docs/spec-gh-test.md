@@ -9,15 +9,16 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 |---|---|
 | `.github/workflows/gh-test.yaml` | triggers, jobs, permissions |
 | `.github/scripts/gh-test-cells.sh` | turns a cell selection into the matrix |
+| `.github/scripts/gh-test-select.sh` | checks the chosen tests, and names the files that a full run leaves out |
 | `.github/scripts/gh-test-install.sh` | installs the tools of one cell on its runner |
 | `.github/scripts/gh-test-deps.sh` | prints the apt or brew packages of the dependency manifest |
 | `.github/scripts/gh-test-run.sh` | runs the tests of one cell and writes its result |
 | `.github/scripts/gh-test-report.sh` | builds the PR comment from all cell results |
 | `tests/deps.tsv` | extra test dependencies that a PR declares (G4) |
-| `tests/gh-test.bats` | tests of `gh-test-cells.sh`, `gh-test-report.sh`, `gh-test-deps.sh`, the name resolution of `gh-test-install.sh`, and the time limits and e2e steps of `gh-test-run.sh` |
+| `tests/gh-test.bats` | tests of `gh-test-cells.sh`, `gh-test-select.sh`, `gh-test-report.sh`, `gh-test-deps.sh`, the name resolution of `gh-test-install.sh`, and the time limits, the choice of files, and the e2e steps of `gh-test-run.sh` |
 
 - All scripts are bash, start with `#!/usr/bin/env bash` and `set -euo pipefail`, and pass `shellcheck`
-- `gh-test-cells.sh` and `gh-test-report.sh` run on Linux only (setup and report jobs) and need no tool beyond bash and coreutils; no `jq`
+- `gh-test-cells.sh`, `gh-test-select.sh`, and `gh-test-report.sh` run on Linux only (setup and report jobs) and need no tool beyond bash, coreutils, and `grep`; no `jq`
 - `gh-test-install.sh`, `gh-test-deps.sh`, and `gh-test-run.sh` run on Linux and macOS; on macOS they run with the Homebrew bash after install
 - The setup and report jobs and the install step run the scripts from the branch of the workflow (trusted): the default branch for a comment, the chosen branch for a dispatch (AD-96); only `gh-test-run.sh` executes code from the PR head, and it comes from the same branch
 
@@ -26,6 +27,7 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 - `workflow_dispatch` with inputs
   - `pr`: PR number, required (type number)
   - `cells`: cell selection (G3), default `default`
+  - `tests`: the tests to run (G3), default `all`; a comment always runs `all`
 - `issue_comment` with type `created`
   - only on a PR (`github.event.issue.pull_request` is set)
   - the first line of the comment, split on whitespace, must start with the word `/gh-test` exactly (`/gh-testing` does not match); the remaining words are the cell selection
@@ -47,17 +49,19 @@ The cell table lives only in `gh-test-cells.sh`:
 | `linux-amd64:docker` | `linux-amd64-docker` | `linux-amd64` | `docker` | `ubuntu-26.04` |
 | `linux-arm64:podman` | `linux-arm64-podman` | `linux-arm64` | `podman` | `ubuntu-26.04-arm` |
 | `linux-arm64:docker` | `linux-arm64-docker` | `linux-arm64` | `docker` | `ubuntu-26.04-arm` |
-| `macos` | `macos` | `macos` | `none` | `macos-26` |
+| `macos:1` | `macos-1` | `macos` | `none` | `macos-26` |
+| `macos:2` | `macos-2` | `macos` | `none` | `macos-26` |
 
 Cell kind (`docs/arch-decisions.md`, AD-51):
-- runtime `none` is a unit cell: bats only (`linux-amd64:unit`, `macos`)
+- runtime `none` is a unit cell: bats only (`linux-amd64:unit`, `macos:1`, `macos:2`)
 - runtime `podman` or `docker` is an e2e cell: the runtime install and the e2e test only, no bats
+- the two macOS cells share out the test files, as macOS is the slowest (AD-105)
 - the bats tests stub every runtime tool, so they run once per OS; linux-arm64 has no unit cell (`docs/tech-debt.md`, TD-11)
 
 Selection words, combined as a union, in table order, without duplicates:
 - empty selection or `default` → `linux-amd64:unit`, `linux-amd64:podman`, and `linux-arm64:podman`; docker cells only on request while `dk` is not implemented
-- `all` → all six cells
-- `unit` → the unit cells: `linux-amd64:unit` and `macos`
+- `all` → all seven cells
+- `unit` → the unit cells: `linux-amd64:unit` and both macOS cells
 - a cell id → that cell
 - a platform (`linux-amd64`, `linux-arm64`, `macos`) → its cells
 - a runtime (`podman`, `docker`) → its cells; the macOS runtime `none` is not a selection word
@@ -66,8 +70,21 @@ Selection words, combined as a union, in table order, without duplicates:
 - a word that does not match `^[a-z0-9:-]{1,32}$` is an unknown cell; at most 10 words are accepted, more is an error
 - the error echoes the word with characters outside `[a-z0-9:-]` removed, cut to 32 characters
 
+Tests (`gh-test-select.sh "<words>" <files> <changed>`, AD-105), at most 20 words:
+- empty or `all` → the full run: everything that the cells have, except files that only check what the PR does not change
+  - `broker` runs only when `images/broker/`, `tests/broker.bats`, or `tests/mock-github-api.py` changes
+  - `ci-scripts` only when `.github/`, `images/`, `sbx-base/`, `src/config.rs`, or `tests/ci-scripts.bats` changes
+  - `gh-test` only when `.github/`, `images/`, `tests/gh-test.bats`, or `tests/deps.tsv` changes
+  - all three run when the list of changed files is not known, for example with 3000 files or more, where GitHub cuts it
+- a file of `tests/` without `.bats`, such as `sbxctr-init` or `live/keep` → that file; it must exist in the PR head
+- `e2e` → the end-to-end test
+- anything but `all` is a partial run: the unit cells run the files of `tests/`, the podman cells those of `tests/live/`, and the e2e cells the end-to-end test only with `e2e`
+- a selected cell without one of the tests is left out, and only one macOS cell stays; when no cell is left, the setup job fails
+- any other word is an error, exit 2; the message echoes it with characters outside `[a-z0-9/-]` removed, cut to 64 characters
+- output: `tests=<all, or the words>` and `left_out=<file names>`
+
 Interface:
-- `gh-test-cells.sh [--comment] <text>`
+- `gh-test-cells.sh [--comment] [--tests <tests>] <text>`
   - without `--comment`: `<text>` is the selection
   - with `--comment`: `<text>` is the comment body; when its first line does not start with the word `/gh-test`, the script prints `run=false` and exits 0
 - Output on stdout, three lines in `key=value` form, ready for `$GITHUB_OUTPUT`:
@@ -137,13 +154,15 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
 
 - `<src>`: the PR head checkout; `<out>`: the folder for the cell result (it may already hold the doctor files of G7)
 - Time limits (`docs/arch-decisions.md`, AD-46): the recent average of the "Run tests" step plus 20 %, rounded up to full minutes
-  - run budget per cell: 16 min for macOS and 9 min for the Linux unit cell (from runs 51699853107, 51702357950, and 51703909674; the Linux value is an estimate, because two of its runs were cut off at 7 min), 10 min for podman (run 53063425648: 372 s on arm64; amd64 was cut off at 6 min), 1 min for docker (from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
+  - run budget per cell: 10 min for each macOS cell (an estimate: half of 588 to 790 s in runs 53047759464 and 53054786298, and room for a slow runner) and 9 min for the Linux unit cell (from runs 51699853107, 51702357950, and 51703909674; the Linux value is an estimate, because two of its runs were cut off at 7 min), 10 min for podman (run 53063425648: 372 s on arm64; amd64 was cut off at 6 min), 1 min for docker (from runs 47330900652 and 47338701216); `GH_TEST_RUN_MINUTES` or `GH_TEST_RUN_SECONDS` override it
   - each phase runs under `timeout -k 30s <seconds left of the budget>`; `down` runs under `timeout -k 10s 120s`, so cleanup still runs after a timeout
   - `BATS_TEST_TIMEOUT=60` (unless set) limits each test to 60 s; the slowest test took 24 s
   - a timeout (exit 124, or 137 after the KILL) fails the phase and appends `gh-test: ... timed out` to `bats.tap` or `e2e.log`; a phase that cannot start because the budget is used up fails the same way
   - the job limit of 30 min (G7) stays as the backstop; the budget leaves time to upload the result
 - Steps (G3 cell kind):
-  1. bats, only on unit cells: in `<src>`, `bats --jobs <n> --formatter tap tests` → `<out>/bats.tap`; exit code kept
+  1. bats, only on unit cells: in `<src>`, `bats --jobs <n> --timing --formatter tap <files>` → `<out>/bats.tap`; exit code kept
+     - `<files>` are the chosen files of `tests/`, or all but those of `GH_TEST_LEFT_OUT` (`GH_TEST_TESTS` and `GH_TEST_LEFT_OUT` have the output of `gh-test-select.sh`); without a file, the cell is an `error`
+     - in a full run, `macos:1` and `macos:2` share out the files: sorted by their number of tests, each goes to the part that has fewer tests so far
      - `<n>` is `GH_TEST_BATS_JOBS`, else the CPU count (`nproc`, else `getconf _NPROCESSORS_ONLN`), else 1
   2. e2e, only on e2e cells (runtime `podman` or `docker`), with group `pm` for podman and `dk` for docker:
      - make a throwaway project repo: `git init` in `$RUNNER_TEMP/e2e/repo` with one commit
@@ -155,7 +174,8 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
      - the `keep` check runs after a successful `up`, also when `test` failed, and only with podman, because `keep` is not implemented for docker (KP-03 of `docs/spec-cli.md`)
        - `<sbxctr> exec sh -c "echo kept >/home/vscode/.gh-test-keep"` creates a file in the agent, and `<sbxctr> keep .gh-test-keep` copies it
        - exactly one `sbx-keep/agent.*/home/vscode/.gh-test-keep` must exist and hold `kept`; anything else fails the e2e
-     - the live tests, `bats --jobs <n> <src>/tests/live` with `SBXCTR_BIN=<src>/target/bats/sbxctr`, the build with `test-hooks`, so that the tests of the shared proxy can name their own (AD-103), run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
+     - the live tests, `bats --jobs <n> --timing` with the chosen files of `<src>/tests/live` and `SBXCTR_BIN=<src>/target/bats/sbxctr`, the build with `test-hooks`, so that the tests of the shared proxy can name their own (AD-103), run only with podman, also when an earlier step failed; they start containers of their own, and one that fails fails the e2e
+     - a partial run with live tests but without `e2e` runs only the live tests; with `e2e` but without a live test, only the end-to-end test
      - all output → `<out>/e2e.log`
      - only the `build` and `up` commands can end the e2e as `not-implemented`: exit code 1 and a last non-empty output line that ends with `not implemented yet; see INSTRUCTIONS.md` or contains `is not implemented`; never `test`
 - `<out>/meta` holds `key=value` lines:
@@ -171,9 +191,10 @@ A failed install exits non-zero; `gh-test-run.sh` still runs and reports status 
 
 ## G6 – report (`gh-test-report.sh`)
 
-Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sha> --trigger <text> --run-url <url> --state <file> [--running]`
-- `<dir>` holds one folder per cell slug (the cell id with `:` replaced by `-`), each with `meta` and `bats.tap` (either may be missing); `--results` is not needed with `--running`
-- Prints Markdown on stdout; the first line is exactly `<!-- gh-test-report -->`
+Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sha> --trigger <text> --run-url <url> --state <file> [--tests <tests>] [--left-out <files>] [--running]`
+- `<dir>` holds one folder per cell slug (the cell id with `:` replaced by `-`), each with `meta`, `bats.tap`, and `e2e.log` (each may be missing); `--results` is not needed with `--running`
+- Prints Markdown on stdout; the first line is exactly `<!-- gh-test-report -->`, or `<!-- gh-test-partial -->` for a partial run, which has a comment of its own, so the last full result stays
+- A partial run names its tests and says that it is no result for the merge; a full run names the files that it left out
 - Prints the overall state as one word (`success`, `failure`, or `pending`) to the file named by `--state <file>`, a required option
 - `--running`: a short body that names the cells, the head SHA, and the run link with state `pending`; no table
 - Full body:
@@ -181,7 +202,8 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - a table `| cell | status | tests | failed | skipped | e2e |`, one row per expected cell in `--cells` order; a cell without `meta` shows status `no result`
   - status words shown as `pass`, `fail`, `not implemented`, `error`, `no result`
   - a column that does not apply to the cell kind shows `–`: e2e on unit cells; tests, failed, and skipped on e2e cells
-  - per cell whose `bats.tap` has failing tests, whatever its status, a `<details>` block with up to 20 failing test names from `bats.tap` (`not ok <n> <name>` lines, the name only), then `and <k> more` when there are more
+  - per cell with failing tests in `bats.tap` or `e2e.log` (the live tests), whatever its status, a `<details>` block with up to 20 failing test names (`not ok <n> <name>` lines, the name only, without the time of `--timing`), then `and <k> more` when there are more
+  - a `<details>` block "slowest tests" with the 10 slowest tests per cell, in full seconds, when the lines have times
   - a `<details>` block "tool versions" with one sub-list per cell
   - `|` in names is escaped as `\|`; names are cut to 200 characters
   - test names and version values are shown in code spans (a backtick inside becomes `'`), so links, images, and mentions stay inert
@@ -195,8 +217,9 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
   - checks out the branch of the workflow (scripts only)
   - for comments: runs `gh-test-cells.sh --comment` with the body passed through an env variable, never inlined into the script; a non-matching comment or a non-allowed author ends with `run=false`
   - resolves the PR with `gh api`: refuses when the PR is not open or its head repo is not this repo (fork), with a clear message in the job summary
-  - outputs `run`, `pr`, `sha`, `cells`, `matrix`, `trigger`
-  - posts or updates the sticky comment with `--running` and sets commit status `pending` (context `gh-test`)
+  - reads the files of the PR head and the changed files of the PR with `gh api`, and passes them to `gh-test-select.sh`; then `gh-test-cells.sh --tests` keeps the cells that have one of the tests (G3)
+  - outputs `run`, `pr`, `sha`, `cells`, `matrix`, `tests`, `left_out`, `trigger`
+  - posts or updates the sticky comment with `--running` and sets commit status `pending`; the context is `gh-test` for a full run and `gh-test-partial` for a partial one, so a partial success never looks like a full one
   - this step has `continue-on-error: true`, so a reporting failure never blocks the tests
 - Job `test` (`needs: setup`, `if: run == 'true'`, matrix from setup, `fail-fast: false`, `runs-on: ${{ matrix.runner }}`, 30 min; `contents: read`)
   - checks out the PR head SHA into `src` with `persist-credentials: false`
@@ -237,16 +260,16 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 
 Only macOS on Apple silicon (arm64) is supported; Intel Macs are neither supported nor tested.
 
-These tests need containers, so they are exempt on the `macos` cell:
+These tests need containers, so they are exempt on the macOS cells:
 
-| exempt on `macos` | what stays unverified on macOS |
+| exempt on macOS | what stays unverified on macOS |
 |---|---|
 | `tests/live` | the life cycle and `keep` with real containers, and the proxy image: certificate checks, rights, tokens, logs |
 | the e2e test: `init`, `pm build`, `pm up`, `pm test` with the acceptance tests, `exec`, `keep`, `pm down` | images, network rules, mounts, and the lifecycle in a Podman machine |
 
 - Reason: Podman on macOS needs a virtual machine, and GitHub's arm64 macOS runners do not support nested virtualization ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
 - Evidence: on 2026-12-26, `podman machine start` with Podman 6.2.1 on `macos-26` ended with `krunkit exited unexpectedly with exit code 1`
-- Exempt is its own result: it counts neither as passed nor as failed, so no result of the `macos` cell says anything about containers on a Mac
+- Exempt is its own result: it counts neither as passed nor as failed, so no result of a macOS cell says anything about containers on a Mac
 - The exemption ends when a runner with virtualization exists, for example a self-hosted Mac on Apple silicon
 - Until then, a user runs them by hand on a Mac (`docs/dev-faq.md`) and reports the results; each change keeps these tests up to date and able to run on macOS
 
