@@ -19,8 +19,11 @@ const USER: &str = "vscode";
 const PORT: &str = "2222";
 /// Where the agent finds the public login key
 const LOGIN_TARGET: &str = "/etc/sbxctr/authorized_keys";
-/// How long up waits for sshd
+/// How long up waits for sshd, and how long one answer may take. The agent decides what
+/// answers, so each step has a limit
 const READY: Duration = Duration::from_secs(20);
+const ANSWER: Duration = Duration::from_secs(10);
+const ANSWER_SIZE: u64 = 64 * 1024;
 
 /// Runs in the VM, next to the login shell. The host key is made at the first start, in a
 /// folder that no mount can cover, so each container has its own, and none is in an
@@ -125,10 +128,16 @@ impl App {
     /// Writes the host key of the running agent to known_hosts. Podman reads it from the
     /// container, so nobody in between can offer another one
     fn write_known_hosts(&self, agent: &str) -> Result<String> {
-        let what = format!("{agent} has no host key for SSH yet");
-        let archive = podman_out(["cp", &format!("{agent}:{HOST_KEY}"), "-"], &what)?;
+        let copy = podman(["cp", &format!("{agent}:{HOST_KEY}"), "-"]);
+        let archive = sys::feed_limited(copy, Vec::new(), ANSWER, ANSWER_SIZE)?;
+        let Some(archive) = archive.filter(|o| o.code == 0) else {
+            return Err(fail_hint(
+                format!("{agent} has no host key for SSH"),
+                format!("run '{} up' again, or 'attach' for its terminal", prog()),
+            ));
+        };
         let name = Path::new(HOST_KEY).file_name().unwrap_or_default();
-        let key = text_in(archive.as_bytes(), &name.to_string_lossy()).unwrap_or_default();
+        let key = text_in(archive.out.as_bytes(), &name.to_string_lossy()).unwrap_or_default();
         let line = known_host(agent, &key)
             .ok_or_else(|| fail(format!("the host key of {agent} is not valid")))?;
         let dir = self.ssh_dir();
@@ -224,7 +233,8 @@ impl App {
         let start = Instant::now();
         loop {
             let answer = match self.ssh_command(&agent, &["true".into()], false) {
-                Ok(c) => sys::capture(c)?.code == 0,
+                Ok(c) => sys::feed_limited(c, Vec::new(), ANSWER, ANSWER_SIZE)?
+                    .is_some_and(|o| o.code == 0),
                 // the key comes a moment after the start
                 Err(Error::Fail { .. }) => false,
                 Err(e) => return Err(e),

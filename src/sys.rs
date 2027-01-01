@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -238,7 +239,9 @@ pub fn feed_limited(
     max: u64,
 ) -> Result<Option<Output>> {
     let _ = io::stdout().flush();
+    // a group of its own, so that the programs that it started end with it
     let child = cmd
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -268,7 +271,8 @@ pub fn feed_limited(
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
-                let _ = child.kill();
+                let group = rustix::process::Pid::from_child(&child);
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
                 let _ = child.wait();
                 break None;
             }
@@ -775,6 +779,13 @@ mod tests {
         assert!(run("while :; do echo x; done", 200).is_none());
         assert_eq!(run("sleep 30 & echo x", 20_000).unwrap().code, 0);
         assert!(start.elapsed() < Duration::from_secs(10));
+        // the limit also ends what the command started
+        let d = tempfile::tempdir().unwrap();
+        let late = d.path().join("late");
+        let script = format!("(sleep 1; : >'{}') & wait", late.display());
+        assert!(run(&script, 200).is_none());
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!late.exists());
     }
 
     #[test]
