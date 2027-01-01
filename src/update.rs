@@ -585,6 +585,12 @@ impl App {
             return Ok(());
         }
         if rebuild {
+            // TK-08: a wrong passphrase must not leave the sandbox down. up asks again, as
+            // the secrets are never kept
+            let c = self.check_credentials()?;
+            // the shared proxy keeps them while agents of other projects run
+            let stays = self.is_shared() && !self.shared_users()?.1.is_empty();
+            self.prepare_credentials(&self.proxy_owner(), &c, stays)?;
             // CM-05: pm down takes the lock itself
             self.release_lock();
             if sys::run(self.own_command("down")?)? != 0 {

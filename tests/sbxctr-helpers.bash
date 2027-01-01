@@ -930,6 +930,7 @@ case $sub in
     # a script of a credential comes through a pipe
     if [ "$1" = -i ]; then
       cat >"$STUB_LOG.script"
+      [ -z "${STUB_SCRIPT_HANG-}" ] || exec "$REAL_SLEEP" 60
       [ -z "${STUB_SCRIPT_ERR-}" ] || { printf '%s\n' "$STUB_SCRIPT_ERR" >&2; exit 1; }
       exit 0
     fi

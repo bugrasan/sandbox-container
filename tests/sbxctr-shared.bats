@@ -555,6 +555,21 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ ! -e "$STUB_LOG.ctr/vol.$VOLUME_NAME" ]
 }
 
+@test "update --rebuild asks for the secret only when the shared proxy ends with the project" {
+  credentials
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" update --base --rebuild --yes
+  # before down, and in up
+  [ "$(asked)" = 2 ]
+  second
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" update --base --rebuild --yes
+  [ "$(asked)" = 0 ]
+  run ! grep -E "^podman (create|stop|start|restart|rm) .*$SHARED( |\$)" "$STUB_LOG"
+}
+
 @test "a new secret reaches the shared proxy without an interruption" {
   credentials
   "$SCRIPT" up

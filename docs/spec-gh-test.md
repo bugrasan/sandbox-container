@@ -219,6 +219,7 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 
 ### `credential`: a real login
 
+- The head of the PR must be the commit of the dispatched branch, as the environment trusts the branch, not the PR; else the job fails before it builds anything
 - Runs only for a dispatch with `-f credential=true`, never for a comment; it is no cell, and the report and the status `gh-test` do not include it
 - Environment `credential-test`, which branches `rust-*` can use: the secret `SBX_TEST_GIT_TOKEN`, a fine-grained token of GitHub that can write to one private test repository only and is valid for a few days, and the variable `SBX_TEST_GIT_REPO`, `<owner>/<name>` of this repository
 - One step has the secret; it masks its Base64 form too, and stores it with `sbxctr cred set` and a throwaway `age` key

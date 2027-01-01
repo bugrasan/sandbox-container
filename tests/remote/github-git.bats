@@ -47,9 +47,10 @@ agent() {
   podman exec -w /tmp -e GIT_TERMINAL_PROMPT=0 "$NAME.agent" timeout 60 "$@"
 }
 
-# lacks <text> <place>: fails when stdin has the text, without showing it
+# lacks <text> <place>: fails when stdin has the text, without showing it. grep gets
+# it through a pipe, as others can read a command line
 lacks() {
-  if grep -aF -- "$1" >/dev/null; then
+  if grep -aF -f <(printf '%s\n' "$1") >/dev/null; then
     echo "the secret is in $2" >&2
     return 1
   fi
