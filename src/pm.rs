@@ -5,10 +5,14 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
-use crate::container::AGENT;
+use crate::container::{AGENT, podman_out};
 use crate::error::{Result, fail_hint};
 use crate::images::{Image, Mode};
 use crate::sys::{self, re, real, sh_word};
+
+/// The last word of the command of an agent in a microVM, which makes its start script set
+/// worktree.useRelativePaths
+pub const RELATIVE: &str = "relative";
 
 /// The settings of a run
 #[derive(Default)]
@@ -244,8 +248,7 @@ impl App {
             return Ok(());
         }
         let has_exec = self.isolation(AGENT)?.has_exec();
-        if !has_exec && !self.rt.agent_ran {
-            // the start script sets it
+        if !has_exec && !self.rt.agent_ran && self.start_sets_repos()? {
             return Ok(());
         }
         // OUT-10 WS-04: a status line per repo, in columns set up front
@@ -278,8 +281,12 @@ impl App {
     /// git config, and then becomes the login shell of the one terminal. Another identity
     /// makes the agent new
     pub fn shell_command(&mut self) -> Result<Vec<String>> {
-        const START: &str = r#"while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$1" = relative ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; exec bash -l"#;
-        let mut command: Vec<String> = ["bash", "-c", START, "sbxctr"].map(String::from).to_vec();
+        const START: &str = r#"repos=$1; shift; while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$repos $1" = "on relative" ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; exec bash -l"#;
+        // the setting counts, and the version of Git on the host does not: see late
+        let repos = self.setting("project", "relative_worktrees");
+        let mut command: Vec<String> = ["bash", "-c", START, "sbxctr", &repos]
+            .map(String::from)
+            .to_vec();
         // a mounted Git config is the user's own file
         if self.git_mount()?.is_some() {
             return Ok(command);
@@ -291,6 +298,22 @@ impl App {
             }
         }
         Ok(command)
+    }
+
+    /// Whether the agent was made with that: not when Git on the host was older then
+    fn start_sets_repos(&self) -> Result<bool> {
+        let agent = self.container(AGENT);
+        let words = podman_out(
+            [
+                "inspect",
+                "--type=container",
+                "--format={{json .Config.Cmd}}",
+                &agent,
+            ],
+            &format!("cannot read the command of {agent}"),
+        )?;
+        let words: Vec<String> = serde_json::from_str(&words).unwrap_or_default();
+        Ok(words.last().is_some_and(|w| w == RELATIVE))
     }
 
     /// Whether the start script sets worktree.useRelativePaths in the repos (WS-04). Git

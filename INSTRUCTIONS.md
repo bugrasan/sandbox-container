@@ -933,7 +933,7 @@ vm_cpus = "2"
 It needs:
 
 - `crun` 1.31 or later built with libkrun, under the name `krun`, for example in `/usr/local/bin/`. Fedora has the package `crun-krun`; the `crun` of Homebrew and that of Debian 13 are built without libkrun
-- `/dev/kvm`, which your user can open: through the group `kvm`, or a udev rule such as `KERNEL=="kvm", OWNER="<you>"`. A permission set with `setfacl` is lost again
+- `/dev/kvm`, which belongs to your user, for example through the udev rule `KERNEL=="kvm", OWNER="<you>"` in `/etc/udev/rules.d/`. The group `kvm` is not enough, as a container gets none of your groups, and a permission set with `setfacl` is lost again
 - `/usr/bin/passt`
 
 **An agent in a microVM has one terminal**, a login shell that runs from the start:

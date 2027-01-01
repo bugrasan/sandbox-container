@@ -37,7 +37,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
 has() { args "$1" | grep -qxF -- "$2" || { echo "$1 lacks $2" >&2; args "$1" >&2; return 1; }; }
 
 # The words after the start script: what it sets in the Git config of the agent
-git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
+git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|'; }
 
 @test "both containers are virtual machines with a size, a network card, and their stop signal" {
   both 'vm_memory = "2048"'
@@ -136,6 +136,22 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   done
 }
 
+@test "cred disable leaves the old proxy when the microVM cannot run" {
+  local dir=$XDG_CONFIG_HOME/sbxctr
+  mkdir -p "$dir/credentials.enabled" "$dir/credentials.available"
+  printf 'format = 1\n[inject]\nhosts = ["a.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' >"$dir/credentials.available/x.toml"
+  ln -s ../credentials.available/x.toml "$dir/credentials.enabled/x.toml"
+  printf '%s\n' 'sealed for passphrase' '[x]' 'secret = "s"' >"$dir/credentials.age"
+  "$SCRIPT" up
+  both
+  : >"$STUB_LOG"
+  STUB_KRUN_VERSION=1.28 run --separate-stderr "$SCRIPT" cred disable --yes x
+  [[ $stderr == *'krun, which isolation = "microvm" needs, cannot be used: crun 1.28 is too old'* ]] || { echo "$stderr" >&2; return 1; }
+  no_change
+  [ "$(runtime "$SHARED")" = crun ]
+  running "$SHARED"
+}
+
 # --- the commands without exec ---
 
 @test "exec names attach, and the log for a proxy" {
@@ -188,12 +204,20 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   write_proj '[project]' 'relative_worktrees = "off"'
   "$SCRIPT" up
   [ -z "$(git_words)" ]
-  # relative worktrees alone must not cost the agent its files: also another version of
-  # Git on the host decides about them
-  write_proj
-  : >"$STUB_LOG"
+}
+
+@test "another Git on the host does not cost the agent its files, and up names the repos" {
+  both
+  git init -q mnt-workspaces/repo
+  fake_git_version 2.47.3
   "$SCRIPT" up
-  no_change
+  [ -z "$(git_words)" ]
+  PATH=${PATH#"$TMP/fakegit:"}
+  "$SCRIPT" stop
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  log_lacks 'podman .*create --name'
+  [[ $stderr == *'could not set worktree.useRelativePaths in mnt-workspaces/repo'* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "a repo that came after the start of the VM gets a warning with the command" {
@@ -228,10 +252,10 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   "$SCRIPT" up
   local script
   # shellcheck disable=SC2153
-  script=$(args demo.agent | grep '^while ')
+  script=$(args demo.agent | grep '^repos=')
   mkdir "$TMP/vm"
   HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c git config --global user.email old@example.org
-  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c run bash -c "$script" sbxctr user.name 'A  B' user.email '' <<<'echo "shell:$(shopt -q login_shell && echo login)"'
+  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c run bash -c "$script" sbxctr on user.name 'A  B' user.email '' <<<'echo "shell:$(shopt -q login_shell && echo login)"'
   [[ $output == *shell:login* ]] || { echo "$output" >&2; return 1; }
   [ "$(cat "$TMP/vm/c")" = $'[user]\n\tname = A  B' ] || { cat "$TMP/vm/c" >&2; return 1; }
 }

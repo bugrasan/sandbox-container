@@ -530,6 +530,7 @@ impl App {
             return Ok(true);
         };
         self.check_proxy_timeout()?;
+        self.check_proxy_runtime()?;
         self.resolve_proxy_image()?;
         let mut c = self.check_credential_files()?;
         let held = match old.has_logins() {

@@ -157,15 +157,14 @@ impl Isolation {
             });
         }
         if self == Isolation::MicroVm {
-            let mut kvm = std::fs::OpenOptions::new();
-            let kvm = kvm.read(true).write(true).open(format!("{root}{KVM}"));
-            all.push(Need {
-                name: KVM,
-                state: kvm.map(|_| String::new()).map_err(|e| {
-                    let hint = "turn on virtualization, and give your user access with a udev rule or the group kvm";
-                    (format!("you cannot open it: {}", reason(&e)), hint.into())
-                }),
-            });
+            let state = kvm_problem(&format!("{root}{KVM}")).map_or_else(
+                || Ok(String::new()),
+                |why| {
+                    let hint = "turn on virtualization, and make your user the owner with a udev rule (INSTRUCTIONS.md, \"microVM\")";
+                    Err((why, hint.into()))
+                },
+            );
+            all.push(Need { name: KVM, state });
             all.push(Need {
                 name: PASST,
                 state: match sys::is_file(format!("{root}{PASST}")) {
@@ -176,6 +175,27 @@ impl Isolation {
         }
         Ok(all)
     }
+}
+
+/// Why a container of this user cannot open /dev/kvm. It has the user and the main group
+/// of this process, but none of its other groups
+fn kvm_problem(path: &str) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let open = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path);
+    let about = match open.and_then(|f| f.metadata()) {
+        Ok(m) => m,
+        Err(e) => return Some(format!("you cannot open it: {}", reason(&e))),
+    };
+    let own = about.uid() == rustix::process::geteuid().as_raw()
+        || about.gid() == rustix::process::getegid().as_raw()
+        || about.mode() & 0o006 == 0o006;
+    let groups = rustix::process::getgroups().unwrap_or_default();
+    let by_group = groups.iter().any(|g| g.as_raw() == about.gid());
+    (!own && by_group)
+        .then(|| "you can open it only through a group, which a container does not get".into())
 }
 
 fn is_gvisor(program: &str) -> bool {
@@ -354,6 +374,16 @@ impl App {
         if proxy != agent {
             needs.extend(proxy.needs()?);
         }
+        self.fail_without(needs, agent, proxy)
+    }
+
+    /// The same for the proxy alone
+    pub fn check_proxy_runtime(&self) -> Result<()> {
+        let proxy = self.isolation(PROXY)?;
+        self.fail_without(proxy.needs()?, proxy, proxy)
+    }
+
+    fn fail_without(&self, needs: Vec<Need>, agent: Isolation, proxy: Isolation) -> Result<()> {
         for n in needs {
             if let Err((why, hint)) = n.state {
                 let of = match proxy.needs()?.iter().any(|p| p.name == n.name) {

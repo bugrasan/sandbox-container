@@ -285,9 +285,9 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ### Isolation (IS, AD-106)
 
 - IS-01 `isolation` in `[agent]` and `[proxy]` is `container` (default), `gvisor`, or `microvm`. Another value, or one of a wrong type, stops `up`, `start`, `proxy-restart`, and `config validate`, exit 1; it never counts as `container`. Another value than `container` on macOS is an error: `[<service>] isolation = "<value>" works on Linux only`
-- IS-02 `up`, `start`, and `proxy-restart` check before any change what the isolation needs: `<name>, which isolation = "<value>" needs, cannot be used: <reason>`, exit 1; `doctor` shows the same as `<name>  Missing  needed for isolation = "<value>"; <reason>`
+- IS-02 `up`, `start`, `proxy-restart`, and `cred disable` (only for the proxy) check before any change what the isolation needs: `<name>, which isolation = "<value>" needs, cannot be used: <reason>`, exit 1; `doctor` shows the same as `<name>  Missing  needed for isolation = "<value>"; <reason>`
   - `gvisor`: `runsc`, and `microvm`: `krun`, as `podman --runtime=<name> info` finds it; `krun` must have `+LIBKRUN` in its version, and be `crun` 1.31 or later: older ones ignore the size and `passt`, give the VM a way to the host (until 1.28), or open files at fixed paths of the root file system, which the agent can write (until 1.30)
-  - `microvm` also: `/dev/kvm`, which opens for reading and writing, and the file `/usr/bin/passt`, which `crun` calls with this path
+  - `microvm` also: `/dev/kvm`, which opens for reading and writing, but not only through a group of the user, as a container has none of them, and the file `/usr/bin/passt`, which `crun` calls with this path
 - IS-03 gVisor: Podman makes the container with `--runtime=runsc`. Each start and restart by `sbxctr` has `--runtime-flag=ignore-cgroups` and `--runtime-flag=overlay2=none`; Podman does not store them, so the container has `--restart=no`
 - IS-04 The runtime in `podman inspect` is one of the walls of IV-02. After each start, `/proc/<pid>/exe` of the main process must be the program of gVisor, or the process must have an open `anon_inode:kvm-vm` in `/proc/<pid>/fd` within 3 seconds for a microVM; else the container is stopped: `<container> does not run in <value>; it is stopped`, exit 1
   - any other error after the start, also a signal, stops the container too
@@ -300,10 +300,10 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the proxy has `--userns=keep-id:uid=13,gid=13`, as only the host user can open `/dev/kvm`, and `--stop-signal=INT`. Its volume is `<proxy>.credentials-vm`, with `uid=0,gid=0`; `up` and `proxy-restart` remove the volume of the other kind when the new proxy has its credentials; a failure is a warning
   - the agent has `--interactive --tty --log-driver=none --stop-signal=KILL`
 - IS-09 The proxy in a microVM has no health command. After its start, a container with the same image, without rights, in the network `<proxy>` that only the proxy uses, sends `GET / HTTP/1.0` to port 3128 until Squid answers, at most `proxy_timeout` seconds. An open port is no answer, as `passt` opens it before
-- IS-10 The main process of an agent in a microVM is `bash -c <start script> sbxctr [<key> <value>]...`: it runs `git config --global` for each pair, `--unset-all` with an empty value, and then `exec bash -l`
+- IS-10 The main process of an agent in a microVM is `bash -c <start script> sbxctr on|off [<key> <value>]... [relative]`: it runs `git config --global` for each pair, `--unset-all` with an empty value, and then `exec bash -l`
   - the pairs are `user.name` and `user.email` of `git_author`; none when a Git config is mounted (WS-08). They are part of the settings, so another value makes the agent new
-  - one more word, `relative`, with `relative_worktrees = "on"` and Git 2.48 or later on the host: the script then sets `worktree.useRelativePaths` in each repo of `/workspaces` (WS-04). It is no part of the settings, so that another Git on the host does not make the agent new
-  - for a repo that came after the start of the VM, `up` warns with the command for the host
+  - the word before the pairs is `relative_worktrees`, a part of the settings too. One more word at the end, `relative`, stands for Git 2.48 or later on the host; it is no part of the settings, so that another Git on the host does not make the agent new. With `on` and `relative`, the script sets `worktree.useRelativePaths` in each repo of `/workspaces` (WS-04)
+  - for a repo that came after the start of the VM, or when the agent was made without `relative`, `up` warns with the command for the host
 - IS-11 Without `exec` (microVM):
   - `exec`: `<container> runs in a microVM, which has no exec`; the hint names `attach`, for a proxy `podman logs` and `keep`
   - `acceptance.sh` ends with `<container> runs in a microVM, which has no exec for the tests`. With only the proxy in a microVM it runs: it reads the open hosts and the log with `podman cp`, and skips AT-22

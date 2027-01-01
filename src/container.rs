@@ -15,6 +15,7 @@ use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::isolation::{self, Isolation};
 use crate::network::{Addresses, PROXY_PORT, mac};
+use crate::pm::RELATIVE;
 use crate::proxy::ProxyFiles;
 use crate::shared::{self, not_renewed};
 use crate::sys::{self, env, re, real};
@@ -685,7 +686,7 @@ impl App {
                 false => self.shell_command()?,
             },
             late: match !isolation.has_exec() && self.sets_relative_worktrees() {
-                true => vec!["relative".into()],
+                true => vec![RELATIVE.into()],
                 false => Vec::new(),
             },
         })
@@ -1543,7 +1544,7 @@ mod tests {
         s.reference = "r:2".into();
         assert_eq!(first, s.hash());
         // nor does a word that must not cost the agent its files
-        s.late.push("relative".into());
+        s.late.push(RELATIVE.into());
         assert_eq!(first, s.hash());
         // nor does another agent that uses the proxy
         s.joined

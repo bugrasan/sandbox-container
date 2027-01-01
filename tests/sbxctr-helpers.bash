@@ -851,6 +851,7 @@ case $sub in
     known
     case $* in
       *'{{.OCIRuntime}}'*) cat "$ctr/c/$last/runtime"; exit 0 ;;
+      *'{{json .Config.Cmd}}'*) sed '1,/^--$/d' "$ctr/c/$last/args" | tail -n +2 | jq -Rnc '[inputs]'; exit 0 ;;
       *'{{.State.Running}}'*) [ -e "$ctr/c/$last/running" ] && echo true || echo false; exit 0 ;;
       *'{{.State.Pid}}'*) [ -e "$ctr/c/$last/running" ] && echo "${STUB_PID:-4242}" || echo 0; exit 0 ;;
     esac
