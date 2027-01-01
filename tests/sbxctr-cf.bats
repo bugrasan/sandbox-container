@@ -3,8 +3,8 @@
 # docs/spec-cli.md (PR, OP, ER, H, CF rules, with V7-04 and V7-09 to V7-13)
 # and docs/spec-toml-config.md (S1, S3, S4, S13); the group covers show,
 # path, gen, keys, validate, and mounts, plus the mount entry validation; the
-# base, shadow, and invariant parts of validate (CM-09) are in
-# tests/sbxctr-shadow.bats; no container engine needed
+# other project parts of validate (CM-09) are in
+# tests/sbxctr-layout.bats; no container engine needed
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -72,7 +72,6 @@ KEY_TABLE=(
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
   'base_ref|SBXCTR_BASE_REF|user,project|project|v8|branch, tag, or full commit hash of base_repo'
-  'stale_shadow|SBXCTR_STALE_SHADOW|user,project|project|refuse|up with a stale shadow: refuse or warn'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
@@ -333,7 +332,7 @@ expected_gen() {
     'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
-    'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
+    'validate|config validate [--user|--project]|Check the config files; in a project also the base and mounts.'
     'mounts|config mounts [--update|--force] [--diff]|Merge the folders of mnt-home/ into mounts of sbxctr.toml.'
     'ca|config ca [--replace]|Show the CA of the proxy, and create a missing one.'
   )
@@ -427,7 +426,7 @@ expected_gen() {
   t=$(tty_lines)
   grep -Eq "^ - $(cell_ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq "^ ✔ $(cell_ere "$PROJ_CFG") +OK *\$" <<<"$t"
-  grep -Eq '^ ✔ local files +OK +0 mounts, 0 shadows$' <<<"$t"
+  grep -Eq '^ ✔ local files +OK +0 mounts$' <<<"$t"
   assert_tty_columns
 }
 
@@ -496,7 +495,7 @@ multiline_detail() {
   output_has_line "  user     $USER_CFG"
   output_has_line '  project  <project>/sbxctr.toml (also marks the project root)'
   [[ "$output" == *"Precedence: option > env SBXCTR_<KEY> > project file > user file > default"* ]]
-  output_has_line "$(printf '  %-10s%s' validate 'check the config, base, shadows, and mounts')"
+  output_has_line "$(printf '  %-10s%s' validate 'check the config, base, and mounts')"
   [[ "$output" != *"[project]"* && "$output" != *sbxctr.conf* ]]
 }
 
@@ -609,7 +608,7 @@ multiline_detail() {
 @test "CF-12 show --user lists the keys set in the user file only" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ninstall_dir = "~/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
-  write_proj '[project]' 'stale_shadow = "warn"'
+  write_proj '[project]' 'down_now_timeout = "5"'
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
   {
@@ -1217,7 +1216,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   printf '%s\n' "$USER_CFG Skipped not found" \
-    "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
+    "$PROJ_CFG OK" 'local files OK 0 mounts' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1256,7 +1255,7 @@ hint: use --force to replace it (a backup is kept)" ]
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  printf '%s\n' "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
+  printf '%s\n' "$PROJ_CFG OK" 'local files OK 0 mounts' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1340,7 +1339,7 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error "$USER_CFG:4: value must not be a list"
   [[ "$stderr" != *warning* ]]
   output_has_status "$PROJ_CFG OK"
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
 }
 
 @test "CF-52 S13.1 validate flags the removed [general] section" {
@@ -1414,20 +1413,19 @@ proj_line_error() {
   [[ "$output" == *"source missing"*".nope"* ]]
 }
 
-@test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, 0 shadows, and no warning" {
+@test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, and no warning" {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
   [[ "$output" != *warning* ]]
 }
 
-@test "CF-53 CM-09 validate: counts the enabled mounts and the shadows" {
+@test "CF-53 CM-09 validate: counts the enabled mounts" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   set_mounts .claude .copilot
-  make_shadow other.conf
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_status "local files OK 2 mounts, 1 shadows"
+  output_has_status "local files OK 2 mounts"
 }
 
 @test "CF-53 CM-02 validate: a project without sbx-base/ dies after the TOML checks" {
@@ -1462,7 +1460,7 @@ mount_errors() {
   set_mounts .claude .config//gh/:/home/vscode/.config//gh/:ro,z
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  output_has_status 'local files OK 2 mounts, 0 shadows'
+  output_has_status 'local files OK 2 mounts'
 }
 
 @test "WS-06 validate: an entry of another form is an error" {

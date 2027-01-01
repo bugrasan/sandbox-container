@@ -448,7 +448,7 @@ impl App {
             &[
                 "mnt-home/",
                 "mnt-workspaces/worktrees/",
-                "sbx-local/SHADOWS",
+                "sbx-local/",
                 ".hidden",
                 "sbxctr.toml",
                 LOCK_FILE,
@@ -497,7 +497,7 @@ impl App {
 
         // steps 1 and 2 of V7-14: one status line per item
         let dir = p.dir.clone();
-        for item in ["mnt-home", "mnt-workspaces/worktrees"] {
+        for item in ["mnt-home", "mnt-workspaces/worktrees", "sbx-local"] {
             let path = format!("{dir}/{item}");
             let object = format!("{item}/");
             if sys::is_dir(&path) {
@@ -506,19 +506,13 @@ impl App {
                 self.init_item(&p, &object, || std::fs::create_dir_all(path))?;
             }
         }
-        for (item, text) in [
-            ("sbx-local/SHADOWS", "# sbxctr shadows\n"),
-            (".hidden", "mnt-home\nsbx-base\nsbx-keep\nsbx-local\n"),
-        ] {
-            let path = format!("{dir}/{item}");
-            if sys::resolves(&path) {
-                self.ui.ok(item, "Exists", "");
-            } else {
-                self.init_item(&p, item, || {
-                    std::fs::create_dir_all(sys::parent(&path))?;
-                    std::fs::write(&path, text)
-                })?;
-            }
+        let hidden = format!("{dir}/.hidden");
+        if sys::resolves(&hidden) {
+            self.ui.ok(".hidden", "Exists", "");
+        } else {
+            self.init_item(&p, ".hidden", || {
+                std::fs::write(&hidden, "mnt-home\nsbx-base\nsbx-keep\nsbx-local\n")
+            })?;
         }
         self.init_clone(&mut p)?;
         // step 4 comes after the clone (O85): an interrupted clone leaves no

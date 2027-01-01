@@ -35,7 +35,7 @@ assert_layout() {
   [ -d "$d/mnt-home" ]
   [ -d "$d/mnt-workspaces/worktrees" ]
   [ -z "${2-}" ] || [ -d "$d/mnt-workspaces/$2/.git" ]
-  [ "$(cat "$d/sbx-local/SHADOWS")" = '# sbxctr shadows' ]
+  [ -d "$d/sbx-local" ]
   [ "$(entries "$d/sbx-base")" = "$BASE_ENTRIES" ] ||
     { echo "sbx-base: $(entries "$d/sbx-base")" >&2; return 1; }
 }
@@ -236,7 +236,7 @@ log_git() {
   [[ $output != *"Git on this machine"* ]]
   # one status line per step, in step order (V7-14)
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
-    "sbx-local/SHADOWS Created" ".hidden Created" \
+    "sbx-local/ Created" ".hidden Created" \
     "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v8"
   output_has_status "sbx-base/ Fetched v8"
   [ "${lines[2]}" = "mnt-home/ Created" ]
@@ -257,7 +257,7 @@ log_git() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output != *$'\e'* ]]
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
-    "sbx-local/SHADOWS Created" ".hidden Created" \
+    "sbx-local/ Created" ".hidden Created" \
     "mnt-workspaces/project/ Cloning $REPO" "mnt-workspaces/project/ Cloned $REPO" \
     "sbxctr.toml Created" \
     "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8"
@@ -294,7 +294,6 @@ log_git() {
 @test "V7-14 O58 init --here reports existing items and an sbx-base/ with MANIFEST as Exists" {
   local d=$TMP/w/keep
   mkdir -p "$d/mnt-home" "$d/mnt-workspaces/worktrees" "$d/sbx-local"
-  printf '# sbxctr shadows\n' >"$d/sbx-local/SHADOWS"
   cp -a "$BASE" "$d/sbx-base"
   chmod u+w "$d/sbx-base" "$d/sbx-base/MANIFEST"
   printf '# kept\n' >>"$d/sbx-base/MANIFEST"
@@ -304,7 +303,7 @@ log_git() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "mnt-home/ Exists"
   output_has_status "mnt-workspaces/worktrees/ Exists"
-  output_has_status "sbx-local/SHADOWS Exists"
+  output_has_status "sbx-local/ Exists"
   output_has_status "sbx-base/ Exists v8"
   output_has_status ".hidden Created"
   [[ $output != *Fetching* ]]
@@ -822,10 +821,9 @@ refused_writable() {
   base_unlock
   sed -i 's/^format\t1$/format\t2/' "$BASE/MANIFEST"
   base_lock
-  sbx shadow other.conf
+  sbx up
   assert_error_hint "sbx-base/MANIFEST has format 2; this sbxctr.sh supports 1" \
     "install a newer sbxctr.sh"
-  [ ! -e "$LOCAL/other.conf" ]
 }
 
 @test "MF-01 unknown record names in MANIFEST are ignored" {
@@ -921,7 +919,7 @@ hint: install a newer sbxctr" ] ||
   [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
   output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8" \
     "run '$RUN_HINT update --base'"
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
   [ -z "$stderr" ]
   sbx config validate --console tty
   grep -Eq '^ ! sbx-base/ +Outdated +v6 is older' <<<"$output" || { echo "$output" >&2; return 1; }
@@ -1085,36 +1083,7 @@ no_container_action() {
   grep -q $'^file\t'"$(sha_of "$BASE/images/agent/Dockerfile")"$'\timages/agent/Dockerfile$' "$BASE/MANIFEST"
 }
 
-@test "CM-05 SH-04 update lists the shadows that became stale" {
-  make_shadow other.conf
-  make_shadow acceptance.sh
-  release_v9_base
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Updated v8 -> v9"
-  output_has_line "other.conf Changed"
-  [[ $output != *"changed:"* ]]
-  # OUT-10 CM-05: one Stale line per stale shadow, no stale shadows: block
-  output_has_status "other.conf Stale base changed since the shadow" "run '$RUN_HINT diff other.conf'"
-  lacks_line_re '^acceptance\.sh Stale'
-  [[ $output != *"stale shadows:"* ]]
-}
-
-@test "CM-05 OUT-01 the Stale line of update has the warning glyph in the tty form" {
-  make_shadow other.conf
-  release_v9_base
-  set_key project base_ref v9
-  sbx update --base --yes --console tty
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -A1 -E '^ ! other\.conf +Stale +base changed since the shadow$' <<<"$(tty_lines)" |
-    grep -Eq "^ +hint: run '$RUN_HINT diff other\.conf'\$" ||
-    { echo "$output" >&2; return 1; }
-  grep -Eq '^ ✔ sbx-base/ +Updated +v8 -> v9$' <<<"$(tty_lines)"
-}
-
 @test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
-  make_shadow other.conf
   release_v9_base
   set_key project base_ref v9
   tree_sum "$DEMO" >"$TMP/before"
@@ -1122,11 +1091,9 @@ no_container_action() {
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "DRY-RUN MODE - sbx-base/ Outdated v8 -> v9"
   output_has_line "DRY-RUN MODE - other.conf Changed"
-  output_has_status "DRY-RUN MODE - other.conf Stale base changed since the shadow" \
-    "run '$RUN_HINT diff other.conf'"
   # no status line without the prefix, and no old words
-  lacks_line_re '^(DRY-RUN MODE - )?sbx-base/ (Updated|Fetched|Up to date)|^(sbx-base/ Outdated|other\.conf (Changed|Stale))'
-  [[ $output != *"would update"* && $output != *"changed:"* && $output != *"stale shadows:"* ]]
+  lacks_line_re '^(DRY-RUN MODE - )?sbx-base/ (Updated|Fetched|Up to date)|^(sbx-base/ Outdated|other\.conf Changed)'
+  [[ $output != *"would update"* && $output != *"changed:"* ]]
   tree_sum "$DEMO" | diff "$TMP/before" -
 }
 
@@ -1164,14 +1131,6 @@ no_container_action() {
 }
 
 # --- resolution (RS) ---
-
-@test "LY-02 RS-01 sbx-base/images/ is never resolved as a base file" {
-  mkdir -p "$LOCAL/images"
-  sbx shadow images
-  [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: 'images' is not a base file"* ]] ||
-    { echo "$stderr" >&2; return 1; }
-}
 
 # --- workspaces (WS) ---
 
@@ -1683,32 +1642,117 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
 }
 
-# --- config show, doctor (CM-08, CM-10) ---
+# --- config validate, project part (CM-09) ---
 
-@test "CM-08 config show lists each base file and the base version" {
-  sbx config show
+@test "CM-09 a clean project prints the success line with the mounts" {
+  sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local f
-  for f in $BASE_FILES; do
-    grep -Eq "^$(re_escape "$f"): *sbx-base/$(re_escape "$f")$" <<<"$output" ||
-      { echo "no line for $f: $output" >&2; return 1; }
+  output_has_status "local files OK 0 mounts"
+}
+
+@test "CM-09 BUG-17 an edited base file is an error whose fix keeps the edits" {
+  edit_base other.conf '# edited'
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/other.conf was edited (hash differs from MANIFEST)" \
+    "copy the file away, and run '$RUN_HINT update --base'"
+}
+
+@test "CM-09 a missing base file is an error" {
+  remove_base acceptance.sh
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/acceptance.sh missing" "run '$RUN_HINT update --base'"
+}
+
+@test "CM-09 BUG-17 a base file without a record in MANIFEST is an error whose fix keeps it" {
+  base_unlock
+  printf 'x\n' >"$BASE/extra.conf"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/extra.conf is not in MANIFEST" \
+    "move it away; '$RUN_HINT update' would remove it"
+}
+
+@test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
+  base_unlock
+  sed -i 's/^format\t1$/format\t3/' "$BASE/MANIFEST"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1" \
+    "install a newer sbxctr.sh"
+}
+
+@test "CM-09 O99 a MANIFEST that is not valid names update as the fix, also as the hint" {
+  base_unlock
+  printf 'file\tnohash\tx.conf\n' >>"$BASE/MANIFEST"
+  base_lock
+  local e="sbx-base/MANIFEST has an invalid file record: file"$'\t'"nohash"$'\t'"x.conf"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "$e" "run '$RUN_HINT update --base'"
+  sbx up
+  assert_error_hint "$e" "run '$RUN_HINT update --base'"
+}
+
+@test "CM-09 MF-01 BUG-17 an edited file below sbx-base/images/ is an error whose fix keeps the edits" {
+  edit_base images/agent/Dockerfile '# edited'
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)" \
+    "copy the file away, and run '$RUN_HINT update --base'"
+}
+
+@test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {
+  base_unlock
+  printf 'x\n' >"$BASE/images/agent/extra.sh"
+  base_lock
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST" \
+    "move it away; '$RUN_HINT update' would remove it"
+}
+
+@test "CM-09 SY-01 SY-02 WS-02 IM-03 invalid keys are errors" {
+  unset SBXCTR_BASE_REPO
+  set_key project base_repo http://example.com/x.git
+  set_key project base_ref abc1234
+  set_key agent working_dir Bad
+  set_key proxy pull_policy sometimes
+  sbx config validate
+  [ "$status" -eq 1 ]
+  local l
+  for l in "base_repo 'http://example.com/x.git' is invalid" \
+    "base_ref 'abc1234' looks like a partial commit hash" \
+    "[agent] working_dir 'Bad' is invalid" \
+    "[proxy] pull_policy 'sometimes' is invalid"; do
+    output_has_error_start "$l" || return 1
   done
-  grep -Eq "^base: *v8 \($(re_escape "$(manifest_value source)"), ${FIX_COMMIT:0:7}\)$" <<<"$output"
-  [[ $output != *sandbox/local* ]]
 }
 
-@test "CM-08 config show marks shadows, stale shadows, and untracked overrides" {
-  make_shadow other.conf
-  make_shadow acceptance.sh
-  edit_base acceptance.sh '# changed'
-  sbx config show
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq '^other\.conf: *sbx-local/other\.conf   \[shadow\]$' <<<"$output"
-  grep -Eq '^acceptance\.sh: *sbx-local/acceptance\.sh   \[shadow, stale\]$' <<<"$output"
-  printf '# sbxctr shadows\n' >"$LOCAL/SHADOWS"
-  sbx config show
-  grep -Eq '^acceptance\.sh: *sbx-local/acceptance\.sh   \[override, untracked\]$' <<<"$output"
+@test "CM-09 AD-75 a local base_repo inside mnt-workspaces/ is an error" {
+  unset SBXCTR_BASE_REPO
+  cp -a "$BASE_REPO" "$WS/sbx.git"
+  set_key project base_repo "$WS/sbx.git"
+  sbx config validate
+  [ "$status" -eq 1 ]
+  output_has_error_start "base_repo $WS/sbx.git is writable by the agent"
 }
+
+@test "CM-09 errors of several steps are all reported" {
+  edit_base acceptance.sh '# edited'
+  set_mounts .gone
+  set_key proxy pull_policy sometimes
+  sbx config validate
+  [ "$status" -eq 1 ]
+  [ "$(error_count)" -ge 3 ]
+  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  [[ $output != *"local files OK"* ]]
+}
+
+# --- config show, doctor (CM-08, CM-10) ---
 
 @test "CM-08 config show puts the base lines after the project line, before the table" {
   sbx config show
@@ -1741,8 +1785,6 @@ Usage: sbxctr <command> [options]
 Project:
   init           create a project folder (--here: use the current folder)
   update         update the base snapshot and the image lock, after a question
-  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
-  diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
@@ -1791,7 +1833,7 @@ EOF
   run "$SBXCTR" help config
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
-  output_has_line "  validate  check the config, base, shadows, and mounts"
+  output_has_line "  validate  check the config, base, and mounts"
   output_has_line "  mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml"
   output_has_line "  --diff       gen, mounts: print a diff; write nothing"
   output_has_line "  --force      gen, mounts: overwrite; keep a backup"
@@ -1810,16 +1852,14 @@ EOF
   done <<'EOF'
 init^init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]^Create a project folder with the base snapshot and the repo.
 update^update [--base] [--images] [--dry-run] [--yes]^Show new versions of the base snapshot and the images, then ask and apply.
-shadow^shadow [--ack] <file>^Copy a base file to sbx-local/ to edit it, or accept a changed base.
-diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base file.
-config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
+config validate^config validate [--user|--project]^Check the config files; in a project also the base and mounts.
 config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
 pm up^pm up [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
 EOF
 }
 
-@test "V7-07 option lines of init and shadow" {
+@test "V7-07 option lines of init" {
   script_as_sbxctr
   run "$SBXCTR" help init
   output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
@@ -1828,19 +1868,6 @@ EOF
     output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')"
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
   [[ $output != *--sandbox-url* && $output != *--base-source* ]]
-  run "$SBXCTR" help shadow
-  output_has_line "$(opt_line --ack 'accept the current base file as the new ancestor')"
-}
-
-@test "V7-08 help topics add shadow and diff; config policy is gone" {
-  local t
-  for t in shadow diff; do
-    run "$SCRIPT" help "$t"
-    [ "$status" -eq 0 ] || { echo "$t: $output" >&2; return 1; }
-  done
-  run --separate-stderr "$SCRIPT" help config policy
-  [ "$status" -eq 2 ]
-  [[ $stderr == "sbxctr.sh: error: help: unknown topic "* ]]
 }
 
 @test "V7-09 config policy is an unknown command" {
@@ -1857,37 +1884,6 @@ EOF
   done
   sbx help images
   assert_usage_error "help: unknown topic 'images'" ""
-}
-
-@test "V7-19 shadow and diff need exactly one operand" {
-  local c
-  for c in shadow diff; do
-    sbx "$c"
-    assert_usage_error "$c: file required" "$c" || return 1
-    sbx "$c" other.conf acceptance.sh
-    assert_usage_error "$c: unexpected argument 'acceptance.sh'" "$c" || return 1
-  done
-}
-
-@test "V7-15 completion: word 1 offers shadow and diff, but not images" {
-  gen_completion
-  local got
-  got=$(bash_complete sbxctr '')
-  [[ " $got" == *" shadow "* && " $got" == *" diff "* && " $got" != *" images "* ]] ||
-    { echo "$got" >&2; return 1; }
-}
-
-@test "V7-15 OUT-04 completion: shadow offers --ack, --help, --console, and the base file names" {
-  gen_completion
-  # shellcheck disable=SC2086
-  [ "$(bash_complete sbxctr shadow '')" = "$(words --ack --help --console $BASE_FILES)" ]
-  [ "$(bash_complete sbxctr shadow --console '')" = "$(words auto tty plain)" ]
-}
-
-@test "V7-15 completion: diff offers --help and the shadowed file names" {
-  make_shadow other.conf
-  gen_completion
-  [ "$(bash_complete sbxctr diff '')" = "$(words --help other.conf)" ]
 }
 
 @test "V7-15 completion: init offers --base-repo and --base-ref" {
@@ -1930,7 +1926,6 @@ EOF
   for want in \
     $'base_repo\n  env:       SBXCTR_BASE_REPO\n  files:     user, project\n  section:   project\n  default:   bugrasan/sandbox-container\n  Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path' \
     $'base_ref\n  env:       SBXCTR_BASE_REF\n  files:     user, project\n  section:   project\n' \
-    $'stale_shadow\n  env:       SBXCTR_STALE_SHADOW\n  files:     user, project\n  section:   project\n  default:   refuse\n  up with a stale shadow: refuse or warn' \
     $'relative_worktrees\n  env:       SBXCTR_RELATIVE_WORKTREES\n  files:     user, project\n  section:   project\n  default:   on\n' \
     $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error and warning: on or off' \
     $'working_dir\n  env:       SBXCTR_AGENT_WORKING_DIR\n  files:     project\n  section:   agent\n  default:   ""\n' \
@@ -1948,7 +1943,7 @@ EOF
   sbx config show
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local k
-  for k in user.code_dir project.base_repo project.base_ref project.stale_shadow \
+  for k in user.code_dir project.base_repo project.base_ref \
     agent.working_dir agent.git_author proxy.proxy_timeout; do
     grep -Eq "^$(re_escape "$k")( |$)" <<<"$output" || { echo "no row $k: $output" >&2; return 1; }
   done
@@ -1966,10 +1961,10 @@ EOF
 }
 
 @test "S13.1 a key in a section it does not belong to warns and is skipped" {
-  write_proj '[agent]' 'stale_shadow = "warn"' '[project]' 'working_dir = "/workspaces/x"'
+  write_proj '[agent]' 'runtime = "podman"' '[project]' 'working_dir = "/workspaces/x"'
   sbx config show
   [ "$status" -eq 0 ]
-  warned "$PROJFILE:2: 'stale_shadow' is not a key of [agent]" 'move it to [project]'
+  warned "$PROJFILE:2: 'runtime' is not a key of [agent]" 'move it to [project]'
   warned "$PROJFILE:4: 'working_dir' is not a key of [project]" 'move it to [agent]'
 }
 
@@ -1999,11 +1994,11 @@ EOF
 }
 
 @test "S13.4 the project file beats the user file within the key's section" {
-  write_conf '[project]' 'stale_shadow = "warn"' 'runtime = "docker"'
-  write_proj '[project]' 'stale_shadow = "refuse"'
+  write_conf '[project]' 'down_now_timeout = "8"' 'runtime = "docker"'
+  write_proj '[project]' 'down_now_timeout = "9"'
   sbx config show
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -Eq '^project\.stale_shadow +refuse +project$' <<<"$output"
+  grep -Eq '^project\.down_now_timeout +9 +project$' <<<"$output"
   grep -Eq '^project\.runtime +docker +user$' <<<"$output"
 }
 
@@ -2023,7 +2018,7 @@ EOF
   sed -n '/^\[proxy\]$/,$p' <<<"$output" >"$TMP/proxy"
   local l
   for l in '#base_repo = "bugrasan/sandbox-container"' '#base_ref = "v8"' \
-    '#stale_shadow = "refuse"' '#relative_worktrees = "on"' '#runtime = "podman"' \
+    '#relative_worktrees = "on"' '#runtime = "podman"' \
     '#down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
@@ -2063,23 +2058,24 @@ EOF2
 
 # --- hint lines (HN) ---
 
+# The hint of `keep /proc`, an error of a command that changes nothing
+PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
+
 @test "HN-01 HN-03 an error that exits 1 is followed by its hint line" {
-  sbx shadow nope.conf
-  assert_error_hint "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
+  sbx keep /proc
+  assert_error_hint 'cannot copy /proc' "$PROC_HINT"
 }
 
 @test "HN-01 ER-01 the hint of a usage error is its help topic" {
-  sbx shadow
-  assert_usage_error "shadow: file required" shadow
+  sbx cred set
+  assert_usage_error 'cred set: credential required' cred
 }
 
 @test "HN-01 a warning is followed by its hint line" {
-  make_shadow other.conf
-  change_base other.conf '# changed'
-  set_key project stale_shadow warn
+  write_proj '[project]' 'hints = "off"'
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned 'stale shadow: other.conf' "run '$RUN_HINT diff other.conf'"
+  warned "$PROJFILE:2: 'hints' is a user setting" "put it in $CONF"
   # the general hint of HN-04 is never the hint of a warning
   [[ $stderr != *'to check the project'* ]]
 }
@@ -2087,7 +2083,7 @@ EOF2
 @test "HN-01 CM-09 config validate problem lines get their hints on stdout" {
   set_mounts .gone .dup .dup
   mkdir -p "$DEMO/mnt-home/.dup"
-  set_key project stale_shadow maybe
+  set_key proxy pull_policy maybe
   set_key project relative_worktrees no
   set_key agent working_dir /workspaces/nowhere
   sbx config validate
@@ -2095,7 +2091,7 @@ EOF2
   output_has_error "source missing: mnt-home/.gone" "create it, or remove the entry"
   output_has_error "duplicate source '.dup'" "remove one of them"
   output_has_error_start "mnt-workspaces/nowhere missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
-  output_has_error "stale_shadow 'maybe' is invalid" 'use refuse or warn'
+  output_has_error "[proxy] pull_policy 'maybe' is invalid" 'use always, never, missing, daily, weekly, or every_<duration>'
   output_has_error "[project] relative_worktrees is 'no'" 'use "on" or "off"'
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   no_hint
@@ -2127,33 +2123,33 @@ EOF2
 
 @test "HN-02 [user] hints = off drops only the hint lines" {
   write_conf '[user]' 'hints = "off"'
-  sbx shadow nope.conf
+  sbx keep /proc
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: 'nope.conf' is not a base file" ]
+  [ "$stderr" = "sbxctr.sh: error: cannot copy /proc" ]
 }
 
 @test "HN-02 S13.3 env SBXCTR_HINTS=off drops the hint lines and beats the user file" {
   write_conf '[user]' 'hints = "on"'
-  SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" shadow nope.conf
+  SBXCTR_HINTS=off run --separate-stderr "$SCRIPT" keep /proc
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: 'nope.conf' is not a base file" ]
+  [ "$stderr" = "sbxctr.sh: error: cannot copy /proc" ]
 }
 
 @test "HN-02 an invalid hints value warns once and counts as on" {
   write_conf '[user]' 'hints = "maybe"'
-  sbx shadow nope.conf
+  sbx keep /proc
   [ "$status" -eq 1 ]
   [ "$(grep -c "warning: hints 'maybe' is invalid; using on" <<<"$stderr")" -eq 1 ] ||
     { echo "$stderr" >&2; return 1; }
-  hint_after "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
+  hint_after 'cannot copy /proc' "$PROC_HINT"
 }
 
 @test "HN-02 S13 hints in the project file is skipped with a warning" {
-  write_proj '[project]' 'hints = "off"'
-  sbx shadow nope.conf
+  write_proj '[project]' 'hints = "off"' '[proxy]' 'proxy_timeout = "1"'
+  sbx up
   [ "$status" -eq 1 ]
   warned "$PROJFILE:2: 'hints' is a user setting" "put it in $CONF"
-  hint_after "'nope.conf' is not a base file" "see 'ls $DEMO/sbx-base'"
+  hint_after "proxy_timeout '1' is invalid" 'use a number of seconds from 10 to 600'
 }
 
 @test "HN-02 a user file with a warning and no hints key does not recurse" {
@@ -2164,7 +2160,7 @@ EOF2
     "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section"
   [ "$(wc -l <<<"$stderr")" -eq 2 ]
   # the quiet read of the hint switch prints none of the file's warnings
-  sbx shadow
+  sbx cred set
   [ "$status" -eq 2 ]
   SBXCTR_CONSOLE=loud run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]
@@ -2238,7 +2234,6 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
 @test "HN-02 OUT-08 config validate and doctor: hints off drops the hint lines and nothing else" {
   write_conf '[nope]' '[user]' 'bogus = "1"'
   set_mounts .gone .dup .dup
-  set_key project stale_shadow maybe
   # doctor needs a finding, too
   fake_git_version 2.43.0
   local c form on rc
@@ -2264,11 +2259,9 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
   done
 }
 
-@test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
+@test "OUT-12 update --dry-run at 80 columns shows the changed file names in full" {
   command -v script >/dev/null || skip "script not installed"
   local cmd f files=(a-new-file.yaml another-file.conf)
-  make_shadow other.conf
-  make_shadow acceptance.sh
   base_change main "printf '# v9\n' >>sbx-base/acceptance.sh"
   for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
   release_v9_base
@@ -2280,19 +2273,17 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
   for f in "${files[@]}"; do
     tty_lines | grep -Eq "^ ! DRY-RUN MODE - ${f//./\\.} +Changed( |\$)" || { echo "$output" >&2; return 1; }
   done
-  tty_lines | grep -Eq '^ ! DRY-RUN MODE - other\.conf +Stale ' || { echo "$output" >&2; return 1; }
-  tty_lines | grep -Eq "^ +'$RUN_HINT diff acceptance\.sh'\$" || { echo "$output" >&2; return 1; }
   [[ $output != *"--console plain"* ]]
 }
 
-@test "OUT-08 a hint wraps under the details column, and its quoted command stays whole" {
+@test "OUT-08 a hint wraps under the details column" {
   command -v script >/dev/null || skip "script not installed"
-  cp "$BASE/acceptance.sh" "$LOCAL/acceptance.sh"
+  set_key proxy pull_policy maybe
   local line col cmd n=0
   printf -v cmd 'cd %q && NO_COLOR=1 %q config validate' "$DEMO" "$SCRIPT"
   run run_in_cols 80 "$cmd"
   [ "$status" -eq 1 ]
-  tty_lines | grep -A9 'acceptance.sh overrides' >"$TMP/rows" || { echo "$output" >&2; return 1; }
+  tty_lines | grep -A9 'pull_policy .maybe. is' >"$TMP/rows" || { echo "$output" >&2; return 1; }
   # the hint and its later lines start where the details start
   line=$(head -n 1 "$TMP/rows")
   [[ $line =~ ^(.*\ Error\ +) ]]
@@ -2304,7 +2295,6 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
     n=$((n + 1))
   done <"$TMP/hint"
   [ "$n" -ge 2 ] || { cat "$TMP/rows" >&2; return 1; }
-  grep -Fq "'$RUN_HINT shadow acceptance.sh'" "$TMP/hint" || { cat "$TMP/hint" >&2; return 1; }
 }
 
 @test "OUT-08 a quoted command that is wider than the details column is not broken" {
@@ -2321,24 +2311,23 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
 
 @test "HN-06 OUT-08 the hint of a status line is cyan on a terminal" {
   command -v script >/dev/null || skip "script not installed"
-  make_shadow other.conf
-  change_base other.conf '# changed'
+  set_mounts .gone
   local cmd
   printf -v cmd 'cd %q && env -u NO_COLOR %q config validate' "$DEMO" "$SCRIPT"
   run run_in_tty "$cmd"
-  [[ $output =~ $'\e[36m'\ +"hint: run '$RUN_HINT diff other.conf'"$'\e[0m' ]] || { echo "$output" | od -c | head -40 >&2; return 1; }
+  [[ $output =~ $'\e[36m'\ +"hint: create it, or remove the entry"$'\e[0m' ]] || { echo "$output" | od -c | head -40 >&2; return 1; }
 }
 
 @test "HN-06 hint: is cyan on a terminal without NO_COLOR, plain when captured" {
   command -v script >/dev/null || skip "script not installed"
-  sbx shadow nope.conf
+  sbx keep /proc
   [[ $stderr != *$'\e'* ]]
   local cmd
-  printf -v cmd 'cd %q && env -u NO_COLOR %q shadow nope.conf' "$DEMO" "$SCRIPT"
+  printf -v cmd 'cd %q && env -u NO_COLOR %q keep /proc' "$DEMO" "$SCRIPT"
   run run_in_tty "$cmd"
   [ "$status" -eq 1 ]
   [[ $output == *$'\e[36mhint:'* ]] || { echo "$output" | od -c | head >&2; return 1; }
-  printf -v cmd 'cd %q && NO_COLOR=1 %q shadow nope.conf' "$DEMO" "$SCRIPT"
+  printf -v cmd 'cd %q && NO_COLOR=1 %q keep /proc' "$DEMO" "$SCRIPT"
   run run_in_tty "$cmd"
   [[ $output != *$'\e['* ]]
 }
@@ -2355,13 +2344,13 @@ tty_colored() {
   command -v script >/dev/null || skip "script not installed"
   unset NO_COLOR
   # a runtime error, a usage error, and errors that are collected first
-  run run_in_tty "'$SCRIPT' shadow nope.conf"
+  run run_in_tty "'$SCRIPT' keep /proc"
   [ "$status" -eq 1 ]
-  tty_colored "sbxctr.sh: error: 'nope.conf' is not a base file" 31
-  run run_in_tty "'$SCRIPT' shadow --bogus"
+  tty_colored "sbxctr.sh: error: cannot copy /proc" 31
+  run run_in_tty "'$SCRIPT' keep --bogus"
   [ "$status" -eq 2 ]
-  tty_colored "sbxctr.sh: error: shadow: unknown option '--bogus'" 31
-  tty_colored "hint: see 'sbxctr.sh help shadow'" 36
+  tty_colored "sbxctr.sh: error: keep: unknown option '--bogus'" 31
+  tty_colored "hint: see 'sbxctr.sh help keep'" 36
   set_mounts .gone
   run run_in_tty "'$SCRIPT' up"
   [ "$status" -eq 1 ]
@@ -2373,7 +2362,7 @@ tty_colored() {
   command -v script >/dev/null || skip "script not installed"
   set_mounts .gone
   local a
-  for a in 'shadow nope.conf' 'shadow --bogus' up; do
+  for a in 'keep /proc' 'keep --bogus' up; do
     run run_in_tty "NO_COLOR= '$SCRIPT' $a"
     [ "$status" -ne 0 ]
     [[ $output == *'sbxctr.sh: error: '* ]]
@@ -2392,7 +2381,7 @@ tty_colored() {
   command -v script >/dev/null || skip "script not installed"
   unset NO_COLOR
   cd "$TMP"
-  run run_in_cols 80 "'$SCRIPT' shadow x"
+  run run_in_cols 80 "'$SCRIPT' keep x"
   [ "$status" -eq 1 ]
   # one code before the text and one after it, on another line
   [[ $(tty_lines) =~ $'\e[31m'"sbxctr.sh: error: no project root found: "[^$'\e']*$'\n'[^$'\e']*'or above'$'\e[0m' ]] ||
@@ -2402,7 +2391,7 @@ tty_colored() {
 @test "ER-01 HN-02 hints = off leaves only the line of a usage error" {
   local a
   write_conf '[user]' 'hints = "off"'
-  for a in bogus 'shadow' 'up --bogus' 'completion fish' 'help bogus'; do
+  for a in bogus 'cred set' 'up --bogus' 'completion fish' 'help bogus'; do
     # shellcheck disable=SC2086 # words of a command
     sbx $a
     [ "$status" -eq 2 ] || { echo "$a: $status" >&2; return 1; }
@@ -2434,16 +2423,16 @@ hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "ER-01 a usage error without HOME keeps its text and exit code" {
-  run --separate-stderr env -u HOME -u XDG_CONFIG_HOME "$SCRIPT" shadow --bogus
-  assert_usage_error "shadow: unknown option '--bogus'" shadow
+  run --separate-stderr env -u HOME -u XDG_CONFIG_HOME "$SCRIPT" keep --bogus
+  assert_usage_error "keep: unknown option '--bogus'" keep
   # the user file is read for its key hints; its other keys may need HOME
   write_conf '[user]' 'code_dir = "~/code"' 'install_dir = "~"'
-  run --separate-stderr env -u HOME "$SCRIPT" shadow --bogus
-  assert_usage_error "shadow: unknown option '--bogus'" shadow
+  run --separate-stderr env -u HOME "$SCRIPT" keep --bogus
+  assert_usage_error "keep: unknown option '--bogus'" keep
   write_conf '[user]' 'code_dir = "~/code"' 'hints = "off"'
-  run --separate-stderr env -u HOME "$SCRIPT" shadow --bogus
+  run --separate-stderr env -u HOME "$SCRIPT" keep --bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: error: shadow: unknown option '--bogus'" ]
+  [ "$stderr" = "sbxctr.sh: error: keep: unknown option '--bogus'" ]
 }
 
 @test "HN-02 without HOME and XDG_CONFIG_HOME no user file is read or named" {

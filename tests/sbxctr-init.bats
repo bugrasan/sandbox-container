@@ -71,7 +71,7 @@ opt_line() {
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   output_has_status "sbxctr.toml Created"
-  output_has_status "sbx-local/SHADOWS Created"
+  output_has_status "sbx-local/ Created"
   [[ "$output" != *".sbxctr"* ]]
   [[ "$output" != *"sbxctr.conf"* ]]
   [[ "$output" != *sandbox/* ]]
@@ -128,7 +128,7 @@ opt_line() {
   cd "$PROJ"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
 }
 
 @test "V7-14 AD-77 prints no plan, no result block, and does not ask" {
@@ -673,7 +673,7 @@ Next steps:
   [ ! -e "$PROJ/mnt-workspaces/nope" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-base\nsbx-keep\nsbx-local' ]
   [ -f "$PROJ/sbx-base/MANIFEST" ]
-  [ -f "$PROJ/sbx-local/SHADOWS" ]
+  [ -d "$PROJ/sbx-local" ]
   output_has_line "Next steps:"
 }
 
@@ -756,20 +756,19 @@ Next steps:
   grep -Eq '^mnt-home/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -q '^hint: ' <<<"$stderr"
   lacks_line_re '^sbxctr\.sh: error:' "$stderr"
-  lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/SHADOWS|\.hidden|sbxctr\.toml|mnt-workspaces/project/|sbx-base/) '
+  lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/|\.hidden|sbxctr\.toml|mnt-workspaces/project/|sbx-base/) '
   [ -z "$(ls -A "$HERE")" ]
 }
 
 @test "V7-14 O52 a failed step 2 stops init before the clone and sbxctr.toml" {
   mkdir -p "$HERE/mnt-home" "$HERE/mnt-workspaces/worktrees" "$HERE/sbx-local"
-  printf '# sbxctr shadows\n' >"$HERE/sbx-local/SHADOWS"
   chmod 0555 "$HERE"
   [ ! -w "$HERE" ] || skip "running as root: every folder is writable"
   run_here --repo "$REPO"
   [ "$status" -eq 1 ]
   output_has_status "mnt-home/ Exists"
   output_has_status "mnt-workspaces/worktrees/ Exists"
-  output_has_status "sbx-local/SHADOWS Exists"
+  output_has_status "sbx-local/ Exists"
   grep -Eq '^\.hidden Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   lacks_line_re '^(sbxctr\.toml|mnt-workspaces/project/|sbx-base/) '
   [ ! -e "$HERE/sbxctr.toml" ]
@@ -1197,7 +1196,7 @@ active_once() {
 Project name:   proj
 mnt-home/ Created
 mnt-workspaces/worktrees/ Created
-sbx-local/SHADOWS Created
+sbx-local/ Created
 .hidden Created
 mnt-workspaces/project/ Cloning $REPO
 mnt-workspaces/project/ Cloned $REPO
@@ -1526,34 +1525,22 @@ Next steps:
   mkdir -p "$HERE/mnt-home" "$HERE/mnt-workspaces/worktrees" "$HERE/sbx-local"
   : >"$HERE/mnt-home/data.txt"
   printf 'custom\n' >"$HERE/.hidden"
-  printf '# sbxctr shadows\n# mine\n' >"$HERE/sbx-local/SHADOWS"
   printf 'extra\n' >"$HERE/sbx-local/notes.txt"
   git clone -q "$REPO" "$HERE/mnt-workspaces/project"
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   output_has_status "mnt-home/ Exists"
   output_has_status "mnt-workspaces/worktrees/ Exists"
-  output_has_status "sbx-local/SHADOWS Exists"
+  output_has_status "sbx-local/ Exists"
   output_has_status ".hidden Exists"
   output_has_status "mnt-workspaces/project/ Exists"
   output_has_status "sbxctr.toml Created"
   [[ "$output$stderr" != *Cloning* ]]
   [ "$(cat "$HERE/.hidden")" = custom ]
   [ -f "$HERE/mnt-home/data.txt" ]
-  [ "$(cat "$HERE/sbx-local/SHADOWS")" = $'# sbxctr shadows\n# mine' ]
   [ "$(cat "$HERE/sbx-local/notes.txt")" = extra ]
   [ -f "$HERE/sbxctr.toml" ]
   [ -f "$HERE/sbx-base/MANIFEST" ]
-}
-
-@test "V7-14 --here creates SHADOWS in an existing sbx-local/ and keeps its files" {
-  mkdir -p "$HERE/sbx-local"
-  printf 'my squid\n' >"$HERE/sbx-local/other.conf"
-  run_here --repo "$REPO"
-  [ "$status" -eq 0 ]
-  output_has_status "sbx-local/SHADOWS Created"
-  [ "$(cat "$HERE/sbx-local/SHADOWS")" = '# sbxctr shadows' ]
-  [ "$(cat "$HERE/sbx-local/other.conf")" = 'my squid' ]
 }
 
 @test "V7-14 --here works in a folder that already holds other files" {
@@ -1623,7 +1610,7 @@ Next steps:
   [ "$output" = "$HERE/sbxctr.toml" ]
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
 }
 
 # --- the image lock (IN-A1 to IN-A3 of docs/spec-layout-v2.md, UL) ---

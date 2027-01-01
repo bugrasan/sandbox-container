@@ -51,7 +51,7 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version"
+  WORD1="init update exec keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version"
   PM_WORDS="up ps stop start down proxy-restart"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts ca"
@@ -460,12 +460,11 @@ bash_names() {
   check_line "p" pm podman ps proxy-restart
   check_line "c" completion config cf cred credential
   check_line "u" update up
-  check_line "d" diff doctor down dk docker
+  check_line "d" doctor down dk docker
   check_line "e" exec
   check_line "i" init install
   check_line "h" help
   check_line "x"
-  check_line "sh" shadow
   check_line "zsh"
   check_line "uc"
   check_line "mark"
@@ -807,7 +806,7 @@ bash_names() {
 
 @test "CO-07 V7-08 help offers group and command topics" {
   gen_completion
-  check_line "help " init update shadow diff exec keep completion install \
+  check_line "help " init update exec keep completion install \
     doctor help dk docker config cf cred credential pm podman $PM_WORDS
   check_line "help c" completion config cf cred credential
   check_line "help config " $CONFIG_WORDS
@@ -815,12 +814,12 @@ bash_names() {
   check_line "help pm " $PM_WORDS
   check_line "help podman " $PM_WORDS
   check_line "help init "
-  check_line "help shadow "
+  check_line "help keep "
 }
 
 @test "CO-07 every offered help topic is a valid topic" {
   local w
-  for w in init update shadow diff exec keep completion install help dk \
+  for w in init update exec keep completion install help dk \
     docker config cf pm podman $PM_WORDS; do
     run "$SCRIPT" help "$w"
     [ "$status" -eq 0 ] || { echo "help $w: $status: $output" >&2; return 1; }

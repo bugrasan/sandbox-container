@@ -38,7 +38,7 @@ build_template() {
   local wip=$1 tpl=$2 sha p demo
   local -a who=(-c user.name=t -c user.email=t@t)
   rsync -a --exclude=/.git --exclude=/target "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
-  # base files that no command uses, as examples to shadow and to change
+  # base files that no command uses, as examples to change
   mkdir -p "$wip/checkout/sbx-base"
   printf '# example\n' >"$wip/checkout/sbx-base/acceptance.sh"
   printf '# base file %s\n' 1 2 3 4 5 6 7 8 9 >"$wip/checkout/sbx-base/other.conf"
@@ -58,7 +58,6 @@ build_template() {
   mkdir -p "$p/mnt-home" "$p/mnt-workspaces/worktrees" "$p/sbx-local"
   printf '# test marker\n' | with_name demo >"$p/sbxctr.toml"
   printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
-  printf '# sbxctr shadows\n' >"$p/sbx-local/SHADOWS"
   copy_base "$wip/checkout" "$p/sbx-base"
   write_manifest "$p/sbx-base" v8 "$tpl/base.git" v8 "$sha"
   demo=$p/mnt-workspaces/demo
@@ -155,7 +154,7 @@ teardown_fixture() {
   [ -z "${TMP-}" ] || chmod -R u+w "$TMP" 2>/dev/null || true
 }
 
-# --- base snapshot, shadows, and keys ---
+# --- base snapshot and keys ---
 
 # Writes <dir>/MANIFEST (MF-01) for folder $1: version $2, source $3, ref
 # $4, and commit $5; one file record per regular file below the folder
@@ -230,31 +229,6 @@ rewrite_manifest() {
   base_lock
 }
 
-# Does what SH-02 specifies for base file $1, without the script: copies it
-# to sbx-local/ (0644) and sbx-local/.ancestor/, and writes the SHADOWS
-# record (source and commit from MANIFEST)
-make_shadow() {
-  local f=$1 src commit tab=$'\t'
-  mkdir -p "$LOCAL/.ancestor"
-  cp "$BASE/$f" "$LOCAL/$f"
-  cp "$BASE/$f" "$LOCAL/.ancestor/$f"
-  chmod 0644 "$LOCAL/$f" "$LOCAL/.ancestor/$f"
-  src=$(manifest_value source)
-  commit=$(manifest_value commit)
-  {
-    grep -v -e '^#' -e '^$' -e "^$f$tab" "$LOCAL/SHADOWS" || true
-    printf '%s\t%s\t%s\t%s\n' "$f" "$src" "$commit" \
-      "$(sha_of "$LOCAL/.ancestor/$f")"
-  } | LC_ALL=C sort >"$TMP/shadows.new"
-  { printf '# sbxctr shadows\n'; cat "$TMP/shadows.new"; } >"$LOCAL/SHADOWS"
-  rm -f "$TMP/shadows.new"
-}
-
-# The SHADOWS records, without comments and empty lines
-shadow_records() {
-  grep -v -e '^#' -e '^$' "$LOCAL/SHADOWS" || true
-}
-
 # Sets key $3 to the string $4 in section [$2] of TOML file $1: replaces the
 # key in that section, or adds the section at the end
 set_key_in() {
@@ -293,13 +267,6 @@ set_key() {
 # set_user_key <section> <key> <value>: in the user file config.toml
 set_user_key() {
   set_key_in "$CONF" "$@"
-}
-
-# Appends line $2 to the base file $1 and rewrites MANIFEST to match, as if
-# an update had changed the file (source, version, and commit stay)
-change_base() {
-  edit_base "$1" "$2"
-  rewrite_manifest ''
 }
 
 # --- the base repo (SY-02 form 3: a local bare repo) ---

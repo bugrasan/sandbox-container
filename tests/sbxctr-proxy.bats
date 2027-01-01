@@ -281,3 +281,163 @@ hosts_mount() {
   proxy_mounts | grep -q target=/config/allowed-hosts
   grep -qx b.org sbx-local/allowed-hosts
 }
+
+# --- the walls of the containers (IV-01, LY-05, AD-97) ---
+
+@test "IV-01 up gives both containers no rights, and the agent only its own network" {
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  local r
+  for r in agent proxy; do
+    [ "$(created_opt $r cap-drop)" = all ]
+    [ "$(created_opt $r security-opt)" = no-new-privileges ]
+    [ "$(created_opt $r http-proxy)" = false ]
+    ! created $r | grep -Eq '^--(cap-add|privileged|device|pid|ipc|publish)' || { created $r >&2; return 1; }
+  done
+  [ "$(created_opt agent network)" = demo.agent:ip=10.89.0.3 ]
+  [ "$(created_opt agent user)" = 1000:1000 ]
+  [ "$(created_opt agent userns)" = keep-id:uid=1000,gid=1000 ]
+  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.0.2,mac=02:42:0a:59:00:02' ]
+  [ "$(created_opt proxy user)" = 13:13 ]
+  # the proxy is no user of the host: a way out of it gives nothing
+  [ "$(created_opt proxy userns)" = host ]
+  created proxy | grep -qx -- --read-only
+  created proxy | grep -qx -- --read-only-tmpfs=false
+  [ "$(created_opt proxy tmpfs | tr '\n' ' ')" = '/tmp /tmp/log:size=16m /dev/shm:size=64m ' ]
+}
+
+@test "IV-01 LY-05 the containers mount only their folders" {
+  mkdir -p mnt-home/.claude mnt-home/.config/gh
+  set_mounts .claude .config/gh:/home/vscode/.config/gh:ro,Z
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(created_opt agent mount)" = "type=bind,source=$DEMO/mnt-workspaces,target=/workspaces
+type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca.pem,target=/etc/ssl/certs/ca-certificates.crt,ro
+type=bind,source=$DEMO/mnt-home/.claude,target=/home/vscode/.claude
+type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,relabel=private" ]
+  [ "$(created_opt proxy mount | sort)" = "type=bind,source=$DEMO/sbx-local/allowed-hosts,target=/config/allowed-hosts,ro
+type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca-key.pem,target=/ca/ca-key.pem,ro" ]
+}
+
+@test "IV-01 a container that Podman makes with other walls is removed and never starts" {
+  local row filter want role
+  for row in 'agent|.[0].EffectiveCaps = ["CAP_KILL"]|it has the capabilities CAP_KILL' \
+    'agent|.[0].BoundingCaps = ["CAP_CHOWN"]|it has the capabilities CAP_CHOWN' \
+    'agent|.[0].HostConfig.SecurityOpt = []|it can gain privileges' \
+    'agent|.[0].HostConfig.Privileged = true|it is privileged' \
+    'agent|.[0].HostConfig.NetworkMode = "host"|its network mode is host' \
+    'agent|.[0].NetworkSettings.Networks.podman = {}|its networks are '"'demo." \
+    'agent|if .[0].Config.User == "1000:1000" then .[0].Config.User = "0:0" else . end|its user is '"'0:0', not 1000:1000" \
+    'agent|.[0].Image = "x"|it has another image' \
+    'agent|.[0].HostConfig.PidMode = "host"|it shares the processes or the memory of the host' \
+    'agent|.[0].HostConfig.Devices = [{}]|it has devices of the host' \
+    'proxy|.[0].HostConfig.UsernsMode = "private"|its users are mapped in another way' \
+    'agent|.[0].Mounts += [{Type: "bind", Name: "", Source: "/etc", Destination: "/x", RW: false}]|it mounts /etc at /x' \
+    'proxy|.[0].Mounts[0].RW = true|it can write /ca/ca-key.pem' \
+    'proxy|.[0].HostConfig.ReadonlyRootfs = false|its root file system is writable'; do
+    IFS='|' read -r role filter want <<<"$row"
+    sbx down
+    : >"$STUB_LOG"
+    STUB_WALLS=$filter sbx up
+    [ "$status" -eq 1 ] || { echo "$row: status $status" >&2; return 1; }
+    [[ $stderr == *"without the settings of the sandbox: $want"*'; it is removed'* ]] || { echo "$row: $stderr" >&2; return 1; }
+    [ ! -e "$STUB_LOG.ctr/c/demo.agent" ] && log_lacks 'podman start demo.agent' || { echo "$row" >&2; return 1; }
+  done
+}
+
+@test "IV-07 a network of another kind stops up before a container uses it" {
+  local row filter want net
+  for row in 'agent|.[0].internal = false|it has a way out' \
+    'agent|.[0].dns_enabled = true|it resolves names' \
+    'agent|.[0].labels = {}|it was not made for this project' \
+    'agent|.[0].subnets = [{subnet: "fd00::/64"}]|it has not one IPv4 subnet with room for two containers' \
+    'proxy|.[0].options = {}|other containers of the host reach it' \
+    'proxy|.[0].internal = true|it has no way out'; do
+    IFS='|' read -r net filter want <<<"$row"
+    sbx up
+    [ "$status" -eq 0 ] || { echo "$row: $stderr" >&2; return 1; }
+    : >"$STUB_LOG"
+    # the stub shows both networks through the filter, so it names the kind
+    [ "$net" = agent ] && filter="if .[0].internal then $filter else . end" ||
+      filter="if .[0].internal then . else $filter end"
+    STUB_NET=$filter sbx up
+    assert_error_hint "the network demo.$net is not one of the sandbox: $want" \
+      "run '$RUN_HINT down' and '$RUN_HINT up'; if it stays, see 'podman network rm'"
+    no_change
+    sbx down
+    [ -z "$(ls -d "$STUB_LOG".ctr/net.* 2>/dev/null)" ] || return 1
+  done
+}
+
+@test "IV-07 down keeps a network that only has the name" {
+  mkdir -p "$STUB_LOG.ctr"
+  echo '10.1.1.0/24 create --label=other=x demo.agent ' >"$STUB_LOG.ctr/net.demo.agent"
+  sbx down
+  [ "$status" -eq 0 ]
+  [ -e "$STUB_LOG.ctr/net.demo.agent" ]
+}
+
+@test "AD-100 the agent gets the address of the proxy, and nothing else as a proxy" {
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [ "$(created_opt agent env)" = "HOME=/home/vscode
+HTTPS_PROXY=http://10.89.0.2:3128
+https_proxy=http://10.89.0.2:3128
+HTTP_PROXY=http://10.89.0.2:3128
+http_proxy=http://10.89.0.2:3128
+NO_PROXY=localhost,127.0.0.1,::1
+no_proxy=localhost,127.0.0.1,::1
+ALL_PROXY=
+all_proxy=
+FTP_PROXY=
+ftp_proxy=
+NODE_USE_ENV_PROXY=1
+DISABLE_TELEMETRY=1
+DISABLE_ERROR_REPORTING=1
+SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt" ]
+  [ -z "$(created_opt proxy env)" ]
+  # the health check asks an address that is not the loopback one
+  [ "$(created_opt proxy health-cmd)" = '["bash","-c",": </dev/tcp/$HOSTNAME/3128"]' ]
+}
+
+@test "IV-02 a container that was not checked never gets its name and never starts" {
+  # the check itself fails
+  STUB_FAIL=inspect sbx up
+  assert_runtime_error 'cannot read the settings of demo.proxy: stub: inspect failed'
+  [ -z "$(ls "$STUB_LOG.ctr/c")" ]
+  # a crash between create and the check leaves one behind, with other walls
+  sbx up
+  sbx stop
+  mv "$STUB_LOG.ctr/c/demo.agent" "$STUB_LOG.ctr/c/demo.agent.new"
+  : >"$STUB_LOG"
+  sbx start
+  assert_error_hint 'container demo.agent does not exist' "run '$RUN_HINT up'"
+  log_lacks 'podman start demo.agent'
+  sbx up
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  assert_order '^podman rm --force --volumes --ignore demo.agent.new$' '^podman create --name=demo.agent.new ' \
+    '^podman inspect --type=container demo.agent.new$' '^podman rename demo.agent.new demo.agent$' '^podman start demo.agent$'
+  # down removes such a leftover, too
+  mv "$STUB_LOG.ctr/c/demo.agent" "$STUB_LOG.ctr/c/demo.agent.new"
+  sbx down
+  [ -z "$(ls "$STUB_LOG.ctr/c")" ]
+}
+
+@test "LY-05 a mount folder that leads to the config of the sandbox is refused" {
+  local d
+  for d in "$DEMO" "$LOCAL" "$HOME/.config/sbxctr"; do
+    mkdir -p "$d"
+    rm -rf mnt-home
+    ln -s "$d" mnt-home
+    sbx up
+    assert_error_hint "mnt-home/ is $d, which contains or is inside the config of the sandbox" \
+      'make it a folder of its own' || { echo "$d" >&2; return 1; }
+    sbx config validate
+    [ "$status" -eq 1 ]
+    output_has_error "mnt-home/ is $d, which contains or is inside the config of the sandbox"
+  done
+  no_change
+}

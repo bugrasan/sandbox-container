@@ -35,16 +35,6 @@ pub enum Cmd {
     )]
     Update(UpdateArgs),
     #[command(
-        about = "Copy a base file to sbx-local/ to edit it, or accept a changed base.",
-        override_usage = "[--ack] <file>"
-    )]
-    Shadow(ShadowArgs),
-    #[command(
-        about = "Show a 3-way merge of the shadow, its ancestor, and the base file.",
-        override_usage = "<file>"
-    )]
-    Diff(Operands),
-    #[command(
         about = "Run a command in a running container of this project (default: bash).",
         override_usage = "[--service agent|proxy] [--] [<command>...]",
         after_help = "  --                        end of options; the rest is the command\n"
@@ -130,7 +120,7 @@ pub enum ConfigCmd {
     )]
     Keys(Common),
     #[command(
-        about = "Check the config files; in a project also base, shadows, and mounts.",
+        about = "Check the config files; in a project also the base and mounts.",
         override_usage = "[--user|--project]"
     )]
     Validate(ScopeArgs),
@@ -215,7 +205,7 @@ pub enum RunCmd {
     ProxyRestart(Common),
 }
 
-/// OUT-04: every command except help, dk, exec, and diff
+/// OUT-04: every command except help, dk, and exec
 #[derive(Args)]
 pub struct Console {
     #[arg(
@@ -302,15 +292,6 @@ pub struct UpdateArgs {
     pub yes: bool,
     #[command(flatten)]
     common: Common,
-}
-
-#[derive(Args)]
-pub struct ShadowArgs {
-    #[arg(long, help = "accept the current base file as the new ancestor")]
-    pub ack: bool,
-    #[command(flatten)]
-    pub con: Console,
-    pub args: Vec<String>,
 }
 
 #[derive(Args)]

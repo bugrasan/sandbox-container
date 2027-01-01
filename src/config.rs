@@ -139,13 +139,6 @@ pub const KEYS: &[Key] = {
             "branch, tag, or full commit hash of base_repo",
         ),
         key(
-            "stale_shadow",
-            Both,
-            "project",
-            "refuse",
-            "up with a stale shadow: refuse or warn",
-        ),
-        key(
             "relative_worktrees",
             Both,
             "project",

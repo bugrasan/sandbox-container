@@ -5,7 +5,7 @@
 # container engine needed. Option parsing, help, messages, and version:
 # sbxctr-help.bats; config group: sbxctr-cf.bats; init: sbxctr-init.bats;
 # completion and the sourcing guard: sbxctr-completion.bats; the layout v2
-# rules: sbxctr-layout.bats, sbxctr-shadow.bats, and sbxctr-images.bats
+# rules: sbxctr-layout.bats and sbxctr-images.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -163,8 +163,7 @@ ps_name() {
   rm "$PROJFILE"
   local before cmd
   before=$(tree_sum "$DEMO")
-  for cmd in "config show --project" "config mounts" "pm up" "ps" "update" \
-    "shadow other.conf" "diff other.conf"; do
+  for cmd in "config show --project" "config mounts" "pm up" "ps" "update"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "no project root found: no sbxctr.toml in $DEMO or above" \
@@ -210,7 +209,7 @@ ps_name() {
   cd "$TMP/_My..App-"
   : >sbxctr.toml
   local cmd
-  for cmd in up ps down "exec" "shadow other.conf" "diff other.conf"; do
+  for cmd in up ps down "exec"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \

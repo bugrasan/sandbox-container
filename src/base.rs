@@ -13,8 +13,8 @@ use crate::proxy::agent_can_write;
 use crate::sys::{self, VERSION, overlaps, re, real};
 use crate::ui::Message;
 
-/// Names that are never base files and never shadows (LY-04)
-const RESERVED: [&str; 5] = ["MANIFEST", "SHADOWS", "IMAGES.lock", ".ancestor", "images"];
+/// Names that are never base files (LY-04)
+const RESERVED: [&str; 2] = ["MANIFEST", "images"];
 
 /// True when `n` may name a base file: one plain name, not reserved
 pub fn plain_name(n: &str) -> bool {
@@ -22,7 +22,7 @@ pub fn plain_name(n: &str) -> bool {
 }
 
 /// True for a file path below images/ (MF-01, LY-02): in MANIFEST, but never a
-/// base file, so never shadowed or resolved
+/// base file
 pub fn image_path(p: &str) -> bool {
     p.strip_prefix("images/").is_some_and(|rest| {
         !p.contains(['\t', '\n']) && rest.split('/').all(|c| !["", ".", ".."].contains(&c))

@@ -25,7 +25,6 @@ mod mounts;
 mod network;
 mod pm;
 mod proxy;
-mod shadow;
 mod shared;
 mod show;
 mod sys;
@@ -61,8 +60,6 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
     match &cmd {
         Cmd::Init(a) => app.init(a),
         Cmd::Update(a) => app.update(a),
-        Cmd::Shadow(a) => app.shadow(a),
-        Cmd::Diff(a) => app.diff(&a.args),
         Cmd::Exec(a) => app.exec(a, words),
         Cmd::Keep(a) => app.keep(a),
         Cmd::Completion(a) => app.completion(a),

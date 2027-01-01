@@ -551,7 +551,6 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 }
 
 @test "CM-05 update never touches sbx-local/, mnt-home/, or mnt-workspaces/" {
-  make_shadow other.conf
   printf '# mine\n' >>"$LOCAL/other.conf"
   : >"$DEMO/mnt-home/data"
   local before
@@ -572,9 +571,9 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "sbx-base/other.conf was edited; update replaces it" \
-    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow other.conf', and reapply them"
+    "copy the file away before the update"
   warned "sbx-base/acceptance.sh is missing; update restores it" \
-    "to change a base file, run '$RUN_HINT shadow <file>' instead of removing it"
+    "no command needs it back before"
   warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
     "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
   # one line per file, in name order
@@ -595,7 +594,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   warned "sbx-base/other.conf was edited; update replaces it" \
-    "to keep the edits, copy the file away, run '$RUN_HINT update --base', then '$RUN_HINT shadow other.conf', and reapply them"
+    "copy the file away before the update"
   [[ $stderr != *error* ]]
 }
 

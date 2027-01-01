@@ -105,17 +105,13 @@ impl App {
                 }
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
-                let stale_mode = self.stale_mode()?;
                 self.check_choices()?;
                 self.resolve_images()?;
-                self.check_shadow_files()?;
                 self.check_runtimes()?;
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;
                 let (files, credentials) = self.check_proxy_settings()?;
-                // ST-02: after the settings checks, before any change
-                self.check_stale(&stale_mode)?;
                 self.ready_ca()?;
                 self.containers_up(&files, &credentials)?;
                 self.check_agent_git()?;

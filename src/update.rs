@@ -3,7 +3,6 @@
 
 use crate::app::{App, prog};
 use crate::base::{Manifest, Snapshot, fetch};
-use crate::checks::edited_fix;
 use crate::cli::UpdateArgs;
 use crate::container::PROXY;
 use crate::error::{Result, fail_hint};
@@ -55,8 +54,7 @@ impl Report {
 impl App {
     /// Reads the installed sbx-base/ to compare with; a missing or unreadable one
     /// counts as none. UQ-06: warns about edited, missing, or extra files, which
-    /// the swap drops; a shadow made now would record the edited file as its
-    /// ancestor
+    /// the swap drops
     fn update_old_base(&mut self, r: &mut Report) {
         let Ok(old) = self.read_manifest() else {
             return;
@@ -79,14 +77,12 @@ impl App {
                 ),
                 Some(_) if !sys::is_file(&p) => (
                     format!("sbx-base/{f} is missing; update restores it"),
-                    format!(
-                        "to change a base file, run '{run} shadow <file>' instead of removing it"
-                    ),
+                    "no command needs it back before".into(),
                 ),
                 // a file that cannot be read counts as edited
                 Some(h) if sys::sha256(&p).ok().as_ref() != Some(h) => (
                     format!("sbx-base/{f} was edited; update replaces it"),
-                    edited_fix(&f),
+                    "copy the file away before the update".into(),
                 ),
                 Some(_) => continue,
             };
@@ -98,7 +94,7 @@ impl App {
     }
 
     /// OUT-10 CM-05: the report of the base: its state, then a line per changed
-    /// base file and per stale shadow. The hint of the ! lines is the question
+    /// base file. The hint of the ! lines is the question
     /// below the report
     fn report_base(&mut self, r: &mut Report, new: &Manifest) {
         let object = "sbx-base/";
@@ -407,15 +403,8 @@ impl App {
             new = Some(s);
         }
         let folder = new.as_ref().map_or(self.base_dir(), Snapshot::dir);
-        let mut stale = Vec::new();
-        if base {
-            stale = self.stale_shadows(&self.read_shadows()?, &folder)?;
-        }
         if let Some(s) = &new {
             self.report_base(&mut r, &s.manifest);
-        }
-        for n in &stale {
-            self.stale_line(n);
         }
         let mut check = None;
         if images {

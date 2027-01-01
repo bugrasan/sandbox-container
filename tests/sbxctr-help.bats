@@ -52,8 +52,6 @@ Usage: $p <command> [options]
 Project:
   init           create a project folder (--here: use the current folder)
   update         update the base snapshot and the image lock, after a question
-  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
-  diff           3-way diff of a shadow, its ancestor, and the base file
   exec           run a command in a container (default: bash in agent)
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
@@ -204,7 +202,7 @@ EOF
 
 @test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update shadow diff exec keep doctor completion install config cf pm podman dk docker \
+  for w in help init update exec keep doctor completion install config cf pm podman dk docker \
     up ps stop start down proxy-restart; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
@@ -401,7 +399,7 @@ plain_installed() {
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
     "config validate -h" "config mounts -h" "config ca -h" "cred list -h" "cred set -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
-    "dk -h" "docker -h" "shadow -h" "diff -h"; do
+    "dk -h" "docker -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -556,7 +554,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, shadows, and mounts
+  validate  check the config, base, and mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
 
@@ -768,7 +766,7 @@ EOF
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.' "$CONSOLE_OPT"
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
-    'Check the config files; in a project also base, shadows, and mounts.' \
+    'Check the config files; in a project also the base and mounts.' \
     "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Merge the folders of mnt-home/ into mounts of sbxctr.toml.' \
@@ -785,10 +783,10 @@ EOF
     '--replace|make a new CA, valid for 100 days' "$CONSOLE_OPT"
 }
 
-@test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
+@test "OUT-04 H-10 every command except help, dk, and exec lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
+  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
     "config path" "config keys" up ps stop start down proxy-restart "pm up"; do
     # shellcheck disable=SC2086
@@ -797,7 +795,7 @@ EOF
     [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | tail -n 2 | head -n 1)" = \
       "$(printf '  %-26s%s' '-h, --help' 'show this help')" ] || { echo "help $words: -h not last" >&2; return 1; }
   done
-  for words in diff exec dk help; do
+  for words in exec dk help; do
     # shellcheck disable=SC2086
     run_help help $words
     [[ $output != *--console* ]] || { echo "help $words lists --console" >&2; return 1; }
@@ -808,7 +806,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
     up ps stop start down proxy-restart \
     "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
     topic=${words%% *}
@@ -829,7 +827,7 @@ EOF
     run --separate-stderr "$SCRIPT" $c --progress plain
     assert_usage_error "$c: unknown option '--progress'" "${c%% *}"
   done
-  for c in exec diff help; do
+  for c in exec help; do
     run --separate-stderr "$SCRIPT" $c --console plain
     [ "$status" -eq 2 ]
     [[ $stderr == "sbxctr.sh: error: $c: unknown option '--console'"* ]]
@@ -902,8 +900,7 @@ all_help_calls() {
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
     'help init' 'help update' 'help exec' 'help keep' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
-    'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
-    'help shadow' 'help diff' 'shadow -h' 'diff -h'
+    'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
   for c in up ps stop start down proxy-restart; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
