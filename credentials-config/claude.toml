@@ -1,0 +1,14 @@
+# Claude Code with a Claude subscription. The secret is the token that
+# 'claude setup-token' prints on the host; it is valid for one year.
+format = 1
+
+# The file claude next to this one runs in the agent
+provision = true
+
+[env]
+CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-sbxctr-dummy"
+
+[inject]
+hosts = ["api.anthropic.com"]
+header = "Authorization"
+format = "Bearer {secret}"

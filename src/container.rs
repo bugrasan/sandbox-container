@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::app::{App, prog};
 use crate::ca;
+use crate::credentials::{self, Credentials, Prepared};
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
@@ -24,6 +25,8 @@ pub const ROLE: &str = "sbxctr.role";
 const ROOT: &str = "sbxctr.root";
 /// The hash of the settings and the image: another one makes a new container
 const CONFIG: &str = "sbxctr.config";
+/// The enabled credentials that the proxy was made for (Credentials::label)
+const CREDENTIALS: &str = "sbxctr.credentials";
 /// The folder of the CA that the container uses
 const CA: &str = "sbxctr.ca";
 
@@ -84,6 +87,11 @@ impl Owner {
     pub fn container(&self, role: &str) -> String {
         format!("{}.{role}", self.name)
     }
+
+    /// The volume in memory with the credentials for its proxy
+    pub fn credential_volume(&self) -> String {
+        format!("{}.credentials", self.container(PROXY))
+    }
 }
 
 /// The settings of a container
@@ -105,8 +113,12 @@ pub struct Spec {
     pub joined: Vec<(String, Ipv4Addr)>,
     /// A read-only root file system with these folders in memory
     memory: &'static [&'static str],
-    env: Vec<(&'static str, String)>,
+    env: Vec<(String, String)>,
     binds: Vec<Bind>,
+    /// The name of a volume, mounted read-only, and its place
+    volume: Option<(String, &'static str)>,
+    /// The label CREDENTIALS; empty for the agent, whose variables can change
+    credentials: String,
     /// A hash of the mounted files that the container reads only at its start; the
     /// mounts themselves name only the paths
     contents: String,
@@ -157,6 +169,11 @@ impl Spec {
         }
         o.extend(self.env.iter().map(|(k, v)| format!("--env={k}={v}")));
         o.extend(self.binds.iter().map(|b| format!("--mount={}", b.option())));
+        o.extend(
+            self.volume.iter().map(|(name, target)| {
+                format!("--mount=type=volume,source={name},target={target},ro")
+            }),
+        );
         if !self.workdir.is_empty() {
             o.push(format!("--workdir={}", self.workdir));
         }
@@ -190,6 +207,7 @@ impl Spec {
 pub struct Found {
     pub running: bool,
     pub config: String,
+    pub credentials: String,
 }
 
 /// What podman inspect says about the walls of a container
@@ -302,6 +320,15 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
     for m in i.mounts.iter().flatten() {
         // a volume that the image asks for has a random name and is empty
         let own = m.r#type == "volume" && re!("^[0-9a-f]{64}$").is_match(&m.name);
+        let volume = spec.volume.as_ref().is_some_and(|(name, target)| {
+            m.r#type == "volume" && m.name == *name && m.destination == *target
+        });
+        if volume {
+            if m.writable {
+                out.push(format!("it can write {}", m.destination));
+            }
+            continue;
+        }
         let asked = spec.binds.iter().find(|b| {
             m.r#type == "bind" && b.target == m.destination && real(&b.source) == real(&m.source)
         });
@@ -457,6 +484,26 @@ fn image_id(reference: &str) -> Result<Option<String>> {
     Ok((o.code == 0).then(|| o.out.trim().to_string()))
 }
 
+/// The variables that sbxctr sets in the agent, for a proxy with this address
+pub fn agent_env(proxy: &str) -> Vec<(String, String)> {
+    let proxy = format!("http://{proxy}:{PROXY_PORT}");
+    // empty values override what the image or containers.conf sets
+    let mut env: Vec<(&str, &str)> = vec![("HOME", crate::mounts::AGENT_HOME)];
+    env.extend(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(|k| (k, &*proxy)));
+    env.extend(["NO_PROXY", "no_proxy"].map(|k| (k, "localhost,127.0.0.1,::1")));
+    env.extend(["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"].map(|k| (k, "")));
+    env.extend(
+        [
+            "NODE_USE_ENV_PROXY",
+            "DISABLE_TELEMETRY",
+            "DISABLE_ERROR_REPORTING",
+        ]
+        .map(|k| (k, "1")),
+    );
+    env.extend(ca::AGENT_ENV);
+    env.into_iter().map(|(k, v)| (k.into(), v.into())).collect()
+}
+
 impl App {
     /// The project as the owner of its containers
     pub fn owner(&self) -> Owner {
@@ -533,25 +580,7 @@ impl App {
         }];
         binds.push(ca::agent_bind());
         binds.extend(self.mounts()?.binds(&self.mounts_dir()));
-        let proxy = format!("http://{}:{PROXY_PORT}", at.proxy);
-        // empty values override what the image or containers.conf sets
-        let mut env: Vec<(&str, String)> = vec![("HOME", crate::mounts::AGENT_HOME.into())];
-        env.extend(
-            ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(|k| (k, proxy.clone())),
-        );
-        env.extend(["NO_PROXY", "no_proxy"].map(|k| (k, "localhost,127.0.0.1,::1".into())));
-        env.extend(
-            ["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"].map(|k| (k, String::new())),
-        );
-        env.extend(
-            [
-                "NODE_USE_ENV_PROXY",
-                "DISABLE_TELEMETRY",
-                "DISABLE_ERROR_REPORTING",
-            ]
-            .map(|k| (k, "1".into())),
-        );
-        env.extend(ca::AGENT_ENV.map(|(k, v)| (k, v.into())));
+        let env = agent_env(&at.proxy.to_string());
         Ok(Spec {
             owner: self.owner(),
             role: AGENT,
@@ -565,6 +594,8 @@ impl App {
             memory: &[],
             env,
             binds,
+            volume: None,
+            credentials: String::new(),
             contents: String::new(),
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
@@ -573,7 +604,13 @@ impl App {
         })
     }
 
-    pub fn proxy_spec(&self, owner: Owner, image: String, files: &ProxyFiles) -> Spec {
+    pub fn proxy_spec(
+        &self,
+        owner: Owner,
+        image: String,
+        files: &ProxyFiles,
+        c: &Credentials,
+    ) -> Spec {
         let mut binds = vec![ca::proxy_bind()];
         binds.extend(files.binds(&owner.files, ""));
         Spec {
@@ -584,12 +621,14 @@ impl App {
             keep_id: false,
             networks: vec![(owner.container(PROXY), None)],
             joined: Vec::new(),
-            owner,
             // Squid does not start without a writable /dev/shm (AD-95)
             // a full log leaves the space of /tmp for the certificates (AD-99)
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
+            volume: (!c.is_empty()).then(|| (owner.credential_volume(), credentials::TARGET)),
+            credentials: c.label(),
+            owner,
             contents: files.contents(),
             workdir: String::new(),
             // longer than shutdown_lifetime of squid.conf (15 s), else Podman kills
@@ -613,7 +652,9 @@ impl App {
     /// The containers of an owner by role. One with another name, such as that of
     /// a `create` that did not end, does not count
     pub fn containers(&self, owner: &Owner) -> Result<BTreeMap<String, Found>> {
-        let form = format!("--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}");
+        let form = format!(
+            "--format={{{{.Names}}}}|{{{{.State}}}}|{{{{.Label \"{CONFIG}\"}}}}|{{{{.Label \"{CREDENTIALS}\"}}}}"
+        );
         let out = podman_out(
             [
                 "ps",
@@ -625,7 +666,7 @@ impl App {
         )?;
         let mut all = BTreeMap::new();
         for l in out.lines() {
-            if let [name, state, config] = l.split('|').collect::<Vec<_>>()[..]
+            if let [name, state, config, credentials] = l.split('|').collect::<Vec<_>>()[..]
                 && let Some(role) = [AGENT, PROXY]
                     .into_iter()
                     .find(|r| owner.container(r) == name)
@@ -633,6 +674,7 @@ impl App {
                 let f = Found {
                     running: state == "running",
                     config: config.into(),
+                    credentials: credentials.into(),
                 };
                 all.insert(role.into(), f);
             }
@@ -713,6 +755,7 @@ impl App {
             (CONFIG, &spec.hash()),
             ("sbxctr.image", &spec.reference),
             (CA, &ca::dir()),
+            (CREDENTIALS, &spec.credentials),
         ] {
             args.push(format!("--label={label}={value}"));
         }
@@ -801,8 +844,8 @@ impl App {
 
     /// Lets Squid read its files in a container without network, with the walls and
     /// mounts of `spec`; `files` are mounted instead of the files at their places.
-    /// Returns what Squid refuses
-    pub fn squid_problems(&self, spec: &Spec, files: &[Bind]) -> Result<Option<String>> {
+    /// Returns whether Squid takes them, and its messages
+    pub fn squid_check(&self, spec: &Spec, files: &[Bind]) -> Result<(bool, String)> {
         let mut c = podman([
             "run",
             "--rm",
@@ -827,12 +870,23 @@ impl App {
             "/config/squid.conf",
         ]);
         let o = sys::capture(c)?;
-        Ok((o.code != 0).then_some(o.err))
+        Ok((o.code == 0, o.err))
+    }
+
+    /// What follows each start of a proxy, before the agent is used
+    fn proxy_started(&mut self, o: &Owner, c: &Credentials, prepared: Prepared) -> Result<()> {
+        self.wait_proxy(&o.container(PROXY))?;
+        self.send_credentials(o, c, prepared)
     }
 
     // --- commands ---
 
-    pub fn containers_up(&mut self, build: bool, files: &ProxyFiles) -> Result<()> {
+    pub fn containers_up(
+        &mut self,
+        build: bool,
+        files: &ProxyFiles,
+        c: &Credentials,
+    ) -> Result<()> {
         let shared = self.is_shared();
         if shared {
             self.offer_shared_image()?;
@@ -840,9 +894,14 @@ impl App {
         // both images first, so that a failed build or pull changes nothing
         let proxy = self.ready_image(self.image_of(PROXY), build)?;
         let agent = self.ready_image(self.image_of(AGENT), build)?;
-        let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files);
+        let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files, c);
         let renew = !shared || self.ask_renewal(&proxy, files)?;
         let own = self.owner();
+        // age asks before any change, and before the lock
+        let prepared = match self.credential_need(&proxy, files, renew)? {
+            Some(stays) => self.prepare_credentials(&proxy.owner, c, stays)?,
+            None => None,
+        };
         let network = own.container(AGENT);
         let at = self.network(&own, AGENT)?;
         let agent = self.agent_spec(agent, &at)?;
@@ -883,7 +942,12 @@ impl App {
         self.network(&proxy.owner, PROXY)?;
         let name = proxy.name();
         let make = !same && others.is_empty();
+        // an old proxy that stays has no place for other credentials
+        let load = make || before.is_some_and(|f| f.credentials == proxy.credentials);
         if make {
+            if !c.is_empty() {
+                self.ready_credential_volume(&proxy.owner)?;
+            }
             self.ready_proxy_files(files, &proxy)?;
             // before the project leaves the shared proxy, so that a failure here
             // costs nothing
@@ -896,13 +960,49 @@ impl App {
             self.warn_old_proxy(&others);
         }
         self.ensure_running(&name, before.filter(|_| !make))?;
-        self.wait_proxy(&name)?;
+        match load {
+            true => self.proxy_started(&proxy.owner, c, prepared)?,
+            false => self.wait_proxy(&name)?,
+        }
         if shared && own_proxy.take().is_some() {
             self.remove(&own.container(PROXY), None)?;
+            self.remove_credential_volume(&own)?;
             self.remove_these_networks(&own, &[PROXY])?;
         }
         self.join(&name, &network, at.proxy)?;
         self.ensure(&agent, found.get(AGENT), false)
+    }
+
+    /// Whether the proxy that up leaves needs the credentials: none when an old one
+    /// stays that was made for others, else whether this proxy runs already
+    fn credential_need(
+        &self,
+        spec: &Spec,
+        files: &ProxyFiles,
+        renew: bool,
+    ) -> Result<Option<bool>> {
+        let shared = self.is_shared();
+        let now = match shared {
+            true => self.shared_proxy()?,
+            false => None,
+        };
+        let others = match &now {
+            Some(s) => self.other_users(s)?,
+            None => Vec::new(),
+        };
+        let found = match shared {
+            true => now.map(|s| s.found),
+            false => self.containers(&spec.owner)?.remove(PROXY),
+        };
+        let Some(found) = found else {
+            return Ok(Some(false));
+        };
+        let same = spec.is_up_to_date(&found, files);
+        let kept = !same && !renew && !others.is_empty();
+        if kept && found.credentials != spec.credentials {
+            return Ok(None);
+        }
+        Ok(Some(found.running && (same || kept)))
     }
 
     fn ensure_running(&mut self, name: &str, found: Option<&Found>) -> Result<()> {
@@ -913,31 +1013,52 @@ impl App {
         self.start_one(name)
     }
 
-    pub fn containers_start(&mut self) -> Result<()> {
-        let found = self.containers(&self.owner())?;
+    pub fn containers_start(&mut self, c: &Credentials) -> Result<()> {
+        let mut found = self.containers(&self.owner())?;
         let agent = self.container(AGENT);
-        // what exists decides, not the settings: another mode applies with up
-        if found.contains_key(PROXY) || !(self.is_shared() || self.joined_shared()?.is_some()) {
-            let proxy = self.container(PROXY);
-            for (role, name) in [(PROXY, &proxy), (AGENT, &agent)] {
-                if !found.contains_key(role) {
-                    return Err(missing(name));
-                }
-            }
-            self.start_one(&proxy)?;
-            self.wait_proxy(&proxy)?;
-            return self.start_one(&agent);
+        let owner = self.proxy_owner();
+        let proxy = owner.container(PROXY);
+        let own = found.remove(PROXY);
+        // the credentials follow the settings, so they must not reach the other proxy
+        let other = match self.is_shared() {
+            true => own.is_some(),
+            false => own.is_none() && self.joined_shared()?.is_some(),
+        };
+        if other {
+            return Err(fail_hint(
+                "[proxy] mode has changed since the containers were made",
+                format!("run '{} up'", prog()),
+            ));
         }
+        let find = |app: &App| -> Result<Option<Found>> {
+            match app.is_shared() {
+                true => Ok(app.shared_proxy()?.map(|s| s.found)),
+                false => Ok(app.containers(&owner)?.remove(PROXY)),
+            }
+        };
+        let usable = |f: Option<Found>| match f {
+            None => Err(missing(&proxy)),
+            Some(f) if f.credentials != c.label() => Err(fail_hint(
+                format!("container {proxy} was made for other enabled credentials"),
+                format!("run '{} up'", prog()),
+            )),
+            Some(f) => Ok(f),
+        };
+        if self.is_shared() && !found.contains_key(AGENT) {
+            return Err(missing(&agent));
+        }
+        let now = usable(find(self)?)?;
         if !found.contains_key(AGENT) {
             return Err(missing(&agent));
         }
-        let _lock = self.lock_shared()?;
-        let proxy = shared::name();
-        let Some(old) = self.shared_proxy()? else {
-            return Err(missing(&proxy));
+        let prepared = self.prepare_credentials(&owner, c, now.running)?;
+        let _lock = match self.is_shared() {
+            true => Some(self.lock_shared()?),
+            false => None,
         };
-        self.ensure_running(&proxy, Some(&old.found))?;
-        self.wait_proxy(&proxy)?;
+        let now = usable(find(self)?)?;
+        self.ensure_running(&proxy, Some(&now))?;
+        self.proxy_started(&owner, c, prepared)?;
         let at = self.checked_network(&self.name, AGENT)?;
         self.join(&proxy, &agent, at.proxy)?;
         self.start_one(&agent)
@@ -969,6 +1090,7 @@ impl App {
             }
             self.remove_unchecked(&name)?;
         }
+        self.remove_credential_volume(&owner)?;
         self.release_shared(true, timeout)?;
         self.remove_networks(&owner)
     }
@@ -985,25 +1107,30 @@ impl App {
     }
 
     /// Checks the files of the proxy with Squid, then makes the proxy new
-    pub fn proxy_restart(&mut self, files: &ProxyFiles) -> Result<()> {
+    pub fn proxy_restart(&mut self, files: &ProxyFiles, c: &Credentials) -> Result<()> {
+        let shared = self.is_shared();
         let owner = self.proxy_owner();
         let name = owner.container(PROXY);
-        if !self.is_shared() && !self.containers(&owner)?.contains_key(PROXY) {
+        if !self.containers(&owner)?.contains_key(PROXY) {
             return Err(missing(&name));
         }
         let image = self.ready_image(self.image_of(PROXY), false)?;
-        let mut spec = self.proxy_spec(owner.clone(), image, files);
-        let mut used = true;
-        let _lock = match self.is_shared() {
+        let mut spec = self.proxy_spec(owner.clone(), image, files, c);
+        // the shared proxy runs only with an agent
+        let prepared = match !shared || self.shared_users()?.0 {
+            true => self.prepare_credentials(&owner, c, false)?,
+            false => None,
+        };
+        let _lock = match shared {
             true => Some(self.lock_shared()?),
             false => None,
         };
-        if self.is_shared() {
+        let mut used = true;
+        if shared {
             let old = self.shared_proxy()?.ok_or_else(|| missing(&name))?;
             spec.joined = self.shared_networks(&old)?;
-            let others = self.other_users(&old)?;
-            let agent = self.containers(&self.owner())?.remove(AGENT);
-            used = !others.is_empty() || agent.is_some_and(|a| a.running);
+            let others;
+            (used, others) = self.shared_users()?;
             if !others.is_empty() {
                 let text = format!("of other projects, for a short time: {}", others.join(", "));
                 self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
@@ -1013,15 +1140,18 @@ impl App {
             spec.joined = vec![(owner.container(AGENT), at.proxy)];
         }
         self.network(&owner, PROXY)?;
+        if !c.is_empty() {
+            self.ready_credential_volume(&owner)?;
+        }
         self.ready_proxy_files(files, &spec)?;
         let found = self.containers(&owner)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.wait_proxy(&name)?;
-        if !used {
-            // the shared proxy runs only with an agent
-            self.stop_one(&name, None)?;
-            self.ui.ok(&name, "Stopped", "");
+        if used {
+            return self.proxy_started(&owner, c, prepared);
         }
+        self.wait_proxy(&name)?;
+        self.stop_one(&name, None)?;
+        self.ui.ok(&name, "Stopped", "");
         Ok(())
     }
 
@@ -1115,8 +1245,10 @@ mod tests {
             networks: vec![("d.agent".into(), Some(Ipv4Addr::new(10, 89, 1, 3)))],
             joined: Vec::new(),
             memory: &[],
-            env: vec![("A", "b c".into())],
+            env: vec![("A".into(), "b c".into())],
             binds: Vec::new(),
+            volume: None,
+            credentials: String::new(),
             contents: String::new(),
             workdir: String::new(),
             stop_timeout: 10,

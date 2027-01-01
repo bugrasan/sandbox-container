@@ -4,6 +4,7 @@
 use crate::app::{App, agent_folder, file_value, prog};
 use crate::config::{find_key, user_config_path};
 use crate::container::{Bind, Spec};
+use crate::credentials::Credentials;
 use crate::error::{IoContext, Result, fail_hint};
 use crate::hosts;
 use crate::sys::{self, real, within};
@@ -15,6 +16,9 @@ const HOSTS_TARGET: &str = "/config/allowed-hosts";
 /// a copy of squid_file: a restart of the proxy reads the mounted files again, and
 /// must not find an edit that nobody checked
 const HOSTS_FILE: &str = "allowed-hosts";
+/// The hosts that need a credential (AD-102)
+const CREDENTIAL_HOSTS_TARGET: &str = "/config/credential-hosts";
+const CREDENTIAL_HOSTS_FILE: &str = "credential-hosts";
 const SQUID_FILE: &str = "squid-in-use.conf";
 
 /// What replaces the files of the proxy image
@@ -22,6 +26,8 @@ const SQUID_FILE: &str = "squid-in-use.conf";
 pub struct ProxyFiles {
     /// The allowed hosts; an empty list allows none
     pub hosts: Option<Vec<String>>,
+    /// The hosts that need a credential
+    pub credential_hosts: Option<Vec<String>>,
     /// The path of the user's own squid.conf, and its text
     pub squid: Option<(String, String)>,
 }
@@ -31,9 +37,11 @@ impl ProxyFiles {
     /// text
     fn made(&self) -> Vec<(&'static str, &'static str, String)> {
         let hosts = self.hosts.as_deref().map(hosts::file_text);
+        let credential_hosts = self.credential_hosts.as_deref().map(hosts::file_text);
         let squid = self.squid.as_ref().map(|(_, text)| text.clone());
         let all = [
             hosts.map(|t| (HOSTS_FILE, HOSTS_TARGET, t)),
+            credential_hosts.map(|t| (CREDENTIAL_HOSTS_FILE, CREDENTIAL_HOSTS_TARGET, t)),
             squid.map(|t| (SQUID_FILE, "/config/squid.conf", t)),
         ];
         all.into_iter().flatten().collect()
@@ -105,13 +113,19 @@ fn places(path: &str) -> Vec<String> {
     out
 }
 
+/// Whether the agent of project `root`, or that of another project, can write the
+/// file, or a link or a folder on the way to it
+pub fn agent_can_write(root: &str, path: &str) -> bool {
+    let own = ["mnt-home", "mnt-workspaces"].map(|m| real(&format!("{root}/{m}")));
+    let writable = |p: &String| own.iter().any(|d| within(p, d)) || agent_folder(p).is_some();
+    places(path).iter().any(writable)
+}
+
 /// The problem of a file that the user named in `key`, if any: it holds the walls
 /// of the sandbox, so neither the agent of project `root` nor that of another
 /// project may be able to change it
 fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
-    let own = ["mnt-home", "mnt-workspaces"].map(|m| real(&format!("{root}/{m}")));
-    let writable = |p: &String| own.iter().any(|d| within(p, d)) || agent_folder(p).is_some();
-    if places(path).iter().any(writable) {
+    if agent_can_write(root, path) {
         return Some((
             format!("{key} {path} is writable by the agent"),
             "move the file out of mnt-workspaces/ and mnt-home/".into(),
@@ -126,6 +140,14 @@ fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
 }
 
 impl App {
+    /// The files of the proxy and its credentials, both checked before any change
+    pub fn check_proxy_settings(&mut self) -> Result<(ProxyFiles, Credentials)> {
+        let mut files = self.check_proxy_files()?;
+        let credentials = self.check_credentials()?;
+        files.credential_hosts = credentials.hosts();
+        Ok((files, credentials))
+    }
+
     /// The project file wins over the user file, whichever of the two keys it has
     fn hosts_setting(&self) -> Option<Hosts> {
         if let Some(path) = find_key("proxy", "allowed_hosts_file").env_value() {
@@ -148,10 +170,13 @@ impl App {
     /// Checks allowed_hosts, allowed_hosts_file, and squid_file, and returns what
     /// they say. A value that cannot be used ends the command: the hosts of the
     /// image can be more than the user wants
-    pub fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
+    fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
         // config validate has a line for each of them already
         if !self.ui.report {
-            let broken = self.broken.iter().find(|(_, id)| id.starts_with("proxy."));
+            let broken = self
+                .broken
+                .iter()
+                .find(|(_, id)| id.starts_with("proxy.") && !id.starts_with("proxy.credentials."));
             if let Some((file, id)) = broken {
                 let key = id.trim_start_matches("proxy.");
                 let msg = format!("{key} for [proxy] in {file} cannot be used");
@@ -188,8 +213,8 @@ impl App {
 
     /// A setting must not name a file that sbxctr overwrites
     fn made_problem(&self, key: &str, path: &str) -> Option<Message> {
-        let made =
-            [HOSTS_FILE, SQUID_FILE].map(|f| real(&format!("{}/{f}", self.proxy_owner().files)));
+        let made = [HOSTS_FILE, CREDENTIAL_HOSTS_FILE, SQUID_FILE]
+            .map(|f| real(&format!("{}/{f}", self.proxy_owner().files)));
         made.contains(&real(path)).then(|| {
             (
                 format!("{key} {path} is a file that sbxctr writes for Squid"),
@@ -255,10 +280,33 @@ impl App {
             // Squid does not run as you
             sys::chmod(&new, 0o644).or_fail(format!("cannot set the mode of {new}"))?;
         }
-        if let Some(why) = self.squid_problems(spec, &files.binds(&spec.owner.files, ".new"))? {
+        let (ok, why) = self.squid_check(spec, &files.binds(&spec.owner.files, ".new"))?;
+        // Squid names each rule that it reads. Rules of an older image or of
+        // squid_file would let requests pass without a credential
+        let unused = files.credential_hosts.is_some() && !why.contains(CREDENTIAL_HOSTS_TARGET);
+        if !ok || unused {
             for (file, _) in &paths {
                 let _ = std::fs::remove_file(format!("{file}.new"));
             }
+        }
+        if ok && unused {
+            return Err(match &files.squid {
+                Some((path, _)) => fail_hint(
+                    format!(
+                        "squid_file {path} does not read {CREDENTIAL_HOSTS_TARGET}, so the enabled credentials would have no effect"
+                    ),
+                    "start again from the squid.conf of the proxy image, or disable the credentials",
+                ),
+                None => fail_hint(
+                    "the proxy image has no rules for credentials; the proxy is not changed",
+                    format!(
+                        "run '{} update --images' to get version 2.3.0 or later",
+                        prog()
+                    ),
+                ),
+            });
+        }
+        if !ok {
             let named = |l: &&str| ["ERROR", "FATAL", "Error"].iter().any(|w| l.contains(w));
             let lines: Vec<&str> = why.lines().filter(named).collect();
             errln(&if lines.is_empty() {

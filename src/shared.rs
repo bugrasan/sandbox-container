@@ -120,6 +120,15 @@ impl App {
         Ok(users.cloned().collect())
     }
 
+    /// Whether any agent uses the shared proxy now, and the other projects that do
+    pub fn shared_users(&self) -> Result<(bool, Vec<String>)> {
+        let others = match self.shared_proxy()? {
+            Some(s) => self.other_users(&s)?,
+            None => Vec::new(),
+        };
+        Ok((!others.is_empty() || self.is_running(AGENT)?, others))
+    }
+
     /// Waits for other commands that change the shared proxy
     pub fn lock_shared(&mut self) -> Result<SharedLock> {
         let dir = owner().files;
@@ -233,6 +242,7 @@ impl App {
         // one that a signal left is in the networks too, and would keep them
         self.remove_unchecked(&name)?;
         let Some(mut shared) = self.shared_proxy()? else {
+            self.remove_credential_volume(&owner())?;
             return self.remove_networks(&owner());
         };
         if leave && shared.projects.contains(&self.name) {
@@ -241,6 +251,7 @@ impl App {
         }
         if shared.projects.is_empty() {
             self.remove(&name, timeout)?;
+            self.remove_credential_volume(&owner())?;
             return self.remove_networks(&owner());
         }
         let others = self.other_users(&shared)?;
@@ -288,10 +299,10 @@ impl App {
         let own = format!("set mode = \"dedicated\" in [proxy] of {project}");
         let mut all: Vec<Message> = Vec::new();
         for k in KEYS {
-            if k.section != "proxy" || k.name == "mode" {
+            if !k.section.starts_with("proxy") || k.name == "mode" {
                 continue;
             }
-            let id = format!("proxy.{}", k.name);
+            let id = format!("{}.{}", k.section, k.name);
             if let Some(var) = k.env_name().filter(|v| sys::env(v).is_some()) {
                 all.push((
                     format!("{var} cannot change the shared proxy"),
@@ -306,8 +317,8 @@ impl App {
                 };
                 all.push((
                     format!(
-                        "{} in [proxy] of {project} cannot change the shared proxy",
-                        k.name
+                        "{} in [{}] of {project} cannot change the shared proxy",
+                        k.name, k.section
                     ),
                     format!("{own}, or {other}"),
                 ));

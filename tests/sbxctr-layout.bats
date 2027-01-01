@@ -1866,6 +1866,9 @@ Sandbox (see 'sbxctr help pm'):
 Config (see 'sbxctr help config'):
   config         show, generate, and validate config and policy files
 
+Credentials (see 'sbxctr help cred'):
+  cred           give the agent logins without their secrets
+
 Other:
   completion     print or install shell completion for bash or zsh
   install        install sbxctr.sh, the sbxctr link, aliases, and completion
@@ -1875,7 +1878,7 @@ Options:
   -h, --help     show this help
   -v, --version  show the version
 
-Groups: config (alias cf), pm (alias podman)
+Groups: config (alias cf), cred (alias credential), pm (alias podman)
 Exit codes: 0 ok, 1 error, 2 usage
 Run 'sbxctr help <group>' for the commands of a group.
 EOF
@@ -2148,10 +2151,10 @@ EOF
   log_lacks 'podman build'
 }
 
-@test "S13.5 V7-21 the project template has [project], [agent], and [proxy]" {
+@test "S13.5 V7-21 the project template has [project], [agent], [proxy], and [proxy.credentials]" {
   sbx config gen --project --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[project] [agent] [proxy] [proxy.credentials] " ]
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   sed -n '/^\[proxy\]$/,$p' <<<"$output" >"$TMP/proxy"
@@ -2187,7 +2190,7 @@ EOF
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"
-  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] " ]
+  [ "$(grep -E '^\[' <<<"$output" | tr '\n' ' ')" = "[user] [project] [agent] [proxy] [proxy.credentials] " ]
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"

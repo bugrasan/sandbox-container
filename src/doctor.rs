@@ -224,6 +224,11 @@ impl App {
             self.check_tool("podman", Some(PODMAN_MIN))?;
         }
         self.check_git();
+        let place = self.credential_place();
+        let credentials = !crate::definitions::names(&place.enabled).is_empty();
+        if credentials {
+            self.check_tool("age", None)?;
+        }
         if sys::is_mac() {
             self.check_mac(&runtime)?;
         } else {
@@ -233,6 +238,9 @@ impl App {
         self.check_bash();
         if sys::is_mac() {
             self.check_gnu_find()?;
+        }
+        if !credentials {
+            self.check_optional("age")?;
         }
         self.check_optional("shellcheck")?;
         self.check_optional("bats")?;

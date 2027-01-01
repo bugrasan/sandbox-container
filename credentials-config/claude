@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs in the agent after each up. Without this key, Claude Code asks for a
+# login at its first start, although CLAUDE_CODE_OAUTH_TOKEN is set.
+set -eu
+umask 077
+file=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+
+if [ ! -s "$file" ]; then
+  echo '{"hasCompletedOnboarding": true}' >"$file"
+  exit
+fi
+! grep -Eq '"hasCompletedOnboarding": *true' "$file" || exit 0
+command -v jq >/dev/null || {
+  echo "jq is missing; add \"hasCompletedOnboarding\": true to $file" >&2
+  exit 1
+}
+new=$(jq '.hasCompletedOnboarding = true' "$file")
+# no rename: the file can be a mount
+printf '%s\n' "$new" >"$file"

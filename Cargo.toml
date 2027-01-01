@@ -35,6 +35,7 @@ strip = true
 opt-level = 1
 
 [dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
 clap = { version = "4.6.10", features = ["derive", "string"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pem", "std"] }
@@ -46,9 +47,10 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
 signal-hook = "0.4.7"
 similar = "3.3.0"
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.27"
-toml_edit = "0.25.22"
+toml_edit = { version = "0.25.22", features = ["serde"] }
 toml_writer = "1.2.0"
 which = "8.0.7"
 x509-cert = { version = "0.3.2", default-features = false, features = ["builder", "pem", "std"] }

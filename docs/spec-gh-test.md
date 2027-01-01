@@ -217,6 +217,13 @@ Interface: `gh-test-report.sh --results <dir> --cells "<ids>" --pr <n> --sha <sh
 - No `${{ }}` expression with user-controlled text (comment body, PR title, branch name) appears inside a `run:` block; such values pass through `env:`
 - `GH_TOKEN: ${{ github.token }}` for `gh` calls
 
+### `credential`: a real login
+
+- Runs only for a dispatch with `-f credential=true`, never for a comment; it is no cell, and the report and the status `gh-test` do not include it
+- Environment `credential-test`, which branches `rust-*` can use: the secret `SBX_TEST_GIT_TOKEN`, a fine-grained token of GitHub that can write to one private test repository only and is valid for a few days, and the variable `SBX_TEST_GIT_REPO`, `<owner>/<name>` of this repository
+- One step has the secret; it masks its Base64 form too, and stores it with `sbxctr cred set` and a throwaway `age` key
+- `tests/remote/github-git.bats` then clones, commits, and pushes from the agent, looks for the token there, and checks that the repository is closed without the credential; each run adds 1 to the number in its `README.md`
+
 ## G8 – out of scope
 
 - the `dk` implementation

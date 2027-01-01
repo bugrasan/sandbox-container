@@ -1,0 +1,735 @@
+//! The credentials of the user for the proxy (AD-102): from the age file on the host,
+//! through a pipe, into a volume in memory that only the proxy mounts. No secret is
+//! in a message, an argument, a variable, or a plain file
+
+use std::collections::BTreeMap;
+use std::io::Read;
+
+use base64ct::{Base64, Encoding};
+use serde::Deserialize;
+
+use crate::age;
+use crate::app::{App, prog};
+use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
+use crate::definitions::{self, Definition, is_user, is_value};
+use crate::error::{IoContext, Result, fail_hint};
+use crate::proxy::agent_can_write;
+use crate::sys;
+
+/// Where the proxy reads the credentials
+pub const TARGET: &str = "/run/credentials";
+/// The file for proxy-credential, and the one that says where it comes from
+const HEADERS: &str = "credentials";
+const SOURCE: &str = "source";
+/// The user of the proxy, in the container and in the archive
+const PROXY_UID: u64 = 13;
+/// Without uid and gid, the proxy cannot open the volume after a stop and a start:
+/// Podman gives it to the user of the container only the first time
+const VOLUME_OPTIONS: &str = "size=1m,mode=0700,uid=13,gid=13";
+
+/// The variable of the agent with the names of those that credentials set, so that
+/// they go when the credential is disabled
+const ENV_NAMES: &str = "SBXCTR_CREDENTIAL_ENV";
+
+/// The folder of the enabled files, and the files of age
+#[derive(Clone, Default)]
+pub struct Place {
+    pub enabled: String,
+    pub age_file: String,
+    pub identity: Option<String>,
+}
+
+/// The enabled credentials; without one, there is nothing to do
+#[derive(Default)]
+pub struct Credentials {
+    pub enabled: Vec<Definition>,
+    place: Place,
+}
+
+/// The variables that sbxctr sets in the agent itself
+pub fn reserved() -> Vec<String> {
+    let own = agent_env("").into_iter().map(|(k, _)| k);
+    own.chain([ENV_NAMES.to_string()]).collect()
+}
+
+/// The archive for the proxy and its source; none when the proxy has the credentials
+pub type Prepared = Option<(Vec<u8>, String)>;
+
+/// A credential in the age file
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Secret {
+    user: Option<String>,
+    secret: String,
+}
+
+pub type Secrets = BTreeMap<String, Secret>;
+
+/// Reads the decrypted text of `file`. The message has only the line: the reason of
+/// the TOML library can quote a secret
+pub fn parse(file: &str, text: &str) -> Result<Secrets> {
+    toml_edit::de::from_str(text).map_err(|e| {
+        let line = sys::line_at(text, e.span().map_or(0, |s| s.start));
+        fail_hint(
+            format!("line {line} of the decrypted {file} is not valid"),
+            "each credential has a section such as [claude] with secret = \"...\", and user = \"...\" where it needs one",
+        )
+    })
+}
+
+/// Whether a text can be a secret: one line, without a blank at its ends
+pub fn is_secret(t: &str) -> bool {
+    !t.is_empty() && t.trim() == t && !t.contains(char::is_control)
+}
+
+/// The lines for proxy-credential (AD-95): one per host with its whole header
+pub fn lines(all: &[Definition], secrets: &Secrets, file: &str) -> Result<String> {
+    let mut out = String::new();
+    for d in all {
+        let name = &d.name;
+        let again = format!(
+            "run '{0} cred set {name}', or '{0} cred disable {name}'",
+            prog()
+        );
+        let bad = |why: String| Err(fail_hint(format!("{why} in {file}"), again.as_str()));
+        let Some(s) = secrets.get(name) else {
+            return bad(format!("there is no credential for {name}"));
+        };
+        if !is_secret(&s.secret) {
+            return bad(format!("the secret of {name} is not valid"));
+        }
+        let user = s.user.as_ref().or(d.user.as_ref());
+        let basic = match user {
+            Some(u) if is_user(u) => Base64::encode_string(format!("{u}:{}", s.secret).as_bytes()),
+            None if !d.is_basic() => String::new(),
+            _ => return bad(format!("the user of {name} is missing or not valid")),
+        };
+        // the secret is last, so that nothing in it is taken for a placeholder
+        let value = d.inject.format.replace("{basic}", &basic);
+        let value = value.replace("{secret}", &s.secret);
+        if !is_value(&value) {
+            return bad(format!("the secret of {name} is not valid"));
+        }
+        for h in &d.inject.hosts {
+            out += &format!("{h} {}: {value}\n", d.inject.header);
+        }
+    }
+    Ok(out + "end\n")
+}
+
+/// The archive for podman volume import. Both files belong to the proxy; `source`
+/// comes last, so it is never there without the credentials
+fn archive(lines: &str, source: &str) -> std::io::Result<Vec<u8>> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, text) in [(HEADERS, lines), (SOURCE, source)] {
+        let mut h = tar::Header::new_ustar();
+        h.set_size(text.len() as u64);
+        h.set_mode(0o600);
+        h.set_uid(PROXY_UID);
+        h.set_gid(PROXY_UID);
+        tar.append_data(&mut h, name, text.as_bytes())?;
+    }
+    tar.into_inner()
+}
+
+/// The text of `source` in an archive of podman volume export
+fn source_in(archive: &[u8]) -> Option<String> {
+    let mut tar = tar::Archive::new(archive);
+    for e in tar.entries().ok()? {
+        let mut e = e.ok()?;
+        // the folder itself can be an entry too, which has no name
+        if e.path().ok()?.file_name().is_some_and(|n| n == SOURCE) {
+            let mut text = String::new();
+            e.read_to_string(&mut text).ok()?;
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// What podman volume inspect says about the volume
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Volume {
+    driver: String,
+    labels: Option<BTreeMap<String, String>>,
+    options: Option<BTreeMap<String, String>>,
+}
+
+/// What differs from the volume that sbxctr makes; one on the disk would keep the
+/// credentials
+fn volume_problem(project: &str, text: &str) -> Option<&'static str> {
+    let Ok([v]) = serde_json::from_str::<[Volume; 1]>(text) else {
+        return Some("podman volume inspect does not show it");
+    };
+    let is = |map: &Option<BTreeMap<String, String>>, k: &str, want: &str| {
+        map.as_ref()
+            .and_then(|m| m.get(k))
+            .is_some_and(|v| v == want)
+    };
+    if !is(&v.labels, PROJECT, project) {
+        return Some("it was not made for this project");
+    }
+    let memory = v.driver == "local" && is(&v.options, "type", "tmpfs");
+    (!memory || !is(&v.options, "o", VOLUME_OPTIONS))
+        .then_some("it is not in memory as it should be")
+}
+
+impl Credentials {
+    pub fn is_empty(&self) -> bool {
+        self.enabled.is_empty()
+    }
+
+    /// The hosts that need a credential, for Squid; none without a credential, so that
+    /// the list of the image applies
+    pub fn hosts(&self) -> Option<Vec<String>> {
+        let hosts = self.enabled.iter().flat_map(|d| &d.inject.hosts);
+        (!self.is_empty()).then(|| hosts.cloned().collect())
+    }
+
+    /// What the proxy was made for: with another value it needs up, as start takes the
+    /// container as it is
+    pub fn label(&self) -> String {
+        self.hosts()
+            .map_or(String::new(), |h| sys::sha256_text(&h.join("\0")))
+    }
+
+    /// A hash of all that decides about the headers in the proxy: the encrypted file
+    /// and the definitions
+    fn source(&self) -> Result<String> {
+        let mut parts = vec![sys::sha256(&self.place.age_file)?];
+        for d in &self.enabled {
+            parts.extend([d.name.clone(), d.user.clone().unwrap_or_default()]);
+            parts.extend(d.inject.hosts.iter().cloned());
+            parts.push(format!("{}: {}", d.inject.header, d.inject.format));
+        }
+        Ok(sys::sha256_text(&parts.join("\0")))
+    }
+
+    fn names(&self) -> String {
+        let names: Vec<&str> = self.enabled.iter().map(|d| d.name.as_str()).collect();
+        names.join(", ")
+    }
+
+    /// Asks age for the secrets and returns the archive for the proxy
+    fn ask(&self, source: &str) -> Result<Vec<u8>> {
+        let file = &self.place.age_file;
+        let secrets = parse(file, &age::decrypt(file, self.place.identity.as_deref())?)?;
+        let lines = lines(&self.enabled, &secrets, file)?;
+        archive(&lines, source).or_fail("cannot pack the credentials")
+    }
+}
+
+/// The options of podman update that bring the variables of the agent from `now` to
+/// `want`; none when nothing changes
+fn env_options(now: &[String], want: &[(String, String)]) -> Vec<String> {
+    let value = |k: &str| {
+        now.iter()
+            .find_map(|e| e.strip_prefix(k)?.strip_prefix('='))
+    };
+    let names: Vec<&str> = want.iter().map(|(k, _)| k.as_str()).collect();
+    let names = names.join(",");
+    let old = value(ENV_NAMES).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for (k, v) in want.iter().filter(|(k, v)| value(k) != Some(v)) {
+        out.push(format!("--env={k}={v}"));
+    }
+    let gone = |k: &&str| !k.is_empty() && !want.iter().any(|(w, _)| w == k);
+    out.extend(
+        old.split(',')
+            .filter(gone)
+            .map(|k| format!("--unsetenv={k}")),
+    );
+    if old != names {
+        out.push(match names.is_empty() {
+            true => format!("--unsetenv={ENV_NAMES}"),
+            false => format!("--env={ENV_NAMES}={names}"),
+        });
+    }
+    out
+}
+
+impl App {
+    /// Whether a container of the project runs
+    pub fn is_running(&self, role: &str) -> Result<bool> {
+        let found = self.containers(&self.owner())?;
+        Ok(found.get(role).is_some_and(|f| f.running))
+    }
+
+    // --- settings ---
+
+    /// Whether the credentials belong to this project alone (AD-103)
+    pub fn own_credentials(&self) -> bool {
+        !self.is_shared() && !self.root.is_empty()
+    }
+
+    /// Where the enabled files and the secrets are: those of the user for the shared
+    /// proxy, and own ones for a project with its own proxy. This one gets those of
+    /// the user only when the project itself names them, never through the user file
+    pub fn credential_place(&self) -> Place {
+        let own = self.own_credentials();
+        let key = |k: &str, own_place: &str| {
+            let set = ["project", "env"].contains(&self.origin("proxy.credentials", k));
+            match own && !set {
+                true => format!("{}/{own_place}", self.local_dir()),
+                false => self.setting("proxy.credentials", k),
+            }
+        };
+        Place {
+            enabled: key("folder", "credentials"),
+            age_file: key("age_file", "credentials.age"),
+            identity: self.get("proxy.credentials", "age_identity"),
+        }
+    }
+
+    /// Checks age and the paths of its files; not whether the age file is there
+    pub fn check_age(&mut self, place: &Place) -> Result<()> {
+        let mut named = vec![("folder", &place.enabled), ("age_file", &place.age_file)];
+        named.extend(place.identity.iter().map(|i| ("age_identity", i)));
+        for (key, path) in named {
+            if agent_can_write(&self.root, path) {
+                self.ui.problem(
+                    format!("{key} {path} is in a folder of the agent"),
+                    "move it out of mnt-workspaces/ and mnt-home/",
+                )?;
+            }
+        }
+        let identity = place.identity.as_ref();
+        if let Some(i) = identity.filter(|i| !sys::is_file(i)) {
+            self.ui.problem(
+                format!("age_identity {i} is not a file"),
+                "name the file with your age key, or remove the key age_identity to use a passphrase",
+            )?;
+        }
+        if !sys::has("age") {
+            self.ui.problem(
+                "age not found, which decrypts the credentials",
+                self.tool_fix(),
+            )?;
+        }
+        let yubikey = identity
+            .filter(|i| sys::is_file(i))
+            .is_some_and(|i| sys::read(i).is_ok_and(|t| t.contains("AGE-PLUGIN-YUBIKEY")));
+        if yubikey && !sys::has("age-plugin-yubikey") {
+            self.ui.problem(
+                "age-plugin-yubikey not found, which age_identity needs",
+                self.tool_fix(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Fails for a key of [proxy.credentials] with a value of a wrong type
+    pub fn check_credential_keys(&mut self) -> Result<()> {
+        // config validate has checked it already
+        if !self.ui.report {
+            self.check_mode()?;
+        }
+        let mine = |id: &str| id.starts_with("proxy.credentials.");
+        // config validate has a line for each of them already
+        let broken = self.broken.iter().find(|(_, id)| mine(id));
+        if let Some((file, id)) = broken.filter(|_| !self.ui.report) {
+            let key = id.trim_start_matches("proxy.credentials.");
+            return Err(fail_hint(
+                format!("{key} for [proxy.credentials] in {file} cannot be used"),
+                "correct it as the warning says",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks the enabled files and the settings of age, before any change. With a
+    /// problem, config validate goes on without credentials
+    pub fn check_credentials(&mut self) -> Result<Credentials> {
+        self.check_credential_keys()?;
+        let place = self.credential_place();
+        let set = match self.own_credentials() {
+            true => ["project", "env"].contains(&self.origin("proxy.credentials", "folder")),
+            false => self.origin("proxy.credentials", "folder") != "default",
+        };
+        if !sys::is_dir(&place.enabled) && set {
+            self.ui.problem(
+                format!(
+                    "folder {} for [proxy.credentials] is missing",
+                    place.enabled
+                ),
+                "create it, or remove the key",
+            )?;
+        }
+        let (mut found, mut problems) = (Vec::new(), Vec::new());
+        for n in definitions::names(&place.enabled) {
+            match definitions::load(&self.root, &place.enabled, &n) {
+                Ok(d) => found.push(d),
+                Err(p) => problems.push(p),
+            }
+        }
+        problems.extend(definitions::conflicts(&found, &reserved()));
+        self.ui.problems(&problems)?;
+        if found.is_empty() || !problems.is_empty() {
+            return Ok(Credentials::default());
+        }
+        self.check_age(&place)?;
+        if !sys::is_file(&place.age_file) {
+            self.ui.problem(
+                format!(
+                    "there is no credential for {}: {} is missing",
+                    found[0].name, place.age_file
+                ),
+                format!(
+                    "run '{0} cred set {1}', or '{0} cred disable {1}'",
+                    prog(),
+                    found[0].name
+                ),
+            )?;
+        }
+        Ok(Credentials {
+            enabled: found,
+            place,
+        })
+    }
+
+    // --- the proxy ---
+
+    /// Makes the volume when it is missing, and checks it
+    pub fn ready_credential_volume(&self, owner: &Owner) -> Result<()> {
+        let name = owner.credential_volume();
+        let (label, opts) = (
+            format!("--label={PROJECT}={}", owner.name),
+            format!("--opt=o={VOLUME_OPTIONS}"),
+        );
+        podman_out(
+            [
+                "volume",
+                "create",
+                "--ignore",
+                &label,
+                "--opt=type=tmpfs",
+                "--opt=device=tmpfs",
+                &opts,
+                &name,
+            ],
+            &format!("cannot create the volume {name}"),
+        )?;
+        let text = podman_out(
+            ["volume", "inspect", &name],
+            &format!("cannot read the settings of the volume {name}"),
+        )?;
+        match volume_problem(&owner.name, &text) {
+            None => Ok(()),
+            Some(why) => Err(fail_hint(
+                format!("the volume {name} is not one of the sandbox: {why}"),
+                format!(
+                    "see 'podman volume inspect {name}'; remove it with 'podman volume rm {name}'"
+                ),
+            )),
+        }
+    }
+
+    pub fn remove_credential_volume(&mut self, owner: &Owner) -> Result<()> {
+        let name = owner.credential_volume();
+        let filter = format!("--filter=label={PROJECT}={}", owner.name);
+        let all = podman_out(
+            ["volume", "ls", "--format={{.Name}}", &filter],
+            &format!("cannot list the volumes of '{}'", owner.name),
+        )?;
+        if all.lines().any(|l| l == name) {
+            podman_out(
+                ["volume", "rm", &name],
+                &format!("cannot remove the volume {name}"),
+            )?;
+            self.ui.ok(&name, "Removed", "volume");
+        }
+        Ok(())
+    }
+
+    /// Whether the proxy has the credentials of this source. They are gone after a stop,
+    /// and `source` with them, so nothing on the disk can be wrong about it
+    fn has_credentials(&self, owner: &Owner, source: &str) -> Result<bool> {
+        let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
+        Ok(o.code == 0 && source_in(o.out.as_bytes()).is_some_and(|s| s == source))
+    }
+
+    /// Asks for the credentials, unless the proxy has them and `stays`. This comes before
+    /// any change: a wrong passphrase must not cost a running agent its credentials
+    pub fn prepare_credentials(
+        &mut self,
+        owner: &Owner,
+        c: &Credentials,
+        stays: bool,
+    ) -> Result<Prepared> {
+        if c.is_empty() {
+            return Ok(None);
+        }
+        let source = c.source()?;
+        if stays && self.has_credentials(owner, &source)? {
+            return Ok(None);
+        }
+        self.ui.close_work();
+        Ok(Some((c.ask(&source)?, source)))
+    }
+
+    /// Gives a proxy that runs its credentials
+    pub fn send_credentials(
+        &mut self,
+        owner: &Owner,
+        c: &Credentials,
+        prepared: Prepared,
+    ) -> Result<()> {
+        if c.is_empty() {
+            return Ok(());
+        }
+        let name = owner.credential_volume();
+        // another project can have stopped the shared proxy since it had them
+        let prepared = match prepared {
+            None => self.prepare_credentials(owner, c, true)?,
+            some => some,
+        };
+        if let Some((archive, source)) = prepared {
+            let o = sys::feed(podman(["volume", "import", &name, "-"]), archive)?;
+            // Podman reports no error when the proxy does not run, and the credentials are lost
+            if o.code != 0 || !self.has_credentials(owner, &source)? {
+                return Err(fail_hint(
+                    "the proxy did not get the credentials",
+                    format!(
+                        "see 'podman logs {}', then run '{} up'",
+                        owner.container(PROXY),
+                        prog()
+                    ),
+                ));
+            }
+        }
+        self.ui.ok(&name, "Loaded", &c.names());
+        Ok(())
+    }
+
+    // --- the agent ---
+
+    /// Sets up the agent that runs: the variables of all enabled credentials first,
+    /// then the scripts, or only that of `only`. New sessions in the agent see the
+    /// variables at once, and the container stays the same
+    pub fn provision_agent(&mut self, c: &Credentials, only: Option<&str>) -> Result<()> {
+        let agent = self.container(AGENT);
+        let text = podman_out(
+            [
+                "inspect",
+                "--type=container",
+                "--format={{json .Config.Env}}",
+                &agent,
+            ],
+            &format!("cannot read the variables of {agent}"),
+        )?;
+        let now: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+        let want: Vec<(String, String)> = c.enabled.iter().flat_map(|d| d.env.clone()).collect();
+        let options = env_options(&now, &want);
+        if !options.is_empty() {
+            let mut args = vec!["update".to_string()];
+            args.extend(options);
+            args.push(agent.clone());
+            podman_out(&args, &format!("cannot set the variables of {agent}"))?;
+        }
+        for d in &c.enabled {
+            if only.is_none_or(|n| n == d.name) {
+                self.run_script(&agent, d)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the script of a credential in the agent, as its user. One command copies
+    /// it through a pipe, runs it, and removes it, so nothing of it runs on the host or
+    /// stays behind. Only warns
+    fn run_script(&mut self, agent: &str, d: &Definition) -> Result<()> {
+        const RUN: &str = r#"f=$(mktemp) && cat >"$f" && chmod 700 "$f" || exit; "$f" </dev/null; s=$?; rm -f "$f"; exit $s"#;
+        let Some(script) = &d.script else {
+            return Ok(());
+        };
+        let o = sys::feed(
+            podman(["exec", "-i", agent, "sh", "-c", RUN]),
+            script.clone(),
+        )?;
+        if o.code == 0 {
+            self.ui.ok(&d.name, "Provisioned", "");
+            return Ok(());
+        }
+        let last = o.err.trim_end().lines().last().unwrap_or("no message");
+        self.ui.warn(
+            format!(
+                "the script of the credential {} failed in the agent: {last}",
+                d.name
+            ),
+            format!(
+                "programs that use it there can ask for a login; run '{} cred provision {}' again",
+                prog(),
+                d.name
+            ),
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::definitions::Inject;
+
+    fn definition(name: &str, hosts: &[&str], format: &str, user: Option<&str>) -> Definition {
+        Definition {
+            name: name.into(),
+            user: user.map(String::from),
+            env: Vec::new(),
+            inject: Inject {
+                hosts: hosts.iter().map(|h| h.to_string()).collect(),
+                header: "Authorization".into(),
+                format: format.into(),
+            },
+            script: None,
+        }
+    }
+
+    fn made(d: &Definition, text: &str) -> Result<String> {
+        lines(std::slice::from_ref(d), &parse("f", text)?, "f")
+    }
+
+    #[test]
+    fn each_host_gets_its_whole_header() {
+        let bearer = definition("a", &["a.org", "b.org"], "Bearer {secret}", None);
+        let text = "[a]\nsecret = \"t{basic}\"\n[b]\nsecret = \"unused\"\n";
+        assert_eq!(
+            made(&bearer, text).unwrap(),
+            "a.org Authorization: Bearer t{basic}\nb.org Authorization: Bearer t{basic}\nend\n"
+        );
+        // the user of the age file wins over that of the definition
+        let mut basic = definition("a", &["a.org"], "Basic {basic}", Some("def"));
+        let auth = |plain: &str| {
+            let b = Base64::encode_string(plain.as_bytes());
+            format!("a.org Authorization: Basic {b}\nend\n")
+        };
+        assert_eq!(made(&basic, "[a]\nsecret = \"p\"").unwrap(), auth("def:p"));
+        let own = "[a]\nuser = \"me\"\nsecret = \"p\\\"q r\"";
+        assert_eq!(made(&basic, own).unwrap(), auth("me:p\"q r"));
+        basic.user = None;
+        assert!(made(&basic, "[a]\nsecret = \"p\"").is_err());
+    }
+
+    #[test]
+    fn no_message_shows_a_secret() {
+        let d = definition("a", &["a.org"], "Bearer {secret}", None);
+        for (text, line) in [
+            ("[a]\nsecret = \"SECRET", 2),
+            ("[a]\nsecret = SECRET", 2),
+            ("SECRET", 1),
+            ("a = \"SECRET\"", 1),
+            ("[a]\nsecret = \"SECRET\"\nSECRET = 1", 3),
+            ("[a]\nsecret = [\"SECRET\"]", 2),
+            ("[SECRET]", 1),
+        ] {
+            let e = format!("{:?}", made(&d, text).unwrap_err());
+            assert!(!e.contains("SECRET"), "{e}");
+            assert!(
+                e.contains(&format!("line {line} of the decrypted f")),
+                "{e}"
+            );
+        }
+        for secret in [
+            "",
+            " SECRET",
+            "SECRET\\nx",
+            "SECRET\\\"",
+            "SECRET\\\\",
+            "SECRETé",
+            "SECRET\\u001b",
+        ] {
+            let e = made(&d, &format!("[a]\nsecret = \"{secret}\"")).unwrap_err();
+            let e = format!("{e:?}");
+            assert!(
+                !e.contains("SECRET") && e.contains("the secret of a is not valid"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_changed_variables_are_set_and_old_ones_go() {
+        let now = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let want = |v: &[(&str, &str)]| {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let two = want(&[("A", "x y"), ("B", "2")]);
+        assert_eq!(
+            env_options(&now(&["PATH=/bin", "B=1"]), &two),
+            [
+                "--env=A=x y",
+                "--env=B=2",
+                "--env=SBXCTR_CREDENTIAL_ENV=A,B"
+            ]
+        );
+        let set = now(&["A=x y", "B=2", "SBXCTR_CREDENTIAL_ENV=A,B"]);
+        assert!(env_options(&set, &two).is_empty());
+        assert_eq!(
+            env_options(&set, &two[1..]),
+            ["--unsetenv=A", "--env=SBXCTR_CREDENTIAL_ENV=B"]
+        );
+        assert_eq!(
+            env_options(&set, &[]),
+            [
+                "--unsetenv=A",
+                "--unsetenv=B",
+                "--unsetenv=SBXCTR_CREDENTIAL_ENV"
+            ]
+        );
+        // a variable of the image is not touched
+        assert!(env_options(&now(&["C=1"]), &[]).is_empty());
+    }
+
+    #[test]
+    fn the_archive_belongs_to_the_proxy_and_names_its_source() {
+        let a = archive("x\nend\n", "hash").unwrap();
+        assert_eq!(source_in(&a).unwrap(), "hash");
+        let mut tar = tar::Archive::new(a.as_slice());
+        let all: Vec<(String, u64, u64, u32)> = tar
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let h = e.header();
+                (
+                    e.path().unwrap().display().to_string(),
+                    h.uid().unwrap(),
+                    h.gid().unwrap(),
+                    h.mode().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("credentials".into(), 13, 13, 0o600),
+                ("source".into(), 13, 13, 0o600)
+            ]
+        );
+        assert_eq!(source_in(&archive("x", "").unwrap()[..512]), None);
+        assert_eq!(source_in(b""), None);
+    }
+
+    #[test]
+    fn only_a_volume_in_memory_is_taken() {
+        let good = r#"[{"Driver":"local","Labels":{"sbxctr.project":"d"},"Options":{"type":"tmpfs","device":"tmpfs","o":"size=1m,mode=0700,uid=13,gid=13","SIZE":"1m"}}]"#;
+        assert_eq!(volume_problem("d", good), None);
+        for (from, to) in [
+            ("\"d\"", "\"e\""),
+            ("\"local\"", "\"x\""),
+            ("\"type\":\"tmpfs\",", ""),
+            ("mode=0700", "mode=0777"),
+        ] {
+            assert!(
+                volume_problem("d", &good.replace(from, to)).is_some(),
+                "{from}"
+            );
+        }
+        for bad in ["", "[]", "[{}]"] {
+            assert!(volume_problem("d", bad).is_some());
+        }
+    }
+}

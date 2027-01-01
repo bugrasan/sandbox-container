@@ -92,6 +92,11 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: ConfigCmd,
     },
+    #[command(alias = "credential")]
+    Cred {
+        #[command(subcommand)]
+        cmd: CredCmd,
+    },
     #[command(alias = "podman")]
     Pm {
         #[command(subcommand)]
@@ -139,6 +144,40 @@ pub enum ConfigCmd {
         override_usage = "[--replace]"
     )]
     Ca(CaArgs),
+}
+
+#[derive(Subcommand)]
+pub enum CredCmd {
+    #[command(
+        about = "List the credential files, and which are enabled.",
+        override_usage = "[--check]"
+    )]
+    List(CredListArgs),
+    #[command(
+        about = "Store the secret of a credential in the age file.",
+        override_usage = "<credential>"
+    )]
+    Set(CredArgs),
+    #[command(
+        about = "Remove the secret of a credential from the age file.",
+        override_usage = "<credential>"
+    )]
+    Unset(CredArgs),
+    #[command(
+        about = "Enable a credential file; the next up applies it.",
+        override_usage = "<credential>"
+    )]
+    Enable(CredArgs),
+    #[command(
+        about = "Disable a credential file; the next up applies it.",
+        override_usage = "<credential>"
+    )]
+    Disable(CredArgs),
+    #[command(
+        about = "Set the variables of the agent, and run the scripts there again.",
+        override_usage = "[<credential>]"
+    )]
+    Provision(CredArgs),
 }
 
 #[derive(Subcommand)]
@@ -393,6 +432,21 @@ pub struct CaArgs {
 }
 
 #[derive(Args)]
+pub struct CredListArgs {
+    #[arg(long, help = "decrypt the age file, and show what is stored")]
+    pub check: bool,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(Args)]
+pub struct CredArgs {
+    #[command(flatten)]
+    pub con: Console,
+    pub args: Vec<String>,
+}
+
+#[derive(Args)]
 pub struct BuildArgs {
     #[arg(long, help = "pull newer base images")]
     pub pull: bool,
@@ -607,6 +661,7 @@ fn short_help() {
 fn group_help(group: &str) {
     let text = match group {
         "pm" => include_str!("help/pm.txt"),
+        "cred" => include_str!("help/cred.txt"),
         _ => include_str!("help/config.txt"),
     };
     out(&text

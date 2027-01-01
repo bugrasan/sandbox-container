@@ -765,6 +765,35 @@ case $sub in
           sed -i "/^--network=$2\(:\|$\)/d" "$f"
         fi ;;
     esac ;;
+  volume)
+    # a folder per volume in memory; it is empty while no proxy runs
+    v=$ctr/vol.$last
+    [ "$1" != import ] || v=$ctr/vol.$2
+    case $1 in
+      create)
+        [ ! -d "$v" ] || exit 0
+        mkdir -p "$v/files"
+        printf '%s ' "$@" >"$v/args" ;;
+      inspect)
+        jq -n --arg all " $(<"$v/args") " '[{Driver: "local",
+          Labels: {"sbxctr.project": ($all | capture("--label=sbxctr.project=(?<p>[^ ]*)").p)},
+          Options: {type: ($all | capture("--opt=type=(?<t>[^ ]*)").t), o: ($all | capture("--opt=o=(?<o>[^ ]*)").o)}}]' |
+          jq "${STUB_VOLUME:-.}" ;;
+      ls)
+        for d in "$ctr"/vol.*/; do
+          d=${d%/}
+          [ ! -e "$d" ] || ! grep -q -- "--label=${last#--filter=label=} " "$d/args" || echo "${d##*/vol.}"
+        done ;;
+      rm) rm -r "$v" ;;
+      import)
+        [ -d "$v" ] || fail "no such volume $2"
+        # Podman says nothing when the volume is not mounted
+        [ -e "$ctr/c/${2%.credentials}/running" ] || { cat >/dev/null; exit 0; }
+        tar -xf - -C "$v/files" ;;
+      export)
+        [ -d "$v" ] || fail "no such volume $last"
+        tar -cf - -C "$v/files" . ;;
+    esac ;;
   create)
     stub_hold create
     name='' image=''
@@ -784,14 +813,32 @@ case $sub in
       esac
     done
     image_id "$image" >"$ctr/c/$name/image" ;;
+  update)
+    known
+    shift $(($# > 1 ? 0 : 1))
+    env=$ctr/c/$last/env
+    touch "$env"
+    for a in "$@"; do
+      case $a in
+        --env=*) a=${a#--env=}; sed -i.bak "/^${a%%=*}=/d" "$env"; printf '%s\n' "$a" >>"$env" ;;
+        --unsetenv=*) sed -i.bak "/^${a#--unsetenv=}=/d" "$env" ;;
+      esac
+    done ;;
   inspect)
     known
+    # the variables of the agent, as one list
+    if [[ $* == *.Config.Env* ]]; then
+      { echo PATH=/bin; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
+      exit 0
+    fi
     f=$ctr/c/$last/args
     opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
     has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
     # the mounts as inspect shows them
     mounts=$(sed -n 's/^--mount=type=bind,source=\([^,]*\),target=\([^,]*\)\(.*\)/\1\t\2\t\3/p' "$f" |
       jq -Rn '[inputs | split("\t") | {Type: "bind", Name: "", Source: .[0], Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
+    mounts=$(sed -n 's/^--mount=type=volume,source=\([^,]*\),target=\([^,]*\)\(.*\)/\1\t\2\t\3/p' "$f" |
+      jq -Rn --argjson binds "$mounts" '$binds + [inputs | split("\t") | {Type: "volume", Name: .[0], Source: "/volumes", Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
       --argjson nets "$(sed -n 's/^--network=//p' "$f" |
@@ -847,7 +894,7 @@ case $sub in
       case $form in
         table) basename "$d" ;;
         *root*) cat "$d/label.sbxctr.root"; echo ;;
-        *) printf '%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" ;;
+        *) printf '%s|%s|%s|%s\n' "$(basename "$d")" $state "$(<"$d/label.sbxctr.config")" "$(<"$d/label.sbxctr.credentials")" ;;
       esac
     done ;;
   start)
@@ -858,6 +905,7 @@ case $sub in
   stop)
     known
     stub_hold stop
+    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials/files/"*
     rm -f "$ctr/c/$last/running" ;;
   rm)
     [[ " $* " != *" --ignore "* ]] || [ -d "$ctr/c/$last" ] || exit 0
@@ -873,8 +921,18 @@ case $sub in
     echo "proxy-health: $word" >>"$STUB_LOG"
     [ "$word" = healthy ] ;;
   container) [ -d "$ctr/c/$last" ] || exit 1 ;;
-  run) exit "${STUB_PARSE_RC:-0}" ;;
+  run)
+    # Squid names each rule that it reads
+    [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
+      echo 'Processing: acl credential_host dstdomain -n "/config/credential-hosts"' >&2
+    exit "${STUB_PARSE_RC:-0}" ;;
   exec)
+    # a script of a credential comes through a pipe
+    if [ "$1" = -i ]; then
+      cat >"$STUB_LOG.script"
+      [ -z "${STUB_SCRIPT_ERR-}" ] || { printf '%s\n' "$STUB_SCRIPT_ERR" >&2; exit 1; }
+      exit 0
+    fi
     printf '%s\n' "${STUB_EXEC_OUT-git version 2.53.0}"
     exit "${STUB_EXEC_RC:-0}" ;;
   *) echo "stub: podman $sub is not known" >&2; exit 98 ;;
@@ -963,8 +1021,28 @@ if [ "$*" = +%s ]; then
 fi
 exec "$REAL_DATE" "$@"
 STUB
-  # doctor looks for it; nothing calls it
-  printf '#!/bin/sh\necho v1.2.1\n' >"$1/age"
+  # its "encrypted" file is a first line with the key, then the text
+  cat >"$1/age" <<'STUB'
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "${BASH_SOURCE[0]%/*}/_stublib.bash"
+[ "${1-}" != --version ] || { echo v1.2.1; exit 0; }
+echo "age $*" >>"$STUB_LOG"
+[ -z "${STUB_AGE_HANG-}" ] || { stty -echo </dev/tty; echo 'Enter passphrase:' >/dev/tty; exec "$REAL_SLEEP" 60; }
+key=passphrase
+all="$* "
+[[ $all != *" -i "* ]] || { key=${all#*-i }; key=$(<"${key%% *}"); }
+[ -z "${STUB_AGE_FAIL-}" ] || { echo 'age: error: incorrect passphrase' >&2; exit 1; }
+case $1 in
+  -d)
+    file=${*: -1}
+    [ "$(head -n 1 "$file")" = "sealed for $key" ] || { echo 'age: error: no identity matched' >&2; exit 1; }
+    tail -n +2 "$file" ;;
+  *)
+    echo "sealed for $key"
+    cat ;;
+esac
+STUB
   chmod +x "$1/systemctl" "$1/podman" "$1/uname" "$1/sleep" "$1/date" "$1/age"
 }
 

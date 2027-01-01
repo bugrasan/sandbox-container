@@ -3,7 +3,7 @@
 Runs a coding agent in a container whose only way out is a Squid proxy sidecar, which allows only a reviewed list of hostnames.
 `sbxctr` creates the project layout, fetches the base files, and makes the containers with rootless Podman.
 
-**This branch is on the way to version 11.0.0:** the token broker is gone, and the proxy does not add tokens yet. Use [10.0.0](https://github.com/bugrasan/sandbox-container/releases/tag/10.0.0) if the agent needs a GitHub token.
+**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds the credential of a Claude subscription, and none for GitHub yet. Use [10.0.0](https://github.com/bugrasan/sandbox-container/releases/tag/10.0.0) if the agent needs a GitHub token.
 
 | File | Purpose |
 |---|---|
@@ -12,7 +12,7 @@ Runs a coding agent in a container whose only way out is a Squid proxy sidecar, 
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20 to AT-23, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (unused, AD-97); `sudo` removed |
-| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; the token helper `proxy-token` is not used yet (AD-95), with the rules of the proxy in `squid.conf` and the default hosts in `allowed-hosts` (AD-99) |
+| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; with the helper `proxy-credential` (AD-95, AD-102), the rules of the proxy in `squid.conf`, and the default hosts in `allowed-hosts` (AD-99) |
 | `images/broker/` | The GitHub token broker of version 10; `sbxctr` does not start it any more (AD-97) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `rust.yaml` (format, lints, unit tests, and crate checks), `release.yaml` (release of a tag such as `10.0.0`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
@@ -47,6 +47,7 @@ The folder name does not have to match it, so you can move or rename the folder.
     ├── IMAGES.lock            # image digests
     ├── allowed-hosts          # made from allowed_hosts for the proxy
     ├── squid-in-use.conf      # copy of squid_file for the proxy
+    ├── credential-hosts       # made from the enabled credentials for the proxy
     ├── .ancestor/<f>          # the base file at shadow time, one per shadow
     ├── images/<image>/        # optional custom Dockerfile
     └── <f>                    # shadows and extra files
@@ -60,6 +61,7 @@ sandbox-container/
 ├── src/, Cargo.toml           # the command sbxctr; a release carries one binary per target
 ├── sbxctr.sh                  # the script before the port to Rust
 ├── sbx-base/                  # base files, without MANIFEST
+├── credentials-config/        # credential files for users to copy
 ├── images/
 │   ├── agent/                 # Dockerfile, VERSION
 │   ├── proxy/                 # Dockerfile, VERSION
@@ -77,6 +79,8 @@ sandbox-container/
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
 | `sbx-local/allowed-hosts`, only with your own list; for the shared proxy in `~/.config/sbxctr/proxy/`, as the next one | `/config/allowed-hosts` in `proxy`, read-only |
 | `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
+| `sbx-local/credential-hosts`, only with an enabled credential | `/config/credential-hosts` in `proxy`, read-only |
+| the volume `<name>.proxy.credentials`, in memory, only with an enabled credential | `/run/credentials` in `proxy`, read-only |
 
 The project folder, `sbxctr.toml`, `sbx-base/`, `sbx-local/`, `sbx-keep/`, and `.hidden` are not mounted into the agent.
 The agent therefore cannot rewrite its own policy (handover 0.4); `up` refuses a `mnt-home/` or `mnt-workspaces/` that leads to one of them.
@@ -203,6 +207,11 @@ Change the hosts that the agent may reach:
 - For own Squid rules, set `squid_file` to a `squid.conf` of your own
 - Details: `INSTRUCTIONS.md`, section 9
 
+Use your Claude subscription without giving the agent the credential:
+- Copy `credentials-config/claude*` to `~/.config/sbxctr/credentials.available/`, and run `sbxctr cred enable claude`
+- On the host, run `claude setup-token`, then `sbxctr cred set claude`, then `sbxctr up`; never log in inside the agent
+- Details, and other credentials: `INSTRUCTIONS.md`, section 8
+
 Start and stop:
 
 ```bash
@@ -249,7 +258,7 @@ Without a marker it stops with `no project root found`; add one to an existing p
 `sbxctr.toml` also holds project settings and beats the user config file (see `INSTRUCTIONS.md`, section 1).
 
 The agent runs in the container `<name>.agent`, in a network of the same name without a way out.
-All projects share the proxy `sbxctr.shared.proxy`, unless `[proxy] mode = "dedicated"` gives a project its own, `<name>.proxy`. Agents do not reach each other, but all agents of the shared proxy can use the same hosts and, in a later version, the same tokens.
+All projects share the proxy `sbxctr.shared.proxy`, unless `[proxy] mode = "dedicated"` gives a project its own, `<name>.proxy`. Agents do not reach each other, but all agents of the shared proxy can use the same hosts and credentials.
 `up` keeps a container whose settings and image did not change, and makes any other one new; files that are only inside the old agent are lost then (`sbxctr keep` copies them out).
 The first `pm up` pulls the images and can take minutes (see `INSTRUCTIONS.md`, "Troubleshooting").
 

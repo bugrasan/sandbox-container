@@ -184,7 +184,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   "$SCRIPT" up
   run -0 "$SCRIPT" ps
   [ "$output" = $'NAMES  IMAGE\ndemo.agent\n'"$SHARED" ]
-  "$SCRIPT" exec --service proxy ls
+  "$SCRIPT" exec --service proxy ls </dev/null
   log_has "podman exec .*$SHARED ls"
 }
 
@@ -226,7 +226,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   # the address is free before the own proxy takes it, and the agent stays
   assert_order "^podman network disconnect shop.agent $SHARED\$" '^podman start shop.proxy$'
   log_lacks 'podman stop shop.agent'
-  "$SCRIPT" exec --service proxy ls
+  "$SCRIPT" exec --service proxy ls </dev/null
   log_has 'podman exec .*shop.proxy ls'
 
   write_proj_name shared
@@ -444,4 +444,170 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   log_has "podman pull -- $IMAGE"
   STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update --images
   [[ $output == *'cannot check the images: no route; nothing was changed'* ]]
+}
+
+# --- credentials (AD-102) ---
+
+VOLUME_NAME=sbxctr.shared.proxy.credentials
+
+# Two credentials of the user, of which a is enabled
+credentials() {
+  USERDIR=$XDG_CONFIG_HOME/sbxctr
+  mkdir -p "$USERDIR/credentials.available"
+  local n
+  for n in a b; do
+    printf 'format = 1\n[env]\n%s_TOKEN = "dummy"\n[inject]\nhosts = ["%s.example.org"]\nheader = "Authorization"\nformat = "Bearer {secret}"\n' \
+      "${n^^}" "$n" >"$USERDIR/credentials.available/$n.toml"
+  done
+  seal one
+  "$SCRIPT" cred enable a
+}
+
+# seal <secret of a> [folder]: writes an age file, as the stub of age reads it
+seal() {
+  printf '%s\n' 'sealed for passphrase' '[a]' "secret = \"$1\"" '[b]' 'secret = "two"' >"${2:-$USERDIR}/credentials.age"
+}
+
+asked() { grep -c '^age -d' "$STUB_LOG" || true; }
+given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
+
+@test "the second project uses the credentials of the shared proxy without a question" {
+  credentials
+  [ "$(readlink "$USERDIR/credentials.enabled/a.toml")" = ../credentials.available/a.toml ]
+  "$SCRIPT" up
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+  grep -q "type=volume,source=$VOLUME_NAME,target=/run/credentials,ro" "$STUB_LOG.ctr/c/$SHARED/args"
+  second
+  "$SCRIPT" up
+  [ "$(asked)" = 1 ]
+  # the dummy reaches the agent of each project
+  grep -qx A_TOKEN=dummy "$STUB_LOG.ctr/c/shop.agent/env"
+  # they stay with the proxy, not with the project that asked
+  cd "$DEMO"
+  "$SCRIPT" down
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+  cd "$TMP/shop"
+  "$SCRIPT" stop
+  "$SCRIPT" start
+  [ "$(asked)" = 2 ]
+  "$SCRIPT" down
+  [ ! -e "$STUB_LOG.ctr/vol.$VOLUME_NAME" ]
+}
+
+@test "a new secret reaches the shared proxy without an interruption" {
+  credentials
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  seal new
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [ "$(given)" = $'a.example.org Authorization: Bearer new\nend' ]
+  [[ $stderr != *'old settings'* ]]
+  run ! grep -E '^podman (create|stop|start|restart) ' "$STUB_LOG"
+}
+
+@test "another enabled credential waits for proxy-restart, and up asks for no secret until then" {
+  credentials
+  rm "$USERDIR/credentials.enabled/a.toml"
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  "$SCRIPT" cred enable a
+  : >"$STUB_LOG"
+  # the old proxy has not even a volume
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'old settings, because agents of other projects run: demo'* ]]
+  [ "$(asked)" = 0 ]
+  "$SCRIPT" proxy-restart
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+  "$SCRIPT" cred enable b
+  run --separate-stderr "$SCRIPT" start
+  assert_error_hint "container $SHARED was made for other enabled credentials" "run 'sbxctr.sh up'"
+}
+
+@test "credentials that are lost while age asks are asked for again" {
+  credentials
+  "$SCRIPT" up
+  second
+  # the proxy has them at the first look, and the other project stops it then: the
+  # lock is held until this is done
+  exec 9<"$USERDIR/proxy"
+  flock 9
+  : >"$STUB_LOG"
+  "$SCRIPT" up >"$TMP/out" 2>&1 9<&- &
+  local up=$! i
+  for ((i = 0; i < 100; i++)); do ! grep -q '^sleep\|^podman network inspect shop.agent' "$STUB_LOG" || break; command -p sleep 0.05; done
+  command -p sleep 0.5
+  [ "$(asked)" = 0 ]
+  rm -f "$STUB_LOG.ctr/c/$SHARED/running" "$STUB_LOG.ctr/c/demo.agent/running" "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/"*
+  exec 9<&-
+  wait "$up" || { cat "$TMP/out" >&2; return 1; }
+  [ "$(asked)" = 1 ]
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+}
+
+@test "proxy-restart without a running agent asks for no secret" {
+  credentials
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  : >"$STUB_LOG"
+  "$SCRIPT" proxy-restart
+  [ "$(asked)" = 0 ]
+  [ -z "$(containers running)" ]
+}
+
+@test "a project cannot set the credentials of the shared proxy" {
+  local key
+  for key in folder age_file age_identity; do
+    write_proj '[proxy.credentials]' "$key = \"x\""
+    refused "$key in [proxy.credentials] of $PROJFILE cannot change the shared proxy" \
+      "set mode = \"dedicated\" in [proxy] of $PROJFILE, or move $key to $CONF"
+    for cmd in start 'cred list'; do
+      run --separate-stderr "$SCRIPT" $cmd
+      assert_error_hint "$key in [proxy.credentials] of $PROJFILE cannot change the shared proxy" \
+        "set mode = \"dedicated\" in [proxy] of $PROJFILE, or move $key to $CONF"
+    done
+  done
+}
+
+@test "a project with its own proxy never gets the credentials of the user by itself" {
+  credentials
+  # also not when the user file names them, which is for the shared proxy
+  write_conf '[proxy.credentials]' "folder = \"$USERDIR/credentials.enabled\"" "age_file = \"$USERDIR/credentials.age\""
+  write_proj '[proxy]' 'mode = "dedicated"'
+  "$SCRIPT" up
+  [ "$(asked)" = 0 ]
+  run ! grep -q type=volume "$STUB_LOG.ctr/c/demo.proxy/args"
+  run -0 "$SCRIPT" config show
+  grep -Eq "^proxy\.credentials\.age_file +$LOCAL/credentials\.age " <<<"$output"
+  # its own ones
+  run -0 "$SCRIPT" cred enable b
+  [ "$output" = $'b Enabled for this project' ] || [[ $output == 'b Enabled for this project'* ]]
+  seal own "$LOCAL"
+  "$SCRIPT" up
+  [ "$(cat "$STUB_LOG.ctr/vol.demo.proxy.credentials/files/credentials")" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ ! -e "$USERDIR/credentials.enabled/b.toml" ]
+  # and those of the user when it names them
+  write_proj '[proxy]' 'mode = "dedicated"' '[proxy.credentials]' \
+    "folder = \"$USERDIR/credentials.enabled\"" "age_file = \"$USERDIR/credentials.age\""
+  "$SCRIPT" up
+  [ "$(cat "$STUB_LOG.ctr/vol.demo.proxy.credentials/files/credentials")" = $'a.example.org Authorization: Bearer one\nend' ]
+}
+
+@test "start gives no credential to the proxy of the other mode" {
+  credentials
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  write_proj '[proxy]' 'mode = "dedicated"'
+  mkdir -p sbx-local/credentials
+  ln -s "$USERDIR/credentials.available/a.toml" sbx-local/credentials/
+  seal own "$LOCAL"
+  run --separate-stderr "$SCRIPT" start
+  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr.sh up'"
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  write_proj
+  run --separate-stderr "$SCRIPT" start
+  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr.sh up'"
 }

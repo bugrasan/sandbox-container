@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of the proxy image (images/proxy/, AD-95) with a real Podman: Squid
 # intercepts TLS, checks the certificate of the server, and runs without
-# rights. The servers are stubs with a throwaway CA; no real token, no
+# rights. The servers are stubs with a throwaway CA; no real credential, no
 # internet except for the images. Not part of `bats tests`; run:
 #   bats tests/live/proxy-image.bats
 # SBX_PROXY_IMAGE: image to test, default a build of images/proxy/Dockerfile
@@ -133,36 +133,38 @@ start_proxy() {
   wait_log "$PROXY" 'Accepting .*bumped HTTP Socket connections'
 }
 
-# Adds the token helper to the Squid file: good.test needs a token, and the
+# Adds the credential helper to the Squid file: good.test needs a credential, and the
 # login headers of the client never pass. The helper knows only the host, so
-# the file must refuse requests without TLS before it asks for a token
-use_tokens() {
-  cat >"$CONF.tokens" <<'EOF'
-external_acl_type token ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST /usr/local/bin/proxy-token
-acl has_token external token
+# the file must refuse requests without TLS before it asks for a credential
+use_credentials() {
+  cat >"$CONF.credentials" <<'EOF'
+external_acl_type credential ttl=1 negative_ttl=1 children-max=4 children-startup=1 %DST %note{connect_} %ssl::>sni /usr/local/bin/proxy-credential
+acl remember_host annotate_client connect_="%>rd"
+http_access allow CONNECT allow remember_host
+acl has_credential external credential
 acl has_auth note sbxauth_
 acl has_key note sbxkey_
 http_access deny !CONNECT !https
-http_access deny !has_token
+http_access deny !has_credential
 request_header_access Authorization deny all
 request_header_access X-Api-Key deny all
 request_header_add Authorization "%'{sbxauth_}note" has_auth
 request_header_add X-Api-Key "%'{sbxkey_}note" has_key
 EOF
   # after the names and before the first http_access
-  sed -i.bak "/^acl allow /r $CONF.tokens" "$CONF"
+  sed -i.bak "/^acl allow /r $CONF.credentials" "$CONF"
   podman volume create --opt type=tmpfs --opt device=tmpfs \
     --opt o=size=1m,mode=0700 "$PROXY" >/dev/null
 }
 
-# send_tokens <line>...: through a pipe into the volume of the proxy, as a tar
+# send_credentials <line>...: through a pipe into the volume of the proxy, as a tar
 # archive for user 13. With keep-id, as in krun, it would be user 0
-send_tokens() {
+send_credentials() {
   printf '%s\n' "$@" end | python3 -c '
 import io, sys, tarfile
 data = sys.stdin.buffer.read()
 with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
-    info = tarfile.TarInfo("tokens")
+    info = tarfile.TarInfo("credentials")
     info.size, info.mode, info.uid, info.gid = len(data), 0o600, 13, 13
     tar.addfile(info, io.BytesIO(data))' | podman volume import "$PROXY" -
 }
@@ -255,20 +257,20 @@ stub_got() {
   run -0 podman exec "$PROXY" grep -c "/$PROXY " /tmp/log/access.log
 }
 
-@test "a token from the pipe replaces the login of the client, and a new one needs no restart" {
-  use_tokens
-  start_proxy -v "$PROXY:/run/tokens:ro"
+@test "a credential from the pipe replaces the login of the client, and a new one needs no restart" {
+  use_credentials
+  start_proxy -v "$PROXY:/run/credentials:ro"
   # the helper needs no Squid warning about reserved names
   run ! grep -i 'reserved' <<<"$(podman logs "$PROXY" 2>&1)"
 
-  # without a token, the request does not leave the proxy
+  # without a credential, the request does not leave the proxy
   run -0 request 8441 "/$PROXY/none" -k -H 'Authorization: Bearer client'
   [[ $output == *' 403 '* ]]
   [ -z "$(stub_got "/$PROXY/none")" ]
 
   local n got
   for n in 1 2; do
-    send_tokens "good.test Authorization: Bearer dummy $n" 'other.test X-Api-Key: dummy-other'
+    send_credentials "good.test Authorization: Bearer dummy $n" 'other.test X-Api-Key: dummy-other'
     # older than the ttl of 1 s
     sleep 2.5
     run -0 request 8441 "/$PROXY/$n" -H 'Authorization: Bearer client' -H 'X-Api-Key: client'
@@ -278,31 +280,31 @@ stub_got() {
     [[ $got != *client* && $got != *dummy-other* && $got != *X-Api-Key* ]]
   done
 
-  send_tokens 'good.test X-Api-Key: dummy-3'
+  send_credentials 'good.test X-Api-Key: dummy-3'
   sleep 2.5
   run -0 request 8441 "/$PROXY/3" -H 'Authorization: Bearer client'
   got=$(stub_got "/$PROXY/3")
   [[ $got == *'["X-Api-Key", "dummy-3"]'* && $got != *Authorization* ]]
 
-  # no token for a request without TLS; 403 is the proxy, not the stub
+  # no credential for a request without TLS; 403 is the proxy, not the stub
   run -0 curl -sS -i --max-time 20 --noproxy '' \
     -x "http://$(podman port "$PROXY" 3128/tcp)" "http://good.test:8441/$PROXY/http"
   [[ $output == *' 403 '* ]]
 
-  # no token in a log
+  # no credential in a log
   run ! grep -E 'dummy|Bearer' <<<"$(podman logs "$PROXY" 2>&1)"
   run ! podman exec "$PROXY" grep -rE 'dummy|Bearer' /tmp/log
 }
 
-@test "tokens survive a restart of the proxy, and are gone after a stop" {
-  use_tokens
-  start_proxy -v "$PROXY:/run/tokens:ro"
-  send_tokens 'good.test Authorization: Bearer dummy'
-  podman exec "$PROXY" test -f /run/tokens/tokens
-  run ! podman exec "$PROXY" touch /run/tokens/x
+@test "credentials survive a restart of the proxy, and are gone after a stop" {
+  use_credentials
+  start_proxy -v "$PROXY:/run/credentials:ro"
+  send_credentials 'good.test Authorization: Bearer dummy'
+  podman exec "$PROXY" test -f /run/credentials/credentials
+  run ! podman exec "$PROXY" touch /run/credentials/x
   podman restart -t 15 "$PROXY" >/dev/null
-  podman exec "$PROXY" test -f /run/tokens/tokens
+  podman exec "$PROXY" test -f /run/credentials/credentials
   podman stop -t 15 "$PROXY" >/dev/null
   podman start "$PROXY" >/dev/null
-  run ! podman exec "$PROXY" test -f /run/tokens/tokens
+  run ! podman exec "$PROXY" test -f /run/credentials/credentials
 }

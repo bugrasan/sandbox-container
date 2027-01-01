@@ -80,8 +80,10 @@ impl App {
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
                 self.check_proxy_timeout()?;
+                let credentials = self.check_credentials()?;
                 self.ready_ca()?;
-                self.containers_start()
+                self.containers_start(&credentials)?;
+                self.provision_agent(&credentials, None)
             }
             RunCmd::Build(a) => {
                 self.resolve_images(Mode::Build)?;
@@ -93,8 +95,8 @@ impl App {
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
                 self.resolve_images(Mode::Lax)?;
-                let files = self.check_proxy_files()?;
-                self.proxy_restart(&files)
+                let (files, credentials) = self.check_proxy_settings()?;
+                self.proxy_restart(&files, &credentials)
             }
             RunCmd::Test(_) => {
                 self.check_working_dir()?;
@@ -113,7 +115,7 @@ impl App {
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;
-                let files = self.check_proxy_files()?;
+                let (files, credentials) = self.check_proxy_settings()?;
                 // ST-02: after the settings checks, before any change
                 self.check_stale(&stale_mode)?;
                 // BI-05: up --build needs a service with a build key
@@ -121,10 +123,11 @@ impl App {
                     self.build_services()?;
                 }
                 self.ready_ca()?;
-                self.containers_up(a.build, &files)?;
+                self.containers_up(a.build, &files, &credentials)?;
                 self.check_agent_git()?;
                 self.set_relative_worktrees()?;
                 self.set_git_identity()?;
+                self.provision_agent(&credentials, None)?;
                 self.ui.end();
                 Ok(())
             }

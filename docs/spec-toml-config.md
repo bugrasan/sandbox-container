@@ -294,7 +294,8 @@ Project body; it holds only the keys whose file scope includes the project file:
   - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
   - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the list of the image can be wider
   - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
-- `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
+- `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` and any key of `[proxy.credentials]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
+- `folder`, `age_file`, and `age_identity` of `[proxy.credentials]` (AD-102), a section inside of `[proxy]`: TK-01 to TK-16 of `docs/spec-cli.md`; a value of a wrong type, or a key in another section, ends `up`
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
 - S11 is void: base files carry no `# sbxctr-template:` line; shadows (`docs/spec-layout-v2.md`, SH-*) replace the template version check
@@ -345,6 +346,9 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `allowed_hosts` | proxy | user, project | the list of the proxy image | list of the hosts that the agent may reach; `[]` allows none (AD-99) |
 | `allowed_hosts_file` | proxy | user, project | empty | file with the allowed hosts, one per line |
 | `squid_file` | proxy | user, project | empty | own `squid.conf` |
+| `folder` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.enabled` | folder with the enabled credential files (AD-102) |
+| `age_file` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials |
+| `age_identity` | proxy.credentials | user, project | empty | file with the `age` key (empty: a passphrase) |
 | `enabled` | broker | user, project | `off` | GitHub token broker: on or off |
 | `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
 | `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |
@@ -366,7 +370,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
-  - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`
+  - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
   - `name` and `gh_apps_token_repos` have no env name: an exported variable would apply to every project, but they belong to exactly one (WS-07 of `docs/spec-layout-v2.md`, CFG-10 of `docs/spec-gh-token-broker.md`); `config keys` prints `env:       none` for them
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 
