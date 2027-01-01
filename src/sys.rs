@@ -38,19 +38,10 @@ pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     env!("CARGO_PKG_VERSION").into()
 });
 
-/// The parts of a release version, in their order; none for a tagged build. The
-/// whole number of a release until 8 counts as <n>.0.0
-pub fn release_number(version: &str) -> Option<[u64; 3]> {
-    let parts = re!(r"^([0-9]+)(?:\.([0-9]+)\.([0-9]+))?$").captures(version)?;
-    let part = |i| parts.get(i).map_or(Some(0), |p| p.as_str().parse().ok());
-    Some([part(1)?, part(2)?, part(3)?])
-}
-
-/// The Git tag of release `version` (AD-94); only the bats suite still runs as
-/// a version until 8, whose tag has a v
-pub fn release_tag(version: &str) -> String {
-    let v = if version.contains('.') { "" } else { "v" };
-    format!("{v}{version}")
+/// True for a release version, false for a tagged build. The bats suite still runs
+/// as the whole number 8
+pub fn is_release(version: &str) -> bool {
+    re!(r"^[0-9]+(\.[0-9]+\.[0-9]+)?$").is_match(version)
 }
 
 static OS: LazyLock<String> = LazyLock::new(|| {
@@ -82,34 +73,6 @@ pub fn env(name: &str) -> Option<String> {
 
 pub fn home() -> String {
     env("HOME").unwrap_or_default()
-}
-
-/// MAC-02: PATH with the Homebrew GNU tools first, which acceptance.sh of the
-/// base needs on macOS; none on Linux. Untested on macOS (MAC-06)
-pub fn gnu_path() -> Option<String> {
-    if !is_mac() {
-        return None;
-    }
-    let mut cmd = Command::new("brew");
-    cmd.arg("--prefix");
-    let prefix = capture(cmd)
-        .ok()
-        .filter(|o| o.code == 0)
-        .map(|o| o.out.trim().to_string());
-    let prefixes = match prefix {
-        Some(p) if !p.is_empty() => vec![p],
-        _ => vec!["/opt/homebrew".into(), "/usr/local".into()],
-    };
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    for p in prefixes {
-        for tool in ["coreutils", "findutils", "gnu-sed"] {
-            let dir = format!("{p}/opt/{tool}/libexec/gnubin");
-            if is_dir(&dir) {
-                path = format!("{dir}:{path}");
-            }
-        }
-    }
-    Some(path)
 }
 
 // --- clock (the bats suite stubs sleep and date with a fake clock) ---
@@ -739,24 +702,6 @@ pub fn names(dir: &str) -> Vec<String> {
     v
 }
 
-/// The regular files below folder `dir`, relative to it, sorted; no symlinks
-pub fn files_below(dir: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut todo = vec![String::new()];
-    while let Some(rel) = todo.pop() {
-        for n in names(&format!("{dir}/{rel}")) {
-            let p = format!("{rel}{n}");
-            match fs::symlink_metadata(format!("{dir}/{p}")) {
-                Ok(m) if m.is_dir() => todo.push(format!("{p}/")),
-                Ok(m) if m.is_file() => out.push(p),
-                _ => {}
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
 /// Gives the owner `bits` on `dir` and everything below it; never follows a
 /// symlink, and ignores errors, as a removal follows
 fn add_mode(dir: &Path, bits: u32) {
@@ -841,16 +786,13 @@ mod tests {
     }
 
     #[test]
-    fn release_versions_have_a_number_and_a_tag() {
-        assert_eq!(release_number("10.2.3"), Some([10, 2, 3]));
-        assert_eq!(release_number("8"), Some([8, 0, 0]));
-        assert!(release_number("10.0.0") > release_number("8"));
-        assert!(release_number("10.10.0") > release_number("10.9.1"));
-        for v in ["10.0.0-dev", "8-my_tag", "10.0", "v8", ""] {
-            assert_eq!(release_number(v), None, "{v}");
+    fn a_tagged_build_is_no_release() {
+        for v in ["10.2.3", "8"] {
+            assert!(is_release(v), "{v}");
         }
-        assert_eq!(release_tag("10.0.0"), "10.0.0");
-        assert_eq!(release_tag("8"), "v8");
+        for v in ["10.0.0-dev", "8-my_tag", "10.0", "v8", ""] {
+            assert!(!is_release(v), "{v}");
+        }
     }
 
     #[test]

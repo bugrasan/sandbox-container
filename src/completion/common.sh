@@ -6,25 +6,6 @@ _sbxctr_opt() {
   _sbxctr_R+=" $f"
   return 0
 }
-_sbxctr_root() {
-  local d=$PWD
-  while :; do
-    if [[ -f $d/sbxctr.toml ]]; then _sbxctr_D=$d; return 0; fi
-    [[ -n $d && $d != / ]] || return 1
-    d=${d%/*}
-  done
-}
-_sbxctr_base_files() {
-  local f
-  _sbxctr_root || return 0
-  if [[ -n ${ZSH_VERSION-} ]]; then setopt localoptions nullglob; fi
-  for f in "$_sbxctr_D"/sbx-base/*; do
-    [[ -f $f && ! -L $f ]] || continue
-    f=${f##*/}
-    [[ $f == MANIFEST ]] || _sbxctr_R+=" $f"
-  done
-  return 0
-}
 # The names of the credential files
 _sbxctr_creds() {
   local f
@@ -36,22 +17,13 @@ _sbxctr_creds() {
   done
   return 0
 }
-_sbxctr_shadowed() {
-  local n rest
-  _sbxctr_root || return 0
-  [[ -f $_sbxctr_D/sbx-local/SHADOWS ]] || return 0
-  while IFS=$'\t' read -r n rest; do
-    [[ -z $n || $n == '#'* ]] || _sbxctr_R+=" $n"
-  done <"$_sbxctr_D/sbx-local/SHADOWS"
-  return 0
-}
 _sbxctr_pick() {
   local n=$# sub=${1-} prev= f= verb=
   _sbxctr_K=none _sbxctr_R= _sbxctr_used=" "
   prev=$sub
   if (( n == 1 )); then
     _sbxctr_K=words
-    _sbxctr_R='init update shadow diff exec attach keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version'
+    _sbxctr_R='init update exec attach keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version'
     return 0
   fi
   shift
@@ -68,7 +40,7 @@ _sbxctr_pick() {
     f=$sub
     case $sub in pm|podman|cf|config|cred|credential) f="group $verb" ;; esac
     case $f in
-      help|dk|docker|exec|diff|'group '|'group -'*) ;;
+      help|dk|docker|exec|'group '|'group -'*) ;;
       *) _sbxctr_K=words; _sbxctr_R='auto tty plain'; return 0 ;;
     esac
   fi
@@ -76,24 +48,20 @@ _sbxctr_pick() {
     init)
       case $prev in
         --dir|--code-dir) _sbxctr_K=dirs; return 0 ;;
-        --name|--repo|--base-repo|--base-ref) return 0 ;;
+        --name|--repo) return 0 ;;
       esac
       _sbxctr_K=words
       _sbxctr_opt --here --dir --code-dir
       _sbxctr_opt --name
       _sbxctr_opt --dir --here --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --console --help; do
+      for f in --repo --no-relative-worktrees --interactive --console --help; do
         _sbxctr_opt $f
       done ;;
     update)
-      _sbxctr_K=words; _sbxctr_opt --base; _sbxctr_opt --images
+      _sbxctr_K=words
       _sbxctr_opt --dry-run --yes -y; _sbxctr_opt --yes -y --dry-run
       _sbxctr_opt --console; _sbxctr_opt --help ;;
-    shadow)
-      _sbxctr_K=words; _sbxctr_opt --ack; _sbxctr_opt --console; _sbxctr_opt --help
-      _sbxctr_base_files ;;
-    diff) _sbxctr_K=words; _sbxctr_opt --help; _sbxctr_shadowed ;;
     exec)
       _sbxctr_K=words
       if [[ $prev == --service ]]; then _sbxctr_R='agent proxy'; return 0; fi
@@ -125,21 +93,19 @@ _sbxctr_pick() {
       _sbxctr_opt --force
       _sbxctr_opt --console
       _sbxctr_opt --help ;;
-    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    up) _sbxctr_K=words; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
     doctor|attach) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    ps|stop|start|proxy-restart|test)
+    ps|stop|start|proxy-restart)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
-        up) _sbxctr_opt --build; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        up) _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        build) _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        ps|stop|start|proxy-restart|test) _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|stop|start|proxy-restart) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='build up ps stop start down proxy-restart test --help'
+             _sbxctr_R='up ps stop start down proxy-restart --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cf|config)
@@ -185,12 +151,12 @@ _sbxctr_pick() {
     help)
       _sbxctr_K=words
       if (( n == 2 )); then
-        _sbxctr_R='init update shadow diff exec attach keep completion install doctor help dk docker config cf cred credential pm podman build up ps stop start down proxy-restart test'
+        _sbxctr_R='init update exec attach keep completion install doctor help dk docker config cf cred credential pm podman up ps stop start down proxy-restart'
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
           cred|credential) _sbxctr_R='list install remove set unset enable disable provision' ;;
-          pm|podman) _sbxctr_R='build up ps stop start down proxy-restart test' ;;
+          pm|podman) _sbxctr_R='up ps stop start down proxy-restart' ;;
         esac
       fi ;;
   esac

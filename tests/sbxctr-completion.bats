@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh v8 `completion` (spec-cli CO-02, CO-05, CO-06,
-# CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), the
-# completed words of the command set, and the sourcing guard (PR-01,
-# PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
+# CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), and the
+# completed words of the command set; bash 5.2 and zsh 5.9, no
+# bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
 #
@@ -51,8 +51,8 @@ setup() {
   BASH_COMP=$TMP/comp.bash
   ZSH_COMP=$TMP/comp.zsh
   # CO-07 word 1 with V7-15 (dk and docker stay offered)
-  WORD1="init update shadow diff exec attach keep completion config cf cred credential pm podman install doctor help build up ps stop start down proxy-restart test dk docker -h --help -v --version"
-  PM_WORDS="build up ps stop start down proxy-restart test"
+  WORD1="init update exec attach keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version"
+  PM_WORDS="up ps stop start down proxy-restart"
   # V7-15: the config verbs have no policy
   CONFIG_WORDS="show path gen keys validate mounts ca"
 }
@@ -234,11 +234,11 @@ bash_names() {
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
-@test "CO-02 generated code names no removed command and no --rebuild" {
+@test "CO-02 generated code names no removed command" {
   local w
   gen_completion
   for w in "$BASH_COMP" "$ZSH_COMP"; do
-    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|rebuild|sbxctr\.sh (sh|zsh)\b' "$w"
+    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr\.sh (sh|zsh)\b' "$w"
     [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
   done
 }
@@ -460,12 +460,11 @@ bash_names() {
   check_line "p" pm podman ps proxy-restart
   check_line "c" completion config cf cred credential
   check_line "u" update up
-  check_line "d" diff doctor down dk docker
+  check_line "d" doctor down dk docker
   check_line "e" exec
   check_line "i" init install
   check_line "h" help
   check_line "x"
-  check_line "sh" shadow
   check_line "zsh"
   check_line "uc"
   check_line "mark"
@@ -494,44 +493,40 @@ bash_names() {
 
 @test "CO-07 V7-15 init options" {
   gen_completion
-  check_line "init " --here --name --dir --code-dir --repo --base-repo --base-ref \
+  check_line "init " --here --name --dir --code-dir --repo \
     --no-relative-worktrees --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --here hides --dir and --code-dir, not --name" {
   gen_completion
-  check_line "init --here " --name --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --here " --name --repo --no-relative-worktrees \
     --interactive --console --help
-  check_line "init --repo r --here " --name --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --repo r --here " --name --no-relative-worktrees \
     --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --dir and --code-dir hide the other folder options; --name hides none" {
   gen_completion
-  check_line "init --name x " --here --dir --code-dir --repo --base-repo --base-ref \
+  check_line "init --name x " --here --dir --code-dir --repo \
     --no-relative-worktrees --interactive --console --help
-  check_line "init --code-dir d " --name --repo --base-repo --base-ref \
+  check_line "init --code-dir d " --name --repo \
     --no-relative-worktrees --interactive --console --help
-  check_line "init --dir d " --name --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d " --name --repo --no-relative-worktrees \
     --interactive --console --help
-  check_line "init --dir d --repo r " --name --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d --repo r " --name --no-relative-worktrees \
     --interactive --console --help
 }
 
 @test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --base-repo --base-ref --console --help
-  check_line "init --base-ref v8 " --here --name --dir --code-dir \
-    --repo --base-repo --no-relative-worktrees --interactive --console --help
+    --dir --code-dir --repo --console --help
 }
 
-@test "CO-07 V7-15 init offers nothing after --name, --repo, --base-repo, --base-ref" {
+@test "CO-07 V7-15 init offers nothing after --name or --repo" {
   gen_completion
   check_line "init --name "
   check_line "init --repo "
-  check_line "init --name x --base-repo "
-  check_line "init --name x --base-ref "
   check_line "init --here --repo "
 }
 
@@ -539,8 +534,8 @@ bash_names() {
   gen_completion
   check_line "init --console " auto tty plain
   check_line "init --console p" plain
-  check_line "init --console tty " --here --name --dir --code-dir --repo --base-repo \
-    --base-ref --no-relative-worktrees --interactive --help
+  check_line "init --console tty " --here --name --dir --code-dir --repo \
+    --no-relative-worktrees --interactive --help
 }
 
 @test "CO-07 init --code-dir completes directories" {
@@ -567,19 +562,16 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 OUT-04 UQ-04 update offers its options, never --rebuild; --yes and --dry-run hide each other" {
+@test "CO-07 OUT-04 UQ-04 update offers its options; --yes and --dry-run hide each other" {
   gen_completion
-  check_line "update " --base --images --dry-run --yes --console --help
-  check_line "update --dry-run " --base --images --console --help
-  check_line "update --yes " --base --images --console --help
-  check_line "update -y " --base --images --console --help
-  check_line "update --base " --images --dry-run --yes --console --help
-  check_line "update --images " --base --dry-run --yes --console --help
-  check_line "update --" --base --images --dry-run --yes --console --help
-  check_line "update --re"
-  check_line "update -" --base --images --dry-run --yes --console --help
+  check_line "update " --dry-run --yes --console --help
+  check_line "update --dry-run " --console --help
+  check_line "update --yes " --console --help
+  check_line "update -y " --console --help
+  check_line "update --" --dry-run --yes --console --help
+  check_line "update -" --dry-run --yes --console --help
   check_line "update --console " auto tty plain
-  check_line "update --console plain " --base --images --dry-run --yes --help
+  check_line "update --console plain " --dry-run --yes --help
 }
 
 @test "OUT-04 CO-07 doctor offers --console and --help" {
@@ -592,8 +584,8 @@ bash_names() {
 @test "OUT-04 CO-07 the pm and config commands offer --console, then auto tty plain" {
   gen_completion
   local c
-  for c in up "pm build" "podman ps" stop start "pm down" proxy-restart \
-    "pm test" "config show" "cf path" "cf keys"; do
+  for c in up "podman ps" stop start "pm down" proxy-restart \
+    "config show" "cf path" "cf keys"; do
     check_line "$c --con" --console
     check_line "$c --console " auto tty plain
   done
@@ -658,14 +650,14 @@ bash_names() {
   check_line "completion bash --write --aliases sc " --force --console --help
 }
 
-@test "CO-07 V7-15 pm and podman commands and up --build" {
+@test "CO-07 V7-15 pm and podman commands" {
   gen_completion
   local g
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --allow-proxy-restart --allow-proxy-pull --console --help
-    check_line "$g up --build " --allow-proxy-restart --allow-proxy-pull --console --help
+    check_line "$g up " --allow-proxy-restart --allow-proxy-pull --console --help
+    check_line "$g up --allow-proxy-pull " --allow-proxy-restart --console --help
     check_line "$g ps " --console --help
     check_line "$g p" ps proxy-restart
   done
@@ -681,22 +673,12 @@ bash_names() {
   done
 }
 
-@test "V7-21 build and pm build offer --pull and --help" {
+@test "CO-07 V7-15 top-level up offers its options, other commands --help" {
   gen_completion
-  local g
-  for g in "" "pm " "podman "; do
-    check_line "${g}build " --pull --console --help
-    check_line "${g}build --pull " --console --help
-  done
-}
-
-@test "CO-07 V7-15 top-level up offers --build, other commands --help" {
-  gen_completion
-  check_line "up " --build --allow-proxy-restart --allow-proxy-pull --console --help
-  check_line "up --build " --allow-proxy-restart --allow-proxy-pull --console --help
+  check_line "up " --allow-proxy-restart --allow-proxy-pull --console --help
   check_line "start " --console --help
   check_line "ps " --console --help
-  check_line "test " --console --help
+  check_line "stop " --console --help
 }
 
 @test "CO-07 V7-15 cf and config offer the same verbs" {
@@ -818,7 +800,7 @@ bash_names() {
 
 @test "CO-07 V7-08 help offers group and command topics" {
   gen_completion
-  check_line "help " init update shadow diff exec attach keep completion install \
+  check_line "help " init update exec attach keep completion install \
     doctor help dk docker config cf cred credential pm podman $PM_WORDS
   check_line "help c" completion config cf cred credential
   check_line "help config " $CONFIG_WORDS
@@ -826,12 +808,12 @@ bash_names() {
   check_line "help pm " $PM_WORDS
   check_line "help podman " $PM_WORDS
   check_line "help init "
-  check_line "help shadow "
+  check_line "help keep "
 }
 
 @test "CO-07 every offered help topic is a valid topic" {
   local w
-  for w in init update shadow diff exec attach keep completion install help dk \
+  for w in init update exec attach keep completion install help dk \
     docker config cf pm podman $PM_WORDS; do
     run "$SCRIPT" help "$w"
     [ "$status" -eq 0 ] || { echo "help $w: $status: $output" >&2; return 1; }
@@ -846,7 +828,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SCRIPT check_line "pm up " --build --allow-proxy-restart --allow-proxy-pull --console --help
+  CMD=$SCRIPT check_line "pm up " --allow-proxy-restart --allow-proxy-pull --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -874,7 +856,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--build\n--console\n--help' ]
+  [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--console\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--console\n--diff\n--help' ]
 }
@@ -912,8 +894,8 @@ EOF
   run bash_interactive './sbxctr.sh cf '
   local w
   for w in $CONFIG_WORDS --help; do [[ $output == *"$w"* ]]; done
-  run bash_interactive "$SBX/sbxctr.sh pm up --b"
-  [[ $output == *"pm up --build"* ]]
+  run bash_interactive "$SBX/sbxctr.sh pm up --con"
+  [[ $output == *"pm up --console"* ]]
 }
 
 # --- completion bash --write (CO-10, CO-11) ---
@@ -1509,45 +1491,4 @@ $dir/sbx Linked" ]
   [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting"$'\n'"hint: put it in $(readlink -f "$CONF")"* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr userone" ]
   [[ "$output" != *projone* ]]
-}
-
-# --- sourcing guard (PR-01, PR-05) ---
-
-@test "PR-05 sourcing in bash prints the eval hint and returns 2" {
-  script_only 'sourcing'
-  run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'hint: load bash completion with: eval "$(sbxctr completion bash)"'
-  output_has_line "returned 2"
-  [[ "$output" != *"5-toml"* ]]
-}
-
-@test "PR-05 a refused source prints two lines and leaves nothing in the shell" {
-  script_only 'sourcing'
-  local sh list
-  for sh in bash zsh; do
-    case $sh in
-      bash) list='compgen -v; declare -F; shopt; set -o' ;;
-      zsh) list='print -rl -- ${(ko)parameters} ${(ko)functions}; setopt' ;;
-    esac
-    # stdout is the difference of the names before and after
-    run --separate-stderr "$sh" -f -c "l() { $list; }; a='' b='' r=0
-      a=\$(l); . \"\$1\" -v || r=\$?; b=\$(l)
-      [ \"\$r\" = 2 ] && [ \"\$a\" = \"\$b\" ] || { echo \"\$r\"; diff <(echo \"\$a\") <(echo \"\$b\"); }" _ "$SCRIPT"
-    [ -z "$output" ] || { echo "$sh: $output" >&2; return 1; }
-    [ "$stderr" = "sbxctr.sh: error: run this file as a command with bash; do not source it
-hint: load $sh completion with: eval \"\$(sbxctr completion $sh)\"" ] ||
-      { echo "$sh: $stderr" >&2; return 1; }
-  done
-}
-
-@test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
-  script_only 'sourcing'
-  run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'hint: load zsh completion with: eval "$(sbxctr completion zsh)"'
-  output_has_line "returned 2"
-  [[ "$output" != *"5-toml"* ]]
 }

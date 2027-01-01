@@ -25,11 +25,11 @@ for word in "${words[@]}"; do
     tests=all
     break
   fi
-  if [[ $word != e2e ]] && { [[ ! $word =~ ^(live/)?[a-z0-9-]{1,64}$ ]] ||
-    ! grep -qxF -- "tests/$word.bats" "$files"; }; then
+  if [[ ! $word =~ ^(live/)?[a-z0-9-]{1,64}$ ]] ||
+    ! grep -qxF -- "tests/$word.bats" "$files"; then
     # Echo a sanitized, shortened word so logs stay safe
     shown=$(printf '%s' "$word" | tr -cd 'a-z0-9/-' | cut -c1-64)
-    die "unknown tests '$shown'; use all, e2e, or files of tests/ without .bats, such as sbxctr-init or live/keep"
+    die "unknown tests '$shown'; use all, or files of tests/ without .bats, such as sbxctr-init or live/keep"
   fi
   [[ " $tests " == *" $word "* ]] || tests+=${tests:+ }$word
 done
@@ -37,8 +37,7 @@ done
 # Test files that only check what these paths hold, or need the tools that they
 # install; all other files always run
 RULES=(
-  'broker|^(images/broker/|\.github/scripts/gh-test-(deps|install|run)\.sh$|tests/(broker\.bats|deps\.tsv|mock-github-api\.py)$)'
-  'ci-scripts|^(\.github/|images/|sbx-base/|src/config\.rs$|tests/ci-scripts\.bats$)'
+  'ci-scripts|^(\.github/|images/|src/config\.rs$|tests/ci-scripts\.bats$)'
   'gh-test|^(\.github/|images/|tests/(gh-test\.bats|deps\.tsv)$)'
 )
 left_out=""

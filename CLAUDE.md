@@ -24,7 +24,6 @@
 - A task that a mainstream crate does gets no code of its own
 - Before a commit: `cargo fmt`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `cargo test --locked`, and `cargo deny check` when `Cargo.lock` changes
 - `bats tests` builds the program under test first; `SBXCTR_BIN` names another one
-- `sbxctr.sh` is the reference of the port: do not change it (AD-88)
 - An option needs an entry in `src/cli.rs`, `src/help/`, and `src/completion/` (TD-24)
 - Porting order, for more parts: output and errors, config, command line, base files, checks, lifecycle, commands
 

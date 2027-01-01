@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Acceptance tests of a started sandbox: AT-01 to AT-06, AT-09, AT-10, AT-16,
-# AT-20 to AT-23, and the layout checks AT-L1 to AT-L6.
-# Base file in sbx-base/, or shadowed in sbx-local/; `sbxctr test` runs it
-# with bash and sets SBXI_NAME, SBXI_PROXY (the container of the proxy, which
-# other projects can share), SBXI_MOUNT_TARGETS, and SBX_WORKING_DIR (empty when
-# [agent] working_dir is unset).
+# AT-20 to AT-23, and the layout checks AT-L1 to AT-L6. The live tests run it on the
+# host, with Bash 4 or later and GNU find. Variables:
+# SBXI_NAME, SBXI_ROOT: the name and the folder of the project
+# SBXI_PROXY: the container of the proxy, which other projects can share
+# SBXI_MOUNT_TARGETS: the home mounts in the agent, one path per line
+# SBX_WORKING_DIR: [agent] working_dir; empty when it is unset
 set -uo pipefail
 
-if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ]; then
-  echo "acceptance.sh: run through 'sbxctr test'" >&2
+if [ $# -gt 0 ] || [ -z "${SBXI_NAME:-}" ] || [ -z "${SBXI_PROXY:-}" ] || [ ! -d "${SBXI_ROOT:-}" ]; then
+  echo "acceptance.sh: set SBXI_NAME, SBXI_PROXY, and SBXI_ROOT" >&2
   exit 2
 fi
-# The project root is the parent of sbx-base/ or sbx-local/
-project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+project=$SBXI_ROOT
 working_dir=${SBX_WORKING_DIR:-}
 agent() { podman exec "$SBXI_NAME.agent" "$@"; }
 # A microVM (AD-107) has no exec: these tests need it in the agent, and take other
@@ -47,11 +47,16 @@ c() { agent curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-tim
 refused() { case $(c "$@") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
 
 # AT-01 and AT-16 need an open host; without this one, nothing else is asked (AD-104)
-open=no at01=
+open=no at01='' way=''
 if open_hosts 2>/dev/null | grep -qxE '(api)?\.github\.com'; then
   open=yes
-  at01=$(c https://api.github.com | cut -d/ -f1)
-  check AT-01 200 "$at01"
+  headers=$(agent curl -s -o /dev/null -D - --suppress-connect-headers --connect-timeout 6 --max-time 15 https://api.github.com | tr -d '\r')
+  at01=$(awk '/^HTTP\// { s = $2 } END { print s }' <<< "$headers")
+  # GitHub refuses an address with too many requests, and its header shows that the
+  # answer is not one of the proxy
+  way=$at01
+  case $at01 in 403 | 429) ! grep -qix 'x-ratelimit-remaining: 0' <<< "$headers" || way=200 ;; esac
+  check AT-01 200 "$way"
 else
   echo "SKIP AT-01: api.github.com is not open; enable github-api, or add it to allowed_hosts"
 fi
@@ -59,9 +64,9 @@ fi
 check AT-01-issuer "sbxctr CA" "$(agent curl -sv -o /dev/null --max-time 15 https://api.github.com 2>&1 | sed -n 's/^\*  *issuer: .*CN *= *//p')"
 # squid.conf refuses an allowed name that resolves to a private address, so a
 # failure shows the addresses the proxy gets and what it logged
-if [ "$open" = yes ] && [ "$at01" != 200 ]; then
+if [ "$open" = yes ] && [ "$way" != 200 ]; then
   [ "$proxy_exec" = no ] || echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
-  proxy_log 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
+  proxy_log 2>&1 | grep -F 'api.github.com' | tail -n 6 | sed 's/^/INFO AT-01: proxy log: /'
 fi
 check AT-02 yes "$(refused https://example.com)"
 check AT-03 403/000 "$(c http://github.com:22/)"
@@ -92,7 +97,7 @@ check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
 # Only the lines of this agent
 logs=$(proxy_log 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
-[ "$open" = no ] || check AT-16-request yes "$(grep -q '/200 .* GET https://api.github.com/' <<< "$logs" && echo yes || echo no)"
+[ "$open" = no ] || check AT-16-request yes "$(grep -q "/$at01 .* GET https://api.github.com/" <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q '/403 .* GET https://example.com/' <<< "$logs" && echo yes || echo no)"
 
 # AT-20: a file of the agent belongs to you on the host (keep-id), so both sides
@@ -142,9 +147,9 @@ ws_src=$(podman inspect --format '{{range .Mounts}}{{if eq .Destination "/worksp
   "$SBXI_NAME.agent" 2>&1) || ws_src="inspect failed: $ws_src"
 [ ! -d "$ws_src" ] || ws_src=$(cd "$ws_src" && pwd -P)
 check AT-L2-source "$(cd "$project/mnt-workspaces" && pwd -P)" "$ws_src"
-# Seeing the base, the shadows, or the config, the agent could rewrite its
+# Seeing sbx-local/ or sbxctr.toml, the agent could rewrite its
 # own policy
-check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-base|sbx-local|sbxctr\.toml)(/|$)')"
+check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-local|sbxctr\.toml)(/|$)')"
 
 # AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
 mapfile -t gitfiles < <(agent find /workspaces/worktrees -maxdepth 4 -name .git -type f)

@@ -25,7 +25,7 @@ pub fn prog() -> &'static str {
     })
 }
 
-/// WS-07: the characters of a Compose project name
+/// WS-07: the characters of a project name
 pub fn valid_name(n: &str) -> bool {
     re!("^[a-z0-9][a-z0-9_-]{0,30}$").is_match(n)
 }
@@ -98,7 +98,7 @@ pub struct App {
     pub name: String,
     /// The lifecycle lock, while this command holds it
     pub lock: Option<Lock>,
-    /// The settings of a Compose run
+    /// The settings of a run
     pub rt: Runtime,
 }
 
@@ -211,15 +211,6 @@ impl App {
             .unwrap_or_else(|| find_key(section, key).default_value())
     }
 
-    /// True when a file sets the key, also to an empty value
-    pub fn is_set_in_file(&self, section: &str, key: &str) -> bool {
-        let id = format!("{section}.{key}");
-        [&self.project, &self.user]
-            .into_iter()
-            .flatten()
-            .any(|v| v.contains_key(&id))
-    }
-
     /// The source of the value of a key: env, project, user, or default
     pub fn origin(&self, section: &str, key: &str) -> &'static str {
         self.find(section, key).map_or("default", |(_, from)| from)
@@ -229,10 +220,6 @@ impl App {
 
     pub fn project_file(&self) -> String {
         format!("{}/sbxctr.toml", self.root)
-    }
-
-    pub fn base_dir(&self) -> String {
-        format!("{}/sbx-base", self.root)
     }
 
     pub fn local_dir(&self) -> String {
@@ -328,8 +315,8 @@ impl App {
         Ok(())
     }
 
-    /// Loads the project and runs from its root (CM-01); needs no sbx-base/, so
-    /// update can fetch a missing one, and no valid name
+    /// Loads the project and runs from its root (CM-01); needs no
+    /// valid name
     pub fn enter_project(&mut self) -> Result<()> {
         self.load_project_config()?;
         std::env::set_current_dir(&self.root).map_err(|e| {
@@ -341,63 +328,15 @@ impl App {
         })
     }
 
-    /// The base snapshot must exist (CM-02)
-    pub fn need_base(&self) -> Result<()> {
-        let base = self.base_dir();
-        for (p, ok) in [
-            (base.clone(), sys::is_dir(&base)),
-            (
-                format!("{base}/MANIFEST"),
-                sys::is_file(format!("{base}/MANIFEST")),
-            ),
-        ] {
-            if !ok {
-                return Err(fail_hint(format!("{p} missing"), self.update_base()));
-            }
-        }
-        Ok(())
-    }
-
-    /// What every project command needs: the name (WS-07) and a base snapshot
-    /// with a MANIFEST it can read (CM-02)
-    pub fn load_context(&mut self) -> Result<crate::base::Manifest> {
+    /// What every project command needs: the project with a valid name (WS-07)
+    pub fn load_context(&mut self) -> Result<()> {
         self.enter_project()?;
-        self.project_name()?;
-        self.need_base()?;
-        self.manifest()
-    }
-
-    /// The hint of a missing or old base file
-    pub fn update_base(&self) -> String {
-        format!("run '{} update --base'", prog())
+        self.project_name()
     }
 
     /// O99: the fix of a required tool that is missing
     pub fn tool_fix(&self) -> String {
         format!("install it; '{} doctor' lists the required tools", prog())
-    }
-
-    /// The path of the file that applies for base file `name` (RS-01), relative
-    /// to the root
-    pub fn find_effective(&self, name: &str) -> Option<String> {
-        ["sbx-local", "sbx-base"]
-            .into_iter()
-            .map(|d| format!("{d}/{name}"))
-            .find(|p| sys::is_file(format!("{}/{p}", self.root)))
-    }
-
-    /// The problem of a base file that `find_effective` does not find
-    pub fn missing_file(&self, name: &str) -> Message {
-        (
-            format!("{name} missing in sbx-base/ and sbx-local/"),
-            self.update_base(),
-        )
-    }
-
-    pub fn resolve(&self, name: &str) -> Result<String> {
-        Ok(self
-            .find_effective(name)
-            .ok_or_else(|| self.missing_file(name))?)
     }
 }
 

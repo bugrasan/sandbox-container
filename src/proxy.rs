@@ -308,10 +308,7 @@ impl App {
                 ),
                 None => fail_hint(
                     "the proxy image has no rules for credentials; the proxy is not changed",
-                    format!(
-                        "run '{} update --images' to get version 2.3.0 or later",
-                        prog()
-                    ),
+                    format!("run '{} update' to get version 2.3.0 or later", prog()),
                 ),
             });
         }
@@ -330,7 +327,7 @@ impl App {
                 ),
                 None => fail_hint(
                     "Squid cannot use the files of the proxy image; the proxy is not changed",
-                    format!("run '{} update --images' to get a newer image", prog()),
+                    format!("run '{} update' to get a newer image", prog()),
                 ),
             });
         }

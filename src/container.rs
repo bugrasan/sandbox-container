@@ -12,7 +12,7 @@ use crate::app::{App, prog};
 use crate::ca;
 use crate::credentials::{self, Credentials, Prepared, same_logins};
 use crate::error::{Error, Result, fail, fail_hint};
-use crate::images::{Image, Step, full_name};
+use crate::images::Image;
 use crate::isolation::{self, Isolation};
 use crate::network::{Addresses, PROXY_PORT, mac};
 use crate::pm::RELATIVE;
@@ -594,41 +594,18 @@ impl App {
 
     // --- images ---
 
-    pub fn build_image(&self, i: &Image, pull: bool) -> Result<()> {
-        let mut c = podman(["build", "--tag", &i.image, "--file", &i.dockerfile]);
-        if pull {
-            c.arg("--pull=always");
-        }
-        if i.name == AGENT {
-            c.args(["--build-arg=AGENT_UID=1000", "--build-arg=AGENT_GID=1000"]);
-            // O33: BASE_IMAGE only when set
-            if let Some(b) = self.get(AGENT, "base_image") {
-                c.arg(format!("--build-arg=BASE_IMAGE={}", full_name(&b)));
-            }
-        }
-        c.arg(&i.context);
-        sys::must(c)
-    }
-
     pub fn pull_image(&self, image: &str) -> Result<()> {
         sys::must(podman(["pull", "--", image]))
     }
 
-    /// Builds or pulls an image as its pull policy says (IM-03), and returns its ID
-    pub fn ready_image(&self, i: &Image, build: bool) -> Result<String> {
-        let here = image_id(&i.image)?;
-        if i.step == Step::Build {
-            if build || i.pull == "build" || here.is_none() {
-                self.build_image(i, false)?;
-            }
-        } else {
-            let old = match pull_age(&i.pull) {
-                Some(age) => !pulled_since(&i.image, age)?,
-                None => i.pull == "always",
-            };
-            if (here.is_none() && i.pull != "never") || old {
-                self.pull_image(&i.image)?;
-            }
+    /// Pulls an image as its pull policy says (IM-03), and returns its ID
+    pub fn ready_image(&self, i: &Image) -> Result<String> {
+        let old = match pull_age(&i.pull) {
+            Some(age) => !pulled_since(&i.image, age)?,
+            None => i.pull == "always",
+        };
+        if old || (i.pull != "never" && image_id(&i.image)?.is_none()) {
+            self.pull_image(&i.image)?;
         }
         image_id(&i.image)?.ok_or_else(|| {
             fail_hint(
@@ -1029,19 +1006,14 @@ impl App {
 
     // --- commands ---
 
-    pub fn containers_up(
-        &mut self,
-        build: bool,
-        files: &ProxyFiles,
-        c: &Credentials,
-    ) -> Result<()> {
+    pub fn containers_up(&mut self, files: &ProxyFiles, c: &Credentials) -> Result<()> {
         let shared = self.is_shared();
         if shared {
             self.offer_shared_image()?;
         }
-        // both images first, so that a failed build or pull changes nothing
-        let proxy = self.ready_image(self.image_of(PROXY), build)?;
-        let agent = self.ready_image(self.image_of(AGENT), build)?;
+        // both images first, so that a failed pull changes nothing
+        let proxy = self.ready_image(self.image_of(PROXY))?;
+        let agent = self.ready_image(self.image_of(AGENT))?;
         let mut proxy = self.proxy_spec(self.proxy_owner(), proxy, files, c)?;
         let allowed = self.rt.allow_proxy_restart;
         let renew = !shared || allowed || self.ask_renewal(&proxy, files)?;
@@ -1332,7 +1304,7 @@ impl App {
                 let args = ["inspect", "--type=container", "--format={{.Image}}", &name];
                 podman_out(args, &what)?.trim().to_string()
             }
-            None => self.ready_image(self.image_of(PROXY), false)?,
+            None => self.ready_image(self.image_of(PROXY))?,
         };
         let mut spec = self.proxy_spec(owner.clone(), image, files, c)?;
         spec.by_id = kept.is_some();
@@ -1649,7 +1621,7 @@ mod tests {
         assert_eq!(pull_age("weekly"), Some(604_800));
         assert_eq!(pull_age("every_1d2h30m"), Some(95_400));
         assert_eq!(pull_age("every_500ms"), Some(0));
-        for p in ["always", "missing", "never", "build"] {
+        for p in ["always", "missing", "never"] {
             assert_eq!(pull_age(p), None, "{p}");
         }
     }

@@ -103,19 +103,8 @@ refused() {
   run -0 "$SCRIPT" init --here --name new </dev/null
   grep -q ^SBX_AGENT_IMAGE sbx-local/IMAGES.lock
   run ! grep ^SBX_PROXY_IMAGE sbx-local/IMAGES.lock
-  run -1 --separate-stderr "$SCRIPT" update --images
+  run -1 --separate-stderr "$SCRIPT" update
   [[ $stderr == *'error: SBX_PROXY_IMAGE cannot change the shared proxy'* ]]
-}
-
-@test "the shared proxy is not built, also not with the user file" {
-  mkdir -p img && echo FROM x >img/Dockerfile
-  write_proj '[proxy]' 'build = "img"'
-  refused "build in [proxy] of $PROJFILE cannot change the shared proxy" \
-    "set mode = \"dedicated\" in [proxy] of $PROJFILE, or use an image"
-  write_proj
-  write_conf '[proxy]' "build = \"$DEMO/img\""
-  refused "build in [proxy] of $CONF is not possible for the shared proxy" \
-    "remove it, or set mode = \"dedicated\" in [proxy] of $PROJFILE"
 }
 
 # --- start, connect, and end ---
@@ -433,14 +422,14 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
 
 @test "up without a terminal names a newer image, and goes on with the one here" {
   export STUB_DIGEST_SALT=new STUB_CREATED="$(printf '%s' "${IMAGE}new" | sha256sum | sed 's/ .*//; s/^/sha256:/')=2027-01-02T00:00:00Z"
-  run "$SCRIPT" update --images --dry-run
+  run "$SCRIPT" update --dry-run
   [[ $output == *"proxy Outdated $IMAGE (2027-01-02); shared by all projects"* ]] || { echo "$output" >&2; return 1; }
   : >"$STUB_LOG"
   run -0 --separate-stderr "$SCRIPT" up
   # without the date, which would be one more request
   [[ $output == *"proxy Outdated $IMAGE"* ]] || { echo "$output" >&2; return 1; }
   log_lacks 'podman manifest'
-  [[ $output == *"run 'sbxctr.sh update --images'"* ]]
+  [[ $output == *"run 'sbxctr.sh update'"* ]]
   log_lacks 'podman pull'
   [ "$(containers running)" = "demo.agent $SHARED" ]
   # while it runs, up does not ask the registry
@@ -484,7 +473,7 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   chmod +x "$TMP/stubs/systemctl"
   run -0 --separate-stderr "$SCRIPT" up
   [ -z "$stderr" ]
-  run --separate-stderr "$SCRIPT" update --images
+  run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 1 ]
   [[ $stderr == *'error: cannot start the socket of podman: Failed to connect to bus'* ]]
   mv "$TMP/systemctl" "$TMP/stubs/systemctl"
@@ -508,26 +497,21 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
 
 @test "update pulls a newer image of the shared proxy, and writes no lock for it" {
   # the lock of the agent is up to date only without the salt
-  "$SCRIPT" update --images --yes
+  "$SCRIPT" update --yes
   run ! grep ^SBX_PROXY_IMAGE sbx-local/IMAGES.lock
   grep -q ^SBX_AGENT_IMAGE sbx-local/IMAGES.lock
-  run -0 "$SCRIPT" update --images
+  run -0 "$SCRIPT" update
   [[ $output == *'proxy Up to date shared by all projects'* ]] || { echo "$output" >&2; return 1; }
 
   export STUB_DIGEST_SALT=new
-  run "$SCRIPT" update --images --dry-run
+  run "$SCRIPT" update --dry-run
   [[ $output == *"proxy Outdated $IMAGE; shared by all projects"* ]] || { echo "$output" >&2; return 1; }
   [[ $output == *'makes the shared proxy new'* ]]
   log_lacks 'podman pull'
-  run -0 "$SCRIPT" update --images --yes
+  run -0 "$SCRIPT" update --yes
   [[ $output == *"proxy Pulled $IMAGE"* ]]
   log_has "podman pull -- $IMAGE"
-  # also --rebuild asks before it pulls: here, nothing has checked the image
-  export STUB_DIGEST_SALT=newer
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  log_lacks "podman pull -- $IMAGE"
-  STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update --images
+  STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update
   [[ $output == *'cannot check the images: no route; nothing was changed'* ]]
 }
 
@@ -577,21 +561,6 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(asked)" = 2 ]
   "$SCRIPT" down
   [ ! -e "$STUB_LOG.ctr/vol.$VOLUME_NAME" ]
-}
-
-@test "update --rebuild asks for the secret only when the shared proxy ends with the project" {
-  credentials
-  "$SCRIPT" up
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  # before down, and in up
-  [ "$(asked)" = 2 ]
-  second
-  "$SCRIPT" up
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  [ "$(asked)" = 0 ]
-  run ! grep -E "^podman (create|stop|start|restart|rm) .*$SHARED( |\$)" "$STUB_LOG"
 }
 
 @test "a new secret reaches the shared proxy without an interruption" {

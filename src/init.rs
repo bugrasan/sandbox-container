@@ -3,10 +3,10 @@
 use std::process::Command;
 
 use crate::app::{App, NAME_HINT, prog, suggest_name, valid_name};
-use crate::base::{check_source, fetch, git_tail, ref_problem, repo_problem};
 use crate::cli::InitArgs;
-use crate::config::{Values, find_key, project_template};
+use crate::config::{Values, project_template};
 use crate::error::{Error, Result, fail, fail_hint, reason, usage, usage_hint};
+use crate::fetch::git_tail;
 use crate::images::LOCK_FILE;
 use crate::sys::{self, re, real, sh_word};
 use crate::ui::{Kind, errln, out};
@@ -22,7 +22,6 @@ struct Plan {
     /// Set once the repo folder exists (O72)
     working_dir: String,
     clone_failed: bool,
-    fetch_failed: bool,
     failed: bool,
 }
 
@@ -145,13 +144,6 @@ impl Plan {
         if sys::is_dir(format!("{d}/.hidden")) {
             return Err(fail(format!("{d}/.hidden exists and is a folder")));
         }
-        // the swap of the fetch would remove an sbx-base/ without MANIFEST
-        if sys::exists(format!("{d}/sbx-base")) && !sys::is_file(format!("{d}/sbx-base/MANIFEST")) {
-            return Err(fail_hint(
-                format!("{d}/sbx-base exists without MANIFEST"),
-                "move it away first",
-            ));
-        }
         Ok(())
     }
 
@@ -163,10 +155,6 @@ impl Plan {
         let mut t = String::from("\nNext steps:\n");
         if sys::cwd() != real(&self.dir) {
             t += &format!("  cd {}\n", sh_word(&self.dir));
-        }
-        // HN-03, HN-05: a failed fetch puts its next step first
-        if self.fetch_failed {
-            t += &format!("  # fix base_repo or base_ref in sbxctr.toml, then:\n  {run} update\n");
         }
         if self.working_dir.is_empty() {
             let (title, url, dir) = if self.clone_failed {
@@ -205,24 +193,6 @@ fn edit_name(prompt: &str, derived: &str) -> Result<String> {
 }
 
 impl App {
-    /// The base of the new project (V7-14): option, then env, then the user file,
-    /// then the default. The second value is what init writes uncommented: an
-    /// option, or a valid env value other than the default, so later commands use
-    /// the same base
-    fn init_base(&self, key: &str, option: &Option<String>) -> (String, Option<String>) {
-        if let Some(v) = option.as_ref().filter(|v| !v.is_empty()) {
-            return (v.clone(), Some(v.clone()));
-        }
-        let v = self.setting("project", key);
-        let k = find_key("project", key);
-        let valid = || match key {
-            "base_repo" => repo_problem(&v, key).is_none(),
-            _ => ref_problem(&v, key).is_none(),
-        };
-        let write = k.env_value().is_some() && v != k.default_value() && valid();
-        (v.clone(), write.then_some(v))
-    }
-
     /// Sets the folder and the name for --here, --dir, or <code_dir>/<name>
     fn init_target(&mut self, a: &InitArgs, p: &mut Plan) -> Result<()> {
         if a.here {
@@ -339,49 +309,23 @@ impl App {
         Ok(())
     }
 
-    /// Fetches sbx-base/ (SY-06), a slow step (OUT-03). An invalid value from env
-    /// or the user file fails here, as the options were checked before any change
-    fn init_fetch(&mut self, p: &mut Plan, repo: &str, reference: &str) -> Result<()> {
-        self.ui
-            .working("sbx-base/", "Fetching", &format!("{repo} at {reference}"));
-        let done = check_source(&p.dir, repo, reference, ["base_repo", "base_ref"])
-            .and_then(|src| fetch(&p.dir, &src))
-            .and_then(|snapshot| snapshot.install(&p.dir));
-        match done {
-            Ok(m) => self.ui.ok("sbx-base/", "Fetched", &m.version),
-            Err(Error::Fail { msg, hint, detail }) => {
-                let hint = hint.unwrap_or_else(|| self.ui.default_hint());
-                p.fetch_failed = true;
-                self.init_fail(p, "sbx-base/", &msg, &hint, &detail);
-            }
-            Err(e) => return Err(e),
-        }
-        Ok(())
-    }
-
-    /// IN-A1: writes sbx-local/IMAGES.lock for the fetched sbx-base/, a slow step
-    /// (OUT-03). A wrong setup is a failed step as well (IN-A2): the hint names its
+    /// IN-A1: writes sbx-local/IMAGES.lock, a slow step (OUT-03). A wrong setup is a failed step as well (IN-A2): the hint names its
     /// fix, if any, and the command to repeat. A lock that exists stays
     fn init_lock(&mut self, p: &mut Plan) -> Result<()> {
         if sys::resolves(format!("{}/{LOCK_FILE}", p.dir)) {
             self.ui.ok(LOCK_FILE, "Exists", "");
             return Ok(());
         }
-        self.ui.working(
-            LOCK_FILE,
-            "Checking",
-            "the registry for the images of sbx-base/",
-        );
-        let done = self
-            .check_images(&self.base_dir(), "")
-            .and_then(|c| match &c.error {
-                Some(e) => Err(fail(e.clone())),
-                None => c.write_lock(&self.root, ""),
-            });
+        self.ui
+            .working(LOCK_FILE, "Checking", "the registry for the images");
+        let done = self.check_images().and_then(|c| match &c.error {
+            Some(e) => Err(fail(e.clone())),
+            None => c.write_lock(&self.root),
+        });
         match done {
             Ok(()) => self.ui.ok(LOCK_FILE, "Created", ""),
             Err(Error::Fail { msg, hint, .. }) => {
-                let mut fix = format!("run '{} update --images'", prog());
+                let mut fix = format!("run '{} update'", prog());
                 if sys::cwd() != p.dir {
                     fix += &format!(" in {}", p.dir);
                 }
@@ -400,19 +344,6 @@ impl App {
             name: a.name.clone().unwrap_or_default(),
             ..Plan::default()
         };
-        // V7-14: the base options are checked as SY-01 and SY-02 before any change
-        let problem = a
-            .base_repo
-            .as_ref()
-            .and_then(|v| repo_problem(v, "--base-repo"));
-        let problem = problem.or_else(|| {
-            a.base_ref
-                .as_ref()
-                .and_then(|v| ref_problem(v, "--base-ref"))
-        });
-        if let Some((msg, hint)) = problem {
-            return Err(usage_hint(msg, hint));
-        }
         let given = a.repo.clone().filter(|r| !r.is_empty());
         match given {
             Some(r) => p.set_repo(r)?,
@@ -423,12 +354,10 @@ impl App {
         if !a.interactive && !a.here && p.name.is_empty() && no_dir {
             p.derive_name()?;
         }
-        // V7-14: a project file above the current folder is never read, so the base
-        // of a new project never comes from another project
+        // V7-14: a project file above the current folder is never read, so a new
+        // project gets no settings of another one
         self.project = Some(Values::new());
         self.load_config()?;
-        let (base_repo, write_repo) = self.init_base("base_repo", &a.base_repo);
-        let (base_ref, write_ref) = self.init_base("base_ref", &a.base_ref);
         if a.interactive && !a.here && p.repo.is_empty() {
             let r = self.ui.ask("Repository (git URL or path): ")?;
             if r.is_empty() {
@@ -448,30 +377,27 @@ impl App {
             &[
                 "mnt-home/",
                 "mnt-workspaces/worktrees/",
-                "sbx-local/SHADOWS",
+                "sbx-local/",
                 ".hidden",
                 "sbxctr.toml",
                 LOCK_FILE,
                 &clone_object,
-                "sbx-base/",
                 "git",
             ],
             &[
-                "Created", "Exists", "Skipped", "Cloning", "Cloned", "Fetching", "Fetched",
-                "Checking", "Outdated", "Error",
+                "Created", "Exists", "Skipped", "Cloning", "Cloned", "Checking", "Outdated",
+                "Error",
             ],
         );
-        // OUT-05: the label lines; --interactive adds what it will clone and fetch
+        // OUT-05: the label lines; --interactive adds what it will clone
         let clone = match p.repo.as_str() {
             "" => "none (no --repo)".to_string(),
             r => format!("{r} into {clone_object}"),
         };
-        let base = format!("{base_repo} at {base_ref}");
         let labels = [
             ("Project folder", p.dir.as_str()),
             ("Project name", &p.name),
             ("Clone", &clone),
-            ("Base", &base),
         ];
         self.ui
             .labels(if a.interactive { &labels } else { &labels[..2] });
@@ -497,7 +423,7 @@ impl App {
 
         // steps 1 and 2 of V7-14: one status line per item
         let dir = p.dir.clone();
-        for item in ["mnt-home", "mnt-workspaces/worktrees"] {
+        for item in ["mnt-home", "mnt-workspaces/worktrees", "sbx-local"] {
             let path = format!("{dir}/{item}");
             let object = format!("{item}/");
             if sys::is_dir(&path) {
@@ -506,27 +432,19 @@ impl App {
                 self.init_item(&p, &object, || std::fs::create_dir_all(path))?;
             }
         }
-        for (item, text) in [
-            ("sbx-local/SHADOWS", "# sbxctr shadows\n"),
-            (".hidden", "mnt-home\nsbx-base\nsbx-keep\nsbx-local\n"),
-        ] {
-            let path = format!("{dir}/{item}");
-            if sys::resolves(&path) {
-                self.ui.ok(item, "Exists", "");
-            } else {
-                self.init_item(&p, item, || {
-                    std::fs::create_dir_all(sys::parent(&path))?;
-                    std::fs::write(&path, text)
-                })?;
-            }
+        let hidden = format!("{dir}/.hidden");
+        if sys::resolves(&hidden) {
+            self.ui.ok(".hidden", "Exists", "");
+        } else {
+            self.init_item(&p, ".hidden", || {
+                std::fs::write(&hidden, "mnt-home\nsbx-keep\nsbx-local\n")
+            })?;
         }
         self.init_clone(&mut p)?;
         // step 4 comes after the clone (O85): an interrupted clone leaves no
         // sbxctr.toml, so init --here can run again
         let mut values = Values::from([("project.name".to_string(), p.name.clone())]);
         let active = [
-            ("project.base_repo", write_repo),
-            ("project.base_ref", write_ref),
             (
                 "project.relative_worktrees",
                 a.no_relative_worktrees.then(|| "off".into()),
@@ -545,18 +463,9 @@ impl App {
         self.init_item(&p, "sbxctr.toml", || {
             std::fs::write(format!("{dir}/sbxctr.toml"), text)
         })?;
-        // step 5: the fetch, or the version of the snapshot that is kept
-        self.root = dir.clone();
-        if sys::is_file(format!("{dir}/sbx-base/MANIFEST")) {
-            let v = self.read_manifest().map(|m| m.version).unwrap_or_default();
-            self.ui.ok("sbx-base/", "Exists", &v);
-        } else {
-            self.init_fetch(&mut p, &base_repo, &base_ref)?;
-            // IN-A3: only for a new base, as containers may exist for a kept one
-            if !p.fetch_failed {
-                self.init_lock(&mut p)?;
-            }
-        }
+        // step 5: the lock of the images
+        self.root = dir;
+        self.init_lock(&mut p)?;
         self.ui.cut_hint();
         out(&p.next_steps());
         if p.failed {

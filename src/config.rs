@@ -7,9 +7,9 @@ use std::ops::Range;
 use toml_edit::{Document, Item, TableLike, Value};
 use toml_writer::{ToTomlValue, TomlStringBuilder};
 
-use crate::sys::{self, VERSION, env, home};
+use crate::sys::{self, env, home};
 
-pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
+pub const DEFAULT_REPO: &str = "bugrasan/sandbox-container";
 /// S13.1: [user] only in the user file, the others in both files
 pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "proxy.credentials"];
 
@@ -72,12 +72,11 @@ const fn key(
     }
 }
 
-const IMAGE: &str = "image name of the service (Compose image)";
-const BUILD: &str = "folder with a Dockerfile; set, the service is built (Compose build)";
+const IMAGE: &str = "image of the service";
 const ISOLATION: &str = "what separates the service from the host: container, gvisor (needs runsc), or microvm (needs krun and KVM); the last two on Linux only";
 const VM_MEMORY: &str = "MiB of memory of the microVM, with isolation = \"microvm\"";
 const VM_CPUS: &str = "CPUs of the microVM, with isolation = \"microvm\"";
-const PULL: &str = "Compose pull policy: always, never, missing, build, daily, weekly, every_<d>";
+const PULL: &str = "when up pulls the image: always, never, missing, daily, weekly, every_<d>";
 
 /// The key table (S13.2) in table order; a key of several sections has one row
 /// per section
@@ -125,27 +124,6 @@ pub const KEYS: &[Key] = {
             "project",
             "podman",
             "container runtime for top-level commands: podman or docker",
-        ),
-        key(
-            "base_repo",
-            Both,
-            "project",
-            DEFAULT_BASE_REPO,
-            "Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path",
-        ),
-        key(
-            "base_ref",
-            Both,
-            "project",
-            "",
-            "branch, tag, or full commit hash of base_repo",
-        ),
-        key(
-            "stale_shadow",
-            Both,
-            "project",
-            "refuse",
-            "up with a stale shadow: refuse or warn",
         ),
         key(
             "relative_worktrees",
@@ -197,13 +175,6 @@ pub const KEYS: &[Key] = {
             "git author email when git_author is app",
         ),
         key(
-            "base_image",
-            Both,
-            "agent",
-            "",
-            "base image for building the agent (empty: the Dockerfile default)",
-        ),
-        key(
             "image",
             Both,
             "agent",
@@ -230,8 +201,6 @@ pub const KEYS: &[Key] = {
         key("isolation", Both, "proxy", "container", ISOLATION),
         key("vm_memory", Both, "proxy", "512", VM_MEMORY),
         key("vm_cpus", Both, "proxy", "1", VM_CPUS),
-        key("build", Both, "agent", "", BUILD),
-        key("build", Both, "proxy", "", BUILD),
         key("pull_policy", Both, "agent", "missing", PULL),
         key("pull_policy", Both, "proxy", "missing", PULL),
         key(
@@ -287,8 +256,8 @@ pub const KEYS: &[Key] = {
             "repo",
             User,
             "proxy.credentials",
-            DEFAULT_BASE_REPO,
-            "Git repo with the files of 'cred install', in the forms of base_repo",
+            DEFAULT_REPO,
+            "Git repo with the files of 'cred install': <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path",
         ),
         key(
             "branch",
@@ -303,11 +272,7 @@ pub const KEYS: &[Key] = {
 impl Key {
     /// The default as `config keys` shows it
     pub fn default_text(&self) -> String {
-        if self.name == "base_ref" {
-            sys::release_tag(&VERSION)
-        } else {
-            self.default.into()
-        }
+        self.default.into()
     }
 
     /// The default as a value: empty when it is only described, a path without ~
@@ -360,8 +325,9 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" | "mode" | "isolation" | "vm_memory"
-            | "vm_cpus" => Some(format!("SBXCTR_{sec}_{name}")),
+            "pull_policy" | "working_dir" | "mode" | "isolation" | "vm_memory" | "vm_cpus" => {
+                Some(format!("SBXCTR_{sec}_{name}"))
+            }
             "folder" | "age_file" | "age_identity" | "repo" | "branch" => {
                 Some(format!("SBXCTR_CREDENTIALS_{name}"))
             }
@@ -855,7 +821,7 @@ mod tests {
 [project]
 bogus = 1
 runtime = 1.5
-"base_ref" = ["x"]
+"relative_worktrees" = ["x"]
 image = "i"
 [nope]
 a = 1

@@ -5,17 +5,14 @@ Each command also works at top level: {prog} up, {prog} ps, ...
 The top-level form follows the runtime key (podman or docker).
 
 Commands:
-  build          build the local images
   up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Options:
-  --build        up: build the images first
   --allow-proxy-restart
                  up: make the shared proxy new although others use it
   --allow-proxy-pull

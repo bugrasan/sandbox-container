@@ -65,8 +65,7 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  "$SBXCTR" init --here --name "$NAME" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  "$SBXCTR" init --here --name "$NAME" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
   # it names the published images, so up would warn about those of the tests
   rm -f sbx-local/IMAGES.lock
@@ -76,8 +75,6 @@ teardown_file() {
   podman rmi "$PROXY_IMAGE" "$PROXY_IMAGE-base" >/dev/null || true
   # only the own build; setup_file has unset SBX_AGENT_IMAGE
   [ "$AGENT_IMAGE" != "localhost/$NAME-agent:test" ] || podman rmi "$AGENT_IMAGE" >/dev/null || true
-  # sbx-base/ is read-only, which would keep bats from removing it
-  chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
 setup() {
@@ -106,7 +103,6 @@ teardown() {
   podman logs "$P.proxy" 2>&1 | tail -n 20 || true
   podman rm -f -t 0 "$P.stub" >/dev/null || true
   "$SBXCTR" down --now >/dev/null 2>&1 || podman rm -f -t 0 "$P.agent" "$P.proxy" >/dev/null || true
-  chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
 # give <secret>: writes the age file
@@ -183,10 +179,9 @@ login() {
   [ "$(logins /up)" = '["Authorization", "Bearer api-secret"]' ]
   run -0 agent gh auth token
   [ "$output" = sbxctr-dummy ]
-  # no other program stands between them: nothing of the former broker is left
+  # no other program stands between them
   [ "$(agent sh -c 'command -v gh')" = /usr/bin/gh ]
   run ! agent git config --get-all credential.helper
-  run ! agent sh -c 'env | grep -i broker'
 }
 
 # status <url>: of the answer; the proxy gives its 403 as the server

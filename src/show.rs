@@ -65,47 +65,6 @@ impl App {
         Ok(())
     }
 
-    /// CM-08: one line per base file with the file that applies and its state,
-    /// then the base version; reads only, so a broken snapshot shows less
-    fn show_base_files(&mut self) -> Result<()> {
-        let s = self.read_shadows()?;
-        let mut rows = Vec::new();
-        for f in self.base_files() {
-            let (dir, mark) = if !sys::is_file(format!("{}/{f}", self.local_dir())) {
-                ("sbx-base", "")
-            } else if !s.has(&f) {
-                ("sbx-local", "   [override, untracked]")
-            } else if self.is_stale(&s, &f, &self.base_dir())? {
-                ("sbx-local", "   [shadow, stale]")
-            } else {
-                ("sbx-local", "   [shadow]")
-            };
-            rows.push((format!("{f}:"), format!("{dir}/{f}"), mark));
-        }
-        let mut w = rows
-            .iter()
-            .map(|r| r.0.chars().count() + 1)
-            .max()
-            .unwrap_or(0)
-            .max(13);
-        if let Ok(m) = self.read_manifest() {
-            let commit = m.commit.get(..7).unwrap_or(&m.commit);
-            rows.push((
-                "base:".into(),
-                format!("{} ({}, {commit})", m.version, m.source),
-                "",
-            ));
-        }
-        // OUT-12: a long file name leaves 40 columns for its value and mark
-        if self.ui.tty() {
-            w = w.min(self.ui.columns().saturating_sub(40));
-        }
-        for (label, value, mark) in rows {
-            self.ui.show(w, &label, &value, mark);
-        }
-        Ok(())
-    }
-
     pub fn config_show(&mut self, a: &ScopeArgs) -> Result<()> {
         let user = config::user_config_path();
         if a.user {
@@ -127,7 +86,6 @@ impl App {
             if self.find_root_quiet() {
                 let f = self.project_file();
                 self.ui.show(13, "project:", &f, "");
-                self.show_base_files()?;
             } else {
                 self.ui.show(13, "project:", "(none)", "");
             }

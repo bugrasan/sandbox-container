@@ -83,8 +83,6 @@ teardown() {
   if [ -n "${UP:-}" ]; then
     (cd "$BATS_TEST_TMPDIR/project" && "$SBXCTR" down --now) >/dev/null 2>&1 ||
       podman rm -f -t 0 "$UP.agent" "$UP.proxy" >/dev/null || true
-    # sbx-base/ is read-only, which would keep bats from removing it
-    chmod -R u+rwx "$BATS_TEST_TMPDIR"
   fi
 }
 
@@ -243,8 +241,7 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   mkdir "$dir"
   cd "$dir"
   # init also locks the images, which this test does not use: only that may fail
-  "$SBXCTR" init --here --name "$UP" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  "$SBXCTR" init --here --name "$UP" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
   printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\n' \
     "$UP" "$PYTHON_IMAGE" "$PROXY_IMAGE" >sbxctr.toml

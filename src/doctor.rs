@@ -84,50 +84,6 @@ impl App {
         );
     }
 
-    /// Bash runs acceptance.sh of the base for the command test, and only that;
-    /// macOS ships Bash 3.2, which lacks its mapfile
-    fn check_bash(&mut self) {
-        if !sys::has("bash") {
-            return self.skipped("bash");
-        }
-        let v = sys::tool_version("bash");
-        let v: String = v.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
-        if version_ge(&v, "4") {
-            return self.ui.ok("bash", "OK", &v);
-        }
-        let details = format!("{} (the command test needs 4 or later)", known(&v));
-        self.ui.line(
-            Kind::Warn,
-            "bash",
-            "Outdated",
-            &details,
-            &install_fix("bash 4 or later"),
-        );
-    }
-
-    /// The GNU find that acceptance.sh of the base needs for the command test; the
-    /// tools of Homebrew count (MAC-02). Untested on macOS (MAC-06)
-    fn check_gnu_find(&mut self) -> Result<()> {
-        let mut c = Command::new("find");
-        c.args(["/", "-maxdepth", "0", "-printf", ""]);
-        if let Some(path) = sys::gnu_path() {
-            c.env("PATH", path);
-        }
-        if sys::capture(c)?.code == 0 {
-            self.ui.ok("GNU tools", "OK", "find -printf");
-        } else {
-            let details = "find -printf, for the command test";
-            self.ui.line(
-                Kind::Warn,
-                "GNU tools",
-                "Missing",
-                details,
-                "install findutils with Homebrew",
-            );
-        }
-        Ok(())
-    }
-
     /// timeout of GNU coreutils 9: another one warns; the bats tests need it, as
     /// uutils 0.10 timeout 0 does not forward TERM (docs/tech-debt.md, TD-10)
     fn check_timeout(&mut self) -> Result<()> {
@@ -274,10 +230,6 @@ impl App {
             self.check_linux();
         }
         self.ui.text("optional");
-        self.check_bash();
-        if sys::is_mac() {
-            self.check_gnu_find()?;
-        }
         if !credentials {
             self.check_optional("age")?;
         }

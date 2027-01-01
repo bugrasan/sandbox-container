@@ -221,7 +221,6 @@ state() {
   [ "$(c all "default macos")" = "$DEF $MAC" ]
   [ "$(c sbxctr-init default)" = linux-amd64:unit ]
   [ "$(c live/keep all)" = "linux-amd64:podman linux-arm64:podman" ]
-  [ "$(c e2e all)" = "$L4" ]
   [ "$(c "sbxctr live/keep" default)" = "$DEF" ]
 }
 
@@ -249,7 +248,7 @@ state() {
 run_select() {
   local words=$1
   shift
-  printf '%s\n' src/sbxctr.bats tests/sbxctr.bats tests/broker.bats tests/live/keep.bats \
+  printf '%s\n' src/sbxctr.bats tests/sbxctr.bats tests/sbxctr-ca.bats tests/live/keep.bats \
     >"$BATS_TEST_TMPDIR/files"
   printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/changed"
   run bash "$SELECT" "$words" "$BATS_TEST_TMPDIR/files" "$BATS_TEST_TMPDIR/changed"
@@ -260,19 +259,16 @@ run_select() {
   for words in "" all "sbxctr all"; do
     run_select "$words" src/config.rs docs/x.md
     [ "$status" -eq 0 ]
-    [ "$output" = $'tests=all\nleft_out=broker gh-test' ]
+    [ "$output" = $'tests=all\nleft_out=gh-test' ]
   done
 }
 
 @test "select: a change of what a file checks brings it back" {
   left() { run_select all "$1"; out_val left_out; }
-  [ "$(left docs/x.md)" = "broker ci-scripts gh-test" ]
-  [ "$(left images/broker/Dockerfile)" = "" ]
-  [ "$(left images/proxy/squid.conf)" = broker ]
-  [ "$(left tests/mock-github-api.py)" = "ci-scripts gh-test" ]
-  [ "$(left .github/workflows/gh-test.yaml)" = broker ]
+  [ "$(left docs/x.md)" = "ci-scripts gh-test" ]
+  [ "$(left images/proxy/squid.conf)" = "" ]
+  [ "$(left .github/workflows/gh-test.yaml)" = "" ]
   [ "$(left .github/scripts/gh-test-install.sh)" = "" ]
-  [ "$(left sbx-base/acceptance.sh)" = "broker gh-test" ]
   [ "$(left tests/deps.tsv)" = ci-scripts ]
 }
 
@@ -282,10 +278,10 @@ run_select() {
   [ "$output" = $'tests=all\nleft_out=' ]
 }
 
-@test "select: chosen files and e2e, once each, and nothing is left out" {
-  run_select "live/keep e2e broker live/keep" docs/x.md
+@test "select: chosen files, once each, and nothing is left out" {
+  run_select "live/keep sbxctr-ca live/keep" docs/x.md
   [ "$status" -eq 0 ]
-  [ "$output" = $'tests=live/keep e2e broker\nleft_out=' ]
+  [ "$output" = $'tests=live/keep sbxctr-ca\nleft_out=' ]
 }
 
 @test "select: an unknown file is an error, and the message is safe" {
@@ -295,7 +291,7 @@ run_select() {
     [ "$status" -eq 2 ] || { echo "accepted: $w" >&2; return 1; }
   done
   run_select '$(x)|`' docs/x.md
-  [[ $output == "gh-test-select.sh: unknown tests 'x'; use all, e2e, or files of tests/"* ]]
+  [[ $output == "gh-test-select.sh: unknown tests 'x'; use all, or files of tests/"* ]]
 }
 
 # --- gh-test-report.sh -----------------------------------------------
@@ -524,9 +520,9 @@ collect() {
 
 @test "report: a full run names the files that it left out" {
   make_cell linux-amd64-unit pass
-  run_report linux-amd64:unit --left-out "broker gh-test"
+  run_report linux-amd64:unit --left-out "ci-scripts gh-test"
   [ "${lines[0]}" = "<!-- gh-test-report -->" ]
-  [[ $output == *'Left out, as the PR does not change what they check: `broker gh-test`'* ]]
+  [[ $output == *'Left out, as the PR does not change what they check: `ci-scripts gh-test`'* ]]
   run_report linux-amd64:unit
   [[ $output != *"Left out"* ]]
 }
@@ -729,12 +725,33 @@ meta_val() {
   grep -q '^gh-test: bats timed out after ' "$BATS_TEST_TMPDIR/out/bats.tap"
 }
 
+# cell_program [line]...: writes the program that the workflow builds, with these lines
+cell_program() {
+  local dir=$BATS_TEST_TMPDIR/src/target/bats
+  mkdir -p "$dir"
+  printf '%s\n' '#!/usr/bin/env bash' "$@" >"$dir/sbxctr"
+  chmod +x "$dir/sbxctr"
+}
+
+# live_files <name>...: files of src/tests/live
+live_files() {
+  local f
+  mkdir -p "$BATS_TEST_TMPDIR/src/tests/live"
+  for f in "$@"; do : >"$BATS_TEST_TMPDIR/src/tests/live/$f.bats"; done
+}
+
+# podman_stub [line]...: logs each call in $BATS_TEST_TMPDIR/podman.log
+podman_stub() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >>'$BATS_TEST_TMPDIR/podman.log'" "$@" \
+    >"$BATS_TEST_TMPDIR/bin/podman"
+  chmod +x "$BATS_TEST_TMPDIR/bin/podman"
+}
+
 @test "run: an e2e step over the run budget is killed and the cell fails" {
-  local src=$BATS_TEST_TMPDIR/src
-  mkdir -p "$src"
-  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$src/sbxctr.sh"
-  chmod +x "$src/sbxctr.sh"
-  GH_TEST_RUN_SECONDS=3 run_cell podman 'printf "1..1\nok 1 a\n"'
+  cell_program
+  live_files keep
+  GH_TEST_RUN_SECONDS=3 run_cell podman 'exec sleep 60'
   [ "$status" -eq 1 ]
   [ "$(meta_val status)" = fail ]
   [ "$(meta_val bats)" = skipped ]
@@ -753,32 +770,68 @@ meta_val() {
   [ ! -e "$BATS_TEST_TMPDIR/out/e2e.log" ]
 }
 
-@test "run: an e2e cell runs only the live tests of bats and has kind e2e" {
-  local src=$BATS_TEST_TMPDIR/src
-  mkdir -p "$src"
-  printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/sbxctr.sh"
-  chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 0'
+@test "run: a podman cell runs the live tests with the built program, and a failure fails the cell" {
+  cell_program
+  live_files ca keep
+  GH_TEST_BATS_JOBS=3 run_cell podman 'echo "$SBXCTR_BIN"; echo "not ok 1 live"; exit 1'
+  [ "$status" -eq 1 ]
   [ "$(meta_val kind)" = e2e ]
   [ "$(meta_val bats)" = skipped ]
   [ "$(meta_val tests)" = 0 ]
-  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+  [ "$(meta_val e2e)" = fail ]
+  local live=$BATS_TEST_TMPDIR/src/tests/live
+  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 --timing $live/ca.bats $live/keep.bats" ]
   [ ! -e "$BATS_TEST_TMPDIR/out/bats.tap" ]
-  grep -q '^+ .*sbxctr.sh init ' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
+  grep -qx "$BATS_TEST_TMPDIR/src/target/bats/sbxctr" "$BATS_TEST_TMPDIR/out/e2e.log"
 }
 
-@test "run: with a Cargo.toml an e2e cell runs the built binary, and a missing one is an error" {
-  local src=$BATS_TEST_TMPDIR/src
-  mkdir -p "$src/target/release"
-  : >"$src/Cargo.toml"
+@test "run: a missing program, or no live test, is an error of an e2e cell" {
   run_cell podman 'exit 0'
   [ "$status" -eq 1 ]
   [ "$(meta_val e2e)" = error ]
-  grep -q "^no program $src/target/release/sbxctr; its build failed$" "$BATS_TEST_TMPDIR/out/e2e.log"
-  printf '#!/usr/bin/env bash\necho "sbxctr $*"\n' >"$src/target/release/sbxctr"
-  chmod +x "$src/target/release/sbxctr"
+  grep -q "^no program $BATS_TEST_TMPDIR/src/target/bats/sbxctr; its build failed$" "$BATS_TEST_TMPDIR/out/e2e.log"
+  cell_program
   run_cell podman 'exit 0'
-  grep -q '^+ .*/target/release/sbxctr init ' "$BATS_TEST_TMPDIR/out/e2e.log"
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = error ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+}
+
+@test "run: a podman cell builds the images that its tests build, before them" {
+  cell_program
+  podman_stub
+  live_files keep ca
+  echo '-f images/proxy/Dockerfile -f "$SRC/images/agent/Dockerfile"' >"$BATS_TEST_TMPDIR/src/tests/live/ca.bats"
+  GH_TEST_TESTS=live/keep run_cell podman 'exit 0'
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/podman.log" ]
+  run_cell podman 'exit 0'
+  [ "$status" -eq 0 ]
+  local src=$BATS_TEST_TMPDIR/src
+  [ "$(cat "$BATS_TEST_TMPDIR/podman.log")" = "build -q -t localhost/gh-test-proxy -f $src/images/proxy/Dockerfile $src
+build -q -t localhost/gh-test-agent -f $src/images/agent/Dockerfile $src
+run --rm --network none --userns keep-id:uid=1000,gid=1000 localhost/gh-test-agent true" ]
+  rm "$BATS_TEST_TMPDIR/bats.args"
+  podman_stub 'exit 1'
+  run_cell podman 'exit 0'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+}
+
+@test "run: a docker cell only shows that dk is not implemented" {
+  cell_program 'echo "error: $* is not implemented yet"' 'echo "hint: dk is not implemented"' 'exit 1'
+  live_files keep
+  run_cell docker 'exit 0'
+  [ "$status" -eq 0 ]
+  [ "$(meta_val e2e)" = not-implemented ]
+  [ "$(meta_val status)" = not-implemented ]
+  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
+  cell_program 'exit 1'
+  run_cell docker 'exit 0'
+  [ "$status" -eq 1 ]
+  [ "$(meta_val e2e)" = fail ]
 }
 
 # unit_files <name>=<number of tests>...: files of src/tests, without the default one
@@ -790,20 +843,13 @@ unit_files() {
   done
 }
 
-# live_files <name>...: files of src/tests/live
-live_files() {
-  local f
-  mkdir -p "$BATS_TEST_TMPDIR/src/tests/live"
-  for f in "$@"; do : >"$BATS_TEST_TMPDIR/src/tests/live/$f.bats"; done
-}
-
 # The test files of the last call of bats
 ran() { grep -oE 'tests/[a-z0-9/-]+\.bats' "$BATS_TEST_TMPDIR/bats.args" | tr '\n' ' '; }
 
 @test "run: a unit cell runs the chosen files, or all but those left out" {
   unit_files b=1 c=1
   live_files keep
-  GH_TEST_TESTS="c live/keep e2e a" run_cell none 'printf "1..1\nok 1 a\n"'
+  GH_TEST_TESTS="c live/keep a" run_cell none 'printf "1..1\nok 1 a\n"'
   [ "$status" -eq 0 ]
   [ "$(ran)" = "tests/c.bats tests/a.bats " ]
   GH_TEST_LEFT_OUT="b d" run_cell none 'printf "1..1\nok 1 a\n"'
@@ -842,209 +888,4 @@ ran() { grep -oE 'tests/[a-z0-9/-]+\.bats' "$BATS_TEST_TMPDIR/bats.args" | tr '\
   [ "$(b linux-amd64:podman podman)" = 10 ]
   [ "$(b linux-arm64:podman podman)" = 10 ]
   [ "$(b linux-amd64:docker docker)" = 1 ]
-}
-
-# --- gh-test-run.sh e2e steps (spec G5) --------------------------------
-
-# e2e_stub <toml> [case arms]: writes a stub $src/sbxctr.sh that logs
-# "<cwd>|<args>" per call to $BATS_TEST_TMPDIR/calls; init creates the
-# project <code-dir>/demo with sbxctr.toml holding <toml>, and keep makes a
-# copy with the content $STUB_KEPT (default: kept)
-e2e_stub() {
-  local src=$BATS_TEST_TMPDIR/src
-  mkdir -p "$src"
-  printf '%s' "$1" >"$BATS_TEST_TMPDIR/toml"
-  cat >"$src/sbxctr.sh" <<STUB
-#!/usr/bin/env bash
-printf '%s|%s\\n' "\$PWD" "\$*" >>"$BATS_TEST_TMPDIR/calls"
-case "\$1 \${2:-}" in
-  "init "*)
-    while [ \$# -gt 0 ]; do [ "\$1" = --code-dir ] && code=\$2; shift; done
-    mkdir -p "\$code/demo"
-    cp "$BATS_TEST_TMPDIR/toml" "\$code/demo/sbxctr.toml"
-    ;;
-  "keep "*)
-    mkdir -p sbx-keep/agent.1/home/vscode
-    echo "\${STUB_KEPT-kept}" >"sbx-keep/agent.1/home/vscode/\$2"
-    ;;
-  ${2:-}
-esac
-exit 0
-STUB
-  chmod +x "$src/sbxctr.sh"
-}
-
-# A project file as init writes it (S13.5), with a build line to replace
-TOML_SECTIONS='[project]
-#base_ref = "v8"
-
-[agent]
-# folder with a Dockerfile; set, the service is built (Compose build)
-#build = ""
-build = "elsewhere"
-
-[proxy]
-#build = ""
-
-[broker]
-'
-
-@test "run: SY-02 e2e inits with --base-repo <src> at its HEAD and runs from the project root" {
-  e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 0'
-  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
-  [ "$(meta_val e2e)" = pass ]
-  [ "$(meta_val status)" = pass ]
-  local t=$BATS_TEST_TMPDIR root=$BATS_TEST_TMPDIR/e2e/code/demo
-  # init may run from any folder; the other steps from the project root
-  printf '%s\n' \
-    "|init --name demo --repo $t/e2e/repo --code-dir $t/e2e/code --base-repo $t/src --base-ref $(git -C "$t/src" rev-parse HEAD)" \
-    "$root|pm build" "$root|pm up" "$root|pm test" \
-    "$root|exec sh -c echo kept >/home/vscode/.gh-test-keep" \
-    "$root|keep .gh-test-keep" "$root|pm down" |
-    diff -u - <(sed '1s/^[^|]*|/|/' "$t/calls")
-  [ ! -e "$root/sandbox" ]
-}
-
-@test "run: BI-01 e2e sets build once in [agent] and [proxy] to the fetched build trees" {
-  e2e_stub "$TOML_SECTIONS"
-  run_cell podman 'exit 0'
-  [ "$status" -eq 0 ]
-  local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
-  [ "$(sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -c '^[[:space:]]*build[[:space:]]*=')" -eq 1 ]
-  sed -n '/^\[agent\]$/,/^\[proxy\]$/p' "$f" | grep -qx 'build = "sbx-base/images/agent"'
-  sed -n '/^\[proxy\]$/,/^\[broker\]$/p' "$f" | grep -qx 'build = "sbx-base/images/proxy"'
-  [ "$(grep -c '^[[:space:]]*build[[:space:]]*=' "$f")" -eq 2 ]
-  grep -qx '#build = ""' "$f"
-  ! grep -q '^[[:space:]]*images[[:space:]]*=' "$f"
-}
-
-@test "run: BI-01 e2e adds [agent] and [proxy] with build when they are missing" {
-  e2e_stub $'[project]\nfoo = "x"\n'
-  run_cell podman 'exit 0'
-  [ "$status" -eq 0 ]
-  local f=$BATS_TEST_TMPDIR/e2e/code/demo/sbxctr.toml
-  [ "$(sed -n '/^\[agent\]$/{n;p}' "$f")" = 'build = "sbx-base/images/agent"' ]
-  # the shared proxy cannot be built
-  [ "$(sed -n '/^\[proxy\]$/{n;p;n;p;n;p}' "$f")" = $'mode = "dedicated"\nallowed_hosts = ["api.github.com"]\nbuild = "sbx-base/images/proxy"' ]
-  [ "$(head -n 2 "$f")" = $'[project]\nfoo = "x"' ]
-}
-
-@test "run: e2e on docker uses the dk group" {
-  e2e_stub "$TOML_SECTIONS"
-  run_cell docker 'exit 1'
-  [ "$status" -eq 0 ]
-  grep -q '|dk build$' "$BATS_TEST_TMPDIR/calls"
-  grep -q '|dk down$' "$BATS_TEST_TMPDIR/calls"
-  # keep is not implemented for docker (KP-03 of docs/spec-cli.md)
-  run grep -c '|keep ' "$BATS_TEST_TMPDIR/calls"
-  [ "$output" = 0 ]
-  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
-}
-
-@test "run: KP-09 a keep without the right copy fails the cell, and down runs" {
-  e2e_stub "$TOML_SECTIONS"
-  STUB_KEPT=other run_cell podman 'exit 0'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = fail ]
-  grep -q '^gh-test: keep made no correct copy' "$BATS_TEST_TMPDIR/out/e2e.log"
-  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
-}
-
-@test "run: KP-09 keep is checked after a failing test, which still fails the cell" {
-  e2e_stub "$TOML_SECTIONS" '"pm test") exit 1 ;;'
-  run_cell podman 'exit 0'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = fail ]
-  grep -q '|keep .gh-test-keep$' "$BATS_TEST_TMPDIR/calls"
-}
-
-@test "run: a podman cell runs the live tests, and a failure fails the cell" {
-  e2e_stub "$TOML_SECTIONS"
-  live_files keep
-  GH_TEST_BATS_JOBS=3 run_cell podman 'echo "not ok 1 live"; exit 1'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = fail ]
-  [ "$(cat "$BATS_TEST_TMPDIR/bats.args")" = "--jobs 3 --timing $BATS_TEST_TMPDIR/src/tests/live/keep.bats" ]
-  grep -qx 'not ok 1 live' "$BATS_TEST_TMPDIR/out/e2e.log"
-  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
-}
-
-@test "run: chosen live tests run without the e2e test, and e2e without them" {
-  e2e_stub "$TOML_SECTIONS"
-  live_files ca keep
-  GH_TEST_TESTS="sbxctr live/keep" run_cell podman 'exit 0'
-  [ "$status" -eq 0 ]
-  [ "$(meta_val e2e)" = pass ]
-  [ "$(ran)" = "tests/live/keep.bats " ]
-  [ ! -e "$BATS_TEST_TMPDIR/calls" ]
-  GH_TEST_TESTS=live/keep run_cell podman 'exit 1'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = fail ]
-  rm "$BATS_TEST_TMPDIR/bats.args"
-  GH_TEST_TESTS=e2e run_cell podman 'exit 1'
-  [ "$status" -eq 0 ]
-  grep -q '|pm test$' "$BATS_TEST_TMPDIR/calls"
-  [ ! -e "$BATS_TEST_TMPDIR/bats.args" ]
-}
-
-@test "run: a failing up skips test, still runs down, and fails the cell" {
-  e2e_stub "$TOML_SECTIONS" '"pm up") echo boom; exit 1 ;;'
-  run_cell podman 'exit 0'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = fail ]
-  [ "$(meta_val status)" = fail ]
-  run grep -c '|pm test$' "$BATS_TEST_TMPDIR/calls"
-  [ "$output" = 0 ]
-  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
-}
-
-@test "run: a not-implemented build is not-implemented, and down runs" {
-  e2e_stub "$TOML_SECTIONS" \
-    '"pm build") echo "sbxctr: pm build is not implemented"; exit 1 ;;'
-  run_cell podman 'exit 0'
-  [ "$status" -eq 0 ]
-  [ "$(meta_val e2e)" = not-implemented ]
-  [ "$(meta_val status)" = not-implemented ]
-  grep -q '|pm down$' "$BATS_TEST_TMPDIR/calls"
-}
-
-@test "run: only an unpublished agent or proxy version lets the cell go on after a failed init" {
-  e2e_stub "$TOML_SECTIONS"
-  mkdir -p "$BATS_TEST_TMPDIR/src/images/proxy" "$BATS_TEST_TMPDIR/src/images/broker"
-  echo 2.0.0 | tee "$BATS_TEST_TMPDIR/src/images/proxy/VERSION" >"$BATS_TEST_TMPDIR/src/images/broker/VERSION"
-  # init does its work, prints $STUB_INIT, and fails
-  sed -i.bak -e 's/^case /cmd=$1; case /' \
-    -e 's/^exit 0$/[ "$cmd" != init ] || { echo "$STUB_INIT"; exit 1; }/' \
-    "$BATS_TEST_TMPDIR/src/sbxctr.sh"
-  local e lock=$'sbx-local/IMAGES.lock Error \t* ghcr.io/bugrasan/sbx-'
-  local unknown=': reading manifest 2.0.0: manifest unknown'
-  STUB_INIT=${lock}proxy:2.0.0$unknown run_cell podman 'exit 0'
-  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/out/e2e.log"; return 1; }
-  [ "$(meta_val e2e)" = pass ]
-  grep -q '|pm test$' "$BATS_TEST_TMPDIR/calls"
-  grep -q '^gh-test: sbx-proxy:2.0.0 is not published yet' "$BATS_TEST_TMPDIR/out/e2e.log"
-  : >"$BATS_TEST_TMPDIR/calls"
-  # another cause, another version, an image the cell does not build, another
-  # step, and a second error
-  for e in "${lock}proxy:2.0.0: connection refused" "${lock}proxy:1.9.0$unknown" \
-    "${lock}broker:2.0.0$unknown" 'sbx-base/ Error manifest unknown' \
-    "mnt-workspaces/repo/ Error clone failed"$'\n'"${lock}proxy:2.0.0$unknown"; do
-    STUB_INIT=$e run_cell podman 'exit 0'
-    [ "$status" -eq 1 ]
-    [ "$(meta_val e2e)" = error ]
-    ! grep -q '|pm ' "$BATS_TEST_TMPDIR/calls" || { echo "went on after: $e" >&2; return 1; }
-  done
-}
-
-@test "run: a missing project folder after init is an e2e error" {
-  local src=$BATS_TEST_TMPDIR/src
-  mkdir -p "$src"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$src/sbxctr.sh"
-  chmod +x "$src/sbxctr.sh"
-  run_cell podman 'exit 0'
-  [ "$status" -eq 1 ]
-  [ "$(meta_val e2e)" = error ]
-  grep -q '^project folder .*/e2e/code/demo missing$' \
-    "$BATS_TEST_TMPDIR/out/e2e.log"
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of docs/spec-cli.md: PR (program name, getopt prerequisite), OP
+# Tests of docs/spec-cli.md: PR (program name), OP
 # (option parsing), ER (messages and exit codes), H (help), TL (top level),
 # and VE (version), with the V7 changes of version 8; no container engine
 # needed. Help texts are compared with an installed copy named sbxctr, so the
@@ -51,9 +51,7 @@ Usage: $p <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         update the base snapshot and the image lock, after a question
-  shadow         copy a base file to sbx-local/ to edit it (--ack: accept)
-  diff           3-way diff of a shadow, its ancestor, and the base file
+  update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
   attach         open the terminal of an agent in a microVM
   keep           copy files of a container to a new folder in sbx-keep/
@@ -62,14 +60,12 @@ Project:
 Sandbox (see '$p help pm'):
   pm             sandbox commands with podman (alias podman)
   dk             sandbox commands with docker (alias docker; not implemented)
-  build          build the local images
-  up             start the sandbox (--build: build first)
+  up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Config (see '$p help config'):
   config         show, generate, and validate config and policy files
@@ -130,112 +126,6 @@ EOF
   [[ "$stderr" == *"run 'sbxctr init --here' in the project folder"* ]]
 }
 
-# --- PR: getopt prerequisite ---
-
-# Puts a fake getopt that exits $1 for every call first on PATH
-fake_getopt() {
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexit %s\n' "$1" \
-    >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-}
-
-# Asserts the failure of PR-04 for program name $1 after run --separate-stderr
-assert_getopt_failure() {
-  [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
-  [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
-  # HN-01 HN-03: the error line, then one hint block with the steps
-  [ "${stderr%%$'\n'*}" = "$1: error: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
-    [ "${stderr#*$'\n'}" = 'hint: install util-linux getopt:
-  # Linux: the package util-linux
-  # macOS, then put "$(brew --prefix gnu-getopt)/bin" first on PATH:
-  brew install gnu-getopt' ] ||
-    { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
-}
-
-@test "PR-03 PR-04 a missing getopt (status 127) fails with the install hint" {
-  script_only 'getopt'
-  hide_command getopt
-  run --separate-stderr "$SCRIPT" -h
-  assert_getopt_failure sbxctr.sh
-  run --separate-stderr "$INSTALLED" -h
-  assert_getopt_failure sbxctr
-}
-
-@test "PR-03 PR-04 a getopt whose -T exits 0 (BSD) or anything but 4 fails" {
-  script_only 'getopt'
-  local rc
-  for rc in 0 1 2 3 5; do
-    fake_getopt "$rc"
-    run --separate-stderr "$SCRIPT" -h
-    assert_getopt_failure sbxctr.sh || { echo "exit $rc" >&2; return 1; }
-  done
-}
-
-@test "PR-03 the check runs before any argument is read, also before -h and -v" {
-  script_only 'getopt'
-  fake_getopt 0
-  local args
-  for args in "" -h --help -v --version help bogus "pm up --bogus" "init --here"; do
-    run --separate-stderr "$SCRIPT" $args
-    assert_getopt_failure sbxctr.sh || { echo "args: $args" >&2; return 1; }
-  done
-  [ ! -e "$HOME/code" ]
-  no_change
-}
-
-@test "PR-03 the script runs 'getopt -T' first and passes on exit status 4" {
-  script_only 'getopt'
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
-    "$(command -v getopt)" >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-  run --separate-stderr "$SCRIPT" -v
-  [ "$status" -eq 0 ]
-  [ "$(grep '^getopt ' "$STUB_LOG" | head -n 1)" = "getopt -T" ]
-}
-
-@test "OP-01 every command calls getopt with the name '<PROG> <command>'" {
-  script_only 'getopt'
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
-    "$(command -v getopt)" >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-  cd "$DEMO"
-  local -a cmds=("pm up" "completion bash" "config path" "pm ps")
-  local -a names=("pm up" completion "config path" "pm ps")
-  local i
-  for i in "${!cmds[@]}"; do
-    : >"$STUB_LOG"
-    run --separate-stderr "$SCRIPT" ${cmds[$i]}
-    [ "$status" -eq 0 ] || { echo "${cmds[$i]}: $stderr" >&2; return 1; }
-    grep -E "^getopt .*(-n|--name)[= ]?sbxctr\\.sh ${names[$i]}( |\$)" "$STUB_LOG" ||
-      { echo "no getopt call named '${names[$i]}'" >&2; cat "$STUB_LOG" >&2; return 1; }
-  done
-}
-
-@test "PR-05 the sourcing hint names completion bash (and the first line names the file)" {
-  script_only 'sourcing'
-  run --separate-stderr bash --norc --noprofile -c 'source "$1"' _ "$SCRIPT"
-  [ "$status" -eq 2 ]
-  [[ "$stderr" == *"run this file as a command with bash; do not source it"* ]]
-  [[ "$stderr" == *$'\nhint: load bash completion with: eval "$('*' completion bash)"'* ]]
-  [[ "$stderr" != *' sh)"'* ]]
-}
-
-@test "PR-04 PR-05 HN-02 the errors before the start have no color and ignore hints" {
-  script_only 'getopt'
-  command -v script >/dev/null || skip "script not installed"
-  unset NO_COLOR
-  export SBXCTR_HINTS=off
-  fake_getopt 0
-  run run_in_tty "'$SCRIPT' -h"
-  [ "$status" -eq 1 ]
-  [[ $output == *'hint: install util-linux getopt:'* ]]
-  no_escape "$output"
-  run run_in_tty "bash --norc --noprofile -c '. \"\$1\"' _ '$SCRIPT'"
-  [ "$status" -eq 2 ]
-  [[ $output == *'hint: load bash completion with: eval '* ]]
-  no_escape "$output"
-}
-
 # --- TL: top level ---
 
 @test "TL-01 V7-02 no argument prints the short help to stdout and exits 0" {
@@ -257,11 +147,10 @@ assert_getopt_failure() {
   short_help sbxctr.sh | assert_output_is
 }
 
-@test "H-12 pm and dk are command rows with their aliases; --rebuild is not listed" {
+@test "H-12 pm and dk are command rows with their aliases" {
   run_help -h
   output_has_line "  pm             sandbox commands with podman (alias podman)"
   output_has_line "  dk             sandbox commands with docker (alias docker; not implemented)"
-  [[ "$output" != *--rebuild* ]]
 }
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
@@ -314,8 +203,8 @@ assert_getopt_failure() {
 
 @test "V7-01 every dispatch word is accepted" {
   local w
-  for w in help init update shadow diff exec attach keep doctor completion install config cf pm podman dk docker \
-    build up ps stop start down proxy-restart test; do
+  for w in help init update exec attach keep doctor completion install config cf pm podman dk docker \
+    up ps stop start down proxy-restart; do
     run --separate-stderr "$SCRIPT" "$w" -h
     [ "$status" -eq 0 ] || { echo "word: $w: $stderr" >&2; return 1; }
   done
@@ -325,7 +214,7 @@ assert_getopt_failure() {
   write_conf '[user]' 'bogus = "1"'
   rm "$PROJFILE"
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -440,7 +329,7 @@ plain_installed() {
 @test "OP-04 abbreviated long options are unknown options" {
   local args
   for args in "install --install-d $TMP/x" "install --instal" "install --forc" \
-    "pm up --bui" "init --her" "init --no" "config show --us" \
+    "pm up --allow-proxy-r" "init --her" "init --no" "config show --us" \
     "config show --proj" "config gen --dry" "completion bash --wri"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
@@ -477,7 +366,6 @@ plain_installed() {
   [ "$status" -eq 0 ]
   GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write
   [ "$status" -eq 0 ]
-  [[ "$output" != *"getopt not found"* ]]
 }
 
 @test "OP-05 options end at --, so the rest is an operand" {
@@ -494,7 +382,7 @@ plain_installed() {
   local args
   for args in "init --bogus -h" "init -h --bogus" "init --here --name x -h" \
     "install --install-dir -h" "install --force --bogus --help" \
-    "pm up --build -h" "pm up --bogus --help" "config gen --user --dry-run --diff -h" \
+    "pm up --allow-proxy-pull -h" "pm up --bogus --help" "config gen --user --dry-run --diff -h" \
     "config show --user --project --help" "completion bash --write -h" \
     "update --help extra" "pm ps extra -h"; do
     run --separate-stderr "$INSTALLED" $args
@@ -512,7 +400,7 @@ plain_installed() {
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
     "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
     "config validate -h" "config mounts -h" "config ca -h" "cred list -h" "cred set -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
-    "dk -h" "docker -h" "shadow -h" "diff -h"; do
+    "dk -h" "docker -h"; do
     run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
@@ -534,7 +422,7 @@ plain_installed() {
 
 @test "OP-07 a value option without a value fails with 'needs a value'" {
   local o
-  for o in --name --dir --repo --code-dir --base-repo --base-ref; do
+  for o in --name --dir --repo --code-dir; do
     run --separate-stderr "$SCRIPT" init "$o"
     assert_usage_error "init: $o needs a value" init || { echo "opt: $o" >&2; return 1; }
   done
@@ -558,11 +446,11 @@ plain_installed() {
   assert_usage_error "init: --repo given twice" init
   run --separate-stderr "$SCRIPT" init --interactive --interactive
   assert_usage_error "init: --interactive given twice" init
-  run --separate-stderr "$SCRIPT" pm up --build --build
-  assert_usage_error "pm up: --build given twice" pm
-  run --separate-stderr "$SCRIPT" up --build --build
+  run --separate-stderr "$SCRIPT" pm up --allow-proxy-pull --allow-proxy-pull
+  assert_usage_error "pm up: --allow-proxy-pull given twice" pm
+  run --separate-stderr "$SCRIPT" up --allow-proxy-pull --allow-proxy-pull
   [ "$status" -eq 2 ]
-  [[ "$stderr" == *"--build given twice"* ]]
+  [[ "$stderr" == *"--allow-proxy-pull given twice"* ]]
   run --separate-stderr "$SCRIPT" install --force --force
   assert_usage_error "install: --force given twice" install
   run --separate-stderr "$SCRIPT" install --install-dir a --install-dir b
@@ -579,7 +467,7 @@ plain_installed() {
 
 @test "OP-10 a command without operands fails on the first one" {
   local args
-  for args in "pm ps" "pm up" "pm build" "pm down" "pm test" "pm proxy-restart" doctor \
+  for args in "pm ps" "pm up" "pm down" "pm proxy-restart" doctor \
     "config keys" "config show" "config path" "config validate" "config mounts" "config ca" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
@@ -629,17 +517,14 @@ Each command also works at top level: sbxctr up, sbxctr ps, ...
 The top-level form follows the runtime key (podman or docker).
 
 Commands:
-  build          build the local images
   up             start the sandbox
   ps             list the containers
   stop           stop the containers
   start          start stopped containers
   down           remove the containers and their volumes
   proxy-restart  check squid.conf and restart the proxy
-  test           run the acceptance tests
 
 Options:
-  --build        up: build the images first
   --allow-proxy-restart
                  up: make the shared proxy new although others use it
   --allow-proxy-pull
@@ -670,7 +555,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, shadows, and mounts
+  validate  check the config and the mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
 
@@ -755,20 +640,16 @@ CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
     'init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' \
-    'Create a project folder with the base snapshot and the repo.' \
+    'Create a project folder with the repo.' \
     '--here|use the current folder as the project folder' \
     '--name <name>|project name; new folder: <code-dir>/<name>' \
     '--dir <path>|new project folder; name: --name, else its basename' \
     '--repo <url>|repo to clone into mnt-workspaces/<repo>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
-    '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
-    '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the inputs' "$CONSOLE_OPT"
-  check_cmd_help update 'update [--base] [--images] [--dry-run] [--yes]' \
-    'Show new versions of the base snapshot and the images, then ask and apply.' \
-    '--base|only the base snapshot sbx-base/; needs no registry' \
-    '--images|only sbx-local/IMAGES.lock, for the installed base' \
+  check_cmd_help update 'update [--dry-run] [--yes]' \
+    'Show newer images, then ask and apply.' \
     '-y, --yes|apply the changes without the question' \
     '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
   check_cmd_help exec 'exec [--service agent|proxy] [--] [<command>...]' \
@@ -882,7 +763,7 @@ EOF
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.' "$CONSOLE_OPT"
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
-    'Check the config files; in a project also base, shadows, and mounts.' \
+    'Check the config files; in a project also the mounts.' \
     "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Merge the folders of mnt-home/ into mounts of sbxctr.toml.' \
@@ -899,20 +780,19 @@ EOF
     '--replace|make a new CA, valid for 100 days' "$CONSOLE_OPT"
 }
 
-@test "OUT-04 H-10 every command except help, dk, exec, and diff lists --console" {
+@test "OUT-04 H-10 every command except help, dk, and exec lists --console" {
   local want words
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
-  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
+  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
-    "config path" "config keys" build up ps stop start down proxy-restart \
-    "pm test" "pm up"; do
+    "config path" "config keys" up ps stop start down proxy-restart "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
     [ "$(sed -n '/^Options:$/,/^$/p' <<<"$output" | tail -n 2 | head -n 1)" = \
       "$(printf '  %-26s%s' '-h, --help' 'show this help')" ] || { echo "help $words: -h not last" >&2; return 1; }
   done
-  for words in diff exec dk help; do
+  for words in exec dk help; do
     # shellcheck disable=SC2086
     run_help help $words
     [[ $output != *--console* ]] || { echo "help $words lists --console" >&2; return 1; }
@@ -923,10 +803,9 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update shadow keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
-    build up ps stop start down proxy-restart test \
-    "pm build" "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart" \
-    "pm test"; do
+  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
+    up ps stop start down proxy-restart \
+    "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
     topic=${words%% *}
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $words --console always
@@ -945,7 +824,7 @@ EOF
     run --separate-stderr "$SCRIPT" $c --progress plain
     assert_usage_error "$c: unknown option '--progress'" "${c%% *}"
   done
-  for c in exec diff help; do
+  for c in exec help; do
     run --separate-stderr "$SCRIPT" $c --console plain
     [ "$status" -eq 2 ]
     [[ $stderr == "sbxctr.sh: error: $c: unknown option '--console'"* ]]
@@ -970,11 +849,7 @@ hint: set SBXCTR_CONSOLE to auto, tty, or plain" ]
 NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 
 @test "H-08 H-09 H-10 V7-06 help of the pm commands" {
-  # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
-  check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help 'pm up' 'pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
-    '--build|build the images first' \
+  check_cmd_help 'pm up' 'pm up [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
@@ -985,14 +860,10 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm proxy-restart' 'pm proxy-restart' \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help 'pm test' 'pm test' 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
-  check_cmd_help build 'build [--pull]' 'Build the local images.' \
-    '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help up 'up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
-    '--build|build the images first' \
+  check_cmd_help up 'up [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
@@ -1003,7 +874,6 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help proxy-restart proxy-restart \
     'Check squid.conf with squid and restart the proxy.' "$CONSOLE_OPT"
-  check_cmd_help test test 'Run the acceptance tests.' "$CONSOLE_OPT"
 }
 
 @test "H-09 aliases are shown as config and pm in the command help" {
@@ -1012,11 +882,11 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
@@ -1027,9 +897,8 @@ all_help_calls() {
   printf '%s\n' '' -h --help help 'help help' 'help dk' 'help docker' \
     'help init' 'help update' 'help exec' 'help keep' 'help doctor' 'help completion' 'help install' \
     'help pm' 'help podman' 'help podman ps' 'help config' 'help cf' pm podman config cf \
-    'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h' \
-    'help shadow' 'help diff' 'shadow -h' 'diff -h'
-  for c in build up ps stop start down proxy-restart test; do
+    'init -h' 'update -h' 'exec -h' 'keep -h' 'doctor -h' 'completion -h' 'install -h' 'dk -h'
+  for c in up ps stop start down proxy-restart; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
   for c in show path gen keys validate mounts ca; do
@@ -1039,7 +908,7 @@ all_help_calls() {
 
 # One child bash runs every help call (a DEBUG trap in the test body would
 # slow each line); prints one line per violation, then "COUNT <n>"
-@test "H-01 H-03 H-04 H-11 every help call: stdout only, exit 0, at most 80 columns, no --rebuild" {
+@test "H-01 H-03 H-04 H-11 every help call: stdout only, exit 0, at most 80 columns" {
   local out
   out=$(SCRIPT=$SCRIPT CALLS=$(all_help_calls) ERRF=$TMP/help-stderr bash <<'CHILD'
 n=0
@@ -1052,7 +921,6 @@ while IFS= read -r call; do
   [ ! -s "$ERRF" ] || echo "call '$call': stderr: $(cat "$ERRF")"
   [[ $stdout == "Usage: sbxctr.sh "* ]] ||
     echo "call '$call': stdout does not start with 'Usage: sbxctr.sh ': $stdout"
-  [[ $stdout != *rebuild* ]] || echo "call '$call': mentions rebuild"
   while IFS= read -r line; do
     # The two path lines of the config group help depend on $HOME and XDG
     [[ $line == "  user "* || $line == "  project "* ]] && continue

@@ -3,7 +3,7 @@
 Run all commands as your normal user, never with `sudo`.
 `sbxctr` is one static binary; it runs Podman 6.2 or newer and Git, and `age` when the proxy gets credentials (section 8).
 
-**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds your credentials for Claude and GitHub instead (section 8), and no host is open by default.
+**This branch is on the way to version 11.0.0:** the token broker, the base files in `sbx-base/`, and the builds of images are gone. The proxy adds your credentials for Claude and GitHub (section 8), and no host is open by default.
 
 Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
@@ -68,18 +68,14 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `aliases` | `user` | user | empty | Extra command names for `install` and `completion`, comma-separated |
 | `hints` | `user` | user | `on` | Print a `hint:` line after each error and warning: `on` or `off` (see "Hints") |
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
-| `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test`: `podman` or `docker` |
-| `base_repo` | `project` | user, project | `bugrasan/sandbox-container` | Git repo of `sbx-base/` (section 2, "Base source") |
-| `base_ref` | `project` | user, project | `<VERSION>` | Branch, tag, full commit hash, or full ref of `base_repo` (section 2, "Base source") |
-| `stale_shadow` | `project` | user, project | `refuse` | What `up` does with a stale shadow: `refuse` or `warn` (section 4) |
+| `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart`: `podman` or `docker` |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
 | `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `down --now`, 1 to 3600 (section 7) |
 | `working_dir` | `agent` | project | empty | The agent's working directory, inside `/workspaces`; empty means the image default (section 2, "Working directory") |
 | `mounts` | `agent` | project | empty | List of the entries of `mnt-home/` that the agent gets (section 5) |
 | `git_author` | `agent` | user, project | `none` | Git identity in the agent: `none`, `host`, or `app` (section 2, "Git identity of the agent") |
 | `git_app_name`, `git_app_email` | `agent` | user, project | empty | Name and email for `git_author = "app"` |
-| `base_image` | `agent` | user, project | empty | Base image for an agent build; empty means the Dockerfile default (section 7) |
-| `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
+| `image`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name and pull policy of the service (section 7, "Images") |
 | `isolation` | `agent`, `proxy` | user, project | `container` | What separates the service from the host: `container`, `gvisor`, or `microvm` (section 7, "Isolation") |
 | `vm_memory` | `agent`, `proxy` | user, project | agent `4096`, proxy `512` | Memory of a microVM in MiB, 256 to 1048576 |
 | `vm_cpus` | `agent`, `proxy` | user, project | agent `2`, proxy `1` | CPUs of a microVM, 1 to 64 |
@@ -91,7 +87,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files; `sbx-local/credentials/` for a project with its own proxy (section 8) |
 | `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials; `sbx-local/credentials.age` for a project with its own proxy (section 8) |
 | `age_identity` | `proxy.credentials` | user, project | empty | File with your `age` key; empty means a passphrase (section 8) |
-| `repo` | `proxy.credentials` | user | `bugrasan/sandbox-container` | Git repository of `cred install`, in the forms of `base_repo` (section 8) |
+| `repo` | `proxy.credentials` | user | `bugrasan/sandbox-container` | Git repository of `cred install`: `<owner>/<name>` on GitHub, an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local absolute or `~/` path (section 8) |
 | `branch` | `proxy.credentials` | user | `main` | Branch, tag, or full commit hash of `repo` |
 
 File scope:
@@ -113,7 +109,6 @@ install_dir = "~/.local/bin"
 
 [project]
 runtime = "podman"
-base_repo = "bugrasan/sandbox-container"
 ```
 
 Example project file:
@@ -121,7 +116,6 @@ Example project file:
 ```toml
 [project]
 name = "demo"
-base_ref = "v8"
 runtime = "docker"
 
 [agent]
@@ -149,7 +143,7 @@ Flags come after the command.
 
 | Command | Effect |
 |---|---|
-| `sbxctr config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); each key reads `<section>.<key>`, for example `project.base_ref`; the header lists the file paths and, in a project, the effective file of each base file and the base version (section 6) |
+| `sbxctr config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); each key reads `<section>.<key>`, for example `project.runtime`; the header lists the file paths (section 6) |
 | `sbxctr config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
 | `sbxctr config keys` | Print every key once per section with its env name, files, section, default, and explanation |
 | `sbxctr config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; a key line starts with `#` without a blank (`#hints = "on"`), an explanation with `# `; fails if the file exists |
@@ -158,7 +152,7 @@ Flags come after the command.
 | `sbxctr config gen --user --diff` | Show the file against the template as a diff (file to template); write nothing |
 | `sbxctr config gen --user --force` | Replace an existing file; keep the old one as `<file>.bak-<UTC time>` |
 | `sbxctr config ca` | Make the CA of the proxy if it is missing, and show its file and the days left; `--replace` makes a new one and restarts the running proxies; programs that already run in an agent, such as `claude`, must start again. `up` makes a missing CA; with 30 days or less left, `up` and `start` ask for a new one. Never add this CA to the trust store of the host or of a browser: whoever has its key could read that traffic |
-| `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the base snapshot, the shadows, and the mounts (section 6) |
+| `sbxctr config validate [--user\|--project]` | Check the TOML files of the scope; with the project scope also the settings and the mounts (section 6) |
 
 `config gen` creates the folder `${XDG_CONFIG_HOME:-~/.config}/sbxctr/` if it is missing.
 It prints the status line `<file>  Written`; with `--force`, the line `<file>.bak-<UTC time>  Saved  backup of <file>` comes first.
@@ -170,17 +164,16 @@ The project body has no `[user]` section, and its line `name = "<name>"` is acti
 
 ### Environment variables
 
-- The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR` and `base_ref` is `SBXCTR_BASE_REF`
-- A key that exists in more than one section, and the key `working_dir`, add the section: `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_PULL_POLICY`, and `SBXCTR_AGENT_WORKING_DIR`; the keys of `[proxy.credentials]` have `SBXCTR_CREDENTIALS_FOLDER`, `SBXCTR_CREDENTIALS_AGE_FILE`, and `SBXCTR_CREDENTIALS_AGE_IDENTITY`
+- The env name of a key is `SBXCTR_` plus the key in uppercase, for example `code_dir` is `SBXCTR_CODE_DIR` and `down_now_timeout` is `SBXCTR_DOWN_NOW_TIMEOUT`
+- A key that exists in more than one section, and the key `working_dir`, add the section: `SBXCTR_AGENT_PULL_POLICY`, `SBXCTR_PROXY_PULL_POLICY`, and `SBXCTR_AGENT_WORKING_DIR`; the keys of `[proxy.credentials]` have `SBXCTR_CREDENTIALS_FOLDER`, `SBXCTR_CREDENTIALS_AGE_FILE`, and `SBXCTR_CREDENTIALS_AGE_IDENTITY`
 - `image` has no `SBXCTR_` name; its variable is `SBX_AGENT_IMAGE` or `SBX_PROXY_IMAGE` (section 7, "Images")
 - `[project] name` and `[agent] mounts` have no env name, because an exported variable would apply to every project
 - `config keys` prints the env name of each key, or `none`
-- `SBXI_NAME`, `SBXI_MOUNT_TARGETS`, and `SBX_WORKING_DIR` are what `test` passes to `acceptance.sh`; they are not config keys
 
 ### Precedence
 
 For a key, the first value that is set wins:
-1. Command-line option, where one exists (`--code-dir`, `--base-repo`, `--base-ref`, `--install-dir`, `--aliases`)
+1. Command-line option, where one exists (`--code-dir`, `--install-dir`, `--aliases`)
 2. Environment variable (see above)
 3. Project file, in the section of the key; only for keys whose file scope includes the project file
 4. User file, in the section of the key
@@ -188,19 +181,17 @@ For a key, the first value that is set wins:
 
 - There is no section fallback: each file is read in the one section of the key
 - An empty value counts as unset at every level
-- `init` reads `base_repo` and `base_ref` from its options, the environment, the user file, then the default; a project file above the current folder is never read for them
 
 ### Output
 
 Commands that change or check files print one status line per object on stdout, when its step ends, in the form of Docker Compose.
-These commands are `init`, `update`, `shadow`, `keep`, `config mounts`, `config gen`, `config validate`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
+These commands are `init`, `update`, `keep`, `config mounts`, `config gen`, `config validate`, `install`, `completion --write`, and `doctor`; `up` prints a status line for relative worktrees and for the Git identity.
 On a terminal, a status line holds a glyph, the object, a status word, and optional details:
 
 ```text
- ✔ sbx-base/      Updated   v8 -> 10.0.0
- ✔ acceptance.sh  Changed
- ! acceptance.sh  Stale     base changed since the shadow
-                            hint: run 'sbxctr diff acceptance.sh'
+ ✔ /home/u/code/demo/sbxctr.toml  OK
+ ! mnt-workspaces/demo/           Missing  worktree.useRelativePaths is not true
+                                           hint: run 'sbxctr up', which sets it
 ```
 
 | Glyph | Meaning | Color |
@@ -210,27 +201,25 @@ On a terminal, a status line holds a glyph, the object, a status word, and optio
 | `!` | Warning | Yellow |
 | `✘` | Error | Red |
 
-- The status word is a capitalized past tense or state, for example `Created`, `Exists`, `Skipped`, `Fetched`, `Up to date`, `Written`, `OK`, `Missing`, or `Error`
+- The status word is a capitalized past tense or state, for example `Created`, `Exists`, `Skipped`, `Cloned`, `Up to date`, `Written`, `OK`, `Missing`, or `Error`
 - The objects and the status words of one command line up in columns
-- A slow step (a clone, a fetch, an image pull) first shows a working line such as ` … sbx-base/  Fetching  <repo> at <ref>`; the status line replaces it
+- A slow step (a clone, a look at the registry, an image pull) first shows a working line such as ` … mnt-workspaces/demo/  Cloning  <repo>`; the status line replaces it
 - Colors follow the rule of diffs: only in the terminal form, on a terminal, and with `NO_COLOR` unset
 - Lines are only appended; the terminal form rewrites only the working line of the current step
 
 In a pipe or a file, the plain form prints the same lines with single spaces, no glyph, no color, and the working line as a line of its own:
 
 ```text
-sbx-base/ Fetching bugrasan/sandbox-container at 10.0.0
-sbx-base/ Updated v8 -> 10.0.0
-acceptance.sh Changed
-acceptance.sh Stale base changed since the shadow
-hint: run 'sbxctr diff acceptance.sh'
+/home/u/code/demo/sbxctr.toml OK
+mnt-workspaces/demo/ Missing worktree.useRelativePaths is not true
+hint: run 'sbxctr up', which sets it
 ```
 
 `--console <form>` or `SBXCTR_CONSOLE` picks the form of all output, also of errors, warnings, and hints:
 - `tty`: the terminal form, also in a pipe
 - `plain`: the plain form, also on a terminal
 - `auto` (default) picks one of the two: the terminal form when the stream is a terminal and `TERM` is not `dumb`, else the plain form; stdout and stderr pick for themselves
-- Every command takes the option, except `help`, `dk`, `exec`, and `diff`; `completion` takes it only with `--write`; the environment variable works for all commands
+- Every command takes the option, except `help`, `dk`, and `exec`; `completion` takes it only with `--write`; the environment variable works for all commands
 - The option beats the environment variable; an invalid option value is a usage error (exit code 2), and an invalid `SBXCTR_CONSOLE` warns `SBXCTR_CONSOLE is '<v>'; using auto`
 - Output of other tools, such as `podman` and `git diff`, passes through unchanged
 
@@ -265,9 +254,8 @@ Version 7 has no migration: a project folder of version 6 or older is created ag
 sbxctr init --repo <git URL or path>
 sbxctr init --here [--name <name>] [--repo <git URL or path>]
 sbxctr init --name <name> --repo <git URL or path>
-sbxctr init --dir ~/work/<folder> [--name <name>] --repo <git URL or path> --base-ref v8
+sbxctr init --dir ~/work/<folder> [--name <name>] --repo <git URL or path>
 sbxctr init --code-dir ~/work --repo <git URL or path>
-sbxctr init --repo <git URL or path> --base-repo ~/code/sandbox-container --base-ref <branch>
 sbxctr init --interactive
 ```
 
@@ -278,27 +266,21 @@ sbxctr init --interactive
 | `--name <name>` | Project name; optional, see "Derived name"; without `--here` and `--dir`, the project folder is `<code dir>/<name>` |
 | `--code-dir <path>` | `<code dir>` for this run, created if missing; beats `SBXCTR_CODE_DIR` and `code_dir` in the user file |
 | `--repo <url>` | Git URL or path of a repo; `init` clones it into `mnt-workspaces/<repo>/`; required without `--here` and without `--interactive` |
-| `--base-repo <repo>` | Git repo of `sbx-base/` (see "Base source"); beats `SBXCTR_BASE_REPO` and `base_repo` in the user file; `init` writes it into `[project]` of `sbxctr.toml` |
-| `--base-ref <ref>` | Branch, tag, or commit of `base_repo` (see "Base source"); beats `SBXCTR_BASE_REF` and `base_ref` in the user file; `init` writes it into `[project]` of `sbxctr.toml` |
 | `--no-relative-worktrees` | Write `relative_worktrees = "off"` into `[project]` of `sbxctr.toml`, so `up` does not set `worktree.useRelativePaths` (see "Relative worktrees") |
 | `--interactive` | Ask for a missing repo and name, show the inputs, and continue only on `y` or `yes` |
 
 - Pass each option at most once, in any order
 - `--here`, `--dir`, and `--code-dir` exclude each other; `--name` goes with each of them
 - Without `--interactive`, `init` asks nothing; a missing or empty repo is a usage error (exit code 2)
-- An invalid `--base-repo` or `--base-ref` is a usage error (exit code 2), checked before any change
-- A value of `SBXCTR_BASE_REPO` or `SBXCTR_BASE_REF` that differs from the default is written into `sbxctr.toml` as well, so later commands use the same base
 - With `--interactive`, `init` asks for the repo first, then offers the derived name as an editable default
   - it does not ask for a name with `--name`, `--dir`, or `--here`
-  - it never asks for `base_repo` or `base_ref`; pass `--base-repo` and `--base-ref` for them
   - then it prints the inputs as label lines and asks `Proceed? [y/N]`; nothing changes before the answer, and any answer other than `y` or `yes` stops `init` with `aborted` (exit code 1)
-  - `Clone:` names the repo and its folder, or reads `none (no --repo)` with `--here` and no repo; `Base:` names `base_repo` and `base_ref`
+  - `Clone:` names the repo and its folder, or reads `none (no --repo)` with `--here` and no repo
 
 ```text
 Project folder: /home/u/code/demo
 Project name:   demo
 Clone:          https://github.com/acme/demo.git into mnt-workspaces/demo/
-Base:           bugrasan/sandbox-container at v8
 Proceed? [y/N]
 ```
 
@@ -327,29 +309,28 @@ From a repo URL or path, `init` derives two names:
 
 Without `--here`, `init` stops when the project folder exists: `<dir> exists`.
 Otherwise it works in this order:
-1. `mnt-home/` for the home mount sources (section 5), `mnt-workspaces/worktrees/` for Git worktrees, and `sbx-local/` with an empty `SHADOWS` file (section 4)
-2. `.hidden` with the lines `mnt-home`, `sbx-base`, `sbx-keep`, and `sbx-local`
+1. `mnt-home/` for the home mount sources (section 5), `mnt-workspaces/worktrees/` for Git worktrees, and `sbx-local/` for the files of `sbxctr`, such as `IMAGES.lock` (section 7)
+2. `.hidden` with the lines `mnt-home`, `sbx-keep`, and `sbx-local`
 3. `mnt-workspaces/<repo>/`: the clone of `--repo`
 4. `sbxctr.toml`, the project root marker and project config, with `[project] name`.
    After a successful clone, or when the repo folder exists already, it also sets `[agent] working_dir` to `/workspaces/<repo>`.
-5. `sbx-base/`: the base snapshot, fetched with Git from `base_repo` at `base_ref` (see "Base source")
+5. `sbx-local/IMAGES.lock`: the digests of the published images (section 7, "Images"); `init` downloads no image
 
 An interrupted clone leaves no `sbxctr.toml`, so you can continue with `sbxctr init --here --repo <url>` in the project folder.
 
 `init` prints the project folder and name first, then one status line per step when the step ends (section 1, "Output").
 An item that exists already gets `Exists`; without `--repo`, `mnt-workspaces/` gets `Skipped`.
-The clone and the fetch show a working line first (`Cloning`, `Fetching`):
+The clone and the look at the registry show a working line first (`Cloning`, `Checking`):
 
 ```text
 Project folder: /home/u/code/demo
 Project name:   demo
  ✔ mnt-home/                  Created
  ✔ mnt-workspaces/worktrees/  Created
- ✔ sbx-local/SHADOWS          Created
+ ✔ sbx-local/                 Created
  ✔ .hidden                    Created
  ✔ mnt-workspaces/demo/       Cloned    https://github.com/acme/demo.git
  ✔ sbxctr.toml                Created
- ✔ sbx-base/                  Fetched   v8
  ✔ sbx-local/IMAGES.lock      Created
 
 Next steps:
@@ -359,8 +340,7 @@ Next steps:
   sbxctr up
 ```
 
-`init` looks up the digests of the published images right after the fetch and writes `sbx-local/IMAGES.lock` (section 7, "Images"); it downloads no image.
-When the lookup fails, the line reads `Error`, `init` ends with exit code 1, and the hint names `sbxctr update --images` to repeat only this step.
+When the lookup of the digests fails, the line of `IMAGES.lock` reads `Error`, `init` ends with exit code 1, and the hint names `sbxctr update`, which repeats this step.
 
 The `cd` line appears only when the current folder is not the project folder, so never with `--here`.
 
@@ -380,38 +360,31 @@ The project folder looks like this (the full tree is in `README.md`):
 ├── mnt-workspaces/  # mounted at /workspaces
 │   ├── <repo>/      # your repo
 │   └── worktrees/
-├── sbx-base/        # read-only base snapshot, with images/
-└── sbx-local/       # your shadows and extra files
+└── sbx-local/       # IMAGES.lock, and the credentials of an own proxy
 ```
 
 A failed step that creates a folder, `.hidden`, or `sbxctr.toml` prints an `Error` line and stops `init` with exit code 1, because the later steps need its result.
-A failed clone or fetch prints an `Error` line, then the last 5 lines of Git's output and a hint on stderr.
+A failed clone prints an `Error` line, then the last 5 lines of Git's output and a hint on stderr.
 `init` continues and exits with code 1.
 Git's own output stays hidden while the step works.
 
 `Next steps:` is the only command block of `init`, and it names every step that is left.
 You can paste it into a shell: commands are as they are, and text lines are `# ` comments.
 Replace placeholders such as `<repo-url>` first.
-For example, `sbxctr init --here` without `--repo`, with a failed fetch:
+For example, `sbxctr init --here` without `--repo`:
 
 ```text
 Project folder: /home/u/code/demo
 Project name:   demo
  ✔ mnt-home/                  Created
  ✔ mnt-workspaces/worktrees/  Created
- ✔ sbx-local/SHADOWS          Created
+ ✔ sbx-local/                 Created
  ✔ .hidden                    Created
  - mnt-workspaces/            Skipped   no --repo
  ✔ sbxctr.toml                Created
- ✘ sbx-base/                  Error     ref 'v8' not found in https://github.com/bugrasan/sandbox-container.git
-hint: check base_repo and base_ref in /home/u/code/demo/sbxctr.toml (or --base-repo and --base-ref of init), then run 'sbxctr update'
-  # a local checkout works as well:
-  # base_repo = "/path/to/sandbox-container"
-  # base_ref = "<branch>"
+ ✔ sbx-local/IMAGES.lock      Created
 
 Next steps:
-  # fix base_repo or base_ref in sbxctr.toml, then:
-  sbxctr update
   # clone your repos into mnt-workspaces/, for example:
   git clone -- <repo-url> mnt-workspaces/<repo>
   # optional: set the working directory of the agent container in sbxctr.toml:
@@ -422,7 +395,6 @@ Next steps:
   sbxctr up
 ```
 
-- The `sbxctr update` lines appear only after a failed fetch
 - The clone and `working_dir` lines appear only without `--repo` or after a failed clone; after a failed clone they hold the real URL and folder
 
 ### Project name
@@ -438,10 +410,9 @@ It names the containers, for example `<name>.agent`, and the networks.
 
 ### Project names must be unique on a machine
 
-Compose tells projects apart only by name.
+The containers of a project are found by its name.
 If two folders used the same name, `up` in one would replace the containers of the other.
-Before `sbxctr` acts on containers, it checks which folder they were started from.
-Compose stores that folder as a label on each container.
+Before `sbxctr` acts on containers, it checks the folder they were started from, which is a label on each container.
 
 - Same folder: `sbxctr` continues
 - Another folder that still exists: `sbxctr` stops, and you choose another `[project] name`
@@ -449,52 +420,6 @@ Compose stores that folder as a label on each container.
 
 A copied project folder keeps the name of the original, so give the copy its own `[project] name`.
 TD-22 in `docs/tech-debt.md` lists rare cases that the check does not cover.
-
-### Base source
-
-Two keys in `[project]` say where `sbx-base/` comes from (`docs/spec-layout-v2.md`, SY-01 to SY-06):
-
-| Key | Takes | Default |
-|---|---|---|
-| `base_repo` | `<owner>/<name>` on GitHub, an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local absolute or `~/` path | `bugrasan/sandbox-container` |
-| `base_ref` | A branch, a tag, a full 40-hex commit hash, or a full ref such as `refs/pull/123/head` | `<VERSION>`, the release tag of the running `sbxctr` |
-
-For example, a fork at a fixed commit:
-
-```toml
-[project]
-base_repo = "git@github.com:<owner>/sandbox-container.git"
-base_ref = "1ce670857bdbaa1566a59da1db37ea29563c2ca3"
-```
-
-A local `base_repo` must be a folder the agent cannot write.
-`sbxctr` refuses one whose repo folder, `.git`, gitdir, or commondir lies in `mnt-workspaces/` or `mnt-home/`.
-Use a plain clone or `git worktree` outside the project; avoid `git-new-workdir` copies and symlinks inside `.git`.
-A full commit hash as `base_ref` keeps the agent from changing what the fetch installs (`docs/threat-model.md`, TD-21 in `docs/tech-debt.md`).
-
-- Both keys are allowed in the user file and in `sbxctr.toml`; `init --base-repo` and `--base-ref` write them into `sbxctr.toml`
-- A partial commit hash is refused: `base_ref '<v>' looks like a partial commit hash; use the full 40-character hash`
-- `http://`, `git://`, and `file://` URLs are refused
-- A local path inside, equal to, or containing the project's `mnt-workspaces/` or `mnt-home/` is refused, because the agent can write there: `base_repo <path> is writable by the agent`
-- The fetch resolves `base_ref` with `git ls-remote`: a branch first, then a tag, then a full ref; a 40-hex value is used as the commit
-- It fetches that commit with `git fetch --depth 1` and copies the files of the repo folder `sbx-base/` and the tree `images/` into the project's `sbx-base/`
-- A local repo counts only its committed content, so commit a change before you fetch it; a local commit is enough
-- `sbx-base/MANIFEST` records the base version, the repo URL, `base_ref` as written, the fetched commit, and the sha256 of each file
-- The base version is the tag for a tag, `<branch>+<short sha>` for a branch, and `<short sha>` for a commit hash
-- `update` resolves a branch again, so it follows the branch; a tag or a commit hash gets the same snapshot again
-- Every fetch builds the new snapshot in a temporary folder inside the project and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
-- A commit without base files fails: `base snapshot check failed: no base files in <repo> at <ref>`
-- After a fetch, the files in `sbx-base/` are read-only; change them through shadows (section 4)
-- The default `base_ref` names a release tag, so a dev build fails with `ref '<VERSION>' not found in <url>` until that release exists; set `base_ref`, for example to a branch
-
-Fetch errors name the repo and the ref, and print this hint block:
-
-```text
-hint: check base_repo and base_ref in <root>/sbxctr.toml (or --base-repo and --base-ref of init), then run 'sbxctr update'
-  # a local checkout works as well:
-  # base_repo = "/path/to/sandbox-container"
-  # base_ref = "<branch>"
-```
 
 ### Use the current folder (`init --here`)
 
@@ -507,12 +432,11 @@ sbxctr init --here [--name <name>] [--repo <git URL or path>]
 
 - The name is `--name`, else the folder name (see "Derived name")
 - `init --here` refuses when `sbxctr.toml` exists, and changes nothing; a leftover `.sbxctr` or `sbxctr.conf` does not count
-- It creates only what is missing and keeps the rest: `mnt-home/`, `mnt-workspaces/worktrees/`, `sbx-local/SHADOWS`, `.hidden`, the clone `mnt-workspaces/<repo>/` (only with `--repo`), `sbxctr.toml`, and `sbx-base/` (kept when it holds `MANIFEST`)
+- It creates only what is missing and keeps the rest: `mnt-home/`, `mnt-workspaces/worktrees/`, `sbx-local/`, `.hidden`, the clone `mnt-workspaces/<repo>/` (only with `--repo`), `sbxctr.toml`, and `sbx-local/IMAGES.lock`
 - It stops before any change when `mnt-home`, `mnt-workspaces`, `mnt-workspaces/worktrees`, or `sbx-local` exists but is not a folder: `<dir>/<item> exists and is not a folder`
-- It stops before any change when `sbx-base` exists without `MANIFEST`: `<dir>/sbx-base exists without MANIFEST; move it away first`
 - It prints a status line per item: `Created` for a new item, `Exists` for a kept one, and `mnt-workspaces/  Skipped  no --repo` without `--repo`
 - Without `--repo`, its next steps show how to clone a repo and set `[agent] working_dir`
-- `--base-repo`, `--base-ref`, `--no-relative-worktrees`, and `--interactive` work as for a new folder; `--interactive` shows `Clone:` with `none (no --repo)` without `--repo` and asks `Proceed? [y/N]` before any change
+- `--no-relative-worktrees` and `--interactive` work as for a new folder; `--interactive` shows `Clone:` with `none (no --repo)` without `--repo` and asks `Proceed? [y/N]` before any change
 - Its next steps have no `cd` line, since you are in the project folder already
 
 ### Relative worktrees
@@ -608,56 +532,7 @@ Host setup notes:
 - Debian's `podman` package only recommends `uidmap`, so `apt-get install --no-install-recommends podman` skips it and rootless Podman fails with `newuidmap: executable file not found`; install `uidmap` as well
 - Without a user D-Bus session, `podman build` fails at the first `RUN` with `sd-bus call: Interactive authentication required`. To fix it, install `dbus-user-session`, run `systemctl --user enable --now dbus.socket`, and set `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`.
 
-## 4. Base files and shadows
-
-`sbx-base/` holds the base files of the sandbox.
-It is a read-only snapshot of the repo folders `sbx-base/` and `images/` at one commit of `base_repo` (section 2, "Base source"), and `update` replaces it as a whole.
-`sbx-base/MANIFEST` records the base version, the source, the ref, the commit, and the sha256 of each file.
-Never edit a file in `sbx-base/`; `config validate` reports it as `sbx-base/<f> was edited (hash differs from MANIFEST)`.
-
-| Base file | Use |
-|---|---|
-| `acceptance.sh` | Acceptance tests that `test` runs |
-| `images/<image>/` | Build trees of the images; not a base file, never shadowed (section 7, "Local builds") |
-
-To change a base file, shadow it: a regular file `sbx-local/<f>` replaces `sbx-base/<f>` as a whole, with no merge.
-This works like `/etc/` and `/usr/lib/` in systemd (AD-54 in `docs/arch-decisions.md`).
-The file that applies is the effective file; `config show` lists it for each base file.
-
-| Command | Effect |
-|---|---|
-| `sbxctr shadow <f>` | Copy `sbx-base/<f>` to `sbx-local/<f>` and to `sbx-local/.ancestor/<f>`, and add a record to `sbx-local/SHADOWS`; prints the status line `<f>  Shadowed  sbx-local/<f>` and the next steps |
-| `sbxctr diff <f>` | Print a 3-way merge of `sbx-local/<f>`, its ancestor, and the current `sbx-base/<f>`; exit code 0 when the merge is clean, 1 when it has conflicts; writes nothing |
-| `sbxctr shadow --ack <f>` | Accept the current `sbx-base/<f>` as the new ancestor; `sbx-local/<f>` is not touched; prints the status line `<f>  Acknowledged  <version>` |
-
-- `<f>` is a file name in `sbx-base/`, without a folder; `MANIFEST`, `SHADOWS`, `IMAGES.lock`, `.ancestor`, and `images` are reserved
-- `shadow` refuses when `sbx-local/<f>` exists: `sbx-local/<f> exists`; edit that file, or run `sbxctr shadow --ack <f>` after an update
-- The ancestor is the base file at the time of the shadow or the last `--ack`; `SHADOWS` records its source, commit, and sha256
-- `diff` reads only local files, so it works offline
-- Other files and folders in `sbx-local/` are extra files; `sbxctr` ignores them
-- A file `sbx-local/<f>` with the name of a base file but no record in `SHADOWS` is an error in `config validate` and `up`, because it could never be reported as stale: `sbx-local/<f> overrides the base without a SHADOWS record; remove it, or move it away, run 'sbxctr shadow <f>', and copy your changes back`
-- To drop a shadow, delete `sbx-local/<f>`, its line in `sbx-local/SHADOWS`, and `sbx-local/.ancestor/<f>`; with only the file deleted, the base file applies, and `config validate` prints the warning line `! sbx-local/<f>  Missing  listed in SHADOWS; the base file applies`
-
-### Stale shadows
-
-A shadow is stale when its base file changed since the shadow or the last `--ack`, or when the base no longer has the file.
-`update` and `config validate` print a warning line for each stale shadow: `! <f>  Stale  base changed since the shadow`, with the hint `run 'sbxctr diff <f>'`.
-The key `[project] stale_shadow` decides what `up` does:
-
-| Value | `up` does |
-|---|---|
-| `refuse` (default) | Prints `stale shadow: <f> (base changed since the shadow)` for each one with the steps below as its hint, then starts nothing (exit code 1) |
-| `warn` | Prints `warning: stale shadow: <f>` for each one, with the hint `run 'sbxctr diff <f>'`, and starts |
-
-To bring a stale shadow up to date:
-1. Run `sbxctr diff <f>` and read the merge.
-   A conflict block shows your lines (`sbx-local/<f>`), the ancestor, and the new base (`sbx-base/<f>`), with Git's conflict markers.
-   A removed base file compares as an empty file.
-2. Merge the changes of the base into `sbx-local/<f>` by hand.
-   When `diff` exits with code 0, its output is the merged file: save it to a file outside `sbx-local/` first, check it, then move it over `sbx-local/<f>`.
-3. Run `sbxctr shadow --ack <f>`.
-   When the base no longer has `<f>`, `--ack` removes the record and the ancestor, and `sbx-local/<f>` stays as an extra file (`! <f>  Extra  no longer in the base`).
-4. Run `sbxctr config validate`.
+## 4. Diffs and backups
 
 `config gen --diff` and `config mounts --diff` print a unified diff: `-` lines come from your current file and `+` lines from the new result.
 A missing file compares as empty, so the whole result shows as `+` lines.
@@ -666,7 +541,7 @@ A backup that `--force` writes is named `<file>.bak-<UTC time>`, for example `sb
 
 ## 5. Home mounts
 
-Files and folders in `<project folder>/mnt-home/` survive container rebuilds, for example agent sessions and caches.
+Files and folders in `<project folder>/mnt-home/` survive new containers, for example agent sessions and caches.
 Other files in `~/` of the container survive `stop` and `start`, but not `down`; `keep` saves a copy of them (see "Keep files of a container").
 `mnt-home/` starts empty; create or copy each entry you need, for example `mnt-home/.claude/` and `mnt-home/.claude.json`.
 Only the entries of the list `[agent] mounts` in `sbxctr.toml` are mounted.
@@ -757,44 +632,31 @@ A copy can hold credentials, for example the login of an agent.
 ## 6. Check the configuration (`config validate`, `config show`)
 
 `sbxctr config validate` checks, in this order, and prints status lines (section 1, "Output"): one line with `✘` for each error and one with `!` for each warning.
-When no error is found, the config files, the local files (base, shadows, keys, and mounts) each print one `OK` line:
+When no error is found, the config files and the local files (settings and mounts) each print one `OK` line:
 - the TOML files (`config.toml` and, in a project, `sbxctr.toml`): `<file>  OK`, `<file>  Skipped  not found`, or one `<file>:<line>  Error  <text>` line per problem; several unknown sections or keys are one line `<file>  Error  <text>`
-- `sbx-base/` against `MANIFEST`: an edited, missing, or unlisted file is an error, and so is a `MANIFEST` format that this `sbxctr.sh` does not support
-- the version of `sbx-base/` against the version of `sbxctr` (`Outdated`, a warning; see "Update the sandbox")
-- `sbx-local/SHADOWS` against `sbx-local/.ancestor/`, a shadow whose file is missing (`Missing`, a warning), and an override of a base file without a record (an error; section 4)
-- stale shadows, as warnings (`Stale`)
-- the keys `[project] name`, `base_repo`, `base_ref`, and `stale_shadow`, the image keys, `sbx-local/IMAGES.lock`, `[agent] working_dir` with its host folder in `mnt-workspaces/`, and `git_author`
+- the key `[project] name`, the image keys, `sbx-local/IMAGES.lock`, `[agent] working_dir` with its host folder in `mnt-workspaces/`, and `git_author`
 - a missing name or email for `git_author`, as a warning (`git identity  Warning`), unless you mount your own Git config
 - every entry of `[agent] mounts` and the sources in `mnt-home/`, then the relative worktree setting of each repo in `mnt-workspaces/` (`Missing`, a warning)
-- then it prints `local files  OK  <n> mounts, <k> shadows` when these checks pass
+- then it prints `local files  OK  <n> mounts` when these checks pass
 - the key `[proxy] mode`, and that the project does not set a key of the shared proxy
 - last, `proxy_timeout`, the allowed hosts and the own Squid file (section 9), and that `mnt-home/` and `mnt-workspaces/` do not lead to the config of the sandbox (section 7, "Walls")
 - it exits with code 1 when it printed an `Error` line; warnings never change the exit code
 - a hint with the fix follows each `✘` and `!` line (section 1, "Hints")
 - `--user` or `--project` limits it to one scope; `--user` needs no project and reads no project files
 
-The subject of an error line names the step: a TOML file, `sbx-base/`, `sbx-local/`, `settings`, or `mounts`.
-For example, with no user file, a stale shadow, and a missing working folder (exit code 1):
+The subject of an error line names the step: a TOML file, `settings`, or `mounts`.
+For example, with no user file and a missing working folder (exit code 1):
 
 ```text
  - /home/u/.config/sbxctr/config.toml  Skipped  not found
  ✔ /home/u/code/demo/sbxctr.toml       OK
- ! acceptance.sh                       Stale    base changed since the shadow
-                                                hint: run 'sbxctr diff acceptance.sh'
  ✘ settings                            Error    mnt-workspaces/demo missing
                                                 hint: clone the repo there, or set [agent] working_dir in sbxctr.toml
 ```
 
 `pm up` runs the same checks and starts nothing on errors.
 
-`sbxctr config show` prints the paths of both TOML files and, in a project, one line per base file with its effective file, then the base version; for example (shortened):
-
-```text
-acceptance.sh: sbx-local/acceptance.sh   [shadow, stale]
-base:          v8 (https://github.com/bugrasan/sandbox-container.git, 1a2b3c4)
-```
-
-A file in `sbx-local/` without a record shows as `[override, untracked]`.
+`sbxctr config show` prints the paths of both TOML files.
 Then it prints a table of every key as `<section>.<key>`, for example `agent.working_dir`, with its effective value and origin (`env`, `project`, `user`, or `default`).
 `--user` or `--project` lists only the keys set in that file.
 Without a flag it reads the project file first, then the user file, then the default; with a flag, only that file (then the default).
@@ -804,28 +666,22 @@ It writes nothing.
 
 | Command | Effect |
 |---|---|
-| `sbxctr pm build [--pull]` | Build the services that have a `build` key (see "Local builds"); `--pull` pulls newer base images |
-| `sbxctr pm up` | Run the `config validate` checks and the stale shadow check, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
-| `sbxctr pm up --build` | Build the services that have a `build` key, then start; without one it is a usage error |
+| `sbxctr pm up` | Run the `config validate` checks, get the images by their `pull_policy`, start the proxy, wait until it is healthy, start the agent, then set relative worktrees and the Git identity in it and check its Git |
 | `sbxctr pm up --allow-proxy-restart` | Make the shared proxy new without the question, although agents of other projects use it; only when that is needed |
 | `sbxctr pm up --allow-proxy-pull` | Pull a newer image for the shared proxy without the question, if there is one |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
 | `sbxctr pm stop` | Stop the agent, then the proxy, unless other projects use it; keep the containers and the networks |
-| `sbxctr pm start` | Start the stopped containers again; no mount checks, no build |
+| `sbxctr pm start` | Start the stopped containers again; no mount checks |
 | `sbxctr pm down` | Stop and remove the containers and their networks; the shared proxy goes with the last project |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
 | `sbxctr pm proxy-restart` | Check the Squid files in the proxy image, then make only the proxy new; the shared one for all projects at once |
-| `sbxctr pm test` | Run the effective `acceptance.sh` with `bash`; expect no `FAIL` lines; `SKIP` and `WARN` are informational |
 
 - `sbxctr` runs the program `podman` and finds the containers of a project by their label `sbxctr.project`
 - `up` keeps a container whose settings and image did not change, also when it is stopped; it makes any other one new, and the files that are only inside it are lost (`keep` copies them out first)
-- Every `pm` command needs `sbx-base/` with `MANIFEST`; without it, the command stops with `<root>/sbx-base missing` and the hint `run 'sbxctr update --base'`
 - Every `pm` command needs a valid `[project] name`, and all except `pm ps` stop when another folder uses that name (section 2, "Project names must be unique on a machine")
 - `pm up` and `pm start` stop when `[agent] working_dir` is set and its host folder is missing (section 2, "Working directory")
 - After the start, `pm up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/` (section 2, "Relative worktrees") and the Git identity (section 2, "Git identity of the agent")
 - It also runs `git --version` in the agent, and warns below 2.48; the warnings never change its exit code
-- `pm test` prints `SKIP AT-L1` when `[agent] working_dir` is not set.
-  `AT-20` checks who owns a new file of the agent on the host, and deletes the file itself.
 - `pm start` starts existing containers only; after `pm down`, or after a change of the settings, run `pm up`
 - `squid.conf` sets `shutdown_lifetime 15 seconds` (Squid's default is 30), so `pm stop` and `pm down` take about 16 seconds; the proxy gets 45 seconds to stop, longer than that
 - `pm up`, `pm start`, `pm stop`, `pm down`, and `pm proxy-restart` take one lock per project; a second one of these commands fails with a message while the first runs
@@ -845,7 +701,6 @@ The first `up` starts it, the others only connect to it, and it stops with the l
   - `up` asks first when agents of other projects run. Without a terminal, or with "no", the old proxy stays, and `up` warns
   - `up --allow-proxy-restart` answers the question, for example in a script; `proxy-restart` always makes the proxy new, without a question
   - Until then the old settings apply: a host that you removed from the list is still reachable, and a credential that you enabled does not work yet
-- `pm test` also checks that the agent does not reach the other projects that use the proxy at this moment (`AT-23`)
 
 A project with its own hosts, credentials, Squid file, or proxy image needs its own proxy, `<name>.proxy`:
 
@@ -876,7 +731,7 @@ When one differs, for example through `containers.conf`, it removes the containe
 The agent finds the proxy through `HTTPS_PROXY` and the related variables; the proxy keeps its address in `<name>.agent` until `pm down`.
 Podman chooses free subnets for all networks. It does not know networks that the host reaches only through a route, such as a VPN; that matters only for a host that you allow with `acl lan` in `squid.conf`.
 
-The agent never sees `sbx-base/`, `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
+The agent never sees `sbx-local/`, `sbxctr.toml`, or the user config folder: `up` and `config validate` refuse a `mnt-home/` or `mnt-workspaces/` that is a symlink to one of them or to a folder that holds them.
 
 ### Isolation
 
@@ -945,7 +800,7 @@ sbxctr attach      # Ctrl-P, then Ctrl-Q leaves it; the shell and its programs g
 
 - `herdr` opens more windows in it. Start it from the shell
 - `exit` ends the shell and with it the VM, which then starts again with a new shell
-- `exec`, `test`, and `cred provision` stop with an error, as `crun` has no `exec` for a microVM. Scripts of credential files do not run; `up` names them
+- `exec` and `cred provision` stop with an error, as `crun` has no `exec` for a microVM. Scripts of credential files do not run; `up` names them
 - The Git identity and relative worktrees are set when the VM starts. For a repo that you clone later, `up` prints the command to run on the host, or use `stop` and `start`
 - Another identity, or another variable of a credential file, makes the agent new: the files that are only inside it are lost
 - `stop` and `down` end the VM at once, like switching off a computer. Save your work before
@@ -965,17 +820,16 @@ By default, the sandbox runs the images that CI builds from `images/<image>/` an
 - Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; `sbxctr` names only the major tag, such as `:1`
 - CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and an immutable dated tag `:X.Y.Z-<yyyymmdd>.<run number>.<run attempt>`, and rebuilds every image once a week, so a major tag moves
 
-Each of the sections `[agent]` and `[proxy]` takes three keys, named as in the [Compose spec](https://github.com/compose-spec/compose-spec/blob/main/spec.md):
+Each of the sections `[agent]` and `[proxy]` takes two keys, named as in the [Compose spec](https://github.com/compose-spec/compose-spec/blob/main/spec.md):
 
 | Key | Value | Default |
 |---|---|---|
 | `image` | The image name, remote (`ghcr.io/...`) or local (`localhost/...`) | The published image above |
-| `build` | A folder that holds a `Dockerfile`, relative to the project root or absolute; set, the service is built (see "Local builds") | empty |
-| `pull_policy` | `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>` | `missing` |
+| `pull_policy` | `always`, `never`, `missing`, `daily`, `weekly`, or `every_<duration>` | `missing` |
 
-- An invalid `pull_policy` stops the command: `[<section>] pull_policy '<v>' is invalid; use always, never, missing, build, daily, weekly, or every_<duration>`
-- `always` pulls at every `up`; `missing` and `build` pull an image that is not there; `never` pulls nothing; the values with a time pull when Podman has not pulled the image for that time, or does not know
-- The env names are `SBXCTR_AGENT_BUILD`, `SBXCTR_AGENT_PULL_POLICY`, and so on for each section; `image` has the variable of the table above
+- An invalid `pull_policy` stops the command: `[<section>] pull_policy '<v>' is invalid; use always, never, missing, daily, weekly, or every_<duration>`
+- `always` pulls at every `up`; `missing` pulls an image that is not there; `never` pulls nothing; the values with a time pull when Podman has not pulled the image for that time, or does not know
+- The env names are `SBXCTR_AGENT_PULL_POLICY` and `SBXCTR_PROXY_PULL_POLICY`; `image` has the variable of the table above
 
 For example, a fork's proxy image, pulled once a day:
 
@@ -989,9 +843,8 @@ pull_policy = "daily"
 Such a `pull_policy` follows a moving tag, so the image lock does not hold this service (see "Image lock").
 
 For each service, the first match wins:
-1. The variable of the table above, set in the environment of `sbxctr` and not empty; it ignores `build` and the lock
-2. With `build` set: `image`, else `localhost/sbx-<image>:<name>-<version>` (see "Local builds"); the lock does not apply
-3. Without `build`: `image`, else the published default; a matching record of `sbx-local/IMAGES.lock` replaces it with the pinned digest
+1. The variable of the table above, set in the environment of `sbxctr` and not empty; it ignores the lock
+2. `image`, else the published default; a matching record of `sbx-local/IMAGES.lock` replaces it with the pinned digest
 
 #### Image lock
 
@@ -999,12 +852,12 @@ For each service, the first match wins:
 `init` writes it, and `sbxctr update` changes it after a question (section "Update the sandbox").
 
 - One record per image: `<variable><TAB><reference><TAB><repo>@sha256:<digest>`
-- For the published images, `<reference>` names the version in `sbx-base/images/<image>/VERSION`, for example `ghcr.io/bugrasan/sbx-proxy:2.1.0`; with the `image` key, it is that image
-- Not locked: a service with `build`, a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`
+- For the published images, `<reference>` names the major version, for example `ghcr.io/bugrasan/sbx-proxy:2`; with the `image` key, it is that image
+- Not locked: a `localhost/` image, an `image` that already has a digest, an image from a `SBX_<IMAGE>_IMAGE` variable, a service with the `pull_policy` `always`, `daily`, `weekly`, or `every_<duration>`
 - `up` uses the locked digest, downloads it only when it is missing, and recreates a service only when its image or its configuration changed
 - With `mode = "shared"`, the lock holds no record of the proxy: the shared proxy uses the image on this machine. `sbxctr update`, and an `up` that starts the proxy, look for a newer image of the same major version and ask before they pull it
-- When the base names another image version than the lock, `up` warns and still uses the locked image; run `sbxctr update --images`
-- When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update --images`
+- After a new `sbxctr` with another major version of an image, `up` warns and still uses the locked image until you run `sbxctr update`
+- When you change the `image` key, `up` warns `IMAGES.lock pins <old reference>, not <reference>` and uses the new image without a digest until you run `sbxctr update`
 - A line that is not a comment, not empty, and not three tab-separated fields of this form is an error in `up` and `config validate`: `sbx-local/IMAGES.lock:<n>: malformed record`
 - A project without a lock, for example one from version 8, uses the major tag such as `:1` until you accept the question of `sbxctr update`; `up` then does not notice newer images, because `pull_policy` is `missing`
 - Only the newest version of each image gets the weekly rebuild; a lock on an older version gets no more security updates until you run `sbxctr update`
@@ -1012,52 +865,12 @@ For each service, the first match wins:
 A new image, for example one that a fork publishes to `ghcr.io/<owner>/sbx-<image>` for the first time, is not public until the owner of the package sets it.
 After its first CI run, the owner opens the package settings in GHCR and sets the visibility to public; until then, `init`, `update`, and `up` cannot read it without a login.
 
-### Local builds (`build`)
+### Your own image
 
-A service builds when its `build` key is set:
-
-| `build` | Builds |
-|---|---|
-| `sbx-base/images/<image>` | The image of the fetched base, from the same files as CI |
-| `sbx-local/images/<image>` | A custom image (see "Custom images") |
-
-`<image>` is `agent` or `proxy`.
-
-| Command | Effect |
-|---|---|
-| `sbxctr build` | Run `podman build` for the services with a `build` key |
-| `sbxctr build --pull` | The same, and pull newer base images |
-| `sbxctr up --build` | Build, then start |
-
-- The Dockerfile is `<build>/Dockerfile`; without it, the command stops with `<build>/Dockerfile missing`
-- The build context is the `build` folder; for a folder below `sbx-base/images/` it is `sbx-base/`, because the one of the proxy copies `images/proxy/...`
-- Without `image`, the tag is `localhost/sbx-<image>:<name>-<version>`; `<version>` is the first line of `VERSION` in the `build` folder, or `custom` without that file; so two projects with different names never share a local image
-- The agent build gets the build arguments `AGENT_UID=1000`, `AGENT_GID=1000`, and `BASE_IMAGE` when `[agent] base_image` is set
-- Without a service with `build`, `build` and `up --build` stop with `nothing to build; the images are published ones` (exit code 2); the hint names `sbxctr update` for newer images
-
-To build the images of the fetched base, for example to test a change of the repo before a release:
-
-```toml
-[project]
-base_repo = "~/code/sandbox-container"
-base_ref = "<branch>"
-
-[agent]
-build = "sbx-base/images/agent"
-
-[proxy]
-mode = "dedicated"      # the shared proxy cannot be built
-build = "sbx-base/images/proxy"
-```
-
-Commit the change in the checkout, then run `sbxctr update` to fetch it, `sbxctr build` to build its images, and `sbxctr up`.
-The checkout must not lie inside `mnt-workspaces/` or `mnt-home/` of the project (section 2, "Base source").
-
-### Custom images
-
-A custom image replaces one published image for one project:
-1. Create `sbx-local/images/<image>/Dockerfile`; `<image>` is `agent` or `proxy`.
-   The build context is that folder. Build on top of the published image, for example:
+`sbxctr` builds no images.
+Build one with Podman, and name it with the key `image`:
+1. Write a `Dockerfile` in a folder outside `mnt-workspaces/` and `mnt-home/`, which the agent can write.
+   Build on top of the published image, for example:
    ```dockerfile
    FROM ghcr.io/bugrasan/sbx-agent:2
    USER root
@@ -1066,13 +879,11 @@ A custom image replaces one published image for one project:
        && rm -rf /var/lib/apt/lists/*
    USER vscode
    ```
-2. Optional: write a version such as `1.0.0` into `sbx-local/images/<image>/VERSION`; the tag is then `localhost/sbx-<image>:<name>-1.0.0`, else `localhost/sbx-<image>:<name>-custom`.
-3. Set `build = "sbx-local/images/<image>"` in the section of the image in `sbxctr.toml`, for example `[agent]`.
-4. Run `sbxctr build`, then `sbxctr up`.
+2. Run `podman build -t localhost/my-agent:1 <folder>`.
+3. Set `image = "localhost/my-agent:1"` in `[agent]` of `sbxctr.toml`, and run `sbxctr up`.
 
-The key `[agent] base_image` (user or project file) sets the build argument `BASE_IMAGE` of an agent build.
-`images/agent/Dockerfile` starts with `ARG BASE_IMAGE=ghcr.io/bugrasan/devcontainer-base-ai/base:latest` and `FROM ${BASE_IMAGE}`, so `base_image` picks another base for `build = "sbx-base/images/agent"`; a custom Dockerfile uses it only if it declares `ARG BASE_IMAGE`.
-Only a build reads `base_image`.
+After a new build under the same name, the next `up` makes the container new.
+For another base image, build `images/agent` of this repository: `podman build --build-arg BASE_IMAGE=<image> -t <tag> images/agent`.
 
 ### Group names, aliases, and top-level commands
 
@@ -1084,15 +895,15 @@ Each group has a long and a short name; both run the same code:
 | `docker` | `dk` | Not implemented; version 11 is for Podman only |
 | `config` | `cf` | Show, write, and check the config files; manage mounts |
 
-The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group.
-`init`, `update`, `shadow`, `diff`, `exec`, `keep`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 11).
+The commands `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart` also work without a group.
+`init`, `update`, `exec`, `keep`, and `doctor` are top-level commands with no group; `doctor` checks the host tools and needs no project (section 11).
 `sbxctr up` runs the command of the default runtime: the key `runtime` (`SBXCTR_RUNTIME`, `sbxctr.toml`, `config.toml`; default `podman`).
 Today `podman` runs `pm`, and `docker` stops with `dk (Docker) is not implemented yet`; any other value stops with `runtime is '<value>'; use podman or docker`.
 No `pm` command has the name of a group, so a name never means two things.
 
 ### Install a copy and run it from any folder
 
-Each release carries one binary per platform; the base files come from Git (section 2, "Base source"):
+Each release carries one binary per platform:
 
 | Platform | Asset |
 |---|---|
@@ -1115,7 +926,7 @@ chmod +x sbxctr
 ```
 
 To update `sbxctr`, download the asset of the new release and run `./sbxctr install --force`.
-Then run `sbxctr update` in each project, so its base files match the new version.
+Then run `sbxctr update` in each project, which looks for newer images.
 From a checkout of this repository, run `cargo build --release --locked` and then `target/release/sbxctr install`; [rustup](https://rustup.rs) installs the toolchain that `rust-toolchain.toml` names.
 
 Example, with `HOME=/home/u` and `PROG` `sbxctr`:
@@ -1157,13 +968,12 @@ add this line to ~/.zshrc before compinit:
 Every copy of `sbxctr` finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
 2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
-3. It runs from the project root and needs `sbx-base/` with `MANIFEST`; a missing one stops it with `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`, and the hint `run 'sbxctr update --base'`
+3. It runs from the project root
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the program, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
 
-- A project holds no copy of `sbxctr.sh`: the base files come from the project's `sbx-base/` and `sbx-local/`, and the logic of the commands comes from the installed copy
+- A project holds no copy of `sbxctr.sh`; all projects use the installed one
 - Hints in messages name the command as you called it, for example `run 'sbxctr update'`
-- `sbxctr.sh` refuses a `MANIFEST` of a newer format: `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
 - `runtime` in `[project]` of `sbxctr.toml` sets the runtime of the top-level commands for that project (section 1)
 
@@ -1403,66 +1213,34 @@ About scripts:
 
 ## Update the sandbox
 
-`sbxctr update` checks the base files and the images, shows all changes, and asks once before it applies them.
-It changes files only; the next `sbxctr up` changes the containers.
+`sbxctr update` looks for newer images in the registry, shows all changes, and asks once before it applies them.
+It changes `sbx-local/IMAGES.lock` and pulls the image of the shared proxy; the next `sbxctr up` changes the containers.
 
 | Option | Effect |
 |---|---|
-| none | Check `sbx-base/` and the images |
-| `--base` | Only `sbx-base/`; needs no registry |
-| `--images` | Only `sbx-local/IMAGES.lock`, for the installed base |
 | `--dry-run` | Show the changes and end, exit code 0; every line starts with `DRY-RUN MODE - ` |
 | `--yes`, `-y` | Apply without the question |
 
 ```text
- ! sbx-base/     Outdated    v8 -> 10.0.0
- ! acceptance.sh Changed
- ! acceptance.sh Stale       base changed since the shadow
-                             hint: run 'sbxctr diff acceptance.sh'
- ✔ agent         Up to date  1.0.0
- ! proxy         Outdated    1.0.0 (2026-12-23) -> 1.1.0 (2026-12-25)
+ ✔ agent  Up to date  2
+ ! proxy  Outdated    2; shared by all projects
 
-The next 'sbxctr up' downloads missing images and recreates: proxy
-With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost
+The next 'sbxctr up' makes the shared proxy new; while agents of other projects run, it asks first
 Apply? [y/N] y
- ✔ sbx-base/     Updated     v8 -> 10.0.0
- ✔ IMAGES.lock   Written
+ ✔ proxy  Pulled      ghcr.io/bugrasan/sbx-proxy:2
 ```
 
 - Without changes, there is no question
 - `n`, an empty answer, and the end of input change nothing, exit code 0
 - Without a terminal, for example in a script, it shows the changes, changes nothing, and ends with exit code 1; use `--yes` there
 - Until you answer, the project is locked: `up` and `down` in another terminal stop with an error
-
-Base files:
-- `update` fetches the snapshot from `base_repo` at `base_ref` and replaces `sbx-base/` as a whole
-- A branch resolves to its newest commit at each fetch; a tag or a commit hash gets the same snapshot again, so change `base_ref` in `sbxctr.toml` to move to another one
-- A local `base_repo` gives its newest committed state; commit a change before you run `update`
-- It warns about each edited, missing, or extra file in `sbx-base/` before the question, because the update drops these changes
-- It builds the new snapshot in a temporary folder and only then replaces `sbx-base/`; an error leaves `sbx-base/` as it was
-- It never edits your files in `sbx-local/`, and it never refuses for stale shadows; merge them before the next `up` (section 4, "Stale shadows"), or set `[project] stale_shadow = "warn"`
-
-Images:
-- `update` reads the digests from the registry and downloads no image; it needs Podman 6.2 or later and its API socket
-- `Outdated` is another version, `Rebuilt` is a new build of the same version, and `Not locked` is an image without a record in `IMAGES.lock`
+- `update` reads the digests from the registry; it needs Podman 6.2 or later and its API socket
+- `Outdated` is another build or another version, and `Not locked` is an image without a record in `IMAGES.lock`
 - The date in parentheses is the build date; an image without one shows the start of its digest
 - The first lock recreates every service at the next `up`, also when the image stays the same
-- When the registry cannot be read, nothing changes and the exit code is 1; `sbxctr update --base` updates the base files alone
-  - This also happens with a branch as `base_ref` that raises an image version before CI has published it
+- When the registry cannot be read, nothing changes and the exit code is 1
 
 The program itself does not change: a new `sbxctr` comes from a release (section 7, "Install a copy and run it from any folder").
-
-`sbxctr.sh` and `sbx-base/` are updated separately, so they can differ.
-`up` and `config validate` warn when the release tag of `sbx-base/` is not the version of `sbxctr`; the warning never stops them:
-
-```text
- ! sbx-base/  Outdated  v7 is older than sbxctr 8
-                        hint: run 'sbxctr update --base'
-```
-
-- When `base_ref` names another version, the hint says to set `base_ref = "10.0.0"` or remove it first
-- When `sbx-base/` is newer, the hint says to install a newer `sbxctr`
-- A snapshot from a branch, a commit hash, or a fork has no comparable version, so there is no warning
 
 ## 9. Change the allowed hosts
 
@@ -1532,15 +1310,11 @@ Completed words:
 
 | Position | Words |
 |---|---|
-| Top level | `init`, `update`, `shadow`, `diff`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `doctor`, `-h`, `--help`, `-v`, `--version` |
-| `init` | its options, including `--base-repo` and `--base-ref`; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
-| `update` | `--base`, `--images`, `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
-| `shadow` | `--ack`, `--help`, then the base file names of the project |
-| `diff` | `--help`, then the shadowed file names |
+| Top level | `init`, `update`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `doctor`, `-h`, `--help`, `-v`, `--version` |
+| `init` | its options; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
+| `update` | `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
 | `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
-| `pm`, `podman` | `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `test`, `--help` |
-| `build`, `pm build` | `--pull`, `--help` |
-| `up`, `pm up` | `--build`, `--help` |
+| `pm`, `podman` | `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `--help` |
 | `start`, `pm start` | `--help` |
 | `exec` | `--service` with the values `agent` and `proxy` |
 | `keep` | `--service` with the values `agent` and `proxy`; `--force` and `--console`; no paths |
@@ -1572,7 +1346,7 @@ A link on `PATH`, like a copy made by `install`, runs `pm` and `config` for the 
 It prints one status line per check under the headings `required`, `optional`, and `info`, and exits 1 if a required check fails:
 - `<tool>  OK  <version>` when the check passes
 - `<tool>  Missing` with `✘` when a required tool is missing
-- `<tool>  Outdated  <version>` with `✘` when Podman is too old, and with `!` for a Bash older than 4
+- `<tool>  Outdated  <version>` with `✘` when Podman is too old
 - `<tool>  Skipped  optional, not found` with `-` when an optional tool is missing
 - `git  Outdated  <version>` with `!` for a Git older than 2.48
 - Below each `!` and `✘` line, a hint says what to do, such as `install git with the package manager of your system`
@@ -1585,7 +1359,6 @@ required
  ✔ systemctl           OK
  ✔ XDG_RUNTIME_DIR     OK
 optional
- ✔ bash                OK       5.2
  ✔ shellcheck          OK       0.9.0
  ✔ bats                OK       1.11.0
  ✔ timeout             OK       (GNU coreutils) 9.4
@@ -1602,7 +1375,7 @@ swap: no swap
 - Required with `isolation = "gvisor"`: `runsc`, where Podman finds it
 - Required with `isolation = "microvm"`: `krun` with libkrun, where Podman finds it, `/dev/kvm`, and `/usr/bin/passt`
 - Required on macOS: a running Podman machine
-- Optional: `bash` 4 or later (for `sbxctr test`; on macOS also the GNU `find`), `shellcheck`, `bats`, and `timeout` (GNU coreutils 9); the last three are for the tests of this repository
+- Optional: `shellcheck`, `bats`, and `timeout` (GNU coreutils 9), all for the tests of this repository
 - Info only: swap encryption; swap can write memory to disk
   - `doctor` reports `encryption unknown` for a device-mapper swap that is not dm-crypt, and for swap files and other devices
 - Only Git 2.48 and Podman 6.2 are verified minimums; other tools show their version with no minimum
@@ -1628,8 +1401,7 @@ sbxctr pm start    # in each project
 Only Apple silicon (arm64) is supported.
 No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot run a Podman machine (`docs/spec-gh-test.md`, G9).
 
-- `sbxctr` itself needs no GNU tools; only `sbxctr test` runs a Bash script that needs Bash 4 and the GNU `find`: `brew install bash coreutils findutils gnu-sed`
-- For that command, `sbxctr` puts the Homebrew GNU folders (`coreutils`, `findutils`, `gnu-sed`) first on `PATH`
+- `sbxctr` needs no GNU tools
 - Start the machine first: `podman machine start`; `sbxctr` reads the socket path from `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` and stops with `podman machine is not running; run: podman machine start` otherwise ([podman machine inspect](https://docs.podman.io/en/latest/markdown/podman-machine-inspect.1.html))
 - Bind mounts work only for folders shared into the machine; `podman machine init` mounts `$HOME:$HOME` by default, so `~/code` works; use `-v` to share other folders ([podman machine init](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html))
 
@@ -1637,14 +1409,14 @@ No container of `sbxctr` has been tested on macOS: GitHub's macOS runners cannot
 
 Comment `/gh-test <cells>` on a pull request, or start the workflow `gh-test` in the Actions tab with the inputs `pr`, `cells`, and `tests`.
 The words in `<cells>` combine as a union:
-- empty or `default` – `linux-amd64:unit` (bats), `linux-amd64:podman`, and `linux-arm64:podman` (end-to-end)
+- empty or `default` – `linux-amd64:unit` (bats), `linux-amd64:podman`, and `linux-arm64:podman` (the live tests in `tests/live/`)
 - `all` – all seven cells, including docker and macOS
 - `unit` – the bats cells: `linux-amd64:unit`, `macos:1`, and `macos:2`
 - `linux`, `linux-amd64`, `linux-arm64`, `macos` – the cells of that platform
 - `podman`, `docker` – the cells of that runtime
 - a cell id such as `linux-arm64:podman`
 
-`tests` is `all`, or some files of `tests/` without `.bats`, such as `sbxctr-init live/keep`, and `e2e`; such a partial run is no result for the merge.
+`tests` is `all`, or some files of `tests/` without `.bats`, such as `sbxctr-init live/keep`; such a partial run is no result for the merge.
 
 Only an owner, member, or collaborator can start a run, and fork PRs are not supported.
 The bot reports the result in one comment on the PR.
@@ -1654,12 +1426,11 @@ Details are in `docs/spec-gh-test.md`.
 
 Your data lives in five places of the project folder:
 - `sbxctr.toml`: the project settings
-- `sbx-local/`: your shadows, their ancestors, `SHADOWS`, `IMAGES.lock`, and custom Dockerfiles
+- `sbx-local/`: `IMAGES.lock`, and the credentials of a project with its own proxy
 - `mnt-home/`: the home mount sources, which may hold credentials
 - `mnt-workspaces/`: your repos and worktrees
 - `sbx-keep/`: the copies of `keep`, which may hold credentials; it exists only after the first `keep`
 
-`sbx-base/` needs no backup: `sbxctr update` fetches it again, and `MANIFEST` records its source and commit.
 `sbxctr` never deletes these folders; `pm down` removes only the containers and their networks.
 
 ## Troubleshooting
@@ -1667,12 +1438,10 @@ Your data lives in five places of the project folder:
 Each error and warning prints a `hint:` line with the next step (section 1, "Hints"); the entries below explain the common ones.
 
 - `no project root found: no sbxctr.toml in <folder> or above`: no folder at or above the current one holds the marker; `cd` into the project, run `init --here` in the project folder (existing projects), or create a project with `init`
-- `<root>/sbx-base missing` or `<root>/sbx-base/MANIFEST missing`: the project has no base snapshot, for example after a failed fetch in `init`; run `sbxctr update`
 - `[project] name is not set in <root>/sbxctr.toml`: add the line `name = "<name>"` under `[project]`; the hint suggests a name
 - `[project] name '<v>' is invalid` or `invalid project name '<n>'`: use lowercase letters, digits, `-`, and `_`, start with a letter or a digit, and use at most 31 characters (section 2, "Project name")
 - `the name '<name>' is in use by <other folder>`: the containers of this name belong to another project folder, for example the original of a copied project; set another `[project] name` in `sbxctr.toml` (section 2, "Project names must be unique on a machine")
 - `cannot list the containers of '<name>'`: Podman did not answer, so `sbxctr` cannot check the name; check it with `podman ps -a`
-- `sbx-base/  Outdated`, or `warning: sbx-base/ v7 is older than sbxctr 8`: the base files are from another release than `sbxctr`; run `sbxctr update`, and change `base_ref` first when the hint says so (section "Update the sandbox")
 - `<dir>/sbxctr.toml exists`: `init --here` never overwrites a project; use another folder for a new project, or edit the file by hand to change this one
 - `<target> exists; use --force to replace it`: `install` and `completion --write` keep an existing target; add `--force`
 - `<cmd>: version <VERSION> is a tagged build; use --force to continue`: `install` and `completion --write` refuse a tagged build without `--force`; `--force` allows it and also replaces existing targets, with no backup
@@ -1684,33 +1453,17 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `'<repo>' cannot be a folder in mnt-workspaces/`: the last part of the repo URL is `worktrees` or no valid folder name; run `init --here` without `--repo`, and clone the repo by hand into a folder with another name
 - Slow first `pm up`: it pulls the published images and can take minutes
   - `--userns=keep-id` does not explain it; `podman create` with and without `--userns=keep-id` took about 0.15 s on a warm image (measured)
-  - A local build of the agent and proxy images took about 133 s (measured with version 6)
   - The creation of the agent container took about 100 s; the cause is under investigation (unverified)
-  - Use `sbxctr up --build` only after a change of a local Dockerfile
 - `<dir> exists`: `init` never reuses a project folder; choose another name with `--name` or another folder with `--dir`.
   After an interrupted `init`, run `sbxctr init --here --repo <url>` in that folder to continue.
-- `<f> missing in sbx-base/ and sbx-local/`: a base file is gone from both folders; `sbxctr update` fetches the snapshot again
-- `stale shadow: <f> (base changed since the shadow)`: an `update` changed the base file of a shadow; merge it as described in section 4, "Stale shadows", or set `[project] stale_shadow = "warn"`
-- `ref '<VERSION>' not found in <url>`: the release tag of your `sbxctr` does not exist yet, for example for a dev build; set `base_ref` to a branch, a tag, or a commit (section 2, "Base source")
-- `ref '<ref>' not found in <url>`: `base_ref` names no branch, tag, or full ref of `base_repo`; fix `base_ref`, or use a full 40-character commit hash
-- `cannot fetch <ref> from <url>: <Git error>`: `git ls-remote` or `git fetch` failed; check the network and `base_repo`; a local checkout works as well (section 2, "Base source")
-- `base_repo '<v>' is invalid; use ...`: use `<owner>/<name>`, an `https://` or `ssh://` URL, `git@<host>:<path>`, or an absolute or `~/` path
-- `base_ref '<v>' looks like a partial commit hash`: give the full 40-character hash
-- `base_repo <path> is writable by the agent`: the local repo lies inside, equals, or contains `mnt-workspaces/` or `mnt-home/` of the project; use a checkout outside them
-- `base snapshot check failed: no base files in <repo> at <ref>`: the commit has no files in the repo folder `sbx-base/`; check `base_repo` and `base_ref`; nothing was written, so `sbx-base/` stays as it was
-- `sbx-base/MANIFEST has format <n>; this sbxctr.sh supports 1; install a newer sbxctr.sh`: install the binary of a newer release (section 7)
-- `sbx-base/<f> was edited (hash differs from MANIFEST)`: a file in the read-only `sbx-base/` changed; run `sbxctr update` to restore it, and shadow the file to change it (section 4)
-- `sbx-local/<f> overrides the base without a SHADOWS record`: move the file away, run `sbxctr shadow <f>`, and copy your changes back (section 4)
 - `podman made <container> without the settings of the sandbox`: something on the host, such as `containers.conf`, changes the containers of Podman; fix it, then run `up` again (section 7, "Walls")
 - `the network <name>.<role> is not one of the sandbox`: a network with this name exists with other settings; `pm down` removes it when `sbxctr` made it, else use `podman network rm` or another `[project] name`
 - No container reaches the internet after the host changed its network, for example from cable to Wi-Fi: a limit of Podman's network program `pasta` (section 11, "Change of the network")
 - `invalid mount '<entry>'`: write it as `"<path in mnt-home/>:/home/vscode/<path>"` (section 5)
-- `build: nothing to build; the images are published ones`: no service has a `build` key; run `sbxctr update` for newer images, or set `build` in `[agent]` or `[proxy]` of `sbxctr.toml` (section 7, "Local builds")
-- `<build>/Dockerfile missing`: the `build` folder of a service holds no `Dockerfile`; fix the key or add the file
-- `[<section>] pull_policy '<v>' is invalid`: use `always`, `never`, `missing`, `build`, `daily`, `weekly`, or `every_<duration>`
-- `sbx-local/IMAGES.lock:<n>: malformed record`: each record needs three tab-separated fields; fix the line, or run `sbxctr update --images`, which writes the file again
-- `IMAGES.lock pins <old reference>, not <reference>`: the `image` key or the version of the base changed since the lock; run `sbxctr update --images`
-- `cannot check the images: <reason>`: the registry was not reachable, the tag does not exist, or the image needs a login; fix it, or run `sbxctr update --base` to update only the base files
+- `[<section>] pull_policy '<v>' is invalid`: use `always`, `never`, `missing`, `daily`, `weekly`, or `every_<duration>`
+- `sbx-local/IMAGES.lock:<n>: malformed record`: each record needs three tab-separated fields; fix the line, or run `sbxctr update`, which writes the file again
+- `IMAGES.lock pins <old reference>, not <reference>`: the `image` key changed since the lock, or a new `sbxctr` uses another version; run `sbxctr update`
+- `cannot check the images: <reason>`: the registry was not reachable, the tag does not exist, or the image needs a login; fix it, and run `sbxctr update` again
 - `podman <version> cannot look up image digests; 6.2 or later is needed`: install a newer Podman; on macOS, also update the Podman machine
 - `mnt-workspaces/<path> missing`: the host folder of `[agent] working_dir` does not exist; clone the repo there, or set `[agent] working_dir` to an existing folder (section 2, "Working directory")
 - `git user.name is not set in your global Git config` (or `user.email`): `git_author = "host"` found no value; run `git config --global user.name "<name>"` on the host, then `sbxctr up` again.
@@ -1720,7 +1473,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `[agent] working_dir '<v>' is invalid`: use `/workspaces/<repo>` or `/workspaces/<repo>/<path>`
 - Pulling an image fails with an authorization error: the package in GHCR is not public yet; its owner sets the visibility (section 7, "Images")
 - `init` or `up` warns that the host Git is older than 2.48: `up` sets no relative worktrees, so worktrees fail in the container; install Git 2.48 or later on the host and run `sbxctr up` again (section 2, "Relative worktrees")
-- `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; use a newer agent image, or a local build on a newer `base_image`
+- `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; use a newer agent image
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `sbxctr pm ps`
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)

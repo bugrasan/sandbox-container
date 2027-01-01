@@ -1,13 +1,13 @@
-//! The commands of the Podman runtime: build, up, ps, stop, start, down,
-//! proxy-restart, and test
+//! The commands of the Podman runtime: up, ps, stop, start, down, and
+//! proxy-restart
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
 use crate::container::{AGENT, podman_out};
 use crate::error::{Result, fail_hint};
-use crate::images::{Image, Mode};
+use crate::images::Image;
 use crate::sys::{self, re, real, sh_word};
 
 /// The last word of the command of an agent in a microVM, which makes its start script set
@@ -54,7 +54,7 @@ impl App {
 
     pub fn podman(&mut self, cmd: &RunCmd) -> Result<()> {
         self.load_config()?;
-        let manifest = self.load_context()?;
+        self.load_context()?;
         // the project is known: the lock comes before any check
         if matches!(
             cmd,
@@ -98,49 +98,27 @@ impl App {
                 self.provision_agent(&credentials, None)?;
                 self.hint_attach()
             }
-            RunCmd::Build(a) => {
-                self.resolve_images(Mode::Build)?;
-                for i in self.build_services()? {
-                    self.build_image(&i, a.pull)?;
-                }
-                Ok(())
-            }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
                 self.check_runtimes()?;
-                self.resolve_images(Mode::Check)?;
+                self.resolve_images()?;
                 let (files, credentials) = self.check_proxy_settings()?;
                 self.proxy_restart(&files, &credentials, None)
-            }
-            RunCmd::Test(_) => {
-                self.check_working_dir()?;
-                self.run_acceptance()
             }
             RunCmd::Up(a) => {
                 self.rt.allow_proxy_restart = a.allow_proxy_restart;
                 self.rt.allow_proxy_pull = a.allow_proxy_pull;
-                if let Some((msg, hint)) = self.base_version_problem(&manifest) {
-                    self.ui.warn(format!("sbx-base/ {msg}"), hint);
-                }
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
-                let stale_mode = self.stale_mode()?;
                 self.check_choices()?;
-                self.resolve_images(Mode::Check)?;
-                self.check_shadow_files()?;
+                self.resolve_images()?;
                 self.check_runtimes()?;
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;
                 let (files, credentials) = self.check_proxy_settings()?;
-                // ST-02: after the settings checks, before any change
-                self.check_stale(&stale_mode)?;
-                // BI-05: up --build needs a service with a build key
-                if a.build {
-                    self.build_services()?;
-                }
                 self.ready_ca()?;
-                self.containers_up(a.build, &files, &credentials)?;
+                self.containers_up(&files, &credentials)?;
                 if self.isolation(AGENT)?.has_exec() {
                     self.check_agent_git()?;
                 }
@@ -154,32 +132,11 @@ impl App {
         }
     }
 
-    /// CM-07: runs the effective acceptance.sh (RS-02) with bash
-    fn run_acceptance(&mut self) -> Result<()> {
-        let targets: String = self
-            .mounts()?
-            .targets()
-            .map(|t| format!("{}/{t}\n", crate::mounts::AGENT_HOME))
-            .collect();
-        let mut c = Command::new("bash");
-        // RS-07: SBX_WORKING_DIR is empty when [agent] working_dir is unset
-        c.arg(format!("{}/{}", self.root, self.resolve("acceptance.sh")?))
-            .env("SBXI_NAME", &self.name)
-            .env("SBXI_PROXY", self.service_container("proxy")?)
-            .env("SBXI_MOUNT_TARGETS", targets)
-            .env("SBX_WORKING_DIR", &self.rt.working_dir);
-        if let Some(path) = sys::gnu_path() {
-            c.env("PATH", path);
-        }
-        sys::must(c)
-    }
-
-    /// LY-05: the agent never sees sbx-base/, sbx-local/, sbxctr.toml, or the user
+    /// LY-05: the agent never sees sbx-local/, sbxctr.toml, or the user
     /// config, also not through a symlink in the place of a mount folder
     pub fn check_protected(&mut self) -> Result<()> {
         let user = crate::config::user_config_path();
         let protected = [
-            self.base_dir(),
             self.local_dir(),
             self.project_file(),
             // it holds the same keys as sbxctr.toml; it may not exist

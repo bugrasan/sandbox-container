@@ -3,82 +3,23 @@
 Decisions behind `sbxctr` (`sbxctr.sh` before version 10.0.0, AD-88) and the project layout.
 Layout rules (L-, G-, C-, and M- IDs) refer to the project directory layout spec.
 Later decisions do not delete older ones; they mark the superseded parts.
+A record that only describes parts that version 11 removed has one line left; its full text is in the tag `10.0.0`: `git show 10.0.0:docs/arch-decisions.md`.
 
 ## AD-01 – name and paths derived from the project folder
 
-Context:
-- Phase 1 read the project name `P` and the workspace path `WS` from a `.env` file
-- The new layout fixes the paths: `~/code/_<name>/` holds `<name>/`, `worktrees/`, `mounts/`, and `sandbox/`
-
-Decision:
-- `sbxctr.sh` takes `<name>` from the parent folder of its own folder, which must be named `_<name>`
-  - amended by AD-14: a copy outside `_<name>/sandbox/` finds the project folder from the current folder
-  - superseded by AD-19: the project root is the folder with the `.sbxctr` marker; the name is its folder name without one leading `_`
-- It exports `SBX_NAME`; compose mounts `../${SBX_NAME}` and `../worktrees` relative to the sandbox folder
-  - superseded by AD-11: the variable is `SBXCTR_NAME`
-- `.env`, `P`, and `WS` are removed
-
-Consequences:
-- No configuration file can drift from the folder layout
-- The sandbox works only inside the layout; `sbxctr.sh init` creates it
-- `pm` and `cf` never read the config file of AD-08; only `init` and the completion commands do
-  - superseded by AD-15: `pm`, `cf`, and the other commands read the config file as well
-- Renaming a project means renaming its folder and recreating the containers
+Removed with version 11; replaced by AD-78.
 
 ## AD-02 – `local/compose.mounts.yaml` as a compose override with one-line entries
 
-Context:
-- Home mounts need an explicit list with a chosen depth, for example `.cache/uv` (M-04, M-05)
-- Open item O-01 of the layout spec asked for the file format
-
-Decision:
-- The mount list is a compose override file that adds `services.agent.volumes`
-- Each mount is one short-syntax line: `- "../mounts/<S>:/home/vscode/<T>"`, with an optional mode (`ro`, `rw`, `z`, `Z`, comma-separated) and trailing comment
-- `sbxctr.sh` checks these lines with a regular expression and warns about other lines
-- Without the file, `cf gen` writes `local/compose.automounts.yaml` from the top-level entries of `mounts/`
-  - superseded by AD-07: auto-mount, `cf gen`, and `compose.automounts.yaml` are removed; the file is required
-
-Consequences:
-- Compose reads the file directly; no conversion step and no extra format
-- Users can add any compose setting, but only one-line entries are checked (TD-02 in `tech-debt.md`)
-- O-01 is closed
+Removed with version 11; replaced by AD-97, WS-06.
 
 ## AD-03 – per-project files in the ignored `sandbox/local/`
 
-Context:
-- `sandbox/` is a clone of the shared sandbox repository; per-project edits there would conflict with `git pull`
-- Squid has an `include` directive, but a split allowlist is harder to review as one file
-
-Decision:
-- Per-project files live in `sandbox/local/`, which `/local/` in `.gitignore` excludes
-  - amended by AD-06: `local/` is committed with only `.gitkeep`; `.gitignore` holds `/local/*` and `!/local/.gitkeep`
-- A project allowlist is a full copy of `squid.conf` at `local/squid.conf`; `sbxctr.sh` uses it when present
-  - superseded by AD-06: `local/squid.conf` is always used, seeded from `templates/squid.conf`; there is no root `squid.conf`
-- `init` creates the relative symlink `sandbox-local -> sandbox/local/` in the project folder
-
-Consequences:
-- `git pull` in `sandbox/` never touches project files
-- Upstream changes to `squid.conf` need a manual merge into each local copy
-  - still true; AD-06 adds a version line, so `sbxctr.sh` reports outdated copies
-- Re-cloning `sandbox/` deletes `local/`; users must back it up
+Removed with version 11; replaced by AD-53.
 
 ## AD-04 – `COMPOSE_FILE` exported instead of `-f` options
 
-Context:
-- `pm` commands and `pm test` (`tests/acceptance.sh`) must use the same list of compose files
-- The list depends on the engine and, before AD-07, on which mounts file exists
-
-Decision:
-- `sbxctr.sh` exports `COMPOSE_FILE` with absolute paths joined by `:`
-- Order: `cfg-01-compose.yaml`, `cfg-01-compose-podman.yaml` (Podman), then the active mounts file
-  - amended by AD-07: the mounts file is always `local/compose.mounts.yaml`
-- Compose runs without `-f`; `tests/acceptance.sh` requires `COMPOSE_FILE` and `SBX_NAME`
-  - superseded by AD-11: `SBXCTR_NAME`
-
-Consequences:
-- One place builds the file list; the tests cannot drift from `pm up`
-- Relative paths resolve from the folder of the first file, the sandbox folder
-- Manual compose calls outside `sbxctr.sh` must pass `-f` or set the variables themselves
+Removed with version 11; replaced by AD-97.
 
 ## AD-05 – Docker UID mapping via build arguments that remap `vscode`
 
@@ -99,28 +40,7 @@ Consequences:
 
 ## AD-06 – templates seeded into a committed but ignored `local/` with fixed paths
 
-Context:
-- AD-03 used `local/squid.conf` when present, else the root `squid.conf`; users could not tell which file was active without `cf show`
-- `local/` was created by `init`; a re-cloned sandbox had none
-- Upstream changes to baselines went unnoticed in local copies
-
-Decision:
-- `templates/` holds the committed baselines `squid.conf` and `compose.mounts.yaml`, with commented examples; there is no root `squid.conf`
-- `local/` is committed with only `.gitkeep`; `.gitignore` holds `/local/*` and `!/local/.gitkeep`
-  - Git cannot re-include a file whose parent directory is excluded, so `/local/` would hide `.gitkeep` ([gitignore.adoc](https://raw.githubusercontent.com/git/git/master/Documentation/gitignore.adoc))
-- Compose and `pm` always use `local/squid.conf` and `local/compose.mounts.yaml`; `SBX_SQUID_CONF` is removed
-- `init` and `cf local` copy missing templates into `local/` and never overwrite; `cf local --force` keeps a timestamped backup `local/<file>.bak-<UTC time>` and never overwrites one
-  - superseded by AD-28: `cf local` is `config policy`, and `cf check` is `config validate`
-- Line 1 of each template is `# sbxctr-template: <n>`; a local file with a lower or missing version is reported as outdated
-- `sbxctr.sh` never creates `local/`; a missing `local/` is restored with `git checkout -- local`
-- Supersedes the copy logic of AD-03; its reasons for ignored per-project files stay valid
-
-Consequences:
-- One fixed path per file; the proxy mounts `local/squid.conf` read-only
-- `pm` fails until both local files exist; `cf local` seeds them
-- Template changes still need a manual merge, but `cf check`, `pm up`, and `cf local --diff` point to them
-  - AD-18 raises the version of `templates/squid.conf` to 2
-- Re-cloning `sandbox/` still deletes the local files
+Removed with version 11; replaced by AD-99.
 
 ## AD-07 – no auto-mount
 
@@ -265,30 +185,7 @@ Consequences:
 
 ## AD-14 – project detection from the current folder, and `install`
 
-Context:
-- AD-01 ties the script to its place in `_<name>/sandbox/`; users must `cd` there or type its full path
-- A copy on `PATH`, for example in `~/.local/bin`, is handy but has no project folder next to it
-
-Decision:
-- A script in a folder named `sandbox` uses the parent folder as the project folder, as before
-  - superseded by AD-19: the script's own folder no longer decides
-- A script anywhere else walks up from the current folder to the first folder named `_<name>` that holds `sandbox/sbxctr.sh`, and works on that project
-  - superseded by AD-19: the walk looks for a `.sbxctr` file in every case
-- Without such a folder it stops with `no project folder _<name> with sandbox/sbxctr.sh found above <folder>`
-  - superseded by AD-19: without a `.sbxctr` it stops with an error that names `mark`
-- It reads the `VERSION` line of the project copy and warns when its own version is lower; it never runs the project copy
-- `install [--install-dir <dir>] [--force]` copies the script to `<dir>/sbxctr` with mode 755; `<dir>` comes from the option, `SBXCTR_INSTALL_DIR`, or `~/.local/bin`
-  - superseded by AD-30: `install` copies the script to `<dir>/sbxctr.sh`, links `sbxctr` and the aliases to it, and installs completion
-- `install` refuses to replace an existing target without `--force`, and warns when `<dir>` is not on `PATH`
-
-Consequences:
-- Compose files, templates, and tests always come from the project's `sandbox/`; the command logic comes from the installed copy, so the copies can differ
-  - the version warning reports this; `install --force` from the project copy updates the installed one
-- The installed copy cannot detect a project outside the current folder; run it inside the project
-- Nested project folders resolve to the nearest `_<name>` above the current folder
-  - superseded by AD-19: the nearest `.sbxctr` wins
-- The installed copy is a plain copy, not a link: it does not follow `git pull` in `sandbox/`
-  - amended by AD-30: `sbxctr` is a symlink to the copy `sbxctr.sh`; the copy is still a plain copy
+Removed with version 11; replaced by AD-19, AD-30, and AD-78.
 
 ## AD-15 – one config key table, read by all commands, and `uc`
 
@@ -333,75 +230,15 @@ Consequences:
 
 ## AD-17 – containers named `<name>.<service>`, and a minimal `socket-owner` image
 
-Context:
-- Compose generates default container names from the project, the service, and a number, so a name is hard to type and hard to predict
-- `socket-owner` built the agent image only to run `chown`, so the first `pm up` built that image for a helper
-
-Decision:
-- Each service sets `container_name`: `<name>.agent`, `<name>.egress-proxy`, and `<name>.socket-owner`
-  - service name superseded by AD-40
-  - superseded by AD-21: the proxy container is `<name>.proxy`
-- The network and the volume keep the compose names (`<name>_default`, `<name>_egress`)
-- `socket-owner` uses `docker.io/library/debian:trixie-slim`; the `agent` service builds `Dockerfile.agent` (`AGENT_UID` and `AGENT_GID` build arguments)
-  - service name superseded by AD-40
-- The hardening of `socket-owner` stays: only `CHOWN`, no network
-  - service name superseded by AD-40
-
-Consequences:
-- Tools find a container by a stable name, for example `podman exec -it <name>.agent claude` (untested)
-- `container_name` prevents scaling a service beyond one container ([Compose services](https://docs.docker.com/reference/compose-file/services/#container_name)); TD-04 in `tech-debt.md`
-- v4 projects get new names: `pm down`, then `pm up --build`
-- The first `pm up` pulls the `debian` image from a registry; `socket-owner` no longer depends on the agent build
-- `socket-owner` no longer shares the agent image, so an agent image change cannot break it
+Removed with version 11; replaced by AD-97.
 
 ## AD-18 – `templates/squid.conf` version 2 with open-up examples
 
-Context:
-- The template explained only the project and LAN examples; opening the proxy further had no guide
-- Squid stops on a name without an active `acl` line, so examples must be commented out in full
-
-Decision:
-- Template version 2: a one-line comment above every directive
-- Two commented-out examples: "Open up the proxy (a)" allows all hosts except a deny list; "(b)" disables filtering
-  - both keep `http_access deny private`; both need two lines commented out (`http_access deny !allowlist` and `http_access allow allowlist`)
-  - an optional note names the two lines to comment out for other ports and plain HTTP
-- The template, and the template with each example enabled, parse with `squid -k parse` (checked locally with Squid 6.13)
-- Existing local copies count as outdated (version 1); `cf local --diff` shows the change
-
-Consequences:
-- Opening up the proxy is a reviewed edit of one file plus `pm proxy-restart`
-- An open proxy lets the agent send data to any public host; this removes the allowlist control of the handover
-- Users merge the new comments by hand (TD-03)
+Removed with version 11; replaced by AD-99.
 
 ## AD-19 – `.sbxctr` root marker and project config
 
-Context:
-- AD-01 and AD-14 guessed the project root from the folder name `_<name>`, the place of the script, and `sandbox/sbxctr.sh`
-- The guess needs the `_` prefix, breaks when the script copy lives elsewhere, and cannot hold per-project settings
-
-Decision:
-- The project root is the first folder at or above the current folder (`pwd -P`) that holds a regular file `.sbxctr`
-  - superseded by AD-20: the file name is `sbxctr.conf`; a leftover `.sbxctr` is ignored
-  - the walk always starts at the current folder, never at the script's own folder, so any script copy can work on any project
-  - the old guess is removed; there is no fallback
-- The name is the root folder name without one leading `_`; it must match `^[a-z][a-z0-9-]{0,39}$` and not be reserved
-- `<root>/sandbox` must exist and hold `sbxctr.sh` and `local/`; the version warning of AD-14 stays
-- Without a marker the command stops with `no project root found: no .sbxctr in <folder> or above; run 'mark' ...`
-- `.sbxctr` is also the project config file
-  - superseded by AD-20: the marker and project config file is `sbxctr.conf`; a key filter per section replaces the single-key filter
-  - the same parser as the user config file reads it (parsed, never sourced); a key filter allows only `SBXCTR_RUNTIME` for now
-  - other known keys print `'<key>' is a user setting; put it in <user config file>` and are skipped
-  - precedence: command-line option, environment variable, `.sbxctr`, user config file, default
-- `init` writes `.sbxctr`; `init --dir` accepts a last component with or without `_`; `--name` still creates `<code dir>/_<name>`
-- `mark [<dir>] [--force]` writes the marker into an existing project folder; it never overwrites a marker and asks for confirmation on a terminal
-  - superseded by AD-28: `init --here` replaces `mark`
-- `init` and `mark` generate the file from one template function; the key explanations come from the config key table of AD-15
-
-Consequences:
-- Projects made before this change need one `sbxctr mark` in the project folder (upgrade step in `INSTRUCTIONS.md`)
-- Project folders need no `_` prefix; the marker, not the name, makes a folder a project
-- The nearest `.sbxctr` wins: a stray one between the current folder and the real root hides the root and stops with a `sandbox missing` error; one above the real root is ignored
-- Tests run the script from inside the project folder instead of relying on its location
+Removed with version 11; replaced by AD-28 and AD-78.
 
 ## AD-20 – TOML config files with sections
 
@@ -483,28 +320,7 @@ Consequences:
 
 ## AD-27 – util-linux `getopt` for long options
 
-Superseded by AD-88: the Rust binary parses options with `clap`.
-
-Context:
-- The command line moves to long options (`--user`, `--dry-run`, `--service`) with `--opt value` and `--opt=value`, and every command needs `-h`
-- The script is one Bash file; the project avoids dependencies beyond Bash 4, Git, and the container tools
-- Alternatives:
-  - `getopts` (Bash builtin): short options only, so `--dry-run` and `--service` do not work
-  - a hand-rolled loop: no extra dependency, but every command repeats the code for `--opt=value`, a missing value, `--`, and unknown options, and the code can drift between commands
-  - util-linux `getopt` (enhanced): long options, `--opt=value`, and clean handling of `--` and quoting in one call
-
-Decision:
-- Every command parses its arguments with util-linux `getopt`; short options exist only for `-h` and `-v`
-- The script runs `getopt -T` before it reads any argument; it continues only when the status is exactly 4, and stops with an install hint otherwise (`docs/spec-cli.md`, PR-03 and PR-04)
-  - a missing `getopt` gives status 127, and BSD `getopt` gives status 0
-- util-linux `getopt` accepts unambiguous prefixes of long options; the script rejects them (OP-04)
-
-Consequences:
-- `getopt` is a prerequisite: Linux distributions ship it in `util-linux`
-- macOS ships BSD `getopt`; the user runs `brew install gnu-getopt` and puts `$(brew --prefix gnu-getopt)/bin` first on `PATH`, because the formula is keg-only and Homebrew does not link it ([gnu-getopt](https://formulae.brew.sh/formula/gnu-getopt))
-- The `gh-test` macOS cell installs `gnu-getopt` and sets the `PATH` next to the GNU `gnubin` folders (`.github/scripts/gh-test-install.sh`)
-- Without the prerequisite even `-h` and `-v` fail, because the check runs first
-- One parser path gives the same error messages and exit codes in every command
+Removed with version 11; replaced by AD-88.
 
 ## AD-28 – one `config` group, new file names, and removed commands
 
@@ -603,101 +419,23 @@ Consequences:
 
 ## AD-32 – one proxy listener and one allowlist per client
 
-Context:
-- The token broker needs `api.github.com`; the agent needs a wider list
-- One shared allowlist would give the broker every host of the agent, and the agent the broker's access
-- The original sandbox design (DEC-11) asks for one socket and one Squid port per client, so logs and allowlists stay apart
-
-Decision:
-- `proxy` gets a second listener, `http_port 127.0.0.1:3129 name=broker`, next to the agent listener on port 3128
-- The broker connects through its own socket `/run/egress-broker/http.sock`, which `socat` in `proxy` forwards to port 3129
-- `templates/squid.conf` (version 3) puts the broker rules first: `acl from_broker myportname broker`, deny all but CONNECT to port 443 for `api.github.com`, deny `private`, then allow
-- The agent rules stay as before; a new `github` group (`github.com`, `api.github.com`, `codeload.github.com`) joins the agent allowlist so `git` and `gh` work
-- With the broker on, `pm up` refuses to start when `local/squid.conf` has no line `http_port 127.0.0.1:3129 name=broker`
-
-Consequences:
-- The broker can reach one host; a compromised broker cannot use the agent's allowlist
-- The agent's allowlist grows by three GitHub hosts, even though the broker token is the only credential it holds for them
-- Local copies of `squid.conf` with version 1 or 2 need a manual merge (TD-03); `config policy --diff` shows it
-- Each client adds a socket, a volume, and a listener; this scales by hand, not by configuration
+Removed with version 11; replaced by AD-100.
 
 ## AD-33 – the token broker runs without a network
 
-Context:
-- The broker holds the app's private key in memory and must call the GitHub API
-- A broker with a normal network could send the key or tokens to any host
-
-Decision:
-- `token-broker` uses `network_mode: none`, like the agent, and reaches the proxy only through its own socket (AD-32)
-  - service name superseded by AD-40
-- Inside the container, `socat` listens on `127.0.0.1:3128` and forwards to that socket, so `curl` gets `HTTPS_PROXY=http://127.0.0.1:3128`
-- Hardening: user `10015:10015` (different from the agent's 1000 and Squid's 13), `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `no-new-privileges:true`, `pids_limit: 64`, `init: true`, `restart: "no"`
-- The broker serves the current token on `/run/broker/token.sock` in the volume `broker-sock`; the agent mounts it read-only
-- The agent `depends_on` the broker with `service_healthy`; compose stops the agent first, then the broker, then the proxy, so the revoke call still finds its proxy
-
-Consequences:
-- An agent without a broker token gets nothing: `restart: "no"` fails closed
-- The agent can read the current token (limited by repos, permissions, and an hour); it can never read the key
-- `pids_limit` must stay at least `4 * BROKER_MAX_CLIENTS + 16`, because each socket connection costs about 4 processes
-- A stop that takes more than 60 s, or a `SIGKILL`, leaves the token valid until its hour ends
-- The broker adds one image to build (`Dockerfile.broker`), one more container name, and one more volume
+Removed with version 11; replaced by AD-102.
 
 ## AD-34 – the key travels over stdin into broker memory (T1)
 
-Context:
-- The app's private key must reach the broker without a file, an environment variable, or a command line in the container
-- Decrypting needs a person at the host (passphrase, or YubiKey PIN and touch)
-
-Decision:
-- The key sits on the host as an `age`-encrypted file; `sbxctr.sh` runs `age -d [-i <identity>] <file> | docker-compose exec -T token-broker broker-load-key`
-  - service name superseded by AD-40
-- `broker-entrypoint` creates a FIFO `/tmp/key/key.fifo` (mode 0600, folder 0700); `gh-app-token` reads it once into the unexported shell variable `APP_KEY`, then removes the FIFO
-- `gh-app-token` signs with `openssl dgst -sha256 -sign <(printf '%s\n' "$APP_KEY") -binary`; the key passes through a `/dev/fd` pipe, never a file
-- Every broker start repeats the load: `pm up`, `pm start`, and `pm broker-restart`
-  - superseded by AD-38: load when the broker needs a key, not on every `up` or `start`
-- Host mode stays: without `GH_APP_KEY_FIFO`, `gh-app-token` reads the file named by `GH_APP_KEY`
-
-Rejected options:
-- Podman secrets: the key would sit in the secret store Reasoning (unverified): the store is on disk, outside the encrypted file; KEY-09 forbids it
-- A tmpfs file in the broker: the key would exist as a file for the life of the container, which KEY-09 forbids; the FIFO holds no data on the filesystem
-- A host signer (a process on the host that signs for the broker): the key never enters the container, but the broker needs a channel to the host Reasoning (unverified): this weakens the no-network isolation; kept open as T2 (FUT-03)
-
-Consequences:
-- No key in a host file, a container file, an environment variable, a command line, `podman inspect`, or the Podman secret store; the stream passes through the host `age`, `docker-compose`, and Podman service processes (untested, FUT-07)
-- Memory can be swapped to disk on the host and in the container; `doctor` reports swap encryption (TD-07 in `tech-debt.md`)
-- A process running as UID 10015 in the broker may read the memory of `gh-app-token` (unverified under `no-new-privileges`)
-- A new or recreated broker needs a person at the terminal; AD-38 allows reuse of a serving broker without another prompt
-- Whether `exec -T` passes stdin on Podman through `docker-compose` is untested (FUT-07)
+Removed with version 11; replaced by AD-102.
 
 ## AD-35 – broker keys in the TOML config files
 
-Context:
-- The broker adds 13 keys; the first draft used flat `KEY=value` lines with a `GH_` and `GIT_` prefix
-- AD-20 replaced those files with TOML files that have sections, and `docs/spec-toml-config.md` S3 maps each broker key to its sections
-
-Decision:
-- The original broker enable key used `[general]`; the other broker keys used `[container.broker]`; `git_author`, `git_app_name`, and `git_app_email` used `[general]`, `[container]`, and `[container.agent]`
-  - superseded by AD-38 and `spec-gh-token-broker.md` CFG-22 to CFG-24: the broker keys are renamed, `broker_max_runtime` and `broker_revoke_grace` also allow `[general]` and `[container]`, and revoke grace is new
-- Every broker key has the files `user,project` (AD-29): both files may set it
-- The encrypted key and age identity settings take paths: `~` or `~/` expands to `$HOME`; a relative path resolves against `~/` in the user file and against the project root in the project file, so a project file can point to a key next to the project
-- The broker keys are looked up for container `broker`, the Git keys for container `agent`; precedence follows S6
-- The GitHub App keys may sit in the project file too; the user file is the usual place, since one app serves all projects
-- The environment names stay `SBXCTR_<KEY>` (S5); the values that `sbxctr.sh` passes to compose use the `SBXI_` prefix (AD-21), including `SBXI_GIT_NAME` and `SBXI_GIT_EMAIL`
-- Every key has a check that runs before any compose command
-  - superseded by AD-38 for `broker-check`: it reads broker settings without key preflight; stop and down also retain their cleanup behavior with broken settings
-- The permissions are written as `name:level,...` and converted to JSON with `jq` for the broker
-
-Consequences:
-- The first draft's split into project keys and user keys by file is gone: every broker key may sit in either file
-- An environment variable still overrides a key for every container (S5 limit)
-- Long lists of repos or permissions stay one string; TOML arrays are a later change (S3)
+Removed with version 11; replaced by AD-102.
 
 ## AD-36 – withdrawn: version label next to the numeric `VERSION`
 
-- The first draft kept `VERSION=5` and added a separate label for the broker build
-- Withdrawn: `5-toml` introduced the tagged format `<n>-<tag>` (spec S10), so the version is `readonly VERSION=5-toml_conf_broker`
-- `install` refuses a tagged build, and the project-copy check skips tagged versions (S10)
-  - amended by AD-41: `install` and `completion --write` accept a tagged build with `--force`
+Removed with version 11; replaced by AD-94.
 
 ## AD-37 – macOS runs through Homebrew GNU tools and a Podman machine
 
@@ -720,77 +458,15 @@ Consequences:
 
 ## AD-38 – state-driven broker lifecycle (S1)
 
-Status: settled design; implementation and container-engine behavior remain unverified.
-
-Context:
-- A running broker may still be waiting for its key, minting, or serving a stale token; container status alone cannot decide whether to load the key
-- The FIFO disappears before the first mint completes, so its absence alone does not mean the broker is ready
-- A proxy that has started may not yet accept connections; a failed refresh can outlive a socket-only healthcheck
-- Only a person at the host can supply the key, so an automatic broker restart cannot recover it
-
-Decision:
-- Use S1 in `spec-gh-token-broker.md` CMD-31 to CMD-33: report `none`, `init`, `waiting`, `minting`, `serving`, or `stale`, and load, wait, reuse, or recreate according to that state
-- Start in order: completed `socket-owner`, healthy proxy, broker, key load when needed, serving broker, agent; `broker-restart` always recreates only the broker and loads its key
-  - service name superseded by AD-40
-- For `up`, start the proxy and its dependencies with `docker-compose up -d [--build] proxy`, then wait at most `broker_key_timeout` seconds for proxy health.
-  Only then run `docker-compose up -d --no-deps [--build] token-broker` and inspect the resulting state; `--no-deps` avoids another compose dependency-health wait, and compose may recreate a broker when configuration changes.
-  Warn if explicit per-run options cannot affect a reused broker.
-  After the proxy is healthy, `start` with explicit options and no running broker recreates only the broker so those options apply
-  - service name superseded by AD-40
-- Serialize `up`, `start`, `broker-restart`, `stop`, and `down` per project regardless of the broker setting, with a PID-bearing `mkdir` lock, a sibling `<lock>.recover` claim for stale-owner recovery, and EXIT and signal cleanup (CMD-33)
-- A broker healthcheck requires a socket and a fresh token file; the broker override alone adds proxy healthchecks for both sockets and ports
-- On a missed token refresh deadline, stop serving, revoke during cleanup, and exit without an automatic restart; report a separate recovery message when maximum runtime ends the broker
-- Add `broker-check` to report state and verify the agent's real `gh` path without exposing a token or loading the key
-- Rename the broker settings by subject without aliases; add a per-run runtime option and a configurable, background-scheduled old-token revoke grace as specified in CFG-22 to CFG-24
-- Supersede AD-34's requirement to load the key on every `up` or `start`, and the affected naming, section, and key-preflight details of AD-35; the key-custody model and file precedence remain
-
-Consequences:
-- A broker that remains serving after compose `up` is reused without a prompt; a waiting broker gets a key, while a stale one is recreated and needs a new key
-- State polling, locks, signal handling, deadline handling, and background revocation add complexity and require focused tests
-- Revocation grace may be shortened after a delayed refresh, and a failed revoke cannot guarantee revocation before expiry (spec OPEN-01)
-- A stopped broker cannot mint tokens until a person restarts it and supplies the key; a running agent is not recreated by `broker-restart`
-- Container-engine end-to-end testing against a mock API is deferred to issue #8; healthcheck scheduling on rootless Podman through `docker-compose` remains unverified
+Removed with version 11; replaced by AD-102.
 
 ## AD-39 – alternative S2: recreate on every up and start
 
-Status: alternative, not selected.
-
-Context:
-- S1 avoids unnecessary key prompts but depends on correct state detection and a bounded state machine
-- Recreating the broker avoids distinguishing a running broker's intermediate or stale states
-
-Decision:
-- Keep S2 as the alternative: always recreate the broker and reload the key on every `up` and `start`
-- Reconsider switching to S2 if state detection keeps failing, or if the number of states grows
-
-Consequences:
-- S2 would require a person to supply the key on every `up` and `start`, even when the previous broker was serving
-- The selected design remains S1 under AD-38 until a later decision changes it
+Removed with version 11; replaced by AD-102.
 
 ## AD-40 – rename the services `socket-owner` and `token-broker`
 
-Context:
-- The names `socket-owner` and `token-broker` are long and repeat the role in the container name
-- The old containers carry service labels that no longer exist in the Compose files, so Compose treats them as orphans
-- Neither `up` nor plain `down` removes them; plain `down` removes orphans only with `--remove-orphans`
-- `VERSION` stays `5-toml_conf_broker`, so version checks do not flag the rename
-  - Superseded in version `6`: `VERSION` is the plain `6` (`docs/spec-cli.md`, VE-01 and VE-05)
-
-Decision:
-- Rename the service and container `socket-owner` to `socket` (`<name>.socket`) and `token-broker` to `broker` (`<name>.broker`)
-- Rename the default image `localhost/token-broker:1` to `localhost/broker:1`
-- Before `up`, `start`, `stop`, `down`, and `broker-restart`, `sbxctr.sh` stops and removes containers with the old names
-  - the old broker gets a 60 s grace period so it can revoke its token
-  - removed in version 10.0.0 ([issue #30](https://github.com/bugrasan/sandbox-container/issues/30)); only `sbxctr.sh` still does it
-- Keep `VERSION` unchanged; the file names `spec-gh-token-broker.md` and `Dockerfile.broker` stay
-
-Consequences:
-- Tagged builds are not installable, so users run `./sbxctr.sh` from `sandbox/`
-  - superseded by AD-41: a tagged build installs with `--force`; users run `./sbxctr.sh` from `sandbox/` or replace the installed copy with `install --force`
-- A `sbxctr.sh` on `PATH` that copies or links another checkout still calls the old names and fails with `no such service: token-broker`; run the sandbox copy, or point the `PATH` entry at it
-- The old image stays on the host until `podman rmi localhost/token-broker:1`
-- The removal code in `sbxctr.sh` and its tests keep the old names on purpose; delete them together with `sbxctr.sh`
-- Text in earlier ADs and released changelog sections keeps the old names
+Removed with version 11; replaced by AD-97.
 
 ## AD-41 – `--force` allows a tagged build for `install` and `completion --write`
 
@@ -928,6 +604,7 @@ Decision:
 
 Consequences:
 - Each cell artifact shows the runner image's tools and the result of the install
+- Changed by AD-109: `doctor` runs once, with the program of the PR, after the install and the build
 
 ## AD-50 – bats runs the test files in parallel
 
@@ -960,6 +637,7 @@ Decision:
 Consequences:
 - Each cell finishes sooner, and bats runs on 2 runners instead of 5 for `all`
 - An arm64-only defect in the stubbed code paths stays unseen (TD-11)
+- Changed by AD-109: an e2e cell runs the files of `tests/live/`
 
 ## AD-52 – Faster bats tests without narrower timing windows
 
@@ -1001,50 +679,19 @@ Consequences:
 - Supersedes the folder names of AD-01
 - A repo added under `mnt-workspaces/` appears in the container without a compose change
 - Files in `~/` outside `mnt-home/` survive `stop` and `start`, not `down`
+- Changed by AD-109: there is no `sbx-base/`
 
 ## AD-54 – base snapshot with systemd-style shadows
 
-Context:
-- v6 copied templates to `local/` and compared template version lines by hand (TD-03)
-
-Decision:
-- `sbx-base/` is a read-only per-project copy of the repo folder `sbx-base/`; it can be committed with the project
-- A file `sbx-local/<f>` replaces `sbx-base/<f>`, as `/etc/` replaces `/usr/lib/` in systemd; no merging
-- `shadow` records the ancestor in `sbx-local/.ancestor/` and `SHADOWS`; a shadow is stale when the ancestor differs from the current base; `diff` shows a 3-way merge with `git merge-file`
-- `stale_shadow` decides whether `up` refuses or warns
-
-Consequences:
-- Resolves TD-03
-- `diff` works offline, also for `-dirty` sources
-- An untracked override of a base file is an error, because it could never be reported as stale
+Removed with version 11; replaced by AD-109.
 
 ## AD-55 – base sources and `MANIFEST`
 
-Context:
-- Without a clone, `sbxctr` must fetch the base and know where it came from
-
-Decision:
-- `base_source` takes `tag:`, `git:`, or `file:` sources; `latest` is resolved at fetch time and never stored
-- `git:` sources download the GitHub source archive of the commit and keep only `sbx-base/`; a download of such an archive was tested during design
-- `MANIFEST` and `SHADOWS` are line-based tab-separated records; `MANIFEST` has a format version, and `sbxctr` refuses a newer format
-- A fetch builds the new snapshot in a temp folder and swaps it in only after the hash check
-
-Consequences:
-- A project records the exact commit of its base
-- An older `sbxctr.sh` cannot misread a newer base
+Removed with version 11; replaced by AD-109.
 
 ## AD-56 – invariant checks on the merged compose config
 
-Context:
-- A shadowed `compose.yaml` can weaken the agent's isolation
-
-Decision:
-- `up` and `config validate` run `docker-compose config --format json` on the effective files and check with `jq`: agent `network_mode` is `none`, `cap_drop` has `ALL`, and no agent bind source is inside `sbx-base/` or `sbx-local/`
-- `up --unsafe` starts anyway; `read_only` is not checked
-
-Consequences:
-- Shadowing stays possible for every file, with a guard on the properties that matter
-- `jq` is a host requirement
+Removed with version 11; replaced by AD-97.
 
 ## AD-57 – published images with per-image semver
 
@@ -1074,27 +721,11 @@ Consequences:
 
 ## AD-59 – project-scoped local image tags
 
-Context:
-- A shared local tag lets one project's build replace the image of every other project on the machine
-
-Decision:
-- Local builds are tagged `localhost/sbx-<image>:<project>-<version>`
-- The key `images` (`published` or `local`) decides whether `up` uses them
-- An image is local when `sbx-local/images/<image>/Dockerfile` exists or the base source is `file:`
-
-Consequences:
-- Two projects never share a locally built image
+Removed with version 11; replaced by AD-109.
 
 ## AD-60 – `acceptance.sh` moves into the base snapshot
 
-Context:
-- `test` ran `tests/acceptance.sh` of the clone; a v7 project has no clone
-
-Decision:
-- The acceptance script is the base file `sbx-base/acceptance.sh`
-
-Consequences:
-- The script always matches the compose files of the snapshot, and it is shadowable like every base file
+Removed with version 11; replaced by AD-109.
 
 ## AD-61 – no migration from the v6 layout
 
@@ -1120,33 +751,15 @@ Consequences:
 
 ## AD-63 – `config policy` and template version lines are removed
 
-Decision:
-- Shadows replace `config policy` and the `# sbxctr-template:` version lines
-
-Consequences:
-- One mechanism tracks local changes to base files
+Removed with version 11; replaced by AD-109.
 
 ## AD-64 – custom images and the agent base image
 
-Context:
-- D26 asked for a local Dockerfile, an image name of its own, and a shadowed `compose.yaml`
-- Users other than the maintainer want another base image for the agent
-
-Decision:
-- A custom Dockerfile lives in `sbx-local/images/<image>/`; `build` builds it under the project tag of AD-59, so no shadowed `compose.yaml` is needed
-- `images/agent/Dockerfile` takes `ARG BASE_IMAGE`; the key `base_image` passes it to local builds
-
-Consequences:
-- Changes D26 of issue #48
+Removed with version 11; replaced by AD-109.
 
 ## AD-65 – `base_repo` key and a test URL hook
 
-Decision:
-- The user key `base_repo` names the GitHub repo of `tag:` and `git:` sources (replaces `sandbox_url`)
-- The hidden variable `SBXCTR_GITHUB_URL` replaces `https://github.com` in tests
-
-Consequences:
-- Forks keep working; tests fetch from local files
+Removed with version 11; replaced by AD-109.
 
 ## AD-66 – `.yaml` for every YAML file
 
@@ -1158,23 +771,7 @@ Consequences:
 
 ## AD-67 – `base_source` is a pip VCS URL
 
-Context:
-- Manual testing of PR #52 (todo T6): `tag:latest` fails until a release exists, and `git:<sha>` makes the user track the newest commit of a branch
-- pip already defines a Git URL with an optional ref: `git+https://host/repo.git@<ref>`, with `git+ssh` and `git+file` as well, where the ref is a branch, a tag, or a commit hash ([pip VCS support](https://raw.githubusercontent.com/pypa/pip/main/docs/html/topics/vcs-support.md))
-
-Decision:
-- `base_source` takes only that form; the default is `git+https://github.com/bugrasan/sandbox-container.git` (the default branch)
-- `sbxctr` defines no source forms of its own: `tag:`, `git:`, `file:`, and the key `base_repo` are gone
-- A fetch resolves the ref with `git ls-remote`, fetches that commit shallowly, and takes the repo folder `sbx-base/` plus `images/`; `MANIFEST` records the commit
-- A branch ref is resolved at every fetch, so `update` follows the branch
-- `git+file` sees committed content only, as in pip; the `-dirty` version is gone
-- The release carries only `sbxctr.sh`; the base snapshot asset and `base-manifest.sh` are gone
-- Every source can build local images, because `sbx-base/images/` comes with the base
-
-Consequences:
-- Supersedes the source parts of AD-55, AD-62 (the base snapshot asset), and AD-65
-- Testing a local change needs a commit first; a local commit is enough
-- Copilot finding 4935946177 (an agent-writable `git+file` source inside `mnt-workspaces/`) stays open; the fetch no longer runs `git status` in the source repo, which removes the `core.fsmonitor` path shown for that finding; whether `git fetch` from an agent-writable repo can run other repo-configured commands is unverified
+Removed with version 11; replaced by AD-109.
 
 ## AD-68 – a hint line after every error
 
@@ -1218,20 +815,7 @@ Consequences:
 
 ## AD-71 – `base_repo` and `base_ref` instead of one Git URL
 
-Context:
-- AD-67 chose pip's one-string form `git+https://host/repo.git@<ref>`
-- chezmoi keeps the repo and the ref apart: `chezmoi init <repo>` takes a URL or a shorthand such as `user/repo` (GitHub by default) and the ref through `--branch`, `--tag`, or `--revision` ([chezmoi init](https://raw.githubusercontent.com/twpayne/chezmoi/master/assets/chezmoi.io/docs/reference/commands/init.md))
-- A separate ref is simpler to change, and a plain Git URL can be pasted from the host's clone button without a `git+` prefix or `@` parsing
-
-Decision:
-- `base_repo` takes `<owner>/<name>` (GitHub when the host is omitted), an `https://` or `ssh://` URL, `git@<host>:<path>`, or a local path; the default is `bugrasan/sandbox-container`
-- `base_ref` takes a branch, a tag, a full commit hash, or a full ref; the default is `v<VERSION>`, the tag of the running `sbxctr.sh`
-- Both keys are allowed in the user and the project file; `init` has `--base-repo` and `--base-ref`; `base_source` is gone
-- `MANIFEST` gets a `ref` record next to `source` and `commit`
-
-Consequences:
-- Supersedes the URL form of AD-67; the rest of AD-67 stays (fetch by Git, no base asset, `images/` fetched along, committed content only)
-- A dev build of `sbxctr.sh` whose version has no tag yet needs `base_ref` set until that release exists
+Removed with version 11; replaced by AD-108, which uses the same forms of a repository (SY-02).
 
 ## AD-72 – images through Compose's `image`, `build`, and `pull_policy`
 
@@ -1249,17 +833,11 @@ Decision:
 Consequences:
 - Supersedes the `images` key and the local tag rules of AD-59 and the custom image rule of AD-64 (a custom image is now `build = "sbx-local/images/<image>"`)
 - `build --pull` of the classic builder was not verified (registry rate limit during the test)
+- Changed by AD-109: `build` and the local names are gone; `image` and `pull_policy` stay
 
 ## AD-73 – no hash check of a fresh fetch
 
-Context:
-- After AD-67, `sbxctr` writes the `MANIFEST` hashes itself right after a Git fetch (todo T9)
-
-Decision:
-- A fetch only checks that the commit has base files; `MANIFEST` keeps the source, ref, commit, version, format, and hashes for edit detection
-
-Consequences:
-- Less code; edits in `sbx-base/` are still found by `config validate` and `update`
+Removed with version 11; replaced by AD-109.
 
 ## AD-74 – config sections by scope, and `[agent] working_dir`
 
@@ -1287,6 +865,7 @@ Decision:
 
 Consequences:
 - The invariant check guards against mistakes in self-written shadows only as far as listed; the agent itself can never write them (LY-05)
+- Changed by AD-109: the check of an agent-writable repository holds for the key `repo` of `cred install`
 
 ## AD-76 – a threat model as the yardstick for review findings
 
@@ -1370,35 +949,11 @@ Consequences:
 
 ## AD-80 – the repos of the broker token are always listed by the user
 
-Context:
-- Without `gh_apps_token_repos`, the token covered the `origin` repo of `working_dir`; that assumed one repo per project
-- A value in the user file applied to every project, so a new project could get a token for unrelated repos without a message
-
-Decision:
-- With the broker on, `gh_apps_token_repos` is required and allowed only in the project file, without an environment variable (CFG-10 of `docs/spec-gh-token-broker.md`)
-- The other broker keys stay in both files: the App keys usually belong to one App, and `gh_apps_token_perms` is a policy with a default
-
-Consequences:
-- `up` and `config validate` name the missing key, also when the user file turns the broker on for all projects
+Removed with version 11; replaced by AD-102.
 
 ## AD-81 – two checks for a snapshot that does not match `sbxctr`
 
-Context:
-- `sbxctr.sh` and `sbx-base/` are updated separately, so a new `sbxctr` can meet old base files
-- Tested: when a compose file needs a variable that `sbxctr` no longer exports, `docker-compose config` fails and names the variable, but `sbxctr` hid that message
-
-Decision:
-- `up` and `config validate` warn when the release tag in `MANIFEST` differs from the `VERSION` of `sbxctr` (MF-06)
-- A failing `docker-compose config` shows Compose's own message with the hint to run `update` (IV-05)
-
-Alternatives:
-- Only the version: a branch, a commit hash, and a fork have no comparable version
-- Only Compose's message: an outdated file that still works stays unnoticed
-- A higher `format` in `MANIFEST`: it describes how the file is written, which does not change, and someone would have to raise it by hand
-
-Consequences:
-- Nothing to maintain: tag and `VERSION` are equal by RL-01
-- An outdated snapshot from a branch or a fork that does not make Compose fail stays unnoticed
+Removed with version 11; replaced by AD-109.
 
 ## AD-82 – `--console` picks the output form, and the terminal form has a maximum width
 
@@ -1475,6 +1030,7 @@ Consequences:
 - Supersedes AD-58
 - CI rebuilds only the versions named on `main`, so a project on an older base gets no later fixes of the packages in its images; updating the base brings them
 - Ubuntu 26.04 ships Podman 5.7.0, so its users need a newer one, for example from Homebrew
+- Changed by AD-109: a default image is locked by the tag of its major version, and `update` has only `--dry-run` and `--yes`
 
 ## AD-86 – one form for all error output
 
@@ -1543,20 +1099,11 @@ Consequences:
 - Supersedes AD-27, and the Bash part of MAC-01, MAC-02, and MAC-04
 - Tests of things that only Bash has, such as `getopt` and sourcing, skip for the binary (`script_only`)
 - New supply chain: the crates in `Cargo.lock`; `cargo deny` checks advisories, licenses, and sources
+- Changed by AD-109: `sbxctr.sh`, `docs/port-map.md`, and the tests that only the script ran are gone
 
 ## AD-89 – the App key goes through a pipe, not a FIFO
 
-Context:
-- The script made a FIFO in a temp folder, so that it could end `age` and `docker-compose exec` one by one on a signal
-- That needed a cleanup, a warning when the cleanup failed, and two tests
-
-Decision:
-- The binary starts both programs itself and connects them with a pipe; the key never has a name in the file system
-- INT, TERM, and a failure still end both programs, stop the broker, and give the same exit status
-
-Consequences:
-- The FIFO inside the broker container stays (KEY-04)
-- A run with a real Podman and a stub of `gh-app-token` received the key unchanged
+Removed with version 11; replaced by AD-102.
 
 ## AD-90 – completion stays a hand-written script
 
@@ -1954,7 +1501,7 @@ Consequences:
 - A new sandbox reaches nothing until you enable a file or set `allowed_hosts`; the files of `config gen` show hosts of common tools as a comment
 - A credential file of somebody else can open a host and send it your secret. `cred enable` is the barrier: read the file before, and the hosts that it shows
 - `gh release download` needs two files, `github-api` and `github-no-cred`
-- `sbxctr test` skips the checks of an open host (AT-01, AT-16) when `api.github.com` is not open
+- The acceptance tests skip the checks of an open host (AT-01, AT-16) when `api.github.com` is not open
 - `cred enable` and `cred disable` take several names and ask once (issue #120): with one question per file, 20 files are 20 questions
 - `cred disable` makes the running proxy new at once, as a login that is taken away must not work any more; an enabled one can wait for `up`. It asks first, because that ends the open connections of all agents of the proxy
 - The credentials go with the old container, so `sbxctr` reads them from its volume before, drops those of the disabled files, and sends the rest to the new one: a passphrase for taking something away would be a reason not to do it. They keep the mark of what they were made from when they were not up to date, so that the next `up` asks `age`. The volume also holds the name of the file for each login: two files can have a login for the same host, such as `claude` and `claude-api-key`
@@ -1981,6 +1528,7 @@ Consequences:
 - A side effect on a file that nobody chose shows up only in the full run before the merge
 - A problem of macOS shows up late, and can cost another run
 - Two macOS cells install and build twice, for about 2 more minutes of runner time
+- Changed by AD-109: the word `e2e` is now the file `live/acceptance`, and the file `broker` is gone
 
 ## AD-106 – gVisor as a choice for agent and proxy
 
@@ -2033,7 +1581,7 @@ Rejected:
 Consequences:
 - One terminal per agent, which `herdr` can divide; `exit` in it starts the VM again
 - Another Git identity, or another variable of a credential, makes the agent new
-- Scripts of credential files and `sbxctr test` need `exec`, so they do not work with an agent in a microVM
+- Scripts of credential files and the acceptance tests need `exec`, so they do not work with an agent in a microVM
 - A proxy in a microVM has its requests only in `/tmp/log/access.log`, not in `podman logs`, and a full folder ends this log ([TD-27](tech-debt.md#td-27--the-log-of-a-proxy-in-a-microvm-ends-when-its-folder-is-full))
 - The `crun` of Homebrew, which the runners of GitHub use, is built without libkrun, so `tests/live/isolation.bats` checks the five pairs with a microVM on the development host only
 - Linux only
@@ -2062,3 +1610,30 @@ Rejected:
 Consequences:
 - A stored secret stays when a new version names other hosts; the differences show them before the question
 - `cred remove` needs the passphrase, as `age` encrypts the rest again. `sbxctr` has no list of the projects, so it cannot say which ones with their own proxy use the files
+
+## AD-109 – `sbxctr` holds no base files and builds no images
+
+Context:
+- The containers come from published images (AD-97), the Squid rules from the proxy image (AD-99), and the credentials from files of their own (AD-102), so the snapshot `sbx-base/` held only `acceptance.sh` and the build folders of the images
+- Shadows, the local builds, the broker image, and the Bash script had no use any more, but tests, documents, and two thirds of `update`
+
+Decision:
+- `sbx-base/` and its fetch are gone, with `base_repo`, `base_ref`, `stale_shadow`, `shadow`, `diff`, and `--base` and `--images` of `update`
+  - the code that reads a folder with Git stays for `cred install` (`src/fetch.rs`)
+- `sbxctr` builds no images: `build`, `up --build`, `build`, `base_image`, and `pull_policy = "build"` are gone. An own image is built without `sbxctr`, and the key `image` names it
+- A default image is locked by the tag of its major version, such as `sbx-agent:2`, as for the shared proxy (AD-103). `IMAGES.lock` still pins the digest, and `update` still asks
+- `sbxctr test` is gone; `acceptance.sh` is a part of the live tests, and `gh-test` builds the images of a pull request with plain `podman build`
+- `update --rebuild` is gone: `update`, and then `up`, or `down` and `up`, do the same
+- The Bash script, the broker image, and their documents are deleted; the tag `10.0.0` has them
+- Removed keys and commands get no message of their own: a key is an unknown key, a command an unknown command
+
+Alternatives:
+- The exact image version in the program: `update` could show `2.1.0`, but each new image would need a new `sbxctr`
+- `acceptance.sh` inside the program, for users: `up` checks the walls of each container already (IV-02), and the script needs Bash 4, the GNU `find`, and `podman exec`, which krun does not have
+
+Consequences:
+- No file of a repository runs on the host any more; the scripts of credential files run in the agent
+- `update` shows the date or the digest of an image, not its minor version
+- A minor version of an image must work with each `sbxctr` that names its major version
+- The podman cells of `gh-test` make no release build: an error that only the optimized program has shows up in `release.yaml` or in the job `credential`
+- An existing project works on; its `sbx-base/`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/` can be deleted

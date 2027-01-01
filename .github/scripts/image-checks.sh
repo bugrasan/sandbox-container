@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Checks the image versions between two commits (RL-05, RL-07, RL-09 of
-# docs/spec-layout-v2.md) and the repo folder sbx-base/ at the head commit
-# (RL-02); prints one 'error:' line per problem, exit 1.
+# docs/spec-layout-v2.md); prints one 'error:' line per problem, exit 1.
 # With --list-changed it only prints the images whose files changed, one
 # per line, so the build job and the checks share one file list (RL-05).
 # Usage: image-checks.sh [--list-changed] <base sha> <head sha>
@@ -16,7 +15,7 @@ if [[ $# -ne 2 ]]; then
   echo "usage: image-checks.sh [--list-changed] <base sha> <head sha>" >&2
   exit 2
 fi
-images=(agent proxy broker)
+images=(agent proxy)
 version_re='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
 
 for ref in "$1" "$2"; do
@@ -93,8 +92,6 @@ for img in "${images[@]}"; do
       echo "$img: VERSION ${old:-none} -> $new"
     fi
   fi
-  # nothing starts the broker any more (AD-97)
-  [[ $img != broker ]] || continue
   # AC8: the default of sbxctr must name the major of the VERSION at head
   major=$(default_major "$img")
   if [[ -z $major ]]; then
@@ -104,20 +101,6 @@ for img in "${images[@]}"; do
       "but src/config.rs names sbx-$img:$major"
   fi
 done
-
-# RL-02: sbx-base/ at head holds base files only: no reserved name of LY-04
-# (RESERVED_NAMES in sbxctr.sh) and no folder, as a fetch skips both
-reserved=' MANIFEST SHADOWS IMAGES.lock .ancestor images '
-while IFS= read -r -d '' entry; do
-  read -r _ type _ <<<"${entry%%$'\t'*}"
-  name=${entry#*$'\t'}
-  name=${name#sbx-base/}
-  if [[ $reserved == *" $name "* ]]; then
-    error "sbx-base/$name: reserved name; sbx-base/ never holds it (LY-04)"
-  elif [[ $type == tree ]]; then
-    error "sbx-base/$name: folder; sbx-base/ holds files only"
-  fi
-done < <(git ls-tree -z "$head" -- sbx-base/)
 
 if [[ $errors -gt 0 ]]; then
   exit 1

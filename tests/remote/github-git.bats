@@ -23,8 +23,7 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  "$SBXCTR" init --here --name "$NAME" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  "$SBXCTR" init --here --name "$NAME" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
   sed -i.bak -e "s|^\[proxy\]\$|&\nimage = \"localhost/$NAME:test\"|" \
     -e "s|^\[agent\]\$|&\nimage = \"localhost/$NAME-agent:test\"|" sbxctr.toml

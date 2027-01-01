@@ -49,8 +49,7 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
 }
 
@@ -111,6 +110,11 @@ project() {
 
 # sbxctr in project $1
 sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
+
+# The acceptance tests of project $1
+acceptance() {
+  SBXI_NAME=$1 SBXI_ROOT=$T/$1 SBXI_PROXY=$SHARED bash "$SRC/tests/live/acceptance.sh"
+}
 
 address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
 
@@ -236,13 +240,13 @@ closed_walls() {
   [ "$(podman exec "$A.agent" curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$URL")" = 200 ]
 }
 
-@test "AD-106 the acceptance test passes in gVisor" {
+@test "AD-106 the acceptance tests pass in gVisor" {
   settings gvisor gvisor
   sed -i '/^squid_file/a allowed_hosts = ["api.github.com", "github.com"]' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
-  run sbx "$A" test
-  # the runners share the limit of api.github.com, so its answer does not count here
-  run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
+  run acceptance "$A"
+  [[ $output == *'PASS AT-01'* ]] || { echo "$output" >&2; return 1; }
+  run ! grep '^FAIL' <<<"$output"
 }
 
 # --- the microVM ---
@@ -323,7 +327,7 @@ PY
   [ "$(in_agent "$A" 'node -e "const s=require(\"net\").createServer(c=>c.end(\"hi\")).listen(0,\"127.0.0.1\",()=>require(\"net\").connect(s.address().port,\"127.0.0.1\").on(\"data\",d=>{console.log(String(d));process.exit()}))"')" = hi ]
   sbx "$A" keep f
   [ "$(cat "$T/$A"/sbx-keep/agent.*/home/vscode/f)" = kept ]
-  run -1 sbx "$A" test
+  run -1 acceptance "$A"
   [[ $output == *'runs in a microVM, which has no exec for the tests'* ]]
   # the log of Squid is only in its file
   [ "$(get "$A" "$URL")" = 200 ]
@@ -343,7 +347,7 @@ PY
   settings container microvm
   sed -i '/^squid_file/a allowed_hosts = ["api.github.com", "github.com"]' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
-  run sbx "$A" test
-  [[ $output == *'PASS AT-16-denied'*'SKIP AT-22'* ]] || { echo "$output" >&2; return 1; }
-  run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
+  run acceptance "$A"
+  [[ $output == *'PASS AT-01'*'PASS AT-16-denied'*'SKIP AT-22'* ]] || { echo "$output" >&2; return 1; }
+  run ! grep '^FAIL' <<<"$output"
 }

@@ -5,7 +5,7 @@
 # container engine needed. Option parsing, help, messages, and version:
 # sbxctr-help.bats; config group: sbxctr-cf.bats; init: sbxctr-init.bats;
 # completion and the sourcing guard: sbxctr-completion.bats; the layout v2
-# rules: sbxctr-layout.bats, sbxctr-shadow.bats, and sbxctr-images.bats
+# rules: sbxctr-layout.bats and sbxctr-images.bats
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -107,31 +107,28 @@ ps_name() {
   mkdir "$DEMO/sub"
   with_name sub </dev/null >"$DEMO/sub/sbxctr.toml"
   cd "$DEMO/sub"
-  run --separate-stderr "$SCRIPT" pm ps
-  assert_error_hint "$DEMO/sub/sbx-base missing" "run 'sbxctr.sh update --base'"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(ps_name)" = sub ]
 }
 
 @test "CM-01 context: a project that the agent of another project can write is refused" {
-  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
   local m d
   for m in mnt-workspaces mnt-home; do
     d=$DEMO/$m/repo/deep
-    mkdir -p "$d/x" "$d/sbx-base"
+    mkdir -p "$d/x"
     with_name sub </dev/null >"$d/sbxctr.toml"
-    printf 'touch %q\n' "$TMP/planted" >"$d/sbx-base/acceptance.sh"
     cd "$d/x"
-    run --separate-stderr "$SCRIPT" test
+    run --separate-stderr "$SCRIPT" pm ps
     [ "$status" -eq 1 ]
     assert_error_hint "$d/sbxctr.toml is refused: the agent of $DEMO can write in $m/" \
       "run 'sbxctr.sh' in $DEMO, or move this project out of it"
     run --separate-stderr "$SCRIPT" config show
     [[ $output != *sub* ]]
-    [ ! -e "$TMP/planted" ]
   done
 }
 
 @test "CM-01 context: a project between the planted one and the outer one does not hide it" {
-  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
   local d=$DEMO/mnt-workspaces/repo
   mkdir -p "$d/sub"
   with_name one </dev/null >"$d/sbxctr.toml"
@@ -167,8 +164,7 @@ ps_name() {
   rm "$PROJFILE"
   local before cmd
   before=$(tree_sum "$DEMO")
-  for cmd in "config show --project" "config mounts" "pm up" "ps" "update" \
-    "shadow other.conf" "diff other.conf"; do
+  for cmd in "config show --project" "config mounts" "pm up" "ps" "update"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "no project root found: no sbxctr.toml in $DEMO or above" \
@@ -214,7 +210,7 @@ ps_name() {
   cd "$TMP/_My..App-"
   : >sbxctr.toml
   local cmd
-  for cmd in up ps down "exec" "shadow other.conf" "diff other.conf"; do
+  for cmd in up ps down "exec"; do
     # shellcheck disable=SC2086
     run --separate-stderr "$SCRIPT" $cmd
     assert_error_hint "[project] name is not set in $PWD/sbxctr.toml" \
@@ -347,12 +343,13 @@ installed_copy() {
 
 @test "V7-20 context: hints name the invoked command" {
   installed_copy
-  remove_base acceptance.sh
-  cd "$LOCAL"
-  run --separate-stderr "$INSTALLED" pm test
-  assert_runtime_error "acceptance.sh missing in sbx-base/ and sbx-local/" sbxctr "run 'sbxctr update --base'"
-  run --separate-stderr "$SCRIPT" pm test
-  assert_error_hint "acceptance.sh missing in sbx-base/ and sbx-local/" "run 'sbxctr.sh update --base'"
+  cd "$TMP"
+  run --separate-stderr "$INSTALLED" pm ps
+  assert_runtime_error "no project root found: no sbxctr.toml in $TMP or above" sbxctr \
+    "run 'sbxctr init --here' in the project folder, or create a project with 'init'"
+  run --separate-stderr "$SCRIPT" pm ps
+  assert_error_hint "no project root found: no sbxctr.toml in $TMP or above" \
+    "run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'"
   [[ "$stderr" != *"./sbxctr.sh"* ]]
 }
 
@@ -584,7 +581,7 @@ calls() {
   : >"$STUB_LOG"
   STUB_PARSE_RC=1 run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint 'Squid cannot use the files of the proxy image; the proxy is not changed' \
-    "run '$RUN_HINT update --images' to get a newer image"
+    "run '$RUN_HINT update' to get a newer image"
   no_change
 }
 
@@ -597,7 +594,7 @@ calls() {
   write_proj
   echo broken >sbx-local/IMAGES.lock
   run --separate-stderr "$SCRIPT" proxy-restart
-  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update --images'"
+  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update'"
   no_change
 }
 
@@ -613,30 +610,6 @@ calls() {
   run "$SCRIPT" pm proxy-restart
   [ "$status" -eq 1 ]
   [[ "$output" == *podman* ]]
-  no_change
-}
-
-# --- pm test ---
-
-@test "CM-07 pm: test runs acceptance.sh with SBXI_NAME and SBXI_MOUNT_TARGETS" {
-  mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
-  set_mounts .claude .copilot
-  make_shadow acceptance.sh
-  cat >"$LOCAL/acceptance.sh" <<'EOF'
-echo "SBXI_NAME=$SBXI_NAME"
-printf 'target=%s\n' $SBXI_MOUNT_TARGETS
-EOF
-  run "$SCRIPT" pm test
-  [ "$status" -eq 0 ]
-  output_has_line "SBXI_NAME=demo"
-  output_has_line "target=/home/vscode/.claude"
-  output_has_line "target=/home/vscode/.copilot"
-}
-
-@test "CM-07 acceptance: refuses to run without SBXI_NAME" {
-  COMPOSE_FILE=x SBX_NAME=demo run bash "$BASE/acceptance.sh"
-  [ "$status" -eq 2 ]
-  [[ "$output" == *"run through 'sbxctr test'"* ]]
   no_change
 }
 
@@ -752,7 +725,7 @@ down_from_up() {
 
 @test "IM-14 --now belongs to down only" {
   local c
-  for c in stop start ps build; do
+  for c in stop start ps; do
     run --separate-stderr "$SCRIPT" pm "$c" --now
     [ "$status" -eq 2 ]
     [[ "$stderr" == *"unknown option '--now'"* ]]
@@ -798,7 +771,7 @@ down_from_up() {
 
 @test "runtime: SBXCTR_RUNTIME=docker forwards to the dk stub" {
   local c
-  for c in build up ps stop start down proxy-restart test; do
+  for c in up ps stop start down proxy-restart; do
     SBXCTR_RUNTIME=docker run "$SCRIPT" "$c"
     [ "$status" -eq 1 ]
     [[ "$output" == *"not implemented yet"* ]]
@@ -949,8 +922,8 @@ tag_version() {
 @test "S4 config: a file that is not valid TOML stops the command, with its line" {
   local line
   for line in 'runtime = docker' 'runtime = "docker' "runtime = 'docker" 'runtime "docker"' \
-    'runtime =' 'runtime = "a\q"' 'runtime = "a" b' 'base_ref = "again"' '[agent]'; do
-    printf '%s\n' '[agent]' '[project]' 'base_ref = "x"' "$line" >"$PROJFILE"
+    'runtime =' 'runtime = "a\q"' 'runtime = "a" b' 'down_now_timeout = "again"' '[agent]'; do
+    printf '%s\n' '[agent]' '[project]' 'down_now_timeout = "x"' "$line" >"$PROJFILE"
     run --separate-stderr "$SCRIPT" config show
     [[ "$status" -eq 1 && -z "$output" &&
       "$stderr" == "sbxctr.sh: error: $PROJFILE:4: invalid TOML: "*$'\nhint: correct this line; '* ]] ||
@@ -961,7 +934,7 @@ tag_version() {
 @test "S4 config: a value of a wrong type warns and is skipped" {
   local line
   for line in 'runtime = ["docker"]' 'runtime = { a = 1 }' 'runtime = 1.5' 'runtime = 2026-12-31'; do
-    write_proj '[project]' "$line" 'base_ref = "x"'
+    write_proj '[project]' "$line" 'down_now_timeout = "x"'
     run_load
     [ "$status" -eq 0 ]
     [[ "$stderr" == *"$PROJFILE:2: value must "* ]] || { echo "$line: $stderr" >&2; return 1; }
@@ -1669,18 +1642,9 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 
 @test "repo: code files use SBXI_ and SBXCTR_ names, not the old internal names" {
   run grep -nwE 'SBX_(NAME|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
-    "$REPO_ROOT/sbxctr.sh" "$REPO_ROOT/sbx-base/acceptance.sh" "$REPO_ROOT"/src/*.rs
+    "$REPO_ROOT"/tests/live/acceptance.sh "$REPO_ROOT"/src/*.rs
   [ "$status" -eq 1 ]
   [ -z "$output" ]
-}
-
-@test "LY-02 LY-03 repo: sbx-base/ holds the base files and no MANIFEST" {
-  [ "$(entries "$REPO_ROOT/sbx-base")" = "acceptance.sh " ]
-  [ ! -e "$REPO_ROOT/tests/acceptance.sh" ]
-  local d
-  for d in templates local squid.conf cfg-01-compose.yaml; do
-    [ ! -e "$REPO_ROOT/$d" ] || { echo "still there: $d" >&2; return 1; }
-  done
 }
 
 # --- user and project file names (S1) ---

@@ -36,16 +36,13 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
 }
 
 teardown_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
   podman rmi "$AGENT_IMAGE" >/dev/null || true
-  # sbx-base/ is read-only, which would keep bats from removing it
-  chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
 setup() {
@@ -68,7 +65,6 @@ teardown() {
   podman logs "$SHARED" 2>&1 | tail -n 20 || true
   podman rm -f -t 0 "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
   podman network rm "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" >/dev/null 2>&1 || true
-  chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
 # Writes the user file with more lines for [proxy]; the hosts of HOSTS are open
@@ -86,6 +82,11 @@ project() {
 
 # sbxctr in project $1
 sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
+
+# The acceptance tests of project $1
+acceptance() {
+  SBXI_NAME=$1 SBXI_ROOT=$T/$1 SBXI_PROXY=$SHARED bash "$SRC/tests/live/acceptance.sh"
+}
 
 state() { podman ps -a --filter "name=^$1\$" --format '{{.State}}'; }
 
@@ -169,8 +170,8 @@ reach() {
   host=$(podman run --rm --cap-add NET_ADMIN --user 0 --network "$A.agent" "$AGENT_IMAGE" bash -c \
     'ip route add "$1" via "$2" && ip route get "$1" && { timeout 5 bash -c ": <\"/dev/tcp/$1/7000\"" 2>/dev/null && echo open || echo closed; }' - "$b_agent" "$a_proxy")
   [[ $host == *"via $a_proxy "*$'\n'closed ]] || { echo "$host" >&2; return 1; }
-  # and the acceptance test of a project looks at the other one
-  run sbx "$A" test
+  # and the acceptance tests of a project look at the other one
+  run acceptance "$A"
   [[ $output == *"PASS AT-21"*"PASS AT-22"*"PASS AT-23 $B.agent"* ]] || { echo "$output" >&2; return 1; }
   [ "$(grep -c "^PASS AT-23 $B.agent" <<<"$output")" = 3 ]
   # the others ask api.github.com

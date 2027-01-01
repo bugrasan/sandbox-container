@@ -26,4 +26,4 @@ In the user's words:
 ## Road
 
 The steps `assess` to `brief` were skipped: the instructions already named the target, the libraries, and the acceptance test.
-The decisions are AD-88 to AD-91 in `docs/arch-decisions.md`, and `docs/port-map.md` maps every function.
+The decisions are AD-88 to AD-91 in `docs/arch-decisions.md`.

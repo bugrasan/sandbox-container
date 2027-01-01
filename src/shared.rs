@@ -202,7 +202,7 @@ impl App {
             return Ok(());
         }
         let limit = Some(Duration::from_secs(10));
-        let (image, date) = match self.check_shared_image("", limit) {
+        let (image, date) = match self.check_shared_image(limit) {
             Ok(SharedImage::Newer(image, date)) => (image, date),
             Ok(_) | Err(Error::Fail { .. }) => return Ok(()),
             Err(e) => return Err(e),
@@ -212,7 +212,7 @@ impl App {
             return self.pull_image(&image);
         }
         if !sys::stdin_is_tty() {
-            let hint = format!("run '{} update --images'", prog());
+            let hint = format!("run '{} update'", prog());
             self.ui.line(Kind::Warn, PROXY, "Outdated", &text, &hint);
             return Ok(());
         }
@@ -277,35 +277,6 @@ impl App {
         }
         let later = spec.isolation.joins_while_running();
         (!later && !old.projects.contains(&self.name)).then_some(NO_JOIN)
-    }
-
-    /// Whether the up that follows a down has to make the shared proxy new while
-    /// others use it. Asks before the down, as the sandbox would stay away after a "no"
-    pub fn ask_before_down(&mut self) -> Result<bool> {
-        if !self.is_shared() {
-            return Ok(false);
-        }
-        let Some(old) = self.shared_proxy()? else {
-            return Ok(false);
-        };
-        let others = self.other_users(&old)?;
-        if others.is_empty() {
-            return Ok(false);
-        }
-        let wanted = self.isolation(PROXY)?;
-        let why = match old.isolation == wanted {
-            false => OTHER_ISOLATION,
-            true if !wanted.joins_while_running() => NO_JOIN,
-            true => return Ok(false),
-        };
-        if sys::stdin_is_tty() && self.ask_interruption(&must_be_new(why), &others)? {
-            return Ok(true);
-        }
-        Err(interrupts(
-            why,
-            &others,
-            "run the command in a terminal and answer with yes, or when the other agents have stopped".into(),
-        ))
     }
 
     /// Names the projects whose agents lose their connections to the shared proxy
@@ -410,21 +381,12 @@ impl App {
             }
             let broken = |(f, i): &(String, String)| *f == project && *i == id;
             if file_value(&self.project, &id).is_some() || self.broken.iter().any(broken) {
-                let other = match k.name {
-                    "build" => "use an image".into(),
-                    _ => format!("move {} to {user}", k.name),
-                };
                 all.push((
                     format!(
                         "{} in [{}] of {project} cannot change the shared proxy",
                         k.name, k.section
                     ),
-                    format!("{own}, or {other}"),
-                ));
-            } else if k.name == "build" && file_value(&self.user, &id).is_some() {
-                all.push((
-                    format!("build in [proxy] of {user} is not possible for the shared proxy"),
-                    format!("remove it, or {own}"),
+                    format!("{own}, or move {} to {user}", k.name),
                 ));
             }
         }

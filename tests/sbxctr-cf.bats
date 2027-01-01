@@ -3,8 +3,8 @@
 # docs/spec-cli.md (PR, OP, ER, H, CF rules, with V7-04 and V7-09 to V7-13)
 # and docs/spec-toml-config.md (S1, S3, S4, S13); the group covers show,
 # path, gen, keys, validate, and mounts, plus the mount entry validation; the
-# base, shadow, and invariant parts of validate (CM-09) are in
-# tests/sbxctr-shadow.bats; no container engine needed
+# other project parts of validate (CM-09) are in
+# tests/sbxctr-layout.bats; no container engine needed
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -16,8 +16,6 @@ setup_file() {
 
 setup() {
   setup_fixture
-  # config show lists the env value; no test of this file fetches
-  unset SBXCTR_BASE_REPO
   USER_CFG=$XDG_CONFIG_HOME/sbxctr/config.toml
   PROJ_CFG=$DEMO/sbxctr.toml
 }
@@ -70,9 +68,6 @@ KEY_TABLE=(
   'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
-  'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
-  'base_ref|SBXCTR_BASE_REF|user,project|project|v8|branch, tag, or full commit hash of base_repo'
-  'stale_shadow|SBXCTR_STALE_SHADOW|user,project|project|refuse|up with a stale shadow: refuse or warn'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
@@ -80,20 +75,17 @@ KEY_TABLE=(
   'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|none|git identity in the agent: none, host (your global git identity), or app'
   'git_app_name|SBXCTR_GIT_APP_NAME|user,project|agent||git author name when git_author is app'
   'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
-  'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
-  'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:2|image name of the service (Compose image)'
+  'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:2|image of the service'
   'isolation|SBXCTR_AGENT_ISOLATION|user,project|agent|container|what separates the service from the host: container, gvisor (needs runsc), or microvm (needs krun and KVM); the last two on Linux only'
   'vm_memory|SBXCTR_AGENT_VM_MEMORY|user,project|agent|4096|MiB of memory of the microVM, with isolation = "microvm"'
   'vm_cpus|SBXCTR_AGENT_VM_CPUS|user,project|agent|2|CPUs of the microVM, with isolation = "microvm"'
   'mode|SBXCTR_PROXY_MODE|user,project|proxy|shared|shared: one proxy for all projects, with the settings of the user file; dedicated: one for this project'
-  'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:2|image name of the service (Compose image)'
+  'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:2|image of the service'
   'isolation|SBXCTR_PROXY_ISOLATION|user,project|proxy|container|what separates the service from the host: container, gvisor (needs runsc), or microvm (needs krun and KVM); the last two on Linux only'
   'vm_memory|SBXCTR_PROXY_VM_MEMORY|user,project|proxy|512|MiB of memory of the microVM, with isolation = "microvm"'
   'vm_cpus|SBXCTR_PROXY_VM_CPUS|user,project|proxy|1|CPUs of the microVM, with isolation = "microvm"'
-  'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
-  'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'
-  'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
-  'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|Compose pull policy: always, never, missing, build, daily, weekly, every_<d>'
+  'pull_policy|SBXCTR_AGENT_PULL_POLICY|user,project|agent|missing|when up pulls the image: always, never, missing, daily, weekly, every_<d>'
+  'pull_policy|SBXCTR_PROXY_PULL_POLICY|user,project|proxy|missing|when up pulls the image: always, never, missing, daily, weekly, every_<d>'
   'proxy_timeout|SBXCTR_PROXY_TIMEOUT|user,project|proxy|60|seconds up and start wait for a healthy proxy, 10 to 600'
   'allowed_hosts|none|user,project|proxy||hosts the agent may reach, besides those of the enabled credential files; .example.org also allows all subdomains'
   'allowed_hosts_file|SBXCTR_ALLOWED_HOSTS_FILE|user,project|proxy||file with the allowed hosts, one per line, instead of allowed_hosts'
@@ -101,7 +93,7 @@ KEY_TABLE=(
   "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
   "age_file|SBXCTR_CREDENTIALS_AGE_FILE|user,project|proxy.credentials|~/.config/sbxctr/credentials.age|age file with the credentials; 'cred set' writes it"
   'age_identity|SBXCTR_CREDENTIALS_AGE_IDENTITY|user,project|proxy.credentials||file with your age key for age_file (empty: a passphrase)'
-  "repo|SBXCTR_CREDENTIALS_REPO|user|proxy.credentials|bugrasan/sandbox-container|Git repo with the files of 'cred install', in the forms of base_repo"
+  "repo|SBXCTR_CREDENTIALS_REPO|user|proxy.credentials|bugrasan/sandbox-container|Git repo with the files of 'cred install': <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
   'branch|SBXCTR_CREDENTIALS_BRANCH|user|proxy.credentials|main|branch, tag, or full commit hash of repo'
 )
 
@@ -167,16 +159,6 @@ gen_body() {
   done
 }
 
-# The CM-08 lines of config show for the fixture's base: one per base file,
-# then the base version
-base_lines() {
-  local f
-  for f in acceptance.sh other.conf; do
-    printf '%-15s%s\n' "$f:" "sbx-base/$f"
-  done
-  printf '%-15s%s\n' base: "v8 ($(manifest_value source), ${FIX_COMMIT:0:7})"
-}
-
 # Option line of a command help (H-08): two spaces, spec padded to 26,
 # description from column 29
 opt_line() {
@@ -184,7 +166,7 @@ opt_line() {
 }
 
 # Prints the file `config gen` must write for scope $1 (user or project),
-# written out from the headers of spec-toml-config S9 and the bodies of S13.5
+# written out from spec-toml-config S13.5
 expected_gen() {
   if [ "$1" = user ]; then
     printf '%s\n' \
@@ -340,7 +322,7 @@ expected_gen() {
     'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
-    'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
+    'validate|config validate [--user|--project]|Check the config files; in a project also the mounts.'
     'mounts|config mounts [--update|--force] [--diff]|Merge the folders of mnt-home/ into mounts of sbxctr.toml.'
     'ca|config ca [--replace]|Show the CA of the proxy, and create a missing one.'
   )
@@ -434,7 +416,7 @@ expected_gen() {
   t=$(tty_lines)
   grep -Eq "^ - $(cell_ere "$USER_CFG") +Skipped +not found\$" <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq "^ ✔ $(cell_ere "$PROJ_CFG") +OK *\$" <<<"$t"
-  grep -Eq '^ ✔ local files +OK +0 mounts, 0 shadows$' <<<"$t"
+  grep -Eq '^ ✔ local files +OK +0 mounts$' <<<"$t"
   assert_tty_columns
 }
 
@@ -503,7 +485,7 @@ multiline_detail() {
   output_has_line "  user     $USER_CFG"
   output_has_line '  project  <project>/sbxctr.toml (also marks the project root)'
   [[ "$output" == *"Precedence: option > env SBXCTR_<KEY> > project file > user file > default"* ]]
-  output_has_line "$(printf '  %-10s%s' validate 'check the config, base, shadows, and mounts')"
+  output_has_line "$(printf '  %-10s%s' validate 'check the config and the mounts')"
   [[ "$output" != *"[project]"* && "$output" != *sbxctr.conf* ]]
 }
 
@@ -521,7 +503,6 @@ multiline_detail() {
   [ -z "$stderr" ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG" 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
@@ -545,7 +526,6 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG   [missing]" 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
@@ -570,18 +550,6 @@ multiline_detail() {
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   output_has_line "$(printf '%-13s%s' 'project:' '(none)')"
-  [[ "$output" != *"other.conf:"* ]]
-}
-
-@test "CM-08 show without sbx-base/ omits the base lines and creates nothing" {
-  base_unlock
-  rm -r "$BASE"
-  local before
-  before=$(tree_sum "$DEMO")
-  run "$SCRIPT" config show
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"other.conf:"* && "$output" != *"base:"* ]]
-  [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
 @test "CF-12 show: origin is env, project, user, or default, in that order" {
@@ -616,7 +584,7 @@ multiline_detail() {
 @test "CF-12 show --user lists the keys set in the user file only" {
   mkdir -p "${USER_CFG%/*}"
   printf '[user]\ninstall_dir = "~/bin"\n[project]\nruntime = "docker"\n' >"$USER_CFG"
-  write_proj '[project]' 'stale_shadow = "warn"'
+  write_proj '[project]' 'down_now_timeout = "5"'
   run --separate-stderr "$SCRIPT" config show --user
   [ "$status" -eq 0 ]
   {
@@ -644,7 +612,6 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table 'project.name|demo|project' 'project.runtime|podman|project' 'agent.working_dir|/workspaces/demo|project'
   } | assert_file_is <(printf '%s\n' "$output")
@@ -877,7 +844,7 @@ hint: put the value in double quotes" ]
 @test "CF-43 keys no longer prints section.key lines" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
-  [[ "$output" != *user.code_dir* && "$output" != *project.base_ref* ]]
+  [[ "$output" != *user.code_dir* && "$output" != *project.runtime* ]]
 }
 
 @test "CF-40 keys works outside a project and writes nothing" {
@@ -928,7 +895,6 @@ hint: put the value in double quotes" ]
   expected_gen user | assert_file_is "$USER_CFG"
   [[ "$(sed -n 1p "$USER_CFG")" == '# sbxctr config file (user); parsed, never sourced;'* ]]
   file_has_line "$USER_CFG" '#code_dir = "~/code"'
-  file_has_line "$USER_CFG" '#base_repo = "bugrasan/sandbox-container"'
   file_has_line "$USER_CFG" '#aliases = ""'
   file_has_line "$USER_CFG" '#install_dir = "~/.local/bin"'
   file_has_line "$USER_CFG" '#runtime = "podman"'
@@ -1224,7 +1190,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   printf '%s\n' "$USER_CFG Skipped not found" \
-    "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
+    "$PROJ_CFG OK" 'local files OK 0 mounts' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1236,13 +1202,12 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$output" = "$USER_CFG OK" ]
 }
 
-@test "CF-54 validate --user needs no project and ignores the base and local files" {
+@test "CF-54 validate --user needs no project and ignores the local files" {
   cd "$TMP"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [ "$output" = "$USER_CFG Skipped not found" ]
   cd "$DEMO"
-  remove_base other.conf
   set_mounts .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1263,7 +1228,7 @@ hint: use --force to replace it (a backup is kept)" ]
   run --separate-stderr "$SCRIPT" config validate --project
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  printf '%s\n' "$PROJ_CFG OK" 'local files OK 0 mounts, 0 shadows' |
+  printf '%s\n' "$PROJ_CFG OK" 'local files OK 0 mounts' |
     assert_file_is <(printf '%s\n' "$output")
 }
 
@@ -1347,7 +1312,7 @@ hint: use --force to replace it (a backup is kept)" ]
   output_has_error "$USER_CFG:4: value must not be a list"
   [[ "$stderr" != *warning* ]]
   output_has_status "$PROJ_CFG OK"
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
 }
 
 @test "CF-52 S13.1 validate flags the removed [general] section" {
@@ -1378,7 +1343,7 @@ proj_line_error() {
   proj_line_error "unknown section [nope]; skipping its keys" \
     "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" \
     '[project]' 'name = "demo"' '[nope]'
-  proj_line_error 'invalid TOML: duplicate key' "$once" '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
+  proj_line_error 'invalid TOML: duplicate key' "$once" '[project]' 'runtime = "podman"' 'runtime = "podman"'
   proj_line_error 'invalid TOML: duplicate key' "$once" '[agent]' '# x' '[agent]'
 }
 
@@ -1421,31 +1386,19 @@ proj_line_error() {
   [[ "$output" == *"source missing"*".nope"* ]]
 }
 
-@test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, 0 shadows, and no warning" {
+@test "CF-53 CM-09 validate: a fresh project is OK with 0 mounts, and no warning" {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_status "local files OK 0 mounts, 0 shadows"
+  output_has_status "local files OK 0 mounts"
   [[ "$output" != *warning* ]]
 }
 
-@test "CF-53 CM-09 validate: counts the enabled mounts and the shadows" {
+@test "CF-53 CM-09 validate: counts the enabled mounts" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
   set_mounts .claude .copilot
-  make_shadow other.conf
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
-  output_has_status "local files OK 2 mounts, 1 shadows"
-}
-
-@test "CF-53 CM-02 validate: a project without sbx-base/ dies after the TOML checks" {
-  base_unlock
-  rm -r "$BASE"
-  run --separate-stderr "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  output_has_status "$PROJ_CFG OK"
-  [[ "$output" != *"local files OK"* ]]
-  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: error: $BASE missing
-hint: run 'sbxctr.sh update --base'" ]
+  output_has_status "local files OK 2 mounts"
 }
 
 @test "CF-02 CF-53 cf check is gone" {
@@ -1469,7 +1422,7 @@ mount_errors() {
   set_mounts .claude .config//gh/:/home/vscode/.config//gh/:ro,z
   run --separate-stderr "$SCRIPT" config validate
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  output_has_status 'local files OK 2 mounts, 0 shadows'
+  output_has_status 'local files OK 2 mounts'
 }
 
 @test "WS-06 validate: an entry of another form is an error" {
@@ -1782,13 +1735,6 @@ long_config_home() {
   mkdir -p "${USER_CFG%/*}"
 }
 
-# Runs function $1 of the script with the arguments $2..., then prints
-# variable WRAP; only the functions are loaded, not the main program
-wrap_text() {
-  bash -c 'eval "$(sed -n "/^con_wrap() {/,/^}/p" "$1")"; shift; con_wrap "$@"; printf "%s\n" "$WRAP"' \
-    _ "$SCRIPT" "$@"
-}
-
 @test "OUT-04 auto: TERM=dumb takes the plain form on a terminal; tty beats it" {
   command -v script >/dev/null || skip "script missing"
   run_tty_clean "TERM=dumb '$SCRIPT' config validate"
@@ -1858,7 +1804,7 @@ wrap_text() {
   # a short path on every system, also below the long temp folder of macOS
   XDG_CONFIG_HOME=$(mktemp -d /tmp/sbx.XXXXXX)
   mkdir "$XDG_CONFIG_HOME/sbxctr"
-  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
+  printf '[agent]\ngit_author = "host"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
   run --separate-stderr "$SCRIPT" config show --user --console tty
   rm -r "$XDG_CONFIG_HOME"
   output_has_line "user:        $XDG_CONFIG_HOME/sbxctr/config.toml"
@@ -1882,7 +1828,7 @@ wrap_text() {
   command -v script >/dev/null || skip "script missing"
   run run_in_cols 80 "'$SCRIPT' config keys"
   max_columns 80
-  tty_lines | grep -A1 '^  Git repo of sbx-base/' | tail -n 1 | grep -Eq '^  [^ ]'
+  tty_lines | grep -A1 '^  Git repo with the files of' | tail -n 1 | grep -Eq '^  [^ ]'
   [ "$(tty_lines | tr -s ' \n' ' ' | grep -c 'https:// or ssh:// URL, git@host:path, or path')" -eq 1 ]
 }
 
@@ -1914,18 +1860,6 @@ wrap_text() {
   [ "${#BASH_REMATCH[1]}" -eq "${#pre}" ] || { echo "$output" >&2; return 1; }
 }
 
-@test "OUT-13 the cut hint comes before the error of a command that fails later" {
-  long_config_home
-  printf '[user]\n' >"$USER_CFG"
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  run "$SCRIPT" config validate --console tty
-  [ "$status" -eq 1 ]
-  [ "$(grep -Fc "$CUT_HINT" <<<"$output")" -eq 1 ]
-  [ "$(grep -Fn "$CUT_HINT" <<<"$output" | cut -d: -f1)" -lt \
-    "$(grep -n 'error: ' <<<"$output" | cut -d: -f1)" ]
-}
-
 @test "OUT-14 an error and its hint wrap on a terminal, inside one color" {
   command -v script >/dev/null || skip "script missing"
   unset NO_COLOR
@@ -1938,19 +1872,6 @@ wrap_text() {
   [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
   tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
   [[ $output == *"'sbxctr.sh init --here'"* ]]
-}
-
-@test "OUT-14 wrapping: quoted text is never broken, apostrophes and unclosed quotes are plain" {
-  script_only 'sourcing (unit test of wrap in src/ui.rs)'
-  [ "$(wrap_text "run 'one two three' now" 12 2)" = $'run\n  \'one two three\'\n  now' ]
-  [ "$(wrap_text "use it ('one two three'), then go" 12 2)" = $'use it\n  (\'one two three\'),\n  then go' ]
-  [ "$(wrap_text "the agent's old file isn't here" 12 2)" = $'the agent\'s\n  old file\n  isn\'t here' ]
-  [ "$(wrap_text "an 'open quote goes on" 12 2)" = $'an \'open\n  quote goes\n  on' ]
-  [ "$(wrap_text "a verylongwordhere b" 8 2)" = $'a\n  verylongwordhere\n  b' ]
-  # only the first line wraps; the later ones are commands
-  [ "$(wrap_text $'one two three\n  a command that is long' 9 2)" = $'one two\n  three\n  a command that is long' ]
-  # with break (the details of a table) a quote wider than the cell breaks
-  [ "$(wrap_text "run 'one two three' now" 12 0 break)" = $'run \'one two\nthree\' now' ]
 }
 
 @test "S13.4 config show: a leading ~ in the env value of every path key is the home folder" {
