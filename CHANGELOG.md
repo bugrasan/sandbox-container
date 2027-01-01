@@ -38,6 +38,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - `cred install --contrib` takes files of the community from `credentials-contrib/`; they get a name and a secret of their own
   - An enabled file also opens its hosts, and a disabled one closes them. `cred enable` and `cred disable` take several files and ask once; `disable` makes the running proxy new at once, without the passphrase. Files with `[allow]` open hosts without a login, such as `npm-no-cred` and `vscode-no-cred`
   - `git` and `gh` have a token each, so they can have different rights
+  - `github-copilot` is for the GitHub Copilot CLI, with a token that can be of another account than that of `git` and `gh`; `openrouter` is for agents that use OpenRouter (AD-114)
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)

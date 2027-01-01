@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
 STUB_IMAGE=docker.io/library/python:3-alpine
 API=api.anthropic.com
 # what the server plays
-NAMES=("$API" github.com {api,uploads,codeload}.github.com)
+NAMES=("$API" github.com {api,uploads,codeload}.github.com api.githubcopilot.com)
 
 setup_file() {
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
@@ -182,6 +182,19 @@ login() {
   # no other program stands between them
   [ "$(agent sh -c 'command -v gh')" = /usr/bin/gh ]
   run ! agent git config --get-all credential.helper
+}
+
+@test "AD-114 copilot uses its own secret next to that of gh" {
+  login github-copilot copilot-secret
+  login github-api api-secret
+  "$SBXCTR" up
+  start_stub
+  # the stub is no Copilot server, so the CLI ends after its first requests
+  run ! agent copilot -p hi
+  [ "$(logins /meta)" = '["Authorization", "Bearer copilot-secret"]' ]
+  [ "$(logins /copilot_internal/user)" = '["Authorization", "Bearer api-secret"]' ]
+  run -0 agent printenv COPILOT_GITHUB_TOKEN
+  [ "$output" = github_pat_sbxctr_dummy ]
 }
 
 # status <url>: of the answer; the proxy gives its 403 as the server
