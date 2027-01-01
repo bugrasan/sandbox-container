@@ -426,7 +426,7 @@ expected_gen() {
   [ "$status" -eq 1 ]
   grep -Eq '^ ✘ .+ +Error +.*source missing' <<<"$(tty_lines)" || { echo "$output" >&2; return 1; }
   no_hint
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
 }
 
 @test "OUT-08 OUT-07 validate status lines carry no program prefix" {
@@ -1246,7 +1246,7 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$status" -eq 1 ]
   [[ "$output" == *"$PROJ_CFG:2 Error invalid TOML: "* ]]
   [ "$(error_count)" -eq 1 ]
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
   no_hint
   [[ "$output" != *"$PROJ_CFG OK"* ]]
 }
@@ -1868,7 +1868,7 @@ long_config_home() {
   run run_in_cols 80 "'$SCRIPT' config path --project"
   [ "$status" -eq 1 ]
   max_columns 80
-  tty_lines | grep -Eq '^'$'\e''\[31msbxctr\.sh: error: no project root found: '
+  tty_lines | grep -Eq '^'$'\e''\[31msbxctr: error: no project root found: '
   [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
   tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
   [[ $output == *"'sbxctr init --here'"* ]]

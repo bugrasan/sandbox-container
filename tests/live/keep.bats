@@ -789,7 +789,7 @@ r lines
 a\
 ]
 }' sbxctr.toml
-  grep -E '^  (mkdir|cp|sbxctr\.sh config mounts)' all >run
+  grep -E '^  (mkdir|cp|sbxctr config mounts)' all >run
   PATH=${SBXCTR%/*}:$PATH bash -e run
   while read -r l; do
     mounts+=(-v "$DIR/mnt-home/$l")

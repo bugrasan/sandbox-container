@@ -830,7 +830,7 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   sbx config validate
   [ "$status" -eq 1 ]
   [ "$(error_count)" -eq 3 ]
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
   [[ $output != *"local files OK"* ]]
 }
 
@@ -1106,7 +1106,7 @@ PROC_HINT='name a deeper path, outside /proc, /sys, and /dev'
   output_has_error_start "mnt-workspaces/nowhere missing" "clone the repo there, or set [agent] working_dir in sbxctr.toml"
   output_has_error "[proxy] pull_policy 'maybe' is invalid" 'use always, never, missing, daily, weekly, or every_<duration>'
   output_has_error "[project] relative_worktrees is 'no'" 'use "on" or "off"'
-  lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
+  lacks_line_re '^sbxctr: error: ' "$stderr"
   no_hint
 }
 

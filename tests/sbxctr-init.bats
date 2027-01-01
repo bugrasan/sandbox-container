@@ -627,7 +627,7 @@ Next steps:
   assert_status_order "mnt-workspaces/nope/ Cloning $bad" "sbx-local/IMAGES.lock Created"
   # HN-01: the hint follows on stderr; no error line repeats the status line
   grep -q '^hint: ' <<<"$stderr" || { echo "$stderr" >&2; return 1; }
-  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^sbxctr: error:' "$stderr"
   lacks_line_re '^error: ' "$stderr"
   [ ! -e "$PROJ/mnt-workspaces/nope" ]
   [ "$(cat "$PROJ/.hidden")" = $'mnt-home\nsbx-keep\nsbx-local' ]
@@ -704,7 +704,7 @@ Next steps:
   [ "$status" -eq 1 ]
   grep -Eq '^mnt-home/ Error .+' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -q '^hint: ' <<<"$stderr"
-  lacks_line_re '^sbxctr\.sh: error:' "$stderr"
+  lacks_line_re '^sbxctr: error:' "$stderr"
   lacks_line_re '^(mnt-workspaces/worktrees/|sbx-local/|\.hidden|sbxctr\.toml|mnt-workspaces/project/|sbx-local/IMAGES\.lock) '
   [ -z "$(ls -A "$HERE")" ]
 }

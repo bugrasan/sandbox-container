@@ -312,7 +312,7 @@ error_count() {
 
 # Fails if a stdout line carries the program prefix (OUT-07)
 no_prog_prefix() {
-  if grep -q '^sbxctr\.sh: ' <<<"$output"; then
+  if grep -q '^sbxctr: ' <<<"$output"; then
     printf 'status line with the program prefix\nstdout:\n%s\n' "$output" >&2
     return 1
   fi

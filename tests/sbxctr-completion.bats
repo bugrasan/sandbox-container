@@ -237,7 +237,7 @@ bash_names() {
   local w
   gen_completion
   for w in "$BASH_COMP" "$ZSH_COMP"; do
-    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr\.sh (sh|zsh)\b' "$w"
+    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr (sh|zsh)\b' "$w"
     [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
   done
 }
