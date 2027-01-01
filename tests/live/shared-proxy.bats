@@ -231,3 +231,50 @@ reach() {
   done
   [ "$(life "$A.agent") $(life "$B.agent")" = "$agents" ]
 }
+
+@test "AD-103 both projects use one credential, which age is asked for once" {
+  local dir=$T/xdg/sbxctr secret=dummy$RANDOM$RANDOM p
+  mkdir "$T/bin" "$dir/credentials.available"
+  printf '#!/bin/sh\necho "$1" >>"%s"\nexec "%s" "$@"\n' "$T/age.log" "$(command -v age)" >"$T/bin/age"
+  chmod +x "$T/bin/age"
+  PATH=$T/bin:$PATH
+  age-keygen -o "$dir/key.txt" 2>/dev/null
+  settings '[proxy.credentials]' "age_identity = \"$dir/key.txt\""
+  printf 'format = 1\n[env]\nX_TOKEN = "nothing"\n[inject]\nhosts = ["api.github.com"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
+    >"$dir/credentials.available/x.toml"
+  "$SBXCTR" cred enable x
+  "$SBXCTR" cred set x <<<"$secret"
+  : >"$T/age.log"
+  held() { podman exec "$SHARED" cat /run/credentials/credentials 2>/dev/null || true; }
+
+  sbx "$A" up
+  [ "$(held)" = "api.github.com X-Api-Key: $secret"$'\nend' ]
+  sbx "$B" up
+  [ "$(grep -c '^-d' "$T/age.log")" = 1 ]
+  for p in "$A" "$B"; do
+    run -0 sbx "$p" exec sh -c 'echo "$X_TOKEN"' </dev/null
+    [ "$output" = nothing ]
+    # the server ignores this header; the proxy would refuse the host without it
+    [ "$(get "$p" "$URL")" = 200 ]
+    run ! podman exec "$p.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /home /run /tmp /workspaces' sh "$secret" 2>/dev/null
+    [[ $output != *"$secret"* ]]
+  done
+
+  # a new secret interrupts nobody
+  local before
+  before="$(life "$SHARED") $(life "$A.agent")"
+  "$SBXCTR" cred set x <<<"new$secret"
+  sbx "$B" up
+  [ "$(held)" = "api.github.com X-Api-Key: new$secret"$'\nend' ]
+  [ "$(life "$SHARED") $(life "$A.agent")" = "$before" ]
+
+  # the project that ends does not take it along, and the last agent does
+  sbx "$A" down
+  [ "$(get "$B" "$URL")" = 200 ]
+  sbx "$B" stop
+  run ! grep -rlsF "$secret" "$(podman volume inspect -f '{{.Mountpoint}}' "$SHARED.credentials")"
+  sbx "$B" start
+  [ "$(held)" = "api.github.com X-Api-Key: new$secret"$'\nend' ]
+  sbx "$B" down
+  run ! podman volume exists "$SHARED.credentials"
+}
