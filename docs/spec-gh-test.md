@@ -14,7 +14,7 @@ The workflow is generic: it tests whatever the PR head contains and names no bra
 | `.github/scripts/gh-test-run.sh` | runs the tests of one cell and writes its result |
 | `.github/scripts/gh-test-report.sh` | builds the PR comment from all cell results |
 | `tests/deps.tsv` | extra test dependencies that a PR declares (G4) |
-| `tests/gh-test.bats` | tests of `gh-test-cells.sh`, `gh-test-report.sh`, `gh-test-deps.sh`, and the time limits and e2e steps of `gh-test-run.sh` |
+| `tests/gh-test.bats` | tests of `gh-test-cells.sh`, `gh-test-report.sh`, `gh-test-deps.sh`, the name resolution of `gh-test-install.sh`, and the time limits and e2e steps of `gh-test-run.sh` |
 
 - All scripts are bash, start with `#!/usr/bin/env bash` and `set -euo pipefail`, and pass `shellcheck`
 - `gh-test-cells.sh` and `gh-test-report.sh` run on Linux only (setup and report jobs) and need no tool beyond bash and coreutils; no `jq`
@@ -100,6 +100,8 @@ Linux podman cells:
   - `CONTAINERS_CONF_OVERRIDE` points to `gh-test.conf`: exported in the install, appended to `$GITHUB_ENV`, and set as `Environment=` in `podman.service`, so the API service reads it too
   - user units `~/.config/systemd/user/podman.socket` (ListenStream `%t/podman/podman.sock`) and `podman.service` (ExecStart the Homebrew `podman system service --time=0`, Environment `PATH` with the Homebrew `bin` first), Environment `CONTAINERS_CONF_OVERRIDE`, then `systemctl --user daemon-reload`
   - lingering for the runner user and `XDG_RUNTIME_DIR=/run/user/<uid>` exported through `$GITHUB_ENV` when not set
+- name resolution: when `api.github.com` resolves to a loopback address, `/etc/resolv.conf` becomes a link to `/run/systemd/resolve/stub-resolv.conf`, and the log says so; when that does not help, the install fails
+  - the reason: some runners send this name to a proxy at `127.0.0.2`, which in a container is the container itself, so AT-01 failed by chance ([#107](https://github.com/bugrasan/sandbox-container/issues/107), [runner-images#15583](https://github.com/actions/runner-images/issues/15583))
 - diagnostics (errors ignored): the network backend and its version from `podman info`, and the firewall driver
 - checks: `podman --version` resolves to the Homebrew binary; `podman info` succeeds rootless; `systemctl --user start podman.socket`, then through `podman --url unix://$XDG_RUNTIME_DIR/podman/podman.sock` a `network create gh-test-smoke` and `run --rm --network gh-test-smoke docker.io/library/busybox true` (the netavark bridge path, as the proxy uses it) succeed, and the network is removed; any failure fails the install with a clear message
 
