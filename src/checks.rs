@@ -71,6 +71,7 @@ impl App {
 
     /// WS-04, WS-08: relative_worktrees and git_author
     pub fn check_choices(&mut self) -> Result<()> {
+        self.check_isolation()?;
         self.check_relative_worktrees()?;
         let v = self.setting("agent", "git_author");
         if !["none", "host", "app"].contains(&v.as_str()) {

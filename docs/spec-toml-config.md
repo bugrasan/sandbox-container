@@ -342,6 +342,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `image` | agent, proxy, broker | user, project | the published image | image name of the service (Compose `image`) |
 | `build` | agent, proxy, broker | user, project | empty | folder with a Dockerfile; set, the service is built (Compose `build`) |
 | `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
+| `isolation` | agent, proxy | user, project | `container` | what separates the service from the host: `container`, or `gvisor` (AD-106); in `config keys`, the row of `[agent]` comes before `mode`, that of `[proxy]` after the images |
 | `mode` | proxy | user, project | `shared` | `shared`: one proxy for all projects, with the settings of the user file; `dedicated`: one for this project (AD-103) |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
 | `allowed_hosts` | proxy | user, project | empty | list of the hosts that the agent may reach, besides those of the enabled credential files (AD-99, AD-104) |
@@ -373,7 +374,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 
 - A key of `[user]` and `[project]`, and a key whose name is unique, has the env name `SBXCTR_` + the key in uppercase, as today: `base_ref` → `SBXCTR_BASE_REF`, `proxy_timeout` → `SBXCTR_PROXY_TIMEOUT`, `gh_apps_client_id` → `SBXCTR_GH_APPS_CLIENT_ID`
 - A key that exists in more than one section, or a name that is not specific, has the section in its env name: `SBXCTR_<SECTION>_<KEY>`
-  - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
+  - `build` → `SBXCTR_AGENT_BUILD`, `SBXCTR_PROXY_BUILD`, `SBXCTR_BROKER_BUILD`; `pull_policy` → `SBXCTR_AGENT_PULL_POLICY` and so on; `enabled` → `SBXCTR_BROKER_ENABLED`; `working_dir` → `SBXCTR_AGENT_WORKING_DIR`; `mode` → `SBXCTR_PROXY_MODE`; `isolation` → `SBXCTR_AGENT_ISOLATION`, `SBXCTR_PROXY_ISOLATION`; `folder`, `age_file`, and `age_identity` → `SBXCTR_CREDENTIALS_` and the key
   - `name` and `gh_apps_token_repos` have no env name: an exported variable would apply to every project, but they belong to exactly one (WS-07 of `docs/spec-layout-v2.md`, CFG-10 of `docs/spec-gh-token-broker.md`); `config keys` prints `env:       none` for them
   - `image` has no `SBXCTR_` name: its env variable is the existing `SBX_<IMAGE>_IMAGE` (`docs/spec-layout-v2.md`, IM-04 step 1)
 

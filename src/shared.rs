@@ -11,8 +11,9 @@ use std::time::Duration;
 use crate::app::{App, file_value, prog};
 use crate::config::{Files, KEYS, user_config_path};
 use crate::container::{AGENT, Found, Owner, PROXY, ROLE, Spec, networks_of, podman_out};
-use crate::error::{Error, IoContext, Result};
+use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::images::SharedImage;
+use crate::isolation::{Isolation, isolation_of};
 use crate::proxy::ProxyFiles;
 use crate::sys;
 use crate::ui::{Kind, Message, errln, wrap};
@@ -47,6 +48,7 @@ pub fn newer_text(image: &str, date: &str) -> String {
 /// The shared proxy as Podman shows it
 pub struct Shared {
     pub found: Found,
+    pub isolation: Isolation,
     /// The projects whose networks it has joined
     pub projects: Vec<String>,
 }
@@ -56,6 +58,31 @@ pub struct Shared {
 /// proxy before. The system ends the lock with the file, also after a crash
 pub struct SharedLock {
     _folder: File,
+}
+
+/// Why the shared proxy cannot stay as it is
+const OTHER_ISOLATION: &str = "it has another isolation than the settings";
+const NO_JOIN: &str = "it runs in gVisor and cannot join the network of a new agent";
+
+fn must_be_new(why: &str) -> String {
+    format!("The shared proxy must be made new, as {why}")
+}
+
+/// The error when the shared proxy has to be made new, and may not
+pub fn not_renewed(why: &str, others: &[String]) -> Error {
+    let hint = format!(
+        "run '{} up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]",
+        prog()
+    );
+    interrupts(why, others, hint)
+}
+
+fn interrupts(why: &str, others: &[String], hint: String) -> Error {
+    let others = others.join(", ");
+    let text = format!(
+        "the shared proxy must be made new, as {why}; this would interrupt agents of other projects: {others}"
+    );
+    fail_hint(text, hint)
 }
 
 impl App {
@@ -72,8 +99,9 @@ impl App {
             return Ok(None);
         };
         let end = format!(".{AGENT}");
-        let networks = match networks_of(&name()) {
-            Ok(n) => n,
+        let read = networks_of(&name()).and_then(|n| Ok((n, isolation_of(&name())?)));
+        let (networks, isolation) = match read {
+            Ok(r) => r,
             // without the lock: another command has just removed it
             Err(_) if !self.containers(&owner())?.contains_key(PROXY) => return Ok(None),
             Err(e) => return Err(e),
@@ -83,6 +111,7 @@ impl App {
             .filter_map(|n| n.strip_suffix(&end).map(String::from));
         Ok(Some(Shared {
             found,
+            isolation,
             projects: projects.collect(),
         }))
     }
@@ -179,6 +208,9 @@ impl App {
             Err(e) => return Err(e),
         };
         let text = newer_text(&image, &date);
+        if self.rt.allow_proxy_pull {
+            return self.pull_image(&image);
+        }
         if !sys::stdin_is_tty() {
             let hint = format!("run '{} update --images'", prog());
             self.ui.line(Kind::Warn, PROXY, "Outdated", &text, &hint);
@@ -204,14 +236,26 @@ impl App {
         let Some(old) = self.shared_proxy()? else {
             return Ok(false);
         };
-        if spec.is_up_to_date(&old.found, files) {
+        let unfit = self.unfit(spec, &old);
+        if unfit.is_none() && spec.is_up_to_date(&old.found, files) {
             return Ok(false);
         }
         let others = self.other_users(&old)?;
-        if others.is_empty() || !sys::stdin_is_tty() {
+        if others.is_empty() {
             return Ok(false);
         }
-        self.ask_interruption("The settings of the shared proxy have changed", &others)
+        let mut yes = false;
+        if sys::stdin_is_tty() {
+            let why = match unfit {
+                Some(why) => must_be_new(why),
+                None => "The settings of the shared proxy have changed".into(),
+            };
+            yes = self.ask_interruption(&why, &others)?;
+        }
+        match unfit {
+            Some(why) if !yes => Err(not_renewed(why, &others)),
+            _ => Ok(yes),
+        }
     }
 
     /// The question before a proxy is made new that agents use
@@ -225,6 +269,51 @@ impl App {
         self.ui.confirm("Do it now? [y/N] ")
     }
 
+    /// Why this project cannot use the shared proxy as it is, so that up cannot go on
+    /// with the old one. In gVisor, it joins a network only at its start
+    pub fn unfit(&self, spec: &Spec, old: &Shared) -> Option<&'static str> {
+        if old.isolation != spec.isolation {
+            return Some(OTHER_ISOLATION);
+        }
+        let later = spec.isolation.joins_while_running();
+        (!later && !old.projects.contains(&self.name)).then_some(NO_JOIN)
+    }
+
+    /// Whether the up that follows a down has to make the shared proxy new while
+    /// others use it. Asks before the down, as the sandbox would stay away after a "no"
+    pub fn ask_before_down(&mut self) -> Result<bool> {
+        if !self.is_shared() {
+            return Ok(false);
+        }
+        let Some(old) = self.shared_proxy()? else {
+            return Ok(false);
+        };
+        let others = self.other_users(&old)?;
+        if others.is_empty() {
+            return Ok(false);
+        }
+        let wanted = self.isolation(PROXY)?;
+        let why = match old.isolation == wanted {
+            false => OTHER_ISOLATION,
+            true if !wanted.joins_while_running() => NO_JOIN,
+            true => return Ok(false),
+        };
+        if sys::stdin_is_tty() && self.ask_interruption(&must_be_new(why), &others)? {
+            return Ok(true);
+        }
+        Err(interrupts(
+            why,
+            &others,
+            "run the command in a terminal and answer with yes, or when the other agents have stopped".into(),
+        ))
+    }
+
+    /// Names the projects whose agents lose their connections to the shared proxy
+    pub fn say_interrupted(&mut self, others: &[String]) {
+        let text = format!("for a short time, those of {}", others.join(", "));
+        self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
+    }
+
     /// The warning when the shared proxy keeps its old settings
     pub fn warn_old_proxy(&mut self, others: &[String]) {
         self.ui.warn(
@@ -232,7 +321,10 @@ impl App {
                 "the shared proxy still uses its old settings, because agents of other projects run: {}",
                 others.join(", ")
             ),
-            format!("run '{} proxy-restart' when an interruption is fine", prog()),
+            format!(
+                "when an interruption is fine, run '{0} up --allow-proxy-restart' or '{0} proxy-restart'",
+                prog()
+            ),
         );
     }
 

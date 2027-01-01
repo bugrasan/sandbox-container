@@ -11,6 +11,7 @@ use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
 use crate::error::{Result, fail, fail_hint, usage_hint};
 use crate::images::SERVICES;
+use crate::isolation::isolation_of;
 use crate::mounts::{AGENT_HOME, mount_entry};
 use crate::shared;
 use crate::sys::{self, normalize, overlaps, re, sh_word, within};
@@ -370,6 +371,25 @@ impl App {
             return Err(fail_hint(
                 format!("{ctr} is not running, so its files in /tmp are gone"),
                 "start it, and copy the files while it runs",
+            ));
+        }
+        if running && !isolation_of(&ctr)?.copies_while_running() {
+            return Err(fail_hint(
+                format!("podman cannot copy files out of {ctr} while it runs, as it is in gVisor"),
+                match service {
+                    // runsc puts a folder in memory there when it is empty in the image
+                    "agent" if paths.iter().any(|p| within(p, "/tmp")) => format!(
+                        "a stop can delete files in /tmp; copy them to /workspaces first, with '{} exec'",
+                        prog()
+                    ),
+                    "agent" => format!(
+                        "run '{0} stop', then the same command, then '{0} start'",
+                        prog()
+                    ),
+                    _ => {
+                        format!("see 'podman logs {ctr}'; its files in /tmp are gone after a stop")
+                    }
+                },
             ));
         }
         let dir = self.keep_folder()?;

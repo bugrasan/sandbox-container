@@ -664,8 +664,8 @@ bash_names() {
   for g in pm podman; do
     # shellcheck disable=SC2086
     check_line "$g " $PM_WORDS --help
-    check_line "$g up " --build --console --help
-    check_line "$g up --build " --console --help
+    check_line "$g up " --build --allow-proxy-restart --allow-proxy-pull --console --help
+    check_line "$g up --build " --allow-proxy-restart --allow-proxy-pull --console --help
     check_line "$g ps " --console --help
     check_line "$g p" ps proxy-restart
   done
@@ -692,8 +692,8 @@ bash_names() {
 
 @test "CO-07 V7-15 top-level up offers --build, other commands --help" {
   gen_completion
-  check_line "up " --build --console --help
-  check_line "up --build " --console --help
+  check_line "up " --build --allow-proxy-restart --allow-proxy-pull --console --help
+  check_line "up --build " --allow-proxy-restart --allow-proxy-pull --console --help
   check_line "start " --console --help
   check_line "ps " --console --help
   check_line "test " --console --help
@@ -846,7 +846,7 @@ bash_names() {
   gen_completion
   # shellcheck disable=SC2086
   CMD=./sbxctr.sh check_line "cf " $CONFIG_WORDS --help
-  CMD=$SCRIPT check_line "pm up " --build --console --help
+  CMD=$SCRIPT check_line "pm up " --build --allow-proxy-restart --allow-proxy-pull --console --help
   # shellcheck disable=SC2086
   CMD=sbxctr check_line "" $WORD1
 }
@@ -874,7 +874,7 @@ EOF
   run zsh_interactive './sbxctr.sh cf '
   [ "$output" = "$(printf '%s\n' $CONFIG_WORDS --help | LC_ALL=C sort)" ]
   run zsh_interactive "$SBX/sbxctr.sh pm up "
-  [ "$output" = $'--build\n--console\n--help' ]
+  [ "$output" = $'--allow-proxy-pull\n--allow-proxy-restart\n--build\n--console\n--help' ]
   run zsh_interactive 'sbxctr cf mounts --force '
   [ "$output" = $'--console\n--diff\n--help' ]
 }

@@ -1982,6 +1982,33 @@ Consequences:
 - A problem of macOS shows up late, and can cost another run
 - Two macOS cells install and build twice, for about 2 more minutes of runner time
 
+## AD-106 – gVisor as a choice for agent and proxy
+
+Context:
+- A normal container shares the kernel of the host, so a bug in this kernel is a way out of the sandbox
+- All points below were tested on 2027-01-01 with `runsc` release-20261230.0 and rootless Podman 6.2.1
+
+Decision:
+- `isolation` in `[agent]` and `[proxy]` is `container` (default) or `gvisor`; each pair of them works
+- `sbxctr` never falls back to a normal container: it checks the runtime before any change, compares it in `podman inspect`, and looks at the program of the main process after each start
+- `sbxctr` passes `ignore-cgroups` and `overlay2=none` to `runsc` at each start. Without the first one, rootless `runsc` does not start; without the second one, a stop deletes all changes of the agent outside its mounts
+- A shared proxy in gVisor is made new for a new agent, with all networks. `podman network connect` reports success and shows the address, but the running proxy has no such interface. `up` asks before it interrupts other agents, and stops with "no" or without a terminal, as this agent would have no way out
+- `up` has one option per question: `--allow-proxy-restart` and `--allow-proxy-pull`. They allow something, and order nothing
+- The variables of credentials are set when the agent is made, and `keep` needs a stopped agent
+
+Rejected:
+- One `--yes` for both questions of `up`: who wants a new image does not always want to interrupt others. `apt` replaced its `--force-yes` with single `--allow-…` options too
+- A wrapper around `runsc` and an entry in `containers.conf`: restarts after a crash would work, but each user must set up the host first
+- `--cgroups=disabled` instead of `ignore-cgroups`: Podman then passes an option to `runsc` that only `crun` knows
+- The annotation `dev.gvisor.spec.rootfs.overlay` instead of `overlay2=none`: it needs the path of the root file system, which is not known yet
+- `tar` inside a running agent for `keep`: the host would unpack an archive that the agent made
+
+Consequences:
+- After a crash, a container in gVisor stays stopped until `up` or `start`; `podman start` by hand fails
+- Changed variables of a credential make the agent new; this and `keep` are to be looked at again ([#125](https://github.com/bugrasan/sandbox-container/issues/125))
+- `stop` and `start` keep the connection to the shared proxy, `down` ends it
+- `tests/live/isolation.bats` checks the three pairs with gVisor; on GitHub only the amd64 cell runs it, as only this one installs `runsc`
+
 ## AD-108 – `cred install` takes credential files from a Git repository
 
 Context:

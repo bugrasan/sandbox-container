@@ -125,7 +125,7 @@ _sbxctr_pick() {
       _sbxctr_opt --force
       _sbxctr_opt --console
       _sbxctr_opt --help ;;
-    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    up) _sbxctr_K=words; _sbxctr_opt --build; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
     doctor) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     build) _sbxctr_K=words; _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
@@ -134,7 +134,7 @@ _sbxctr_pick() {
     pm|podman)
       _sbxctr_K=words
       case $verb in
-        up) _sbxctr_opt --build; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        up) _sbxctr_opt --build; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
         down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
         build) _sbxctr_opt --pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
         ps|stop|start|proxy-restart|test) _sbxctr_opt --console; _sbxctr_opt --help ;;

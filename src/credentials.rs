@@ -15,6 +15,7 @@ use crate::config::find_key;
 use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
+use crate::isolation::isolation_of;
 use crate::proxy::agent_can_write;
 use crate::sys;
 
@@ -293,6 +294,17 @@ impl Credentials {
             open if open.is_empty() => logins,
             open => format!("{logins}/{open}"),
         }
+    }
+
+    /// The variables of the agent, and the one with their names
+    pub fn env(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> =
+            self.enabled.iter().flat_map(|d| d.env.clone()).collect();
+        if !all.is_empty() {
+            let names: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
+            all.push((ENV_NAMES.into(), names.join(",")));
+        }
+        all
     }
 
     /// A hash of all that decides about the headers in the proxy: the encrypted file
@@ -674,6 +686,14 @@ impl App {
         let want: Vec<(String, String)> = c.enabled.iter().flat_map(|d| d.env.clone()).collect();
         let options = env_options(&now, &want);
         if !options.is_empty() {
+            if !isolation_of(&agent)?.changes_env() {
+                return Err(fail_hint(
+                    format!(
+                        "the variables of {agent} are not those of the enabled credentials, and gVisor cannot change them"
+                    ),
+                    format!("run '{} up', which makes the agent new", prog()),
+                ));
+            }
             let mut args = vec!["update".to_string()];
             args.extend(options);
             args.push(agent.clone());

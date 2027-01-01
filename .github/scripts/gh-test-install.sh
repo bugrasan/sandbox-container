@@ -84,6 +84,24 @@ install_podman_linux() {
   brew install podman
 }
 
+# gVisor for tests/live/isolation.bats; only on amd64, the other cells are exempt
+# there (docs/spec-gh-test.md, G4)
+install_runsc() {
+  local version=20261230.0 dir
+  local sum=6cf891ee9207a05b1ee5807924c2d61b78f55f5379fb21f73480da0a39d07bb0b32ae2236e2e918fdaf8d97411452934fe79bd4a0875c57fe8b75494d2f6e1d0
+  [[ $arch == x86_64 ]] || return 0
+  dir=$(mktemp -d)
+  curl -fsSL --retry 3 -o "$dir/gvisor.tar.bz2" \
+    "https://storage.googleapis.com/gvisor/releases/release/$version/$arch/gvisor.tar.bz2"
+  echo "$sum  $dir/gvisor.tar.bz2" | sha512sum --check --quiet
+  tar -xjf "$dir/gvisor.tar.bz2" -C "$dir" runsc gvisor-bin
+  sudo install -m 0755 "$dir/runsc" /usr/local/bin/runsc
+  sudo install -d -m 0755 /usr/local/bin/gvisor-bin
+  sudo install -m 0755 "$dir"/gvisor-bin/* /usr/local/bin/gvisor-bin/
+  rm -rf "$dir"
+  runsc --version
+}
+
 # Some runners send the names of GitHub to a proxy on the loopback address, which
 # a container cannot reach (#107, actions/runner-images#15583). This takes the
 # resolver of systemd then, as on the other runners
@@ -311,7 +329,10 @@ install_all() {
     sudo apt-get install -y "${pkgs[@]}"
   fi
   case $runtime in
-    podman) install_podman_linux && setup_podman_rootless ;;
+    podman)
+      sudo apt-get install -y bzip2
+      install_runsc
+      install_podman_linux && setup_podman_rootless ;;
     docker) install_docker_linux ;;
     *) ;;
   esac

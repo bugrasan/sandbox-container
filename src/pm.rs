@@ -17,6 +17,10 @@ pub struct Runtime {
     pub images: Vec<Image>,
     /// The bound of the proxy health wait in seconds
     pub proxy_timeout: u64,
+    /// The answers that up got as options: make the shared proxy new although other
+    /// agents use it, and pull a newer image for it
+    pub allow_proxy_restart: bool,
+    pub allow_proxy_pull: bool,
 }
 
 impl App {
@@ -80,6 +84,7 @@ impl App {
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
                 self.check_proxy_timeout()?;
+                self.check_runtimes()?;
                 let credentials = self.check_credentials()?;
                 self.ready_ca()?;
                 self.containers_start(&credentials)?;
@@ -94,6 +99,7 @@ impl App {
             }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
+                self.check_runtimes()?;
                 self.resolve_images(Mode::Check)?;
                 let (files, credentials) = self.check_proxy_settings()?;
                 self.proxy_restart(&files, &credentials, None)
@@ -103,6 +109,8 @@ impl App {
                 self.run_acceptance()
             }
             RunCmd::Up(a) => {
+                self.rt.allow_proxy_restart = a.allow_proxy_restart;
+                self.rt.allow_proxy_pull = a.allow_proxy_pull;
                 if let Some((msg, hint)) = self.base_version_problem(&manifest) {
                     self.ui.warn(format!("sbx-base/ {msg}"), hint);
                 }
@@ -112,6 +120,7 @@ impl App {
                 self.check_choices()?;
                 self.resolve_images(Mode::Check)?;
                 self.check_shadow_files()?;
+                self.check_runtimes()?;
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;

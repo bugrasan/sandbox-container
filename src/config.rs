@@ -74,6 +74,8 @@ const fn key(
 
 const IMAGE: &str = "image name of the service (Compose image)";
 const BUILD: &str = "folder with a Dockerfile; set, the service is built (Compose build)";
+const ISOLATION: &str =
+    "what separates the service from the host: container, or gvisor (needs runsc; Linux only)";
 const PULL: &str = "Compose pull policy: always, never, missing, build, daily, weekly, every_<d>";
 
 /// The key table (S13.2) in table order; a key of several sections has one row
@@ -207,6 +209,7 @@ pub const KEYS: &[Key] = {
             "ghcr.io/bugrasan/sbx-agent:2",
             IMAGE,
         ),
+        key("isolation", Both, "agent", "container", ISOLATION),
         key(
             "mode",
             Both,
@@ -221,6 +224,7 @@ pub const KEYS: &[Key] = {
             "ghcr.io/bugrasan/sbx-proxy:2",
             IMAGE,
         ),
+        key("isolation", Both, "proxy", "container", ISOLATION),
         key("build", Both, "agent", "", BUILD),
         key("build", Both, "proxy", "", BUILD),
         key("pull_policy", Both, "agent", "missing", PULL),
@@ -336,7 +340,7 @@ impl Key {
     /// Keys for which a wrong value ends the command, as their default can open
     /// more than the user wants, or drops a mount
     fn is_strict(&self) -> bool {
-        self.is_list() || self.is_file() || self.name == "mode"
+        self.is_list() || self.is_file() || ["mode", "isolation"].contains(&self.name)
     }
 
     /// Keys that hold a list; its value is one item per line
@@ -351,7 +355,7 @@ impl Key {
         match self.name {
             "name" | "mounts" | "allowed_hosts" => None,
             "image" => Some(crate::images::image_var(self.section)),
-            "build" | "pull_policy" | "working_dir" | "mode" => {
+            "build" | "pull_policy" | "working_dir" | "mode" | "isolation" => {
                 Some(format!("SBXCTR_{sec}_{name}"))
             }
             "folder" | "age_file" | "age_identity" | "repo" | "branch" => {

@@ -1929,7 +1929,7 @@ diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base fi
 config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
 config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
 pm build^pm build [--pull]^Build the local images.
-pm up^pm up [--build]^Start the sandbox.
+pm up^pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
 EOF
 }
@@ -2009,8 +2009,8 @@ EOF
 
 @test "V7-15 completion: up offers --build; init offers --base-repo and --base-ref" {
   gen_completion
-  [ "$(bash_complete sbxctr up '')" = "$(words --build --console --help)" ]
-  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --console --help)" ]
+  [ "$(bash_complete sbxctr up '')" = "$(words --build --allow-proxy-restart --allow-proxy-pull --console --help)" ]
+  [ "$(bash_complete sbxctr pm up '')" = "$(words --build --allow-proxy-restart --allow-proxy-pull --console --help)" ]
   local got
   got=$(bash_complete sbxctr init '')
   [[ " $got" == *" --base-repo "* && " $got" == *" --base-ref "* &&

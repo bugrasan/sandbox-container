@@ -19,6 +19,11 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - It ends with the last agent; `IMAGES.lock` does not pin it, and `update` and `up` ask before they pull a newer image
   - All agents that use it reach the same hosts and can use the same credentials
   - A project with its own proxy has its own credentials, in `sbx-local/credentials/` and `sbx-local/credentials.age`, also for `cred`
+- `isolation = "gvisor"` in `[agent]` and `[proxy]` runs them in [gVisor](https://gvisor.dev) instead of a normal container (AD-106)
+  - It needs `runsc` on a Linux host; `doctor` checks it, and `up` never starts a normal container instead
+  - A shared proxy in gVisor must be made new for each new agent; `up` asks before it interrupts the others
+  - `keep` needs a stopped agent, and changed variables of a credential make the agent new
+- `up --allow-proxy-restart` and `up --allow-proxy-pull` answer the two questions about the shared proxy in advance, for example in scripts (AD-106)
 - `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
 - `[proxy] allowed_hosts` opens hosts for the agent; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
 - The proxy adds your credentials to the requests of the agent, which has only dummies; there are files for a Claude subscription, a Claude API key, `git` with GitHub, and `gh` (AD-102, AD-104)

@@ -76,12 +76,14 @@ Each threat uses a STRIDE category; each response is mitigate, eliminate, transf
 | B4 | Tampering: names that the agent chose send escape sequences to the host terminal | Mitigate: messages and status lines print `?` for a control character | WS-04 |
 | All | Elevation of privilege: Linux capabilities in the agent | Mitigate: all capabilities dropped and `no-new-privileges`, for both containers | IV-01 |
 | All | Elevation of privilege: Podman makes a container without a setting that was asked for, for example through `containers.conf` or a changed default | Mitigate: `sbxctr` compares `podman inspect` with its settings, also the mounts, before the container gets its name and can start | IV-02 |
+| All | Elevation of privilege: a container runs with less isolation than the user asked for, because the runtime is missing or Podman ignores it | Mitigate: `up` and `start` stop without the runtime; `sbxctr` compares the runtime in `podman inspect` before the first start, and looks at the program of the main process after each start; a wrong value in the config is an error, never the default | IS-01 to IS-05, AD-106 |
+| B5 | Denial of service: a new agent interrupts the others, as a shared proxy in gVisor must be made new for it | Accept: only you can start one, and `up` asks first | SP-13 |
 | B2 | Elevation of privilege: a way out of the proxy, which the agent can talk to | Mitigate: no capabilities, a read-only root, and a UID that has no rights on the host. Accept: the rest needs a bug of TM-05 | IV-01 |
 | All | Denial of service inside the container (CPU, disk, a fetch that fails) | Accept | – |
 
 ## TM-05 – Out of scope (trusted by assumption)
 
-- you, the host, the kernel, and the container runtime; container escapes through their bugs
+- you, the host, the kernel, and the container runtime; container escapes through their bugs. With `isolation = "gvisor"`, a way out needs a bug in gVisor, and then one in the few functions of the kernel that it uses (AD-106)
 - the rules in your own `squid_file`
 - setups you build by hand on the host, for example symlinks inside a `.git` folder, or `git-new-workdir` copies
 - the sources you choose: `base_repo` and `base_ref`, `repo` and `branch` of `cred install`, GHCR, and the base images

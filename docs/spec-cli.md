@@ -263,6 +263,8 @@ Version `10.0.0` is a Rust binary (AD-88): "the script" means the program, and r
   | `--diff` | config gen, policy, mounts | `print a diff; write nothing` |
   | `--update` | config mounts | `merge new mount folders into the file (default)` |
   | `--build` | pm up, up | `build the images first` |
+  | `--allow-proxy-restart` | pm up, up | `make the shared proxy new although others use it` (SP-08, SP-13 of `docs/spec-layout-v2.md`) |
+  | `--allow-proxy-pull` | pm up, up | `pull a newer image for the shared proxy` (IM-17 there) |
   | `--max-runtime <dur>` | pm up, pm start, pm broker-restart, and their top-level forms | `broker run time, this run only (e.g. 2h)` |
   | `--revoke-grace <sec>` | pm up, pm start, pm broker-restart, and their top-level forms | `seconds to keep the old token, this run only` |
   | `--now` | pm down, down | `stop fast; per-container timeout, default 3 s` |
@@ -589,7 +591,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - TK-08 A failure of `age`, or a missing or invalid secret, ends the command with exit 1 before any container changes, so a running agent keeps its credentials; `update --rebuild` runs `age` for this before `down`, and its `up` asks again. Credentials that do not arrive end it before the agent starts; the proxy then refuses their hosts
 - TK-09 A missing or invalid secret, or an invalid file, is an error that names the credential or the line, never the content
 - TK-10 `up` and `proxy-restart` refuse a proxy image or a `squid_file` that does not read `/config/credential-hosts`, before any container changes
-- TK-11 After the agent starts, `up` and `start` set its variables with `podman update`, and then run the scripts; `cred provision [<credential>]` does both again, with the script of one credential or of all
+- TK-11 After the agent starts, `up` and `start` set its variables with `podman update`, and then run the scripts; `cred provision [<credential>]` does both again, with the script of one credential or of all. Not for an agent in gVisor, which gets its variables when it is made (IS-06 of `docs/spec-layout-v2.md`)
   - the variables of `[env]` reach new sessions at once, and the container stays the same; `SBXCTR_CREDENTIAL_ENV` names them, so those of a disabled credential go
   - `provision = true`: the file `<name>` next to the credential file goes through a pipe into the agent, runs there as its user, and is removed; a failure is a warning with the last line of its messages, and so is a script that does not end within 60 seconds; `sbxctr` keeps at most 64 KiB of its output, as the agent decides what it gets to do. The file must not be executable on the host
 - TK-12 `cred set <credential>` stores one secret in `age_file` and keeps the others. It decrypts an existing file, asks for the secret without showing it, or reads one line of stdin without a terminal, and encrypts with a new passphrase, or for `age_identity`; an old file with a passphrase is decrypted with it, also when `age_identity` is set. It replaces the file by a rename, with mode `0600`; a failure keeps the old one. `cred unset <credential>` removes one; without any left, the file goes
@@ -783,6 +785,7 @@ Options (all from H-10): `--here`, `--name`, `--dir`, `--repo`, `--code-dir`, `-
 - KP-08 A path that is a mount of the container, lies in one, or contains one is refused, also with `--force`: `<path> overlaps the mounts of <name>.<service>: <mount>, ...` with the hint `files of a mounted host folder are on the host already; name paths outside the mounts`
   - the mounts are the destinations in `.Mounts` of `podman inspect`; a `tmpfs` is not among them
   - only the path as named counts: a symlink in it that leads into a mount is not noticed, and the copy can then lack files
+  - a running container in gVisor is refused after these checks (IS-07 of `docs/spec-layout-v2.md`)
 - KP-09 The copy goes to `sbx-keep/<service>.<yyyymmdd-hhmmss>/<path in the container>` in the project; all paths of one run share the folder
   - the time is the local time of the host; when the name exists, `-1`, `-2`, and so on follow it
   - `keep` never changes an earlier copy, and nothing in `sbxctr` deletes one
@@ -1213,6 +1216,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | a tool is `Missing` or `Outdated` | `install <tool> with the package manager of your system`, with `<version> or later` after the tool when it has a minimum |
   | `GNU tools  Missing` (macOS; only the command `test` needs them) | `install findutils with Homebrew` |
   | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
+  | `runsc  Missing` (only with `isolation = "gvisor"`) | `install gVisor, with runsc in /usr/local/bin` |
   | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |
   | `XDG_RUNTIME_DIR  Missing  not set` | `log in as this user, not with su or sudo` |
 

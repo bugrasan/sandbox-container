@@ -249,8 +249,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - a failed check, build, or pull changes no container
   - a container with the same hash stays, and starts when it is stopped; for one with another hash, the new container is made and checked first (IV-02), then the old one is stopped and removed; so a failure leaves the old one running
 - CT-05 `stop` and `down` end the agent before the proxy; `start` starts the proxy first and waits for its health; `down` also removes the networks and the volume that have the label of the project
-- CT-06 `up` and `proxy-restart` check the files of RS-05 with `squid -k parse` in the proxy image, without network, before they change a container; `proxy-restart` makes the proxy new, never the agent
-- CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
+- CT-06 `up` and `proxy-restart` check the files of RS-05 with `squid -k parse` in the proxy image, with the isolation of the proxy and without network, before they change a container; `proxy-restart` makes the proxy new, never the agent
+- CT-07 Both containers: `--init`, `--restart=unless-stopped` (`--restart=no` in gVisor, IS-03), `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
 - CT-08 Networks (AD-100), with the label `sbxctr.project`; Podman chooses the subnets
   - `<name>.agent`: `--internal --disable-dns`; the proxy has its second address (`.2` in a `/24`), the agent the third, both fixed, so a restart does not change them; the hardware address of the proxy is `02:42` and the bytes of its IP address, as a running agent can keep that of an old proxy
   - `<name>.proxy`: the way out of the proxy, with `isolate=strict`, so that no other container of the host reaches the proxy
@@ -266,16 +266,34 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `build` in the user file: `build in [proxy] of <file> is not possible for the shared proxy`
   - each hint names `mode = "dedicated"`; another mode: `[proxy] mode is '<v>'; use "shared" or "dedicated"`
   - a `mode` of a wrong type or in another section ends the command too: `mode for [proxy] in <file> cannot be used`
-- SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the addresses of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents
+- SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the addresses of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents. A proxy in gVisor does not join while it runs (SP-13)
 - SP-04 `start` starts a stopped shared proxy, or uses the running one; when `mode` has changed since `up`: `[proxy] mode has changed since the containers were made`, with the hint `run '<RUN> up'`, exit 1
 - SP-11 Credentials (TK of `docs/spec-cli.md`): the volume is `sbxctr.shared.proxy.credentials`, and goes with the proxy. `age` asks before the lock; under the lock, `sbxctr` asks again only when another command stopped the proxy in between. An old proxy that stays (SP-08) gets new secrets, but not those of other hosts
 - SP-12 A project with its own proxy uses `sbx-local/credentials/` and `sbx-local/credentials.age`, also with `cred`; `folder` and `age_file` count for it only from the project file or the environment
 - SP-05 `stop` and `down` end the agent first. The proxy stops when no agent of a connected project runs; else the line is `sbxctr.shared.proxy  Kept  used by <projects>`. `down` disconnects it from `<name>.agent`, and removes it with its way out when no project is connected any more
 - SP-06 `stop`, `down`, `ps`, `exec`, `keep`, and `test` use the proxy that the containers have, whatever `mode` says now; `up` applies another mode, and keeps the agent; the own proxy is made and checked before the project leaves the shared one
 - SP-07 A lock for all projects, `flock` on `~/.config/sbxctr/proxy/`: `up` and `start` hold it from the look at the proxy until the agent runs; `stop`, `down`, `proxy-restart`, `keep --service proxy`, and `config ca --replace` hold it for their change. Another command waits; the lock is not held during a question or a pull
-- SP-08 When the settings or the image differ and agents of other projects run, `up` names them and asks `Do it now? [y/N]`; without a terminal or with "no", it warns `the shared proxy still uses its old settings, because agents of other projects run: <projects>` and goes on. The new proxy joins all networks of the old one
+- SP-08 When the settings or the image differ and agents of other projects run, `up` names them and asks `Do it now? [y/N]`; without a terminal or with "no", it warns `the shared proxy still uses its old settings, because agents of other projects run: <projects>` and goes on. The new proxy joins all networks of the old one. `up --allow-proxy-restart` is a "yes" to this question, and prints `agents  Interrupted  for a short time, those of <projects>`; it does nothing when the proxy can stay
 - SP-09 `proxy-restart` makes it new without a question, and names the projects it interrupts; without a running agent, the new one is stopped again
 - SP-10 The proxy has `--sysctl=net.ipv4.ip_forward=0`, in both modes
+- SP-13 The shared proxy must be made new for this project, whatever its settings say, when it has another isolation than the settings (`it has another isolation than the settings`), or when it is in gVisor and not connected to `<name>.agent` (`it runs in gVisor and cannot join the network of a new agent`)
+  - without a running agent of another project, `up` does it without a question
+  - else `up` asks as in SP-08; with "no" or without a terminal it stops before any change: `the shared proxy must be made new, as <reason>; this would interrupt agents of other projects: <projects>`, with the hint `run '<RUN> up --allow-proxy-restart' when that is fine, or set mode = "dedicated" in [proxy]`, exit 1
+  - `start` never makes it new; its error names `up`
+  - `update --rebuild` asks the same question before its `down`; without a terminal it stops there, as `up` could not bring the sandbox back
+
+### Isolation (IS, AD-106)
+
+- IS-01 `isolation` in `[agent]` and `[proxy]` is `container` (default) or `gvisor`. Another value, or one of a wrong type, stops `up`, `start`, `proxy-restart`, and `config validate`, exit 1; it never counts as `container`. Another value than `container` on macOS is an error: `[<service>] isolation = "<value>" works on Linux only`
+- IS-02 With `gvisor`, `up`, `start`, and `proxy-restart` ask `podman --runtime=runsc info` before any change; without the runtime: `podman does not find runsc, which isolation = "gvisor" needs`, exit 1
+- IS-03 Podman makes the container with `--runtime=runsc`. Each start and restart by `sbxctr` has `--runtime-flag=ignore-cgroups` and `--runtime-flag=overlay2=none`; Podman does not store them, so the container has `--restart=no`
+- IS-04 The runtime in `podman inspect` is one of the walls of IV-02. After each start, `/proc/<pid>/exe` of the main process must be the program of gVisor; else the container is stopped: `<container> does not run in gvisor; it is stopped`, exit 1
+  - any other error after the start, also a signal, stops the container too
+  - `up` and `start` prove a container that runs already in the same way. One start has no proof of its own: the one that gives the other agents a proxy again after Ctrl-C
+- IS-05 `start` refuses a container that was made with another isolation than the settings say: `[<service>] isolation has changed since <container> was made`, with the hint `run '<RUN> up'`, exit 1
+- IS-06 An agent in gVisor gets the variables of the enabled credentials when it is made, as `podman update` cannot change them; they are part of its settings (CT-03). `start` and `cred provision` stop when they differ: the hint names `up`
+- IS-07 `keep` refuses a container in gVisor that runs: `podman cannot copy files out of <container> while it runs, as it is in gVisor`; the hint names `stop` for the agent, `/workspaces` for its files in `/tmp`, which can be in memory, and `podman logs` for a proxy
+
 
 ## IV – walls (D20, AD-97)
 
@@ -330,6 +348,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `update` shows `proxy  Outdated  <image> (<date>); shared by all projects` and pulls it after its question; `up` asks `Pull it now? [y/N]`, and without a terminal prints the line with the hint `run '<RUN> update --images'`
   - `up` waits at most 10 seconds for the registry, shows no date, and goes on without a message when the check fails; `update --rebuild` pulls the image only when it is missing
   - not checked: a `localhost/` image, one with a digest, and the `pull_policy` values `never`, `always`, `daily`, `weekly`, and `every_<duration>`; an image that is not on this machine is pulled without a question
+  - `up --allow-proxy-pull` pulls the newer image without the question, also without a terminal; it has no effect while the proxy runs, or without a newer image
 - IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
 - IM-07 Removed: `images update` (AD-85)
 - IM-08 Removed: exported image variables (AD-97)
