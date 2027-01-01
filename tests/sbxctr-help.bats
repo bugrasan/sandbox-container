@@ -395,7 +395,7 @@ plain_installed() {
   local before args
   before=$(tree_sum "$TMP")
   for args in "init -h" "init --here -h" "update -h" "exec -h" "keep -h" "completion bash -h" \
-    "install -h" "config show -h" "config path -h" "config gen -h" "config keys -h" \
+    "install -h" "config show -h" "config gen -h" "config keys -h" \
     "config validate -h" "config mounts -h" "config ca -h" "cred list -h" "cred set -h" "pm up -h" "pm ps -h" "up -h" "ps -h" \
     "dk -h" "docker -h"; do
     run --separate-stderr "$SCRIPT" $args
@@ -465,7 +465,7 @@ plain_installed() {
 @test "OP-10 a command without operands fails on the first one" {
   local args
   for args in "pm ps" "pm up" "pm down" "pm proxy-restart" doctor \
-    "config keys" "config show" "config path" "config validate" "config mounts" "config ca" \
+    "config keys" "config show" "config validate" "config mounts" "config ca" \
     "update" "install"; do
     run --separate-stderr "$SCRIPT" $args extra more
     [ "$status" -eq 2 ] || { echo "args: $args: status $status" >&2; return 1; }
@@ -479,8 +479,8 @@ plain_installed() {
 @test "OP-11 exclusive options fail together and name both" {
   run --separate-stderr "$SCRIPT" config show --user --project
   assert_usage_error "config show: --user and --project exclude each other" config
-  run --separate-stderr "$SCRIPT" config path --project --user
-  assert_usage_error "config path: --project and --user exclude each other" config
+  run --separate-stderr "$SCRIPT" config show --project --user
+  assert_usage_error "config show: --project and --user exclude each other" config
   run --separate-stderr "$SCRIPT" config gen --user --dry-run --diff
   assert_usage_error "config gen: --dry-run and --diff exclude each other" config
   run --separate-stderr "$SCRIPT" config mounts --update --force
@@ -528,7 +528,7 @@ Options:
                  up: pull a newer image for the shared proxy
   --allow-all-hosts
                  proxy-restart: open all public hosts until the proxy stops
-  --now          down: stop fast, per-container timeout (default 3 s)
+  --now          stop, down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -551,7 +551,6 @@ Precedence: option > env SBXCTR_<KEY> > project file > user file > default
 
 Commands:
   show      show effective values and where each one comes from
-  path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
   validate  check the config and the mounts
@@ -559,8 +558,8 @@ Commands:
   ca        show the CA of the proxy, and create a missing one
 
 Options:
-  --user       use the user file (show, path, gen, validate)
-  --project    use the project file (show, path, gen, validate)
+  --user       use the user file (show, gen, validate)
+  --project    use the project file (show, gen, validate)
   --dry-run    gen: print the template to stdout; write nothing
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
@@ -568,7 +567,7 @@ Options:
   --replace    ca: make a new CA
   -h, --help   show this help
 
-Read commands (show, path, validate) default to both scopes.
+Read commands (show, validate) default to both scopes.
 The write command gen needs --user or --project.
 Exit codes: 0 ok, 1 error, 2 usage
 Run 'sbxctr config <command> -h' for the options of one command.
@@ -751,8 +750,6 @@ EOF
   local user='--user|use the user file' project='--project|use the project file'
   check_cmd_help 'config show' 'config show [--user|--project]' \
     'Show effective values and where each one comes from.' "$user" "$project" "$CONSOLE_OPT"
-  check_cmd_help 'config path' 'config path [--user|--project]' \
-    'Print the config file paths.' "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config gen' \
     'config gen --user|--project [--dry-run|--diff|--force]' \
     'Write a commented config template.' "$user" "$project" \
@@ -784,7 +781,7 @@ EOF
   want=$(printf '  %-26s%s' '--console <form>' 'output form: auto, tty, or plain')
   for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config gen" "config validate" \
     install completion doctor "config show" \
-    "config path" "config keys" up ps stop start down proxy-restart "pm up"; do
+    "config keys" up ps stop start down proxy-restart "pm up"; do
     # shellcheck disable=SC2086
     run_help help $words
     output_has_line "$want" || { echo "help $words: $output" >&2; return 1; }
@@ -802,7 +799,7 @@ EOF
   local words topic
   mkdir -p "$TMP/no-project"
   cd "$TMP/no-project"
-  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config path" "config keys" \
+  for words in init update keep "config mounts" "config ca" "cred set" "cred list" "config validate" install doctor "config show" "config keys" \
     up ps stop start down proxy-restart \
     "pm up" "pm ps" "pm stop" "pm start" "pm down" "pm proxy-restart"; do
     topic=${words%% *}
@@ -852,7 +849,7 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
-  check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.' "$CONSOLE_OPT"
+  check_cmd_help 'pm stop' 'pm stop [--now]' 'Stop the containers.' "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm start' 'pm start' \
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
@@ -867,7 +864,7 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
-  check_cmd_help stop stop 'Stop the containers.' "$CONSOLE_OPT"
+  check_cmd_help stop 'stop [--now]' 'Stop the containers.' "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help start 'start' \
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \
@@ -902,7 +899,7 @@ all_help_calls() {
   for c in up ps stop start down proxy-restart; do
     printf '%s\n' "$c -h" "pm $c -h" "help $c" "help pm $c" "podman $c --help"
   done
-  for c in show path gen keys validate mounts ca; do
+  for c in show gen keys validate mounts ca; do
     printf '%s\n' "config $c -h" "cf $c --help" "help config $c" "help cf $c"
   done
 }

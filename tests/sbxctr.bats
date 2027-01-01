@@ -238,11 +238,11 @@ ps_name() {
   hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
 }
 
-@test "WS-07 config show, path, gen, and keys work without a valid name" {
+@test "WS-07 config show, gen, and keys work without a valid name" {
   local toml cmd
   for toml in '# none' '[project]\nname = "Bad Name"'; do
     printf "$toml\n" >"$PROJFILE"
-    for cmd in "config show" "config path" "config gen --project --dry-run" "config keys"; do
+    for cmd in "config show" "config gen --project --dry-run" "config keys"; do
       # shellcheck disable=SC2086
       run --separate-stderr "$SCRIPT" $cmd
       [ "$status" -eq 0 ] || { echo "$cmd: $stderr" >&2; return 1; }
@@ -554,6 +554,56 @@ calls() {
   [[ "$output" == *"warning: could not check Git in the agent"* ]]
 }
 
+@test "pm: git in the agent that does not end is only a warning, silent or not" {
+  git_at_least 2.48 || skip "needs a host Git 2.48 or later"
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
+  git -C "$WS/demo" config --unset worktree.useRelativePaths
+  # a second repo gets no try of its own
+  cp -R "$WS/demo" "$WS/two"
+  export SBXCTR_TEST_AGENT_TIME=1
+  local cmd again start text
+  for cmd in "tail -f /dev/null" yes; do
+    start=$SECONDS
+    : >"$STUB_LOG"
+    STUB_EXEC_RUN=$cmd run -0 --separate-stderr "$SCRIPT" up
+    # four commands with 1 s each
+    [ $((SECONDS - start)) -lt 20 ]
+    warned "could not check Git in the agent: 'git --version' did not end in the agent within 1s" \
+      "run 'sbxctr exec git --version' to see why"
+    text="'git -C /workspaces/demo config worktree.useRelativePaths true' did not end in the agent within 1s"
+    warned "could not set worktree.useRelativePaths in mnt-workspaces/demo; worktrees will not resolve in the container: $text" \
+      "run 'git -C $WS/demo config worktree.useRelativePaths true'"
+    warned "could not set worktree.useRelativePaths in mnt-workspaces/two; worktrees will not resolve in the container: $text" \
+      "run 'git -C $WS/two config worktree.useRelativePaths true'"
+    log_lacks 'podman exec demo.agent git -C /workspaces/two'
+    again="run 'sbxctr up' again"
+    warned "could not set user.name in the agent: 'git config --global user.name bot' did not end in the agent within 1s" "$again"
+    warned "could not remove user.email from the agent: 'git config --global --unset-all user.email' did not end in the agent within 1s" "$again"
+    [[ $output != *'git identity Set'* ]]
+  done
+}
+
+@test "WS-04 a repo with a pipe as its config holds up neither validate nor up" {
+  git_at_least 2.48 || skip "needs a host Git 2.48 or later"
+  rm "$WS/demo/.git/config"
+  mkfifo "$WS/demo/.git/config"
+  export SBXCTR_TEST_AGENT_TIME=1
+  local start=$SECONDS
+  run -0 --separate-stderr "$SCRIPT" config validate
+  output_has_status 'mnt-workspaces/demo/ Missing worktree.useRelativePaths is not true' \
+    "run 'sbxctr up', which sets it"
+  run -0 --separate-stderr "$SCRIPT" up
+  log_has 'podman exec demo.agent git -C /workspaces/demo config worktree.useRelativePaths true'
+  [ $((SECONDS - start)) -lt 20 ]
+}
+
+@test "pm: a warning has the last message of git in the agent, without its control characters" {
+  write_proj '[agent]' 'git_author = "app"' 'git_app_name = "bot"'
+  STUB_EXEC_RC=1 STUB_EXEC_ERR=$'first\nno \e[31mlock' run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'warning: could not set user.name in the agent: no ?[31mlock'* ]]
+  [[ $stderr != *first* ]]
+}
+
 # --- pm proxy-restart ---
 
 @test "V7-17 pm: proxy-restart checks the Squid files, then makes only the proxy new" {
@@ -626,14 +676,14 @@ calls() {
   done
 }
 
-# --- down --now (IM-14) ---
+# --- stop --now and down --now (IM-14) ---
 
 # The timeouts of the podman stop calls, one per container
 stop_times() {
   sed -n 's/^podman stop \(--time=[0-9]*\)\{0,1\}.*/\1/p' "$STUB_LOG" | paste -sd,
 }
 
-# down with the arguments $@ from a running sandbox; sets TIMES
+# stop or down with the arguments $@ from a running sandbox; sets TIMES
 down_from_up() {
   "$SCRIPT" up >/dev/null
   : >"$STUB_LOG"
@@ -641,15 +691,24 @@ down_from_up() {
   TIMES=$(stop_times)
 }
 
-@test "IM-14 down --now stops each container within 3 s by default" {
+@test "IM-14 stop --now and down --now stop each container within 3 s by default" {
   local c
-  for c in "pm down" "podman down" "down"; do
+  for c in "pm stop" "podman stop" stop "pm down" "podman down" down; do
     # shellcheck disable=SC2086
     down_from_up $c --now
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ "$TIMES" = '--time=3,--time=3' ] || { echo "$c: $TIMES" >&2; return 1; }
     [ -z "$stderr" ]
   done
+}
+
+@test "IM-14 stop --now keeps the containers, which start again" {
+  down_from_up stop --now
+  [ "$status" -eq 0 ]
+  output_has_status 'demo.agent Stopped'
+  output_has_status 'demo.proxy Stopped'
+  log_lacks 'podman rm '
+  run -0 "$SCRIPT" start
 }
 
 @test "IM-14 plain down and stop keep the stop time of the containers, even with a bad down_now_timeout" {
@@ -696,10 +755,13 @@ down_from_up() {
 
 @test "IM-14 an invalid down_now_timeout from a file dies too" {
   write_proj '[project]' 'down_now_timeout = "0"'
-  run --separate-stderr "$SCRIPT" down --now
-  [ "$status" -eq 1 ]
-  [[ "$stderr" == *"down_now_timeout '0' is invalid"$'\n'"hint: use whole seconds from 1 to 3600"* ]]
-  no_change
+  local c
+  for c in stop down; do
+    run --separate-stderr "$SCRIPT" "$c" --now
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"down_now_timeout '0' is invalid"$'\n'"hint: use whole seconds from 1 to 3600"* ]]
+    no_change
+  done
 }
 
 @test "IM-14 --now takes no value and is not repeatable" {
@@ -707,15 +769,17 @@ down_from_up() {
   [ "$status" -eq 2 ]
   run --separate-stderr "$SCRIPT" pm down --now --now
   assert_usage_error "pm down: --now given twice" pm
+  run --separate-stderr "$SCRIPT" pm stop --now --now
+  assert_usage_error "pm stop: --now given twice" pm
   run --separate-stderr "$SCRIPT" down --now extra
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"unexpected argument 'extra'"* ]]
   no_change
 }
 
-@test "IM-14 --now belongs to down only" {
+@test "IM-14 --now belongs to stop and down only" {
   local c
-  for c in stop start ps; do
+  for c in up start ps proxy-restart; do
     run --separate-stderr "$SCRIPT" pm "$c" --now
     [ "$status" -eq 2 ]
     [[ "$stderr" == *"unknown option '--now'"* ]]

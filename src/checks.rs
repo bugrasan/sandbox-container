@@ -1,10 +1,12 @@
 //! The checks that up and config validate share (CM-09), and config validate
 
 use std::process::Command;
+use std::time::Instant;
 
 use crate::app::{App, Report, prog};
 use crate::cli::ScopeArgs;
 use crate::config::{self, Scope};
+use crate::container::{AGENT_OUTPUT, agent_time};
 use crate::error::{Error, Result};
 use crate::sys::{self, re};
 use crate::ui::Kind;
@@ -86,13 +88,16 @@ impl App {
     }
 
     /// WS-04: the repos mnt-workspaces/<repo> (not worktrees) with .git whose
-    /// worktree.useRelativePaths is not true; none unless relative_worktrees is on
+    /// worktree.useRelativePaths is not true; none unless relative_worktrees is on.
+    /// The agent can write these repos, so all reads together have the limit of one of its
+    /// commands, and a repo without an answer counts as one without the setting
     pub fn repos_without_relpaths(&self) -> Result<Vec<String>> {
         let mut out = Vec::new();
         if self.setting("project", "relative_worktrees") != "on" {
             return Ok(out);
         }
         let ws = self.ws_dir();
+        let (start, limit) = (Instant::now(), agent_time());
         for n in sys::names(&ws).into_iter().filter(|n| n != "worktrees") {
             let d = format!("{ws}/{n}");
             if !sys::is_dir(&d) || !sys::resolves(format!("{d}/.git")) {
@@ -100,7 +105,9 @@ impl App {
             }
             let mut c = Command::new("git");
             c.args(["-C", &d, "config", "--bool", "worktree.useRelativePaths"]);
-            if sys::capture(c)?.out.trim_end() != "true" {
+            let left = limit.saturating_sub(start.elapsed());
+            let o = sys::feed_limited(c, Vec::new(), left, AGENT_OUTPUT)?;
+            if o.is_none_or(|o| o.out.trim_end() != "true") {
                 out.push(n);
             }
         }

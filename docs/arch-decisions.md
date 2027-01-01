@@ -329,7 +329,7 @@ Context:
 - `[project]` repeated what the file scope already says
 
 Decision:
-- `config` (alias `cf`) has the verbs `show`, `path`, `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
+- `config` (alias `cf`) has the verbs `show`, `path` (removed by AD-115), `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
   - `cf check` is `config validate`, `cf local` is `config policy`, and `cf mounts` is `config mounts` with `--update` as the default
   - there is no `get`, `set`, `unset`, or `edit`
 - The user file is `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml`; the project file and root marker is `<root>/sbxctr.toml`
@@ -1757,3 +1757,21 @@ Consequences:
 - The CLI does not know the plan of the account. It takes the settings of an organization from the account of `github-api`, or has none: they are no protection in the sandbox
 - A new version of the CLI can change `COPILOT_API_URL`; the live test runs the CLI of the agent image
 - Not checked without a real token: that `api.githubcopilot.com` accepts every plan. The file has the other hosts too, so a change of the variable is enough
+
+## AD-115 – limits for each command in the agent, `stop --now`, and no `config path`
+
+Context:
+- Since #116, a script of a credential file has limits for time and output. The `git` commands that `up` runs in the agent had none, so an agent with a pipe as `~/.gitconfig` could hold up `up` without end ([#117](https://github.com/bugrasan/sandbox-container/issues/117))
+- `down` had `--now`, and `stop` did not ([#34](https://github.com/bugrasan/sandbox-container/issues/34))
+- `config show` prints the paths that `config path` printed ([#21](https://github.com/bugrasan/sandbox-container/issues/21))
+
+Decision:
+- Every command that `sbxctr` runs in the agent by itself has the limits of the scripts: 60 seconds, and 64 KiB of output. At the time limit, `up` warns with the name of the command and goes on
+- The agent decides how many repos there are, so after the first one that takes too long, `up` tries no other. The `git config` on the host that reads these repos has the limit of 60 seconds for all of them
+- `stop --now` uses `down_now_timeout`, as `down --now` does; there is no second key
+- `config path` is gone
+
+Consequences:
+- The time limit is for each other command, so an agent that holds up all of them, and the scripts, delays `up` by some minutes
+- The limit ends `podman exec` on the host; the process in the agent can go on
+- A script that needs a path takes it from the first line of `config show --user` or `config show --project`

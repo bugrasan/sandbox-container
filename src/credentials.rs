@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
 use serde::Deserialize;
@@ -12,7 +11,9 @@ use serde::Deserialize;
 use crate::age;
 use crate::app::{App, file_value, prog};
 use crate::config::find_key;
-use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
+use crate::container::{
+    AGENT, AGENT_OUTPUT, Owner, PROJECT, PROXY, agent_env, agent_time, podman, podman_out,
+};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::isolation::{Isolation, isolation_of};
@@ -32,11 +33,6 @@ const OWNERS: &str = "owners";
 fn volume_options(id: u64) -> String {
     format!("size=1m,mode=0700,uid={id},gid={id}")
 }
-
-/// What a script in the agent gets: the agent decides what it does, so it must not hold
-/// up sbxctr or fill the memory of the host
-const SCRIPT_TIME: Duration = Duration::from_secs(60);
-const SCRIPT_OUTPUT: u64 = 64 * 1024;
 
 /// The variable of the agent with the names of those that credentials set, so that
 /// they go when the credential is disabled
@@ -748,10 +744,7 @@ impl App {
         let Some(script) = &d.script else {
             return Ok(());
         };
-        let mut limit = SCRIPT_TIME;
-        if cfg!(feature = "test-hooks") && sys::env("SBXCTR_TEST_SCRIPT_TIME").is_some() {
-            limit = Duration::from_secs(1);
-        }
+        let limit = agent_time();
         let run = match isolation_of(agent)?.has_exec() {
             true => podman(["exec", "-i", agent, "sh", "-c", RUN]),
             false => match self.ssh_command(agent, &["sh", "-c", RUN].map(Into::into), false) {
@@ -767,7 +760,7 @@ impl App {
                 Err(e) => return Err(e),
             },
         };
-        let why = match sys::feed_limited(run, script.clone(), limit, SCRIPT_OUTPUT)? {
+        let why = match sys::feed_limited(run, script.clone(), limit, AGENT_OUTPUT)? {
             Some(o) if o.code == 0 => {
                 self.ui.ok(&d.name, "Provisioned", "");
                 return Ok(());

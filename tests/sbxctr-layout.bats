@@ -938,7 +938,7 @@ EOF
 
 @test "V7-15 completion: config verbs have no policy" {
   gen_completion
-  [ "$(bash_complete sbxctr config '')" = "$(words show path gen keys validate mounts ca --help)" ]
+  [ "$(bash_complete sbxctr config '')" = "$(words show gen keys validate mounts ca --help)" ]
 }
 
 @test "V7-18 -v prints the repository version, and the binary its commit" {

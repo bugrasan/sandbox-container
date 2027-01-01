@@ -19,7 +19,7 @@ Options:
                  up: pull a newer image for the shared proxy
   --allow-all-hosts
                  proxy-restart: open all public hosts until the proxy stops
-  --now          down: stop fast, per-container timeout (default 3 s)
+  --now          stop, down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage

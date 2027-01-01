@@ -173,7 +173,7 @@ The section of a key says its scope:
 `sbxctr config gen --user` writes the user file with every section and key commented out, its default, and a one-line explanation; add `--dry-run` to print it, `--diff` to compare, or `--force` to replace an existing file and keep a backup `<file>.bak-<UTC time>`.
 `sbxctr config gen --project` does the same for `sbxctr.toml`.
 `sbxctr config keys` lists each key with its env name, files, section, default, and explanation.
-`sbxctr config show` prints the effective value of every key as `<section>.<key>` and where it comes from; `config path` prints the file paths; `config validate` checks the files.
+`sbxctr config show` prints the effective value of every key as `<section>.<key>` and where it comes from, after the paths of the files; `config validate` checks the files.
 Sections, keys, and the TOML syntax: `INSTRUCTIONS.md`, section 1.
 
 Open hosts for the agent; without that, it reaches none:
@@ -198,6 +198,7 @@ sbxctr config mounts         # optional: add the entries of mnt-home/ to [agent]
 sbxctr config validate       # check the config files and the mounts
 sbxctr pm up                 # pulls the published images on first use
 sbxctr pm stop               # stop the containers and keep them
+sbxctr pm stop --now         # same, with a short stop timeout per container (`down_now_timeout`, default 3 s)
 sbxctr pm start              # start them again
 sbxctr pm down               # stop and remove the containers and their networks
 sbxctr pm down --now         # same, with a short per-container stop timeout (`down_now_timeout`, default 3 s)

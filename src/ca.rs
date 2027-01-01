@@ -370,7 +370,7 @@ impl App {
         if files == Files::Made {
             self.show_ca(&ca, "Created");
             // they still have the files of a CA that somebody removed
-            self.containers_stop()?;
+            self.containers_stop(None)?;
             if self.shared_proxy()?.is_some_and(|s| s.found.running) {
                 self.restart_proxy(&shared::name())?;
                 self.ui.warn(

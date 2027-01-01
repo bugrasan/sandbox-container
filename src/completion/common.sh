@@ -95,17 +95,17 @@ _sbxctr_pick() {
       _sbxctr_opt --help ;;
     up) _sbxctr_K=words; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
     doctor|attach) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    stop|down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     proxy-restart) _sbxctr_K=words; _sbxctr_opt --allow-all-hosts; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    ps|stop|start)
+    ps|start)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
         up) _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        stop|down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
         proxy-restart) _sbxctr_opt --allow-all-hosts; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        ps|stop|start) _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|start) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='up ps stop start down proxy-restart --help'
            else _sbxctr_K=none; fi ;;
@@ -113,7 +113,7 @@ _sbxctr_pick() {
     cf|config)
       _sbxctr_K=words
       case $verb in
-        show|path|validate)
+        show|validate)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
           _sbxctr_opt --console
           _sbxctr_opt --help ;;
@@ -130,7 +130,7 @@ _sbxctr_pick() {
           _sbxctr_opt --diff; _sbxctr_opt --console; _sbxctr_opt --help ;;
         ca) _sbxctr_opt --replace; _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='show path gen keys validate mounts ca --help'
+             _sbxctr_R='show gen keys validate mounts ca --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cred|credential)
@@ -157,7 +157,7 @@ _sbxctr_pick() {
         _sbxctr_R='init update exec attach keep completion install doctor help dk docker config cf cred credential pm podman up ps stop start down proxy-restart'
       elif (( n == 3 )); then
         case $prev in
-          config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
+          config|cf) _sbxctr_R='show gen keys validate mounts ca' ;;
           cred|credential) _sbxctr_R='list install remove set unset enable disable cleanup provision' ;;
           pm|podman) _sbxctr_R='up ps stop start down proxy-restart' ;;
         esac

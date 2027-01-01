@@ -12,7 +12,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The project name and the repo folders in `mnt-workspaces/` are independent; no project name is reserved, but a repo folder cannot be `worktrees`
 - `init` creates `<code dir>/<name>`; `--here` uses the current folder, and `--dir` a folder of your choice
 - The name has no environment variable: one left over in a shell would point `up` or `down` in every project at the containers of one
-- Without a valid name, the commands that act on containers stop; `update`, `config show`, `config path`, `config gen`, and `config keys` still work
+- Without a valid name, the commands that act on containers stop; `update`, `config show`, `config gen`, and `config keys` still work
 
 **Why does `sbxctr` stop with `the name '<name>' is in use by <folder>`?**
 - The containers are named after the project, so `up` in a second folder of the same name would replace the containers of the first
@@ -47,7 +47,7 @@ Statements marked "unverified" or "untested" have not been run.
 - These keys describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
 - `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
 - A key under the wrong section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped, for example `runtime` under `[agent]`
-- Fix: move the line to the file and section that the message names; `sbxctr config path --user` prints the real path of the user file
+- Fix: move the line to the file and section that the message names; the first line of `sbxctr config show --user` has the real path of the user file
 - `[project] name`, `[agent] working_dir`, and `[agent] mounts` are project-only keys; in the user file, `working_dir` for example prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
 - The scope limits only the files: an env variable overrides both, but `name` has none
 - `sbxctr config keys` shows the `section:` and `files:` lines of each key, and `config gen --project` writes only the keys that the project file may hold
@@ -88,7 +88,7 @@ Statements marked "unverified" or "untested" have not been run.
 - Relative worktrees need Git 2.48 or later on the host and in the agent image
 - `init` runs `git --version` on the machine it runs on, which is usually the host, and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48
 - `up` checks the host Git before it sets `worktree.useRelativePaths`; below 2.48 it sets nothing and warns once
-- `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails, it prints `warning: could not check Git in the agent`
+- `pm up` runs `git --version` in the agent container after the start and warns below 2.48; if the call fails or takes more than 60 seconds, it prints `warning: could not check Git in the agent` with the reason
 - Neither check changes the exit code
 
 **Why does `up` set `worktree.useRelativePaths` in the agent?**
@@ -305,11 +305,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Shutdown time
 
-**Why does `down` take about 16 seconds, and what does `--now` change?**
-- Squid waits for `shutdown_lifetime`; the `squid.conf` of the image sets 15 seconds (Squid's default is 30), so `down` takes about 16 seconds for the proxy, plus the agent
+**Why do `stop` and `down` take about 16 seconds, and what does `--now` change?**
+- Squid waits for `shutdown_lifetime`; the `squid.conf` of the image sets 15 seconds (Squid's default is 30), so `stop` and `down` take about 16 seconds for the proxy, plus the agent
 - The stop timeout of the proxy (45 s, CT-07) must stay above the lifetime, or Podman kills Squid first
 - An own `squid_file` has its own value
-- `down --now` gives each container `down_now_timeout` seconds (default 3), so a graceful end of Squid is not guaranteed
+- `stop --now` and `down --now` give each container `down_now_timeout` seconds (default 3), so a graceful end of Squid is not guaranteed
 
 ## Releases and images
 

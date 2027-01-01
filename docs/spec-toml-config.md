@@ -65,7 +65,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 | `name` | project | project | none, required | project name, used for the containers (WS-07 of `docs/spec-layout-v2.md`) |
 | `runtime` | project | user, project | `podman` | container runtime for top-level commands: podman or docker |
 | `relative_worktrees` | project | user, project | `on` | up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off |
-| `down_now_timeout` | project | user, project | `3` | seconds per container for `down --now`, 1 to 3600 |
+| `down_now_timeout` | project | user, project | `3` | seconds per container for `stop --now` and `down --now`, 1 to 3600 |
 | `working_dir` | agent | project | empty | the agent's working directory, inside /workspaces (empty: the image default) |
 | `mounts` | agent | project | empty | files and folders of `mnt-home/` in the agent: a list of `"<source>:/home/vscode/<target>[:<mode>]"` (WS-06) |
 | `git_author` | agent | user, project | `none` | git identity in the agent: none, host (your global git identity), or app |

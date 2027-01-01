@@ -254,7 +254,7 @@ refused() {
 }
 
 @test "TK-11 a script that does not end is only a warning, as the agent can hold it up" {
-  export STUB_SCRIPT_HANG=1 SBXCTR_TEST_SCRIPT_TIME=1
+  export STUB_SCRIPT_HANG=1 SBXCTR_TEST_AGENT_TIME=1
   local start=$SECONDS
   run -0 --separate-stderr "$SCRIPT" up
   [ $((SECONDS - start)) -lt 20 ]

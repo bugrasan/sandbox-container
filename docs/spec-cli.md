@@ -135,11 +135,11 @@ Every rule has an ID (for example `H-03`) so tests can cite it; IDs that are mis
 - CF-01 `config` and `cf` are the same group; messages use `config`
   - bare `config` prints the group help (exit 0)
   - an unknown verb is `config: unknown command '<verb>'`, exit 2
-- CF-02 Verbs: `show`, `path`, `gen`, `keys`, `validate`, `mounts`, `ca`; there is no `get`, `set`, `unset`, `edit`, `check`, or `policy`
+- CF-02 Verbs: `show`, `gen`, `keys`, `validate`, `mounts`, `ca`; there is no `path` (AD-115), `get`, `set`, `unset`, `edit`, `check`, or `policy`
 - CF-03 Flags come after the verb (`config show --user`)
 - CF-04 `--user` and `--project` exclude each other (OP-11)
 - CF-05 Scope rules
-  - read verbs `show`, `path`, `validate`: no flag means both scopes; a flag restricts to one scope
+  - read verbs `show` and `validate`: no flag means both scopes; a flag restricts to one scope
   - write verb `gen`: needs one flag; none is `config gen: --user or --project required`, exit 2
   - `keys`, `mounts`, and `ca` take no scope flag; `--user` there is an unknown option
 - CF-06 Project lookup
@@ -191,12 +191,6 @@ Every rule has an ID (for example `H-03`) so tests can cite it; IDs that are mis
 - CF-16 File scope in `show` (spec-toml-config S13.2)
   - a user-only key never has the `SCOPE` `project`; a value for it in `P` is skipped with the warning of CF-07 and spec-toml-config S13.2
   - `show --project` lists only keys whose file scope includes the project file
-
-### `config path [--user|--project]`
-
-- CF-20 No flag: two lines to stdout, `printf '%-9s%s\n'`: `user:` then `U`, `project:` then `P` or `(none)` outside a project
-- CF-21 With a flag: one bare path, nothing else; `--project` outside a project dies with ER-07
-- CF-22 The command prints the path whether or not the file exists; exit 0
 
 ### `config gen --user|--project [--dry-run|--diff|--force]`
 
@@ -626,12 +620,12 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - the link `<dir>/sbxctr` of version 10 counts as existing (IM-09); `--force` replaces the link, and its file `<dir>/sbxctr.sh` stays
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
 - IM-16 `ps` runs `podman ps -a` with the columns of a table; its output passes through unchanged (OUT-09)
-- IM-14 `down --now` (`pm down`, `pm podman down`, `down`, and the aliases of the group)
-  - `--now` is a flag without a value; `down` without it gives each container its own stop timeout (CT-07)
-  - with `--now` each container has the setting `down_now_timeout` in seconds (default `3`)
+- IM-14 `stop --now` and `down --now` (also in `pm`, and the aliases of the group; AD-115)
+  - `--now` is a flag without a value; `stop` and `down` without it give each container its own stop timeout (CT-07)
+  - with `--now` each container, also the shared proxy when the last agent ends, has the setting `down_now_timeout` in seconds (default `3`)
   - `down_now_timeout` is a whole number of seconds from 1 through 3600 (`docs/spec-toml-config.md`, S13.2); the check runs only when `--now` is used, before any change
   - an invalid value dies with exit 1 and the message `down_now_timeout '<value>' is invalid; use whole seconds from 1 to 3600`
-  - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `down` without `--now` ignores an invalid `down_now_timeout`
+  - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `stop` and `down` without `--now` ignore an invalid `down_now_timeout`
 - IM-15 Proxy health wait of `up` and `start` (issue #37): at most `proxy_timeout` seconds before the agent starts (CT-04, CT-10)
   - `proxy_timeout` is a whole number of seconds from 10 through 600, default `60` (`docs/spec-toml-config.md`); the check runs before any change
   - an invalid value prints `proxy_timeout '<value>' is invalid; use a number of seconds from 10 to 600` and exits 1; other commands ignore it
@@ -678,7 +672,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   - the failed steps of `init` keep their hint on stderr, after the output of Git (V7-14)
 - OUT-09 Output that comes from other tools (`podman`, `git`) is passed through unchanged
 - OUT-11 Width (AD-82): the `tty` form uses the width W of the terminal, at least 80 and at most 120 columns, and 120 when it is unknown; the `plain` form has no limit and never cuts or wraps
-- OUT-12 A table is the status lines of a command, or the lines of `config show`, `config path`, and `config keys`; in the `tty` form no line of a table is wider than W
+- OUT-12 A table is the status lines of a command, or the lines of `config show` and `config keys`; in the `tty` form no line of a table is wider than W
   - a cell that does not fit is cut at its end and closed with `...`; a cell that is a single path (it starts with `/` or `~`, or holds a `/` and no blank) is cut at its start instead, `.../completions/sbxctr`, because its end tells paths apart
   - status lines: the object column leaves room for the longest detail or hint, but at most 40 columns, or 25 with the prefix `DRY-RUN MODE - `; without details it leaves room for the status word only
   - the details of `!` and `✘` lines, and all hints, are not cut but wrap at blanks, with later lines under the details column; a single longer word stays whole

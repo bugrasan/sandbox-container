@@ -137,7 +137,7 @@ pub const KEYS: &[Key] = {
             Both,
             "project",
             "3",
-            "seconds per container for down --now, 1 to 3600",
+            "seconds per container for stop --now and down --now, 1 to 3600",
         ),
         key(
             "working_dir",

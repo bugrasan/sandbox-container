@@ -110,11 +110,6 @@ pub enum ConfigCmd {
     )]
     Show(ScopeArgs),
     #[command(
-        about = "Print the config file paths.",
-        override_usage = "[--user|--project]"
-    )]
-    Path(ScopeArgs),
-    #[command(
         about = "Write a commented config template.",
         override_usage = "--user|--project [--dry-run|--diff|--force]"
     )]
@@ -199,15 +194,15 @@ pub enum RunCmd {
     Up(UpArgs),
     #[command(about = "List the containers.", override_usage = "")]
     Ps(Common),
-    #[command(about = "Stop the containers.", override_usage = "")]
-    Stop(Common),
+    #[command(about = "Stop the containers.", override_usage = "[--now]")]
+    Stop(StopArgs),
     #[command(about = "Start stopped containers.", override_usage = "")]
     Start(Common),
     #[command(
         about = "Remove the containers and their volumes.",
         override_usage = "[--now]"
     )]
-    Down(DownArgs),
+    Down(StopArgs),
     #[command(
         about = "Check squid.conf with squid and restart the proxy.",
         override_usage = "[--allow-all-hosts]"
@@ -479,8 +474,9 @@ pub struct ProxyRestartArgs {
     common: Common,
 }
 
+/// The options of stop and down
 #[derive(Args)]
-pub struct DownArgs {
+pub struct StopArgs {
     #[arg(long, action = ArgAction::SetTrue, help = "stop fast; per-container timeout, default 3 s")]
     pub now: bool,
     #[command(flatten)]
@@ -496,7 +492,7 @@ fn exclusive(display: &str) -> &'static [(&'static str, &'static str)] {
         "update" => &[("yes", "dry-run")],
         "install" => &[("completion", "no-completion")],
         "cred install" => &[("contrib", "all")],
-        "config show" | "config path" | "config validate" => &[("user", "project")],
+        "config show" | "config validate" => &[("user", "project")],
         "config gen" => &[
             ("user", "project"),
             ("dry-run", "diff"),

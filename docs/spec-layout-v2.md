@@ -61,6 +61,8 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - the key `[project] relative_worktrees` (`on` default, `off`) turns this off; `init --no-relative-worktrees` writes `relative_worktrees = "off"` into `sbxctr.toml`
   - `config validate` warns for each such repo without the setting: `mnt-workspaces/<repo>/  Missing  worktree.useRelativePaths is not true` with the hint `run '<PROG> up', which sets it` (or, with `relative_worktrees = "off"`, nothing)
   - a warning never changes an exit status; a failed `git config` in the agent is a warning, not an error: `could not set worktree.useRelativePaths in mnt-workspaces/<repo>; worktrees will not resolve in the container` with the hint `run 'git -C <root>/mnt-workspaces/<repo> config worktree.useRelativePaths true'`
+  - every `git` that `up` runs in the agent by itself (here, for WS-08, and `git --version`) has the limits of a script of TK-11 (AD-115): it ends after 60 seconds, and `sbxctr` keeps at most 64 KiB of its output. Each warning about it ends with the last line of its messages, or with `'git <arguments>' did not end in the agent within 60s`, and `up` goes on. After a repo that takes too long, the other repos get the same warning without a try
+  - on the host, `up` and `config validate` read the value of all repos within 60 seconds in total, as the agent can write these repos; a repo without an answer counts as one without the setting
 - WS-05 No setting is derived from the repo in `[agent] working_dir`: the Git identity comes from the global Git config of the host (WS-08) (O75, O79)
 - WS-06 The home mounts are the list `[agent] mounts` in `sbxctr.toml`; an entry reads `<source>:/home/vscode/<target>[:<mode>]` (AD-97)
   - `<source>` is a path in `mnt-home/`; `<mode>` is `ro`, `rw`, `z`, or `Z`, comma-separated
@@ -73,7 +75,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - it has no environment variable, unlike the other keys: the name decides which containers a command acts on, so an exported variable, left over in a shell, would point `up` or `down` in every project at the containers of one
   - missing: `[project] name is not set in <root>/sbxctr.toml` with the hint `add name = "<suggestion>" under [project]`, exit 1; the suggestion is the folder name, turned into a valid name
   - invalid: `[project] name '<v>' is invalid`, exit 1, with the hint `use lowercase letters, digits, '-', and '_'; start with a letter or digit; max 31; set name = "<suggestion>" under [project]`
-  - `config validate` checks it as an error line; `update`, `config show`, `config path`, `config gen`, and `config keys` work without a valid name
+  - `config validate` checks it as an error line; `update`, `config show`, `config gen`, and `config keys` work without a valid name
   - no project name is reserved; the repo folder name `worktrees` is (WS-03, V7-14 of `docs/spec-cli.md`)
 - WS-08 Git identity of the agent (O79, O81 to O84, O88, AD-79): `[agent] git_author` says which `user.name` and `user.email` `up` sets in the agent
 

@@ -70,7 +70,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
 | `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart`: `podman` or `docker` |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
-| `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `down --now`, 1 to 3600 (section 7) |
+| `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `stop --now` and `down --now`, 1 to 3600 (section 7) |
 | `working_dir` | `agent` | project | empty | The agent's working directory, inside `/workspaces`; empty means the image default (section 2, "Working directory") |
 | `mounts` | `agent` | project | empty | List of the entries of `mnt-home/` that the agent gets (section 5) |
 | `git_author` | `agent` | user, project | `none` | Git identity in the agent: `none`, `host`, or `app` (section 2, "Git identity of the agent") |
@@ -145,7 +145,6 @@ Flags come after the command.
 | Command | Effect |
 |---|---|
 | `sbxctr config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); each key reads `<section>.<key>`, for example `project.runtime`; the header lists the file paths (section 6) |
-| `sbxctr config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
 | `sbxctr config keys` | Print every key once per section with its env name, files, section, default, and explanation |
 | `sbxctr config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; a key line starts with `#` without a blank (`#hints = "on"`), an explanation with `# `; fails if the file exists |
 | `sbxctr config gen --project` | Same for the project file, with only the keys that the project file may hold; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
@@ -225,7 +224,7 @@ hint: run 'sbxctr up', which sets it
 - Output of other tools, such as `podman` and `git diff`, passes through unchanged
 
 The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
-- A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr`, other text at its end
+- A cell of the status lines, `config show`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr`, other text at its end
 - After a table with a cut cell, one line `hint: use '--console plain' to see the full content` follows
 - The details of `!` and `✘` lines, errors, warnings, and hints wrap at blanks instead; in hints and on stderr, text in single quotes, such as a command, stays in one line
 - Label lines, command blocks, diffs, generated files, and help are never cut or wrapped
@@ -457,7 +456,7 @@ Relative links need Git 2.48 or later on the host and in the agent image, becaus
 `init` checks the Git version of the machine it runs on and prints the warning line `! git  Outdated  <version> is older than 2.48; ...` below 2.48.
 With a host Git older than 2.48, `up` sets nothing and warns once: `warning: host git <v> is older than 2.48; worktree.useRelativePaths not set, so worktrees will not resolve in the container`.
 `pm up` also checks the Git version in the agent image.
-A failed `git config` in the agent is a warning; no warning changes the exit code.
+A `git config` in the agent that fails, or that takes more than 60 seconds, is a warning; no warning changes the exit code.
 
 `relative_worktrees = "off"` in `[project]` turns this off; `init --no-relative-worktrees` writes that line.
 Set the value by hand then:
@@ -672,6 +671,7 @@ It writes nothing.
 | `sbxctr pm up --allow-proxy-pull` | Pull a newer image for the shared proxy without the question, if there is one |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
 | `sbxctr pm stop` | Stop the agent, then the proxy, unless other projects use it; keep the containers and the networks |
+| `sbxctr pm stop --now` | Like `pm stop`, as fast as `pm down --now` |
 | `sbxctr pm start` | Start the stopped containers again; no mount checks |
 | `sbxctr pm down` | Stop and remove the containers and their networks; the shared proxy goes with the last project |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |
@@ -979,7 +979,7 @@ add this line to ~/.zshrc before compinit:
 
 Every copy of `sbxctr` finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
-2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
+2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
 3. It runs from the project root
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the program, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
@@ -1379,7 +1379,7 @@ Completed words:
 | Top level | `init`, `update`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
 | `update` | `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
-| `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
+| `config`, `cf` | `show`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
 | `pm`, `podman` | `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `--help` |
 | `start`, `pm start` | `--help` |
 | `exec` | `--service` with the values `agent` and `proxy` |
@@ -1541,6 +1541,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `init` or `up` warns that the host Git is older than 2.48: `up` sets no relative worktrees, so worktrees fail in the container; install Git 2.48 or later on the host and run `sbxctr up` again (section 2, "Relative worktrees")
 - `pm up` warns about Git in the agent below 2.48: relative worktrees fail in the container; use a newer agent image
 - `warning: could not check Git in the agent`: the agent did not answer `git --version`; check it with `sbxctr pm ps`
+- `'git ...' did not end in the agent within 60s`, at the end of a warning of `up`: something in the agent holds up `git`, for example a `~/.gitconfig` that is a pipe. `up` goes on without this command; look at the file with `sbxctr exec ls -l /home/vscode/.gitconfig`
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
 - `up` or `proxy-restart` fails with `FATAL: Bungled ...`: Squid cannot use your `squid_file`; the lines above name the reason (section 9)

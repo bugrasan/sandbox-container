@@ -69,7 +69,7 @@ KEY_TABLE=(
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
-  'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
+  'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for stop --now and down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
   'mounts|none|project|agent||files and folders of mnt-home/ in the agent: a list of "<source>:/home/vscode/<target>[:<mode>]"'
   'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|none|git identity in the agent: none, host (your global git identity), or app'
@@ -200,9 +200,9 @@ expected_gen() {
 }
 
 @test "CF-01 cf is the same group as config; messages use config" {
-  run "$SCRIPT" config path
+  run "$SCRIPT" config show
   local want=$output
-  run "$SCRIPT" cf path
+  run "$SCRIPT" cf show
   [ "$status" -eq 0 ]
   [ "$output" = "$want" ]
   run --separate-stderr "$SCRIPT" cf gen
@@ -244,7 +244,7 @@ expected_gen() {
 
 @test "CF-04 --user and --project exclude each other" {
   local v
-  for v in show path gen validate; do
+  for v in show gen validate; do
     run --separate-stderr "$SCRIPT" config "$v" --user --project
     usage_err_is "config $v: --user and --project exclude each other" config
   done
@@ -290,7 +290,7 @@ expected_gen() {
 
 @test "OP-10 a verb without operands fails on the first one" {
   local v
-  for v in show path keys validate mounts ca; do
+  for v in show keys validate mounts ca; do
     run --separate-stderr "$SCRIPT" config "$v" extra
     usage_err_is "config $v: unexpected argument 'extra'" config
   done
@@ -302,7 +302,7 @@ expected_gen() {
   write_proj '[project]' 'runtime = podman'
   cd "$TMP"
   local v
-  for v in show path gen keys validate mounts ca; do
+  for v in show gen keys validate mounts ca; do
     run --separate-stderr "$SCRIPT" config "$v" --bogus -h
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
@@ -320,7 +320,6 @@ expected_gen() {
   local -a L
   local -a rows=(
     'show|config show [--user|--project]|Show effective values and where each one comes from.'
-    'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
     'validate|config validate [--user|--project]|Check the config files; in a project also the mounts.'
@@ -364,7 +363,7 @@ expected_gen() {
 
 @test "OUT-04 H-10 every config command lists --console" {
   local v
-  for v in show path gen keys validate mounts ca; do
+  for v in show gen keys validate mounts ca; do
     run "$SCRIPT" config "$v" -h
     output_has_line "$(opt_line '--console <form>' 'output form: auto, tty, or plain')" ||
       { echo "config $v: $output" >&2; return 1; }
@@ -470,7 +469,7 @@ multiline_detail() {
 
 @test "H-03 config help lines have at most 80 columns" {
   local v line
-  for v in "" show path gen keys validate mounts ca; do
+  for v in "" show gen keys validate mounts ca; do
     run "$SCRIPT" config $v -h
     while IFS= read -r line; do
       # the two path lines of the group help may be longer
@@ -725,64 +724,39 @@ hint: put the value in double quotes" ]
   grep -Eq '^project\.runtime +docker +user$' <<<"$output"
 }
 
-# --- CF-20 to CF-22: config path ---
-
-@test "CF-20 path prints the user and project lines with width 9" {
-  run --separate-stderr "$SCRIPT" config path
-  [ "$status" -eq 0 ]
-  printf '%-9s%s\n%-9s%s\n' 'user:' "$USER_CFG" 'project:' "$PROJ_CFG" |
-    assert_file_is <(printf '%s\n' "$output")
-}
-
-@test "CF-20 path outside a project prints project (none)" {
-  cd "$TMP"
-  run --separate-stderr "$SCRIPT" config path
-  [ "$status" -eq 0 ]
-  printf '%-9s%s\n%-9s%s\n' 'user:' "$USER_CFG" 'project:' '(none)' |
-    assert_file_is <(printf '%s\n' "$output")
-}
-
-@test "CF-21 CF-22 path --user prints the bare path, file or not" {
+@test "CF-10 CF-11 show prints the path of each file, also of a missing one" {
   [ ! -e "$USER_CFG" ]
-  run --separate-stderr "$SCRIPT" config path --user
+  run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$output" = "$USER_CFG" ]
-  run --separate-stderr "$SCRIPT" config path --project
-  [ "$status" -eq 0 ]
-  [ "$output" = "$PROJ_CFG" ]
-}
-
-@test "CF-21 path --project works from a subfolder of the project" {
+  [ "${lines[0]}" = "user:        $USER_CFG   [missing]" ]
+  [ "${lines[1]}" = "project:     $PROJ_CFG" ]
+  # from a subfolder of the project too
   mkdir -p "$WS/demo/deep/er"
   cd "$WS/demo/deep/er"
-  run "$SCRIPT" config path --project
-  [ "$status" -eq 0 ]
-  [ "$output" = "$PROJ_CFG" ]
-}
-
-@test "CF-21 path --project outside a project dies with ER-07" {
+  run --separate-stderr "$SCRIPT" config show --project
+  [ "${lines[0]}" = "project:     $PROJ_CFG" ]
+  # without a project, and with another config folder
   cd "$TMP"
-  run --separate-stderr "$SCRIPT" config path --project
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
-  [ "$stderr" = "$(no_project_msg "$TMP")" ]
-}
-
-@test "CF-21 path --user needs no project and honors XDG_CONFIG_HOME" {
-  cd "$TMP"
-  XDG_CONFIG_HOME=$TMP/xdg-other run "$SCRIPT" config path --user
+  XDG_CONFIG_HOME=$TMP/xdg-other run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$output" = "$TMP/xdg-other/sbxctr/config.toml" ]
-  XDG_CONFIG_HOME= run "$SCRIPT" config path --user
-  [ "$output" = "$HOME/.config/sbxctr/config.toml" ]
+  [ "${lines[0]}" = "user:        $TMP/xdg-other/sbxctr/config.toml   [missing]" ]
+  [ "${lines[1]}" = 'project:     (none)' ]
 }
 
-@test "S1 path: project discovery needs a regular file sbxctr.toml" {
+@test "S1 show: project discovery needs a regular file sbxctr.toml" {
   rm "$PROJ_CFG"
   mkdir "$PROJ_CFG"
-  run --separate-stderr "$SCRIPT" config path --project
+  run --separate-stderr "$SCRIPT" config show --project
   [ "$status" -eq 1 ]
   [ "$stderr" = "$(no_project_msg "$DEMO")" ]
+}
+
+@test "AD-115 config has no command path" {
+  local g
+  for g in config cf; do
+    run --separate-stderr "$SCRIPT" "$g" path
+    usage_err_is "config: unknown command 'path'" config
+  done
 }
 
 # --- CF-40 to CF-45: config keys ---
@@ -1812,19 +1786,6 @@ long_config_home() {
   [[ $output != *hint:* ]]
 }
 
-@test "OUT-12 OUT-13 config path cuts paths at the start" {
-  long_config_home
-  run --separate-stderr "$SCRIPT" config path --console tty
-  max_columns 120
-  grep -Eq '^user:    \.\.\..*/config\.toml$' <<<"$output"
-  [ "${lines[-1]}" = "$CUT_HINT" ]
-  run --separate-stderr "$SCRIPT" config path --user --console tty
-  [[ ${lines[0]} == ...*/config.toml ]]
-  [ "${#lines[0]}" -eq 120 ]
-  # captured, as in $(sbxctr config path --user), it is whole
-  [ "$("$SCRIPT" config path --user)" = "$USER_CFG" ]
-}
-
 @test "OUT-12 config keys: the explanation wraps under itself" {
   command -v script >/dev/null || skip "script missing"
   run run_in_cols 80 "'$SCRIPT' config keys"
@@ -1866,7 +1827,7 @@ long_config_home() {
   unset NO_COLOR
   # the message names the folder, and a word wider than W stays whole
   cd /
-  run run_in_cols 80 "'$SCRIPT' config path --project"
+  run run_in_cols 80 "'$SCRIPT' config show --project"
   [ "$status" -eq 1 ]
   max_columns 80
   tty_lines | grep -Eq '^'$'\e''\[31msbxctr: error: no project root found: '

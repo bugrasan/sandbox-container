@@ -44,6 +44,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - `git` and `gh` have a token each, so they can have different rights
   - `github-copilot` is for the GitHub Copilot CLI, with a token that can be of another account than that of `git` and `gh`; `openrouter` is for agents that use OpenRouter (AD-114)
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
+- `stop --now` stops as fast as `down --now`, with `down_now_timeout` seconds per container ([issue #34](https://github.com/bugrasan/sandbox-container/issues/34))
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
   - `up` makes it and mounts the key into the proxy and the certificate into the agent; from 30 days left on, `up` and `start` ask for a new one
@@ -68,6 +69,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - **The installed file is `sbxctr`**, no longer `sbxctr.sh` with a link `sbxctr`, and the aliases link to it (AD-111)
   - After `./sbxctr install --force`, delete the old file and its completion by hand: `rm ~/.local/bin/sbxctr.sh ~/.local/share/bash-completion/completions/sbxctr.sh`
   - Aliases that are not in your list any more still point to the old file
+- `git` in the agent cannot hold up `up` any more: after 60 seconds, `up` warns with the name of the command and goes on, as for the scripts of credential files ([issue #117](https://github.com/bugrasan/sandbox-container/issues/117)); a warning about a failed `git` in the agent names the reason
 - `doctor` no longer checks Bash and the GNU tools, which only `sbxctr test` needed
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)
@@ -87,6 +89,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - The base files: the folder `sbx-base/` with its `MANIFEST`, the keys `base_repo` and `base_ref`, `init --base-repo` and `--base-ref`, and `update --base` and `--images` (AD-109)
 - `shadow`, `diff`, the key `stale_shadow`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/`
 - The builds of images: `build`, `up --build`, `update --rebuild`, the keys `build` and `base_image`, and `pull_policy = "build"`; build your own image with `podman build`, and name it with the key `image`
+- `config path` and `cf path`; the first lines of `config show` have the paths ([issue #21](https://github.com/bugrasan/sandbox-container/issues/21))
 - `sbxctr test`; its checks are now part of the tests of this repository, in `tests/live/acceptance.sh`
 - The Bash script `sbxctr.sh` in the repository, the reference for the Rust program; the tag `10.0.0` has it
 
