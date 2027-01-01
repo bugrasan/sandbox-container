@@ -1,6 +1,6 @@
 name: images
 
-# Builds the images agent, proxy, and broker for amd64 and arm64 and
+# Builds the images agent and proxy for amd64 and arm64 and
 # publishes them to ghcr.io (RL-04 to RL-09 of docs/spec-layout-v2.md)
 on:
   pull_request:
@@ -109,7 +109,7 @@ jobs:
           # AD-96: main owns the tags :X of its major versions, so
           # feat/rust-port publishes only images with another major
           images=
-          for image in agent proxy broker; do
+          for image in agent proxy; do
             [[ -f images/$image/VERSION ]] || continue
             case $GITHUB_REF in
               refs/heads/main) ;;
@@ -135,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [agent, proxy, broker]
+        image: [agent, proxy]
     steps:
       - name: Decide whether to build and push
         id: plan

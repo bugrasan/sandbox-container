@@ -248,7 +248,7 @@ state() {
 run_select() {
   local words=$1
   shift
-  printf '%s\n' src/sbxctr.bats tests/sbxctr.bats tests/broker.bats tests/live/keep.bats \
+  printf '%s\n' src/sbxctr.bats tests/sbxctr.bats tests/sbxctr-ca.bats tests/live/keep.bats \
     >"$BATS_TEST_TMPDIR/files"
   printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/changed"
   run bash "$SELECT" "$words" "$BATS_TEST_TMPDIR/files" "$BATS_TEST_TMPDIR/changed"
@@ -259,17 +259,15 @@ run_select() {
   for words in "" all "sbxctr all"; do
     run_select "$words" src/config.rs docs/x.md
     [ "$status" -eq 0 ]
-    [ "$output" = $'tests=all\nleft_out=broker gh-test' ]
+    [ "$output" = $'tests=all\nleft_out=gh-test' ]
   done
 }
 
 @test "select: a change of what a file checks brings it back" {
   left() { run_select all "$1"; out_val left_out; }
-  [ "$(left docs/x.md)" = "broker ci-scripts gh-test" ]
-  [ "$(left images/broker/Dockerfile)" = "" ]
-  [ "$(left images/proxy/squid.conf)" = broker ]
-  [ "$(left tests/mock-github-api.py)" = "ci-scripts gh-test" ]
-  [ "$(left .github/workflows/gh-test.yaml)" = broker ]
+  [ "$(left docs/x.md)" = "ci-scripts gh-test" ]
+  [ "$(left images/proxy/squid.conf)" = "" ]
+  [ "$(left .github/workflows/gh-test.yaml)" = "" ]
   [ "$(left .github/scripts/gh-test-install.sh)" = "" ]
   [ "$(left tests/deps.tsv)" = ci-scripts ]
 }
@@ -281,9 +279,9 @@ run_select() {
 }
 
 @test "select: chosen files, once each, and nothing is left out" {
-  run_select "live/keep broker live/keep" docs/x.md
+  run_select "live/keep sbxctr-ca live/keep" docs/x.md
   [ "$status" -eq 0 ]
-  [ "$output" = $'tests=live/keep broker\nleft_out=' ]
+  [ "$output" = $'tests=live/keep sbxctr-ca\nleft_out=' ]
 }
 
 @test "select: an unknown file is an error, and the message is safe" {
@@ -522,9 +520,9 @@ collect() {
 
 @test "report: a full run names the files that it left out" {
   make_cell linux-amd64-unit pass
-  run_report linux-amd64:unit --left-out "broker gh-test"
+  run_report linux-amd64:unit --left-out "ci-scripts gh-test"
   [ "${lines[0]}" = "<!-- gh-test-report -->" ]
-  [[ $output == *'Left out, as the PR does not change what they check: `broker gh-test`'* ]]
+  [[ $output == *'Left out, as the PR does not change what they check: `ci-scripts gh-test`'* ]]
   run_report linux-amd64:unit
   [[ $output != *"Left out"* ]]
 }

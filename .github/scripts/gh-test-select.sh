@@ -37,7 +37,6 @@ done
 # Test files that only check what these paths hold, or need the tools that they
 # install; all other files always run
 RULES=(
-  'broker|^(images/broker/|\.github/scripts/gh-test-(deps|install|run)\.sh$|tests/(broker\.bats|deps\.tsv|mock-github-api\.py)$)'
   'ci-scripts|^(\.github/|images/|src/config\.rs$|tests/ci-scripts\.bats$)'
   'gh-test|^(\.github/|images/|tests/(gh-test\.bats|deps\.tsv)$)'
 )

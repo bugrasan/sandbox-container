@@ -349,8 +349,8 @@ runtime = "docker"/' sbxctr.toml
 }
 
 @test "KP-02 an unknown service is refused, as in exec" {
-  keep --service broker /tmp/broker
-  usage "unknown service 'broker'"
+  keep --service squid /tmp/squid
+  usage "unknown service 'squid'"
 }
 
 @test "KP-03 keep needs no sbx-base/" {

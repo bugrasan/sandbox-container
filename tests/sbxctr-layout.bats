@@ -1956,7 +1956,7 @@ EOF
   done
   [[ $output != *$'\n  sections:'* ]]
   local k
-  for k in primary images base_source broker sandbox_url; do
+  for k in primary images base_source sandbox_url; do
     ! grep -qx "$k" <<<"$output" || { echo "old key listed: $k" >&2; return 1; }
   done
 }
@@ -2002,7 +2002,7 @@ EOF
 
 @test "S13.1 the v6 sections are unknown and share one warning (HN-08)" {
   write_conf '[general]' 'code_dir = "/x"' 'runtime = "podman"' '[container]' \
-    '[container.agent]' 'git_author = "app"' '[container.proxy]' '[container.broker]'
+    '[container.agent]' 'git_author = "app"' '[container.proxy]'
   sbx config show
   [ "$status" -eq 0 ]
   local sec err=$stderr
@@ -2470,8 +2470,7 @@ hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
   run --separate-stderr env -u HOME -u XDG_CONFIG_HOME "$SCRIPT" shadow --bogus
   assert_usage_error "shadow: unknown option '--bogus'" shadow
   # the user file is read for its key hints; its other keys may need HOME
-  write_conf '[user]' 'code_dir = "~/code"' 'install_dir = "~"' '[broker]' \
-    'gh_apps_key_file = "key.age"'
+  write_conf '[user]' 'code_dir = "~/code"' 'install_dir = "~"'
   run --separate-stderr env -u HOME "$SCRIPT" shadow --bogus
   assert_usage_error "shadow: unknown option '--bogus'" shadow
   write_conf '[user]' 'code_dir = "~/code"' 'hints = "off"'

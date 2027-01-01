@@ -1847,7 +1847,7 @@ long_config_home() {
   # a short path on every system, also below the long temp folder of macOS
   XDG_CONFIG_HOME=$(mktemp -d /tmp/sbx.XXXXXX)
   mkdir "$XDG_CONFIG_HOME/sbxctr"
-  printf '[broker]\ngh_apps_token_perms = "contents:read"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
+  printf '[agent]\ngit_author = "host"\n' >"$XDG_CONFIG_HOME/sbxctr/config.toml"
   run --separate-stderr "$SCRIPT" config show --user --console tty
   rm -r "$XDG_CONFIG_HOME"
   output_has_line "user:        $XDG_CONFIG_HOME/sbxctr/config.toml"

@@ -16,7 +16,7 @@ if [[ $# -ne 2 ]]; then
   echo "usage: image-checks.sh [--list-changed] <base sha> <head sha>" >&2
   exit 2
 fi
-images=(agent proxy broker)
+images=(agent proxy)
 version_re='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
 
 for ref in "$1" "$2"; do
@@ -93,8 +93,6 @@ for img in "${images[@]}"; do
       echo "$img: VERSION ${old:-none} -> $new"
     fi
   fi
-  # nothing starts the broker any more (AD-97)
-  [[ $img != broker ]] || continue
   # AC8: the default of sbxctr must name the major of the VERSION at head
   major=$(default_major "$img")
   if [[ -z $major ]]; then

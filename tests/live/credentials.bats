@@ -183,10 +183,9 @@ login() {
   [ "$(logins /up)" = '["Authorization", "Bearer api-secret"]' ]
   run -0 agent gh auth token
   [ "$output" = sbxctr-dummy ]
-  # no other program stands between them: nothing of the former broker is left
+  # no other program stands between them
   [ "$(agent sh -c 'command -v gh')" = /usr/bin/gh ]
   run ! agent git config --get-all credential.helper
-  run ! agent sh -c 'env | grep -i broker'
 }
 
 # status <url>: of the answer; the proxy gives its 403 as the server

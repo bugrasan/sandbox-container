@@ -20,7 +20,7 @@ setup_file() {
   cp -a "$REPO_ROOT/sbx-base" "$t/sbx-base"
   sed 's#/sbx-\(agent\|proxy\):[0-9]*"#/sbx-\1:1"#' "$REPO_ROOT/src/config.rs" >"$t/src/config.rs"
   # fixed start versions, so a release of an image never changes these tests
-  printf '1.0.0\n' | tee "$t"/images/{agent,proxy,broker}/VERSION >/dev/null
+  printf '1.0.0\n' | tee "$t"/images/{agent,proxy}/VERSION >/dev/null
   echo readme >"$t/README.md"
   HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg git init -q -b main "$t"
   git -C "$t" add -A
@@ -133,14 +133,6 @@ assert_errors() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RL-07 the broker has no default, so its major is free" {
-  touch_image broker broker-health
-  set_version broker 2.0.0
-  commit_all
-  checks
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-}
-
 @test "RL-07 a default major that differs from VERSION fails" {
   set_default_major proxy 2
   commit_all
@@ -188,13 +180,13 @@ assert_errors() {
 }
 
 @test "RL-05 RL-09 a change of an image needs a bump of this image only" {
-  touch_image broker gh-token-client
+  touch_image agent
   commit_all
   checks
   [ "$status" -eq 1 ]
   assert_errors 1
-  grep '^error: ' <<<"$output" | grep -q broker
-  set_version broker 1.0.1
+  grep '^error: ' <<<"$output" | grep -q agent
+  set_version agent 1.0.1
   commit_all
   checks
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
