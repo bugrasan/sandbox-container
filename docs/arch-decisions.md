@@ -1810,6 +1810,7 @@ Context:
 Decision:
 - `src/network.rs` makes two networks per project: `<name>.agent` with `--internal --disable-dns`, and `<name>.proxy` with `isolate=strict` as the way out of the proxy
 - Both containers have a fixed address in `<name>.agent`, the second and the third of the subnet, so none takes that of the other
+- The proxy also has a fixed hardware address there, `02:42` and the four bytes of its IP address (2027-01-01). A new proxy got another one before, and by chance a running agent kept that of the old proxy: it could not connect for 20 seconds and longer (found with a live test, in about one of four tries under load). In gVisor this happened each time
 - Podman chooses the subnets; `sbxctr` reads them back, and has no setting for them
 - `podman network inspect` must show these settings before a container uses a network, as with the containers (IV-07)
 - The health check asks the name of the proxy, which stands for its addresses in the networks, never for the loopback address

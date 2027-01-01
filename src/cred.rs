@@ -10,8 +10,10 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use crate::age;
 use crate::app::{App, prog};
 use crate::cli::{CredCmd, CredListArgs, CredNamesArgs};
-use crate::container::{AGENT, Found, Owner, PROXY};
-use crate::credentials::{Credentials, Held, Place, Secrets, is_secret, lines, parse, reserved};
+use crate::container::{AGENT, Found, Kept, PROXY};
+use crate::credentials::{
+    Credentials, Held, Place, Secrets, is_secret, lines, parse, reserved, uses,
+};
 use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
 use crate::sys;
@@ -381,93 +383,115 @@ impl App {
         failed.and(done)
     }
 
-    /// The proxy that runs for the enabled files of this place, with its owner
-    fn running_proxy(&mut self) -> Result<Option<(Owner, Found)>> {
-        if !sys::has("podman") {
-            return Ok(None);
-        }
+    /// The proxy that runs for the enabled files of this place
+    fn running_proxy(&mut self) -> Result<Option<Found>> {
         if self.own_credentials() {
             self.enter_project()?;
             self.project_name()?;
             self.check_container_folder()?;
-        } else if !self.is_shared() {
-            // outside of a project, and each has its own proxy
-            return Ok(None);
         }
-        let owner = self.proxy_owner();
-        let found = self.containers(&owner)?.remove(PROXY);
-        Ok(found.filter(|f| f.running).map(|f| (owner, f)))
+        let found = self.containers(&self.proxy_owner())?.remove(PROXY);
+        Ok(found.filter(|f| f.running))
     }
 
-    /// Makes the running proxy new when it was made for other credential files than the
-    /// enabled ones, and warns when it stays. `before`: the credentials with the files
-    /// that were disabled
+    /// Makes the running proxy new when it uses one of the disabled files, and warns
+    /// when it stays. `before`: the credentials with the files that were disabled
     fn close_at_once(&mut self, names: &[&str], before: &Credentials, yes: bool) -> Result<()> {
-        let Some((_, old)) = self.running_proxy()? else {
-            return Ok(());
-        };
-        let result = self.renew_without(names, before, &old, yes);
-        if matches!(result, Ok(true)) {
+        if !sys::has("podman") {
             return Ok(());
         }
-        let again = format!("run '{} cred disable --yes {}'", prog(), names.join(" "));
-        let hint = match result {
-            Ok(_) => format!("{again} when an interruption is fine"),
-            Err(_) => format!("correct the error, then {again}"),
+        let run = prog();
+        if !self.own_credentials() && !self.is_shared() {
+            self.ui.print_hint(&format!(
+                "each project has its own proxy; run '{run} up' in those whose folder names these files"
+            ));
+            return Ok(());
+        }
+        let mut old = self.running_proxy();
+        if matches!(old, Ok(None)) && !self.own_credentials() {
+            // another command can be about to start it
+            let _lock = self.lock_shared()?;
+            old = self.running_proxy();
+        }
+        let in_use = |f: &Found| -> Vec<&str> {
+            let used = names.iter().filter(|n| uses(&f.credentials, n));
+            used.copied().collect()
         };
-        // a failure can also come from the new proxy, which has not the login any more
-        let now = self.running_proxy()?;
-        if now.is_some_and(|(_, f)| f.credentials == old.credentials) {
-            let what = format!("the running proxy still uses {}", names.join(", "));
-            self.ui.warn(what, hint);
+        let (used, result) = match old {
+            Ok(old) => {
+                let used = old.as_ref().map(in_use).unwrap_or_default();
+                if used.is_empty() {
+                    return Ok(());
+                }
+                let result = self.renew_without(&used, before, yes);
+                (used, result)
+            }
+            Err(e) => (names.to_vec(), Err(e)),
+        };
+        // a failure can also come from the new proxy, which has not the login any more.
+        // When nobody can tell, for example after Ctrl-C, the warning is right
+        let stays = match &result {
+            Ok(done) => !done,
+            Err(_) => match self.running_proxy() {
+                Ok(now) => now.is_some_and(|f| !in_use(&f).is_empty()),
+                Err(_) => true,
+            },
+        };
+        if stays {
+            let again = format!("run '{run} cred disable --yes {}'", used.join(" "));
+            self.ui.warn(
+                format!("the running proxy still uses {}", used.join(", ")),
+                match result {
+                    Ok(_) => format!("{again} when an interruption is fine"),
+                    Err(_) => format!("correct the error, then {again}"),
+                },
+            );
         }
         result.map(|_| ())
     }
 
     /// Returns false when the user wants no interruption now
-    fn renew_without(
-        &mut self,
-        names: &[&str],
-        before: &Credentials,
-        old: &Found,
-        yes: bool,
-    ) -> Result<bool> {
-        let c = self.check_credential_files()?;
-        if old.credentials == c.label() {
-            return Ok(true);
-        }
+    fn renew_without(&mut self, used: &[&str], before: &Credentials, yes: bool) -> Result<bool> {
         let projects = match self.own_credentials() {
             false => self.shared_users()?.1,
             true if self.is_running(AGENT)? => vec![self.name.clone()],
             true => Vec::new(),
         };
         if !yes && !projects.is_empty() {
-            let why = format!("The running proxy still uses {}", names.join(", "));
+            let why = format!("The running proxy still uses {}", used.join(", "));
             if !sys::stdin_is_tty() || !self.ask_interruption(&why, &projects)? {
                 return Ok(false);
             }
         }
-        // the answer can take long, so all is read again
-        if self.own_credentials() {
-            self.acquire_lock()?;
-        }
-        let Some((owner, old)) = self.running_proxy()? else {
+        // the answer can take long, so all is read after it, and under the lock
+        let lock = match self.own_credentials() {
+            true => {
+                self.acquire_lock()?;
+                None
+            }
+            false => Some(self.lock_shared()?),
+        };
+        let old = self.running_proxy()?;
+        let Some(old) = old.filter(|f| used.iter().any(|n| uses(&f.credentials, n))) else {
             return Ok(true);
         };
         self.check_proxy_timeout()?;
         self.resolve_proxy_image()?;
         let mut c = self.check_credential_files()?;
         let held = match old.has_logins() {
-            true => self.held_credentials(&owner)?,
+            true => self.held_credentials(&self.proxy_owner())?,
             false => Held::default(),
         };
-        // a file that waits for up has no secret in the proxy, which would refuse its
-        // hosts
-        c.enabled.retain(|d| held.has(d));
-        let kept = c.keep(&held, before)?;
+        // the others wait for up: the proxy has no secret for them
+        let waiting = c.retain(|n| uses(&old.credentials, n));
+        let credentials = c.keep(&held, before)?;
         let files = self.check_proxy_files()?;
         let files = self.open_hosts(files, &c);
-        self.proxy_restart(&files, &c, Some(kept))?;
+        self.proxy_restart(&files, &c, Some(Kept { credentials, lock }))?;
+        if !waiting.is_empty() {
+            let text = format!("run '{} up' to apply {}", prog(), waiting.join(", "));
+            self.ui.print_hint(&text);
+        }
         Ok(true)
     }
 

@@ -138,8 +138,8 @@ containers() {
   done | paste -sd' '
 }
 
-# The networks of the shared proxy
-joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | paste -sd' '; }
+# The networks of the shared proxy, without the hardware addresses
+joined() { sed -n 's/,mac=.*//; s/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | paste -sd' '; }
 
 @test "two projects use one proxy, and it ends with the last of them" {
   "$SCRIPT" up
@@ -155,7 +155,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
   [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
   # only connected: no other command touches the proxy
-  assert_order "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$" '^podman start shop.agent$'
+  assert_order "^podman network connect --ip=10.89.2.2 --mac-address=02:42:0a:59:02:02 shop.agent $SHARED\$" '^podman start shop.agent$'
   run ! grep -E "^podman (create|start|stop|restart|rm|rename) .*$SHARED( |\$)" "$STUB_LOG"
 
   : >"$STUB_LOG"
@@ -215,7 +215,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   : >"$STUB_LOG"
   "$SCRIPT" start
   assert_order "^podman network disconnect demo.agent $SHARED\$" \
-    "^podman network connect --ip=10.89.0.2 demo.agent $SHARED\$" '^podman start demo.agent$'
+    "^podman network connect --ip=10.89.0.2 --mac-address=02:42:0a:59:00:02 demo.agent $SHARED\$" '^podman start demo.agent$'
   STUB_FAIL=connect run --separate-stderr "$SCRIPT" down
   "$SCRIPT" up
   second
@@ -244,7 +244,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   : >"$STUB_LOG"
   "$SCRIPT" up
   [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
-  assert_order '^podman rm .*shop.proxy$' "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$"
+  assert_order '^podman rm .*shop.proxy$' "^podman network connect --ip=10.89.2.2 --mac-address=02:42:0a:59:02:02 shop.agent $SHARED\$"
   [ ! -e "$STUB_LOG.ctr/net.shop.proxy" ]
 }
 
@@ -720,12 +720,32 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   "$SCRIPT" cred disable --yes b
   write_conf '[proxy]' 'allowed_hosts = ["b.example.org"]'
   "$SCRIPT" cred enable --yes b
-  "$SCRIPT" cred disable --yes open
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes open
+  [[ $stderr == *"hint: run 'sbxctr.sh up' to apply b"* ]]
   # open without a login, as before, and not refused for a missing one
   [ "$(open)" = "b.example.org a.example.org" ]
   [ "$(grep -v '^#' "$USERDIR/proxy/credential-hosts")" = a.example.org ]
   "$SCRIPT" proxy-restart
   grep -q 'b.example.org Authorization: Bearer two' <<<"$(given)"
+}
+
+@test "TK-20 cred disable leaves a proxy alone that never used the file" {
+  both
+  "$SCRIPT" cred disable --yes b
+  "$SCRIPT" cred enable --yes b
+  : >"$STUB_LOG"
+  # b waits for up, so the proxy differs from the enabled files, but not by these
+  "$SCRIPT" cred enable --yes b
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes b
+  [[ $output != *Interrupted* && $stderr != *'still uses'* ]]
+  no_change
+}
+
+@test "TK-20 cred disable keeps another login whose file names a new host" {
+  both
+  sed -i.bak 's/"b.example.org"/"b.example.org", "b2.example.org"/' "$USERDIR/credentials.available/b.toml"
+  "$SCRIPT" cred disable --yes a
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
 }
 
 @test "TK-20 cred disable says so when the proxy cannot be made new" {

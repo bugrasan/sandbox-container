@@ -684,7 +684,8 @@ last=${*: -1}
 fail() { echo "Error: $1" >&2; exit 125; }
 failing() { [[ " ${STUB_FAIL-} " == *" $1 "* ]]; }
 known() { [ -d "$ctr/c/$last" ] || fail "no container with name or ID \"$last\" found: no such container"; }
-image_id() { printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; }
+# an ID stands for itself
+image_id() { [[ ! $1 =~ ^[0-9a-f]{64}$ ]] || { echo "$1"; return; }; printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; }
 image_here() {
   [ ! -e "$ctr/image.$(image_id "$1")" ] || return 0
   [[ " ${STUB_NO_IMAGE-} " != *" $1 "* && ${STUB_NO_IMAGE-} != '*' ]]
@@ -755,6 +756,7 @@ case $sub in
         known
         cmd=$1 ip=''
         [[ $2 != --ip=* ]] || { ip=:ip=${2#*=}; shift; }
+        [[ $2 != --mac-address=* ]] || { ip+=,mac=${2#*=}; shift; }
         [ -e "$ctr/net.$2" ] || fail "unable to find network with name or ID $2: network not found"
         ! failing "$cmd" || fail "stub: network $cmd failed"
         f=$ctr/c/$last/args
@@ -831,6 +833,7 @@ case $sub in
       { echo PATH=/bin; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
       exit 0
     fi
+    [[ $* != *'{{.Image}}'* ]] || { cat "$ctr/c/$last/image"; exit 0; }
     f=$ctr/c/$last/args
     opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
     has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
@@ -842,7 +845,7 @@ case $sub in
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
       --argjson nets "$(sed -n 's/^--network=//p' "$f" |
-        jq -Rn '[inputs | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+        jq -Rn '[inputs | sub(",mac=.*"; "") | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
       '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
         NetworkSettings: {Networks: $nets},

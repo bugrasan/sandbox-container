@@ -51,8 +51,8 @@ pub struct Place {
 #[derive(Default)]
 pub struct Credentials {
     pub enabled: Vec<Definition>,
-    /// The hosts of the enabled files without a login
-    open: Vec<String>,
+    /// The enabled files without a login, with their hosts
+    open: Vec<(String, Vec<String>)>,
     place: Place,
 }
 
@@ -68,6 +68,12 @@ pub fn same_logins(a: &str, b: &str) -> bool {
     a.split('/').next() == b.split('/').next()
 }
 
+/// Whether the proxy with this label was made for the file `name`
+pub fn uses(label: &str, name: &str) -> bool {
+    let names = label.split('/').filter_map(|p| p.split(':').next());
+    names.flat_map(|p| p.split(',')).any(|n| n == name)
+}
+
 /// The archive for the proxy and its source; none when the proxy has the credentials
 pub type Prepared = Option<(Vec<u8>, String)>;
 
@@ -81,19 +87,17 @@ pub struct Held {
 }
 
 impl Held {
-    /// Whether the proxy has the logins of this file
-    pub fn has(&self, d: &Definition) -> bool {
-        let mut hosts = d.inject.hosts.iter();
-        hosts.all(|h| self.owners.lines().any(|l| l == format!("{h} {}", d.name)))
-    }
-
     /// The lines without those of other files than `all`
     fn of(&self, all: &[Definition]) -> String {
         let owned = |host: &str| {
-            let d = all
+            let mut of = all
                 .iter()
-                .find(|d| d.inject.hosts.iter().any(|h| h == host));
-            d.is_some_and(|d| self.has(d))
+                .filter(|d| d.inject.hosts.iter().any(|h| h == host));
+            of.any(|d| {
+                self.owners
+                    .lines()
+                    .any(|l| l == format!("{host} {}", d.name))
+            })
         };
         let kept = self
             .lines
@@ -255,20 +259,36 @@ impl Credentials {
     /// All hosts that the enabled files open, with and without a login (AD-104)
     pub fn open_hosts(&self) -> Vec<String> {
         let mut all = self.hosts().unwrap_or_default();
-        all.extend(self.open.iter().cloned());
+        all.extend(self.open.iter().flat_map(|(_, h)| h.iter().cloned()));
         all
     }
 
+    /// Leaves out the files that `stays` refuses, and returns their names
+    pub fn retain(&mut self, stays: impl Fn(&str) -> bool) -> Vec<String> {
+        let logins = self.enabled.iter().map(|d| &d.name);
+        let all = logins.chain(self.open.iter().map(|(n, _)| n));
+        let out = all.filter(|n| !stays(n)).cloned().collect();
+        self.enabled.retain(|d| stays(&d.name));
+        self.open.retain(|(n, _)| stays(n));
+        out
+    }
+
     /// What the proxy was made for: with another value it needs up, as start takes the
-    /// container as it is
+    /// container as it is. `<names>:<hash>` of the files with a login, and after a slash
+    /// of the others
     pub fn label(&self) -> String {
-        let hash = |h: &[String]| match h.is_empty() {
-            true => String::new(),
-            false => sys::sha256_text(&h.join("\0")),
+        let part = |all: Vec<(&String, &Vec<String>)>| {
+            if all.is_empty() {
+                return String::new();
+            }
+            let names: Vec<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+            let text = all.iter().map(|(n, h)| format!("{n} {}", h.join(" ")));
+            let text: Vec<String> = text.collect();
+            format!("{}:{}", names.join(","), sys::sha256_text(&text.join("\0")))
         };
-        // with the names: two files can have a login for the same host
-        let logins = hash(&self.owners());
-        match hash(&self.open) {
+        let logins = self.enabled.iter().map(|d| (&d.name, &d.inject.hosts));
+        let logins = part(logins.collect());
+        match part(self.open.iter().map(|(n, h)| (n, h)).collect()) {
             open if open.is_empty() => logins,
             open => format!("{logins}/{open}"),
         }
@@ -477,7 +497,7 @@ impl App {
         for n in definitions::names(&place.enabled) {
             match definitions::load(&self.root, &place.enabled, &n) {
                 Ok(File::Login(d)) => found.push(d),
-                Ok(File::Open(hosts)) => open.extend(hosts),
+                Ok(File::Open(hosts)) => open.push((n, hosts)),
                 Err(p) => problems.push(p),
             }
         }
@@ -835,6 +855,22 @@ mod tests {
         );
         assert_eq!(text_in(&archive("x", "", "").unwrap()[..512], SOURCE), None);
         assert_eq!(text_in(b"", SOURCE), None);
+    }
+
+    #[test]
+    fn the_label_names_the_files() {
+        let mut c = Credentials {
+            enabled: vec![definition("a", &["a.org"], "{secret}", None)],
+            open: vec![("o".into(), vec!["o.org".into()])],
+            ..Default::default()
+        };
+        let both = c.label();
+        assert!(uses(&both, "a") && uses(&both, "o") && !uses(&both, "b"));
+        assert_eq!(c.retain(|n| n == "a"), ["o"]);
+        assert!(same_logins(&c.label(), &both) && !uses(&c.label(), "o"));
+        assert_eq!(c.retain(|_| false), ["a"]);
+        assert_eq!(c.label(), "");
+        assert!(!uses("", "a"));
     }
 
     #[test]

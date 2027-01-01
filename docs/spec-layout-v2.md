@@ -252,7 +252,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - CT-06 `up` and `proxy-restart` check the files of RS-05 with `squid -k parse` in the proxy image, without network, before they change a container; `proxy-restart` makes the proxy new, never the agent
 - CT-07 Both containers: `--init`, `--restart=unless-stopped`, `--http-proxy=false`; the agent has 10 seconds to stop, the proxy 45, longer than `shutdown_lifetime` of `squid.conf`
 - CT-08 Networks (AD-100), with the label `sbxctr.project`; Podman chooses the subnets
-  - `<name>.agent`: `--internal --disable-dns`; the proxy has its second address (`.2` in a `/24`), the agent the third, both fixed, so a restart does not change them
+  - `<name>.agent`: `--internal --disable-dns`; the proxy has its second address (`.2` in a `/24`), the agent the third, both fixed, so a restart does not change them; the hardware address of the proxy is `02:42` and the bytes of its IP address, as a running agent can keep that of an old proxy
   - `<name>.proxy`: the way out of the proxy, with `isolate=strict`, so that no other container of the host reaches the proxy
 - CT-09 The agent gets `HTTPS_PROXY`, `HTTP_PROXY`, and their lower-case forms with `http://<address of the proxy>:3128`, `NO_PROXY=localhost,127.0.0.1,::1`, and empty `ALL_PROXY` and `FTP_PROXY`
 - CT-10 The health check of the proxy connects to its own host name, which stands for its addresses in the networks, so a `squid.conf` that listens only on the loopback address is not healthy
@@ -266,7 +266,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
   - `build` in the user file: `build in [proxy] of <file> is not possible for the shared proxy`
   - each hint names `mode = "dedicated"`; another mode: `[proxy] mode is '<v>'; use "shared" or "dedicated"`
   - a `mode` of a wrong type or in another section ends the command too: `mode for [proxy] in <file> cannot be used`
-- SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the address of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents
+- SP-03 `up`: as CT-04, but the proxy joins `<name>.agent` at the addresses of CT-08 (`podman network connect`), after it is healthy and before the agent starts; a proxy that runs stays, and so do the connections of other agents
 - SP-04 `start` starts a stopped shared proxy, or uses the running one; when `mode` has changed since `up`: `[proxy] mode has changed since the containers were made`, with the hint `run '<RUN> up'`, exit 1
 - SP-11 Credentials (TK of `docs/spec-cli.md`): the volume is `sbxctr.shared.proxy.credentials`, and goes with the proxy. `age` asks before the lock; under the lock, `sbxctr` asks again only when another command stopped the proxy in between. An old proxy that stays (SP-08) gets new secrets, but not those of other hosts
 - SP-12 A project with its own proxy uses `sbx-local/credentials/` and `sbx-local/credentials.age`, also with `cred`; `folder` and `age_file` count for it only from the project file or the environment

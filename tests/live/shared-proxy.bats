@@ -177,8 +177,10 @@ reach() {
 @test "AD-103 new hosts wait for proxy-restart while another agent runs" {
   sbx "$A" up
   sbx "$B" up
-  local before a b
+  local before a b hardware='{{range .NetworkSettings.Networks}}{{.MacAddress}} {{end}}' old
   before=$(life "$SHARED") a=$(address "$SHARED" "$A.agent") b=$(address "$SHARED" "$B.agent")
+  old=$(podman inspect --format "$hardware" "$SHARED" | tr ' ' '\n' | grep '^02:42:' | sort)
+  [ "$(wc -l <<<"$old")" = 2 ]
   HOSTS='"example.com"' settings
   run -0 sbx "$B" up
   [[ $output == *"agents of other projects run: $A"* ]]
@@ -186,6 +188,8 @@ reach() {
   [ "$(get "$A" https://example.com/) $(get "$B" "$URL")" = '403 200' ]
   run -0 sbx "$B" proxy-restart
   [ "$(address "$SHARED" "$A.agent") $(address "$SHARED" "$B.agent")" = "$a $b" ]
+  # also the hardware address, or the agents send to the old proxy for a while
+  [ "$(podman inspect --format "$hardware" "$SHARED" | tr ' ' '\n' | grep '^02:42:' | sort)" = "$old" ]
   local p
   for p in "$A" "$B"; do [ "$(get "$p" https://example.com/) $(get "$p" "$URL")" = '200 403' ]; done
 }

@@ -187,7 +187,11 @@ login() {
 }
 
 # status <url>: of the answer; the proxy gives its 403 as the server
-status() { agent curl -s -o /dev/null -m 20 -w '%{http_code}' -H 'Authorization: Bearer own' "$1"; }
+# Without an answer, its error is in the output of a failed test
+status() {
+  agent curl -sS -o /dev/null -m 20 -w '%{http_code}%{stderr}%{url}: %{http_code} after %{time_total} s, connected after %{time_connect} s\n' \
+    -H 'Authorization: Bearer own' "$1"
+}
 
 @test "AD-104 a file without a login opens its hosts, and no other host is open" {
   "$SBXCTR" up
