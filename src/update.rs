@@ -268,6 +268,7 @@ impl App {
                 ),
             )
         };
+        self.check_mode()?;
         let mut check = self.check_images(folder, &alt)?;
         let mut shared = None;
         if self.is_shared() && check.error.is_none() {

@@ -96,6 +96,17 @@ refused() {
   done
 }
 
+@test "init needs no setting of the proxy, and update refuses the variables too" {
+  export SBX_PROXY_IMAGE=x:1
+  mkdir "$TMP/new"
+  cd "$TMP/new"
+  run -0 "$SCRIPT" init --here --name new </dev/null
+  grep -q ^SBX_AGENT_IMAGE sbx-local/IMAGES.lock
+  run ! grep ^SBX_PROXY_IMAGE sbx-local/IMAGES.lock
+  run -1 --separate-stderr "$SCRIPT" update --images
+  [[ $stderr == *'error: SBX_PROXY_IMAGE cannot change the shared proxy'* ]]
+}
+
 @test "the shared proxy is not built, also not with the user file" {
   mkdir -p img && echo FROM x >img/Dockerfile
   write_proj '[proxy]' 'build = "img"'

@@ -627,7 +627,6 @@ impl App {
     /// folder `base` (sbx-base/ or a fetched snapshot). Downloads and changes nothing. A failed lookup is in the
     /// result; a wrong setup is an error
     pub fn check_images(&mut self, base: &str, alt: &str) -> Result<ImageCheck> {
-        self.check_mode()?;
         // the check repairs a malformed lock, so a bad record is no error here
         let lock = ImageLock::read(&self.root)?;
         let mut images = Vec::new();
