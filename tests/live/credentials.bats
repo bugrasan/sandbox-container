@@ -186,21 +186,23 @@ login() {
   run ! agent sh -c 'env | grep -i broker'
 }
 
+# status <url>: of the answer; the proxy gives its 403 as the server
+status() { agent curl -s -o /dev/null -m 20 -w '%{http_code}' -H 'Authorization: Bearer own' "$1"; }
+
 @test "AD-104 a file without a login opens its hosts, and no other host is open" {
   "$SBXCTR" up
   start_stub
-  run ! agent curl -sS -m 20 https://codeload.github.com/closed
-  [[ $output == *403* ]]
+  [ "$(status https://codeload.github.com/closed)" = 403 ]
   "$SBXCTR" cred enable github-no-cred
   "$SBXCTR" up
-  agent curl -sS -m 20 -H 'Authorization: Bearer own' https://codeload.github.com/open >/dev/null
+  [ "$(status https://codeload.github.com/open)" = 200 ]
   podman logs "$P.stub" 2>/dev/null | grep -qF '"path": "/open"'
   [ -z "$(logins /open)" ]
-  run ! agent curl -sS -m 20 https://uploads.github.com/closed
+  [ "$(status https://uploads.github.com/closed)" = 403 ]
   "$SBXCTR" cred disable github-no-cred
   "$SBXCTR" up
-  run ! agent curl -sS -m 20 https://codeload.github.com/closed
-  ! podman logs "$P.stub" 2>/dev/null | grep -F /closed
+  [ "$(status https://codeload.github.com/closed)" = 403 ]
+  run ! grep -F /closed <<<"$(podman logs "$P.stub" 2>/dev/null)"
 }
 
 @test "AD-104 claude works with an API key, and asks nothing about it" {
@@ -216,8 +218,9 @@ login() {
   [ "$(logins /v1/messages)" = '["X-Api-Key", "sk-ant-api03-secret"]' ]
   # with a screen; the question about the folder would come before that about the key
   agent sh -c 'f=~/.claude.json; new=$(jq ".projects[\"/tmp\"].hasTrustDialogAccepted = true" $f) && printf "%s" "$new" >$f'
-  run podman exec -w /tmp -e TERM=xterm "$P.agent" timeout 30 \
-    script -qc 'stty cols 120 rows 40; timeout 15 claude' /dev/null </dev/null
+  podman exec -w /tmp -e TERM=xterm "$P.agent" sh -c \
+    'timeout 20 script -qfc "stty cols 120 rows 40; claude" /tmp/screen </dev/null >/dev/null 2>&1' || true
+  run -0 agent cat /tmp/screen
   [[ $output == *'API Usage Billing'* && $output != *'custom API key'* ]] ||
     { tr -cd '[:print:]\n' <<<"$output" | tail -c 1500 >&2; return 1; }
 }
