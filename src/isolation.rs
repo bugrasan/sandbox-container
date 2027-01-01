@@ -12,6 +12,9 @@ use crate::ui::Message;
 /// The names of gVisor and of crun with libkrun as runtimes of Podman
 const RUNSC: &str = "runsc";
 const KRUN: &str = "krun";
+/// The lowest version of crun: older ones ignore the settings of the VM, map the way to
+/// the host into passt (until 1.28), or open files that the agent can write (until 1.30)
+const KRUN_MIN: &str = "1.31";
 /// Where crun looks for it, whatever PATH says
 const PASST: &str = "/usr/bin/passt";
 const KVM: &str = "/dev/kvm";
@@ -198,7 +201,15 @@ fn runtime_state(name: &str) -> Result<std::result::Result<String, Message>> {
         return Ok(Err(("it was built without libkrun".into(), hint.into())));
     }
     let first = version.lines().next().unwrap_or_default();
-    Ok(Ok(first.rsplit(' ').next().unwrap_or_default().into()))
+    let version = first.rsplit(' ').next().unwrap_or_default();
+    if name == KRUN && !sys::version_ge(version, KRUN_MIN) {
+        let why = format!("crun {version} is too old");
+        return Ok(Err((
+            why,
+            format!("install crun {KRUN_MIN} or later, built with libkrun"),
+        )));
+    }
+    Ok(Ok(version.into()))
 }
 
 /// The isolation of a container that exists, whatever the settings say now

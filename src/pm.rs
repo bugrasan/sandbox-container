@@ -23,6 +23,8 @@ pub struct Runtime {
     /// agents use it, and pull a newer image for it
     pub allow_proxy_restart: bool,
     pub allow_proxy_pull: bool,
+    /// Whether the agent ran already before up
+    pub agent_ran: bool,
 }
 
 impl App {
@@ -138,8 +140,8 @@ impl App {
                 self.containers_up(a.build, &files, &credentials)?;
                 if self.isolation(AGENT)?.has_exec() {
                     self.check_agent_git()?;
-                    self.set_relative_worktrees()?;
                 }
+                self.set_relative_worktrees()?;
                 self.set_git_identity()?;
                 self.provision_agent(&credentials, None)?;
                 self.ui.end();
@@ -257,6 +259,11 @@ impl App {
             );
             return Ok(());
         }
+        let has_exec = self.isolation(AGENT)?.has_exec();
+        if !has_exec && !self.rt.agent_ran {
+            // the start script sets it
+            return Ok(());
+        }
         // OUT-10 WS-04: a status line per repo, in columns set up front
         let objects: Vec<String> = repos
             .iter()
@@ -265,7 +272,10 @@ impl App {
         self.ui.columns_for(&objects, &[]);
         for (r, object) in repos.iter().zip(&objects) {
             let repo = format!("/workspaces/{r}");
-            if self.agent_git(&["-C", &repo, "config", "worktree.useRelativePaths", "true"])? == 0 {
+            if has_exec
+                && self.agent_git(&["-C", &repo, "config", "worktree.useRelativePaths", "true"])?
+                    == 0
+            {
                 self.ui.ok(object, "Set", "worktree.useRelativePaths");
             } else {
                 self.ui.warn(
@@ -281,10 +291,10 @@ impl App {
     }
 
     /// The main process of an agent without exec: it sets what up sets in others with
-    /// git config, and then becomes the login shell of the one terminal. Other values
-    /// make the agent new
+    /// git config, and then becomes the login shell of the one terminal. Another identity
+    /// makes the agent new
     pub fn shell_command(&mut self) -> Result<Vec<String>> {
-        const START: &str = r#"while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; exec bash -l"#;
+        const START: &str = r#"while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$1" = relative ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; exec bash -l"#;
         let mut command: Vec<String> = ["bash", "-c", START, "sbxctr"].map(String::from).to_vec();
         // a mounted Git config is the user's own file
         if self.git_mount()?.is_some() {
@@ -296,13 +306,15 @@ impl App {
                 command.extend([format!("user.{key}"), value]);
             }
         }
-        // host Git before 2.48 refuses the repos that Git in the agent would make
-        if self.setting("project", "relative_worktrees") == "on"
-            && sys::version_ge(&sys::tool_version("git"), "2.48")
-        {
-            command.extend(["worktree.useRelativePaths", "true"].map(String::from));
-        }
         Ok(command)
+    }
+
+    /// Whether the start script sets worktree.useRelativePaths in the repos (WS-04). Git
+    /// before 2.48 on the host refuses what Git in the agent then makes. Its version must
+    /// not make the agent new, so it is no part of the settings
+    pub fn sets_relative_worktrees(&self) -> bool {
+        self.setting("project", "relative_worktrees") == "on"
+            && sys::version_ge(&sys::tool_version("git"), "2.48")
     }
 
     /// How to reach an agent without exec

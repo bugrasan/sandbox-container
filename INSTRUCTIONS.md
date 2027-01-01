@@ -932,7 +932,7 @@ vm_cpus = "2"
 
 It needs:
 
-- `crun` built with libkrun, under the name `krun`, for example in `/usr/local/bin/`. Fedora has the package `crun-krun`; the `crun` of Homebrew and that of Debian 13 are built without libkrun
+- `crun` 1.31 or later built with libkrun, under the name `krun`, for example in `/usr/local/bin/`. Fedora has the package `crun-krun`; the `crun` of Homebrew and that of Debian 13 are built without libkrun
 - `/dev/kvm`, which your user can open: through the group `kvm`, or a udev rule such as `KERNEL=="kvm", OWNER="<you>"`. A permission set with `setfacl` is lost again
 - `/usr/bin/passt`
 
@@ -946,11 +946,12 @@ sbxctr attach      # Ctrl-P, then Ctrl-Q leaves it; the shell and its programs g
 - `herdr` opens more windows in it. Start it from the shell
 - `exit` ends the shell and with it the VM, which then starts again with a new shell
 - `exec`, `test`, and `cred provision` stop with an error, as `crun` has no `exec` for a microVM. Scripts of credential files do not run; `up` names them
-- `up` sets the Git identity and relative worktrees when the VM starts, for all repos at once. Another identity, or another variable of a credential file, makes the agent new: the files that are only inside it are lost
+- The Git identity and relative worktrees are set when the VM starts. For a repo that you clone later, `up` prints the command to run on the host, or use `stop` and `start`
+- Another identity, or another variable of a credential file, makes the agent new: the files that are only inside it are lost
 - `stop` and `down` end the VM at once, like switching off a computer. Save your work before
 - Nothing of the terminal is in `podman logs`
 
-A proxy in a microVM writes its requests only to a file. Copy it with `sbxctr keep --service proxy /tmp/log`.
+A proxy in a microVM writes its requests only to a file. Copy it with `sbxctr keep --service proxy /tmp/log`. The folder holds 16 MB; when it is full, later requests are missing until the proxy starts again.
 
 ### Images
 

@@ -2018,7 +2018,8 @@ Context:
 Decision:
 - `isolation = "microvm"` for agent and proxy, in each pair with the other two; the checks against a fall back are those of AD-106. The proof is the open virtual machine of the main process, as there is no `exec` to ask inside
 - `crun` has no `exec` for a microVM ([crun #2090](https://github.com/containers/crun/issues/2090)). The main process of the agent is a login shell; the new command `attach` connects to it, and `exec` is an error that names it
-- A short start script sets the Git identity before the shell, as `up` cannot do it later
+- A short start script sets the Git identity and relative worktrees before the shell, as `up` cannot do it later
+- `crun` 1.31 is the minimum. Older versions ignore the size or `passt`, give the VM a way to the host, or open files that the agent can write (from the list of changes of `crun`)
 - Both use `passt`. Without it, a server on a random port of `127.0.0.1` is not reachable inside the VM: Squid cannot start its helper, and many development tools in the agent fail. The network stays closed with it
 - The agent stops with KILL. TERM, HUP, and QUIT do not arrive, and INT is only a Ctrl-C in its shell. All files that were written were complete in the tests. The shells of a normal agent get a KILL at a stop, too
 - The proxy has `keep-id`, as only the host user can open `/dev/kvm`; so its credentials belong to user 0 of Podman, in a volume with another name
@@ -2033,7 +2034,7 @@ Consequences:
 - One terminal per agent, which `herdr` can divide; `exit` in it starts the VM again
 - Another Git identity, or another variable of a credential, makes the agent new
 - Scripts of credential files and `sbxctr test` need `exec`, so they do not work with an agent in a microVM
-- A proxy in a microVM has its requests only in `/tmp/log/access.log`, not in `podman logs`
+- A proxy in a microVM has its requests only in `/tmp/log/access.log`, not in `podman logs`, and a full folder ends this log ([TD-27](tech-debt.md#td-27--the-log-of-a-proxy-in-a-microvm-ends-when-its-folder-is-full))
 - The `crun` of Homebrew, which the runners of GitHub use, is built without libkrun, so `tests/live/isolation.bats` checks the five pairs with a microVM on the development host only
 - Linux only
 

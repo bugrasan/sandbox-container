@@ -311,9 +311,11 @@ PY
 @test "AD-107 the terminal of a microVM can be left and opened again, and stop is quick" {
   settings microvm microvm
   sed -i '/^vm_memory/a git_author = "app"\ngit_app_name = "Me"\ngit_app_email = "me@example.org"' "$T/xdg/sbxctr/config.toml"
+  git init -q "$T/$A/mnt-workspaces/repo"
   sbx "$A" up
   terminal "$A" 'V=kept; echo "$(git config --global user.name) $(stty size)"' 'Me 40 133'
   terminal "$A" 'echo "still $V"' 'still kept'
+  [ "$(git -C "$T/$A/mnt-workspaces/repo" config worktree.useRelativePaths)" = true ]
   run podman logs "$A.agent"
   [[ $output != *'still kept'* ]]
   in_agent "$A" 'echo kept >~/f'

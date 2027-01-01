@@ -1222,7 +1222,7 @@ They follow Docker Compose: a glyph, the object, then a capitalized status word 
   | `GNU tools  Missing` (macOS; only the command `test` needs them) | `install findutils with Homebrew` |
   | `podman machine  Error  not running` (macOS) | `run 'podman machine start'` |
   | `runsc  Missing` (only with `isolation = "gvisor"`) | `install gVisor, with runsc in /usr/local/bin` |
-  | `krun  Missing` (the last three only with `isolation = "microvm"`) | `install crun with libkrun, as krun in /usr/local/bin`; without libkrun: `build crun with libkrun, or install a package that has it` |
+  | `krun  Missing` (the last three only with `isolation = "microvm"`) | `install crun with libkrun, as krun in /usr/local/bin`; without libkrun: `build crun with libkrun, or install a package that has it`; before 1.31: `install crun 1.31 or later, built with libkrun` |
   | `/dev/kvm  Missing` | `turn on virtualization, and give your user access with a udev rule or the group kvm` |
   | `/usr/bin/passt  Missing` | `install passt with the package manager of your system` |
   | `systemctl  Missing` | `use a host with systemd, which starts podman.socket` |

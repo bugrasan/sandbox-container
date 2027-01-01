@@ -98,6 +98,7 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
   }
   STUB_NO_RUNTIME=krun needs krun 'podman does not find it'
   STUB_LIBKRUN='' needs krun 'it was built without libkrun'
+  STUB_KRUN_VERSION=1.30 needs krun 'crun 1.30 is too old'
   rm "$SBXCTR_ROOT/usr/bin/passt"
   needs /usr/bin/passt 'there is no such file'
   : >"$SBXCTR_ROOT/usr/bin/passt"
@@ -178,18 +179,51 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
 @test "the start script sets the Git identity, and another one makes the agent new" {
   both 'git_author = "app"' 'git_app_name = "Me O'\''Neil"' 'git_app_email = "me@example.org"'
   "$SCRIPT" up
-  [ "$(git_words)" = "user.name|Me O'Neil|user.email|me@example.org|worktree.useRelativePaths|true" ] || { git_words >&2; return 1; }
+  [ "$(git_words)" = "user.name|Me O'Neil|user.email|me@example.org|relative" ] || { git_words >&2; return 1; }
   : >"$STUB_LOG"
   "$SCRIPT" up
   no_change
   both 'git_author = "app"' 'git_app_name = "Other"' 'git_app_email = "me@example.org"'
   "$SCRIPT" up
   log_has 'podman --runtime=krun create --name=demo.agent.new '
-  # without an identity, and with a Git that is too old on the host
+  # without an identity
   both
   write_proj '[project]' 'relative_worktrees = "off"'
   "$SCRIPT" up
   [ -z "$(git_words)" ]
+  # relative worktrees alone must not cost the agent its files: also another version of
+  # Git on the host decides about them
+  write_proj
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  no_change
+}
+
+@test "a repo that came after the start of the VM gets a warning with the command" {
+  both
+  "$SCRIPT" up
+  git init -q mnt-workspaces/late
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'could not set worktree.useRelativePaths in mnt-workspaces/late'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"hint: run 'git -C $DEMO/mnt-workspaces/late config worktree.useRelativePaths true'"* ]]
+  log_lacks 'podman exec'
+  # after a start, the script has set it
+  "$SCRIPT" stop
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *useRelativePaths* ]]
+}
+
+@test "an old volume that cannot be removed is a warning, and the proxy runs" {
+  local dir=$XDG_CONFIG_HOME/sbxctr
+  mkdir -p "$dir/credentials.enabled"
+  printf 'format = 1\n[inject]\nhosts = ["a.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' >"$dir/credentials.enabled/x.toml"
+  printf '%s\n' 'sealed for passphrase' '[x]' 'secret = "s"' >"$dir/credentials.age"
+  "$SCRIPT" up
+  both
+  STUB_FAIL=volume:rm run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"warning: cannot remove the volume $SHARED.credentials"* ]] || { echo "$stderr" >&2; return 1; }
+  running "$SHARED"
+  running demo.agent
 }
 
 @test "the start script runs git config, and then the login shell" {

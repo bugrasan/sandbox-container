@@ -139,6 +139,8 @@ pub struct Spec {
     health: Option<String>,
     /// Empty: that of the image
     command: Vec<String>,
+    /// More words of the command, which make no new container when they change
+    late: Vec<String>,
 }
 
 impl Spec {
@@ -682,6 +684,10 @@ impl App {
                 true => ["sleep", "infinity"].map(String::from).to_vec(),
                 false => self.shell_command()?,
             },
+            late: match !isolation.has_exec() && self.sets_relative_worktrees() {
+                true => vec!["relative".into()],
+                false => Vec::new(),
+            },
         })
     }
 
@@ -727,6 +733,7 @@ impl App {
                 r#"["bash","-c",": </dev/tcp/$HOSTNAME/{PROXY_PORT}"]"#
             )),
             command: Vec::new(),
+            late: Vec::new(),
         })
     }
 
@@ -864,7 +871,7 @@ impl App {
             true => spec.image.clone(),
             false => spec.reference.clone(),
         });
-        args.extend(spec.command.iter().cloned());
+        args.extend(spec.command.iter().chain(&spec.late).cloned());
         podman_out(&args, &format!("cannot create {name}"))?;
         let text = podman_out(
             ["inspect", "--type=container", &new],
@@ -1047,6 +1054,7 @@ impl App {
         let at = self.network(&own, AGENT)?;
         let agent = self.agent_spec(agent, &at, c)?;
         let mut found = self.containers(&own)?;
+        self.rt.agent_ran = found.get(AGENT).is_some_and(|f| f.running);
         // held until the agent runs
         let _lock = match shared {
             true => Some(self.lock_shared()?),
@@ -1112,7 +1120,6 @@ impl App {
             // before the project leaves the shared proxy, so that a failure here
             // costs nothing
             self.create(&proxy, before.is_some())?;
-            self.remove_credential_volumes(&proxy.owner, Some(proxy.isolation))?;
         }
         if !shared {
             self.release_shared(true, None)?;
@@ -1125,11 +1132,24 @@ impl App {
             true => self.proxy_started(&proxy.owner, c, prepared)?,
             false => self.wait_proxy(&name)?,
         }
+        if make {
+            self.remove_old_volume(&proxy)?;
+        }
         if moved {
             self.remove_own_proxy(&own)?;
         }
         self.join(&name, &network, at.proxy)?;
         self.ensure(&agent, found.get(AGENT), false)
+    }
+
+    /// Removes the volume of a proxy with another isolation. The new proxy runs, so a
+    /// failure is only a warning
+    fn remove_old_volume(&mut self, proxy: &Spec) -> Result<()> {
+        match self.remove_credential_volumes(&proxy.owner, Some(proxy.isolation)) {
+            Err(Error::Fail { msg, .. }) => self.ui.warn(msg, "'podman volume ls' shows it"),
+            r => return r,
+        }
+        Ok(())
     }
 
     /// Removes the proxy that the project had before it came to the shared one
@@ -1347,11 +1367,12 @@ impl App {
         self.ready_proxy_files(files, &spec)?;
         let found = self.containers(&owner)?;
         self.ensure(&spec, found.get(PROXY), true)?;
-        self.remove_credential_volumes(&owner, Some(spec.isolation))?;
         if used {
-            return self.proxy_started(&owner, c, prepared);
+            self.proxy_started(&owner, c, prepared)?;
+            return self.remove_old_volume(&spec);
         }
         self.wait_proxy(&name)?;
+        self.remove_old_volume(&spec)?;
         self.stop_one(&name, None)?;
         self.ui.ok(&name, "Stopped", "");
         Ok(())
@@ -1462,6 +1483,7 @@ mod tests {
             stop_timeout: 10,
             health: None,
             command: vec!["sleep".into(), "infinity".into()],
+            late: Vec::new(),
         }
     }
 
@@ -1519,6 +1541,9 @@ mod tests {
         // the name of the image alone starts no new container
         let mut s = spec();
         s.reference = "r:2".into();
+        assert_eq!(first, s.hash());
+        // nor does a word that must not cost the agent its files
+        s.late.push("relative".into());
         assert_eq!(first, s.hash());
         // nor does another agent that uses the proxy
         s.joined
