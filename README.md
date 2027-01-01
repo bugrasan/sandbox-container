@@ -187,6 +187,7 @@ Open hosts for the agent; without that, it reaches none:
 Use your logins without giving the agent the credentials:
 - Claude subscription: on the host, run `claude setup-token`, then `sbxctr cred install claude` and `sbxctr up`; never log in inside the agent
 - GitHub: the same with `github-git` for `git` and `github-api` for `gh`, each with a fine-grained token of its own
+- GitHub Copilot CLI: `github-copilot`, with a token that can be of another account. OpenRouter: `openrouter`
 - Details, the rights of these tokens, and the API key of Claude: `INSTRUCTIONS.md`, section 8
 
 Start and stop:

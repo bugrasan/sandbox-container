@@ -1042,6 +1042,8 @@ Run it again to get a new version of a file: it shows the changes, replaces your
 | `claude-api-key` | Claude Code with an API key, instead of `claude` | `api.anthropic.com` | API key of the Claude Console |
 | `github-git` | `git` over HTTPS | `github.com` | fine-grained token |
 | `github-api` | `gh`, and the API of GitHub | `api.github.com`, `uploads.github.com` | fine-grained token |
+| `github-copilot` | GitHub Copilot CLI | `api.githubcopilot.com`, and the same below `individual`, `business`, and `enterprise` | fine-grained token |
+| `openrouter` | OpenRouter, for agents such as pi or Hermes | `openrouter.ai` | API key |
 | `github-no-cred` | downloads of releases and source archives | `release-assets.githubusercontent.com`, `codeload.github.com` | none |
 | `claude-no-cred` | updates of Claude Code | `downloads.claude.ai` | none |
 | `npm-no-cred` | packages of npm | `registry.npmjs.org` | none |
@@ -1136,6 +1138,38 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 - Fine-grained tokens have no permission for checks, so `gh pr checks`, and `gh pr view` of some private repositories, fail with `Resource not accessible by personal access token`; `gh run list` works with `Actions: read`
 - `gh run download` and `gh run view --log` load from changing hosts below `.blob.core.windows.net`. No file opens them: that domain has the storage of everybody at Azure, so the agent could send data there
 - With an expired token, GitHub refuses public repositories too: create a new one, and run `sbxctr cred set github-git` and `sbxctr up`
+
+### Use GitHub Copilot in the agent
+
+The Copilot CLI has a file and a token of its own, so Copilot can be on another GitHub account than `git` and `gh`.
+All three files can be enabled at the same time.
+
+1. Log in to GitHub with the account that has Copilot, and create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new): a short expiration, `Public repositories`, and under `Account permissions` only `Copilot Requests`.
+   An account has this permission only for itself: with `Resource owner`, name the account, not an organization
+2. Install the file, and start the CLI:
+
+   ```bash
+   sbxctr cred install github-copilot
+   sbxctr up
+   sbxctr exec copilot
+   ```
+
+- Do not use `/login` in the agent: the proxy removes that login
+- The CLI sends its requests to `api.githubcopilot.com`. If GitHub refuses them for your plan, set `COPILOT_API_URL` in `~/.config/sbxctr/credentials.available/github-copilot.toml` to another host of the file, such as `https://api.business.githubcopilot.com`, and run `sbxctr up`. `cred install` replaces this change
+- The CLI also asks `api.github.com` for your plan and for the settings of your organization. It gets no answer there, or with `github-api` the one for the account of `gh`; it works all the same, sometimes with a warning
+- The GitHub tools of the CLI use the token of Copilot, which has no rights for your repositories; the agent can use `gh` for them
+
+### Use OpenRouter in the agent
+
+Create a key on [openrouter.ai](https://openrouter.ai/settings/keys), with a credit limit: the agent can use the key for all that it allows.
+
+```bash
+sbxctr cred install openrouter
+sbxctr up
+```
+
+Agents such as pi or Hermes read the variable `OPENROUTER_API_KEY`, which has only a dummy.
+The file changes nothing for Claude Code.
 
 ### Manage credentials (`cred`)
 

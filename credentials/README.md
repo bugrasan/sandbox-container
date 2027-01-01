@@ -17,6 +17,8 @@ sbxctr up
 | `claude-api-key` | Claude Code with an API key; not together with `claude` |
 | `github-git` | `git` over HTTPS with GitHub, fine-grained token |
 | `github-api` | `gh` and the API of GitHub, fine-grained token of its own |
+| `github-copilot` | GitHub Copilot CLI, fine-grained token of its own, also of another account |
+| `openrouter` | OpenRouter, for agents such as pi or Hermes, API key |
 
 | Name | Opens hosts without a login |
 |---|---|
