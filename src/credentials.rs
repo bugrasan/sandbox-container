@@ -748,7 +748,7 @@ impl App {
         }
         let run = match isolation_of(agent)?.has_exec() {
             true => podman(["exec", "-i", agent, "sh", "-c", RUN]),
-            false => match self.ssh_command(agent, &["sh", "-c", RUN].map(String::from), false) {
+            false => match self.ssh_command(agent, &["sh", "-c", RUN].map(Into::into), false) {
                 Ok(c) => c,
                 // wait_ssh has warned already
                 Err(Error::Fail { msg, .. }) => {

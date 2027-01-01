@@ -378,6 +378,9 @@ PY
   local available=$T/xdg/sbxctr/credentials.available
   sed -i 's/^format = 1$/format = 1\nprovision = true/' "$available/x.toml"
   printf '#!/bin/sh\necho "$X_TOKEN" >~/provisioned\n' >"$available/x"
+  # a folder with characters that ssh takes apart in a path
+  mv "$T/$A" "$T/100%z's \${X} dir"
+  ln -s "100%z's \${X} dir" "$T/$A"
   mkdir "$T/$A/mnt-workspaces/repo"
   printf '[agent]\nworking_dir = "/workspaces/repo"\n' >>"$T/$A/sbxctr.toml"
   run -0 sbx "$A" up
@@ -391,6 +394,10 @@ PY
   [ "$(vm sh -c 'echo "$PATH $QUOTED $X_TOKEN"; pwd' </dev/null)" = '/opt/own:/usr/local/bin:/usr/bin:/bin a "b" \ c nothing'$'\n/workspaces/repo' ]
   [[ $(vm env </dev/null) == *HTTPS_PROXY=http://*:3128* ]]
   [ "$(vm curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL" </dev/null)" = 200 ]
+  # bash does not read its file for interactive shells, as with podman exec
+  vm sh -c 'echo "echo noise; PATH=/none" >~/.bashrc' </dev/null
+  [ "$(vm printenv PATH </dev/null)" = /opt/own:/usr/local/bin:/usr/bin:/bin ]
+  vm rm /home/vscode/.bashrc </dev/null
   # input, the exit code, and two at once
   [ "$(vm cat <<<piped)" = piped ]
   run -7 vm sh -c 'exit 7' </dev/null
@@ -400,7 +407,7 @@ PY
   [ $((SECONDS - start)) -lt 4 ]
   wait "$first"
   # a terminal with its size
-  run -5 script -qec "cd '$T/$A' && stty rows 40 cols 133 && '$SBXCTR' exec sh -c 'stty size; test -t 0 && echo terminal; exit 5'" /dev/null </dev/null
+  run -5 script -qec "cd \"$T/$A\" && stty rows 40 cols 133 && '$SBXCTR' exec sh -c 'stty size; test -t 0 && echo terminal; exit 5'" /dev/null </dev/null
   [[ $output == *'40 133'*terminal* ]] || { echo "$output" >&2; return 1; }
 
   # a stop keeps the host key, and nothing of it is on the host

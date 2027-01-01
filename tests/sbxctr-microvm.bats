@@ -289,8 +289,8 @@ with_sshd() {
   export STUB_SSHD=1
   local p
   for p in ssh nsenter; do
-    printf '#!/bin/sh\n' >"$TMP/bin/$p"
-    chmod +x "$TMP/bin/$p"
+    printf '#!/bin/sh\n' >"$TMP/stubs/$p"
+    chmod +x "$TMP/stubs/$p"
   done
   both
 }
@@ -314,11 +314,22 @@ with_sshd() {
   "$SCRIPT" up
   cmp "$KEYS/id_ed25519" "$TMP/key"
   no_change
-  # one half is no key
-  rm "$KEYS/id_ed25519.pub"
+  # the public half comes from the private one, in the file that a running agent has, and
+  # both have modes that ssh and sshd accept
+  cp "$KEYS/id_ed25519.pub" "$TMP/pub"
+  local file
+  file=$(ls -i "$KEYS/id_ed25519.pub")
+  : >"$KEYS/id_ed25519.pub"
+  chmod 664 "$KEYS"/id_ed25519*
   "$SCRIPT" up
-  ! cmp -s "$KEYS/id_ed25519" "$TMP/key" || return 1
-  [ -s "$KEYS/id_ed25519.pub" ]
+  cmp "$KEYS/id_ed25519" "$TMP/key"
+  cmp "$KEYS/id_ed25519.pub" "$TMP/pub"
+  [ "$(ls -i "$KEYS/id_ed25519.pub")" = "$file" ]
+  [ "$(mode "$KEYS/id_ed25519") $(mode "$KEYS/id_ed25519.pub")" = '600 644' ]
+  # a file that is no key is replaced
+  : >"$KEYS/id_ed25519"
+  "$SCRIPT" up
+  ssh-keygen -y -P '' -f "$KEYS/id_ed25519" | cmp - "$KEYS/id_ed25519.pub"
 }
 
 # The mode of a file, also on macOS
@@ -328,8 +339,8 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   with_sshd
   "$SCRIPT" up
   : >"$STUB_LOG"
-  run -0 "$SCRIPT" exec printf '%s|' "a'b" '' '$HOME;x' 'two  blanks' $'tab\t' </dev/null
-  [ "$output" = "a'b||\$HOME;x|two  blanks|"$'tab\t|' ] || { echo "$output" >&2; return 1; }
+  run -0 "$SCRIPT" exec printf '%s|' "a'b" '' '$HOME;x' 'two  blanks' $'tab\t' 'of=~/x' $'\xff' </dev/null
+  [ "$output" = "a'b||\$HOME;x|two  blanks|"$'tab\t|of=~/x|\xff|' ] || { echo "$output" >&2; return 1; }
   run -7 "$SCRIPT" exec sh -c 'exit 7' </dev/null
   [ "$("$SCRIPT" exec cat <<<piped)" = piped ]
   log_lacks 'podman exec'
@@ -338,11 +349,13 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   local option
   for option in IdentitiesOnly=yes IdentityAgent=none BatchMode=yes StrictHostKeyChecking=yes HostKeyAlias=demo.agent \
     UpdateHostKeys=no ForwardAgent=no ClearAllForwardings=yes GlobalKnownHostsFile=/dev/null; do
-    grep -q -- "unshare .* -o $option .* -T vscode@10.89.0.3 -- cd / && exec " "$STUB_LOG" || { echo "$option" >&2; return 1; }
+    grep -q -- "unshare .* -o $option .* -T vscode@10.89.0.3 -- cd '/' && exec " "$STUB_LOG" || { echo "$option" >&2; return 1; }
   done
   [ "$(cat "$KEYS/known_hosts")" = "demo.agent ssh-ed25519 $(printf 'A%.0s' {1..68})" ]
-  run -2 --separate-stderr "$SCRIPT" exec $'\xff' </dev/null
-  [[ $stderr == *'a word that is not valid UTF-8 cannot be passed to an agent in a microVM'* ]]
+  # Linux takes no longer argument, and all words are one for ssh
+  run -1 --separate-stderr "$SCRIPT" exec echo "$(printf 'x%.0s' {1..70000})" "$(printf 'x%.0s' {1..70000})" </dev/null
+  assert_error_hint 'the command is too long for an agent in a microVM: at most 128 KiB with its quotes' \
+    'put it into a script in mnt-workspaces/, or pass the data through a pipe'
 }
 
 @test "a host key that is none never gets into known_hosts" {
