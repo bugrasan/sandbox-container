@@ -402,6 +402,11 @@ refused() {
   disable claude
   run --separate-stderr "$SCRIPT" doctor
   [[ $output == *'age Skipped'* ]]
+  # a file without a login needs no age
+  ship npm-no-cred
+  run -0 --separate-stderr "$SCRIPT" up
+  run --separate-stderr "$SCRIPT" doctor
+  [[ $output == *'age Skipped'* ]]
 }
 
 @test "TK-02 a credential file or a script that the agent can write is refused, also behind a link" {

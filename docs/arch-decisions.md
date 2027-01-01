@@ -1954,4 +1954,4 @@ Consequences:
 - A credential file of somebody else can open a host and send it your secret. `cred enable` is the barrier: read the file before, and the hosts that it shows
 - `gh release download` needs two files, `github-api` and `github-no-cred`
 - `sbxctr test` skips the checks of an open host (AT-01, AT-16) when `api.github.com` is not open
-- A disabled credential works until the next `up`; that `cred disable` applies it at once comes with the next change
+- A disabled credential works until the next `up`; that `cred disable` applies it at once is [issue #120](https://github.com/bugrasan/sandbox-container/issues/120)
