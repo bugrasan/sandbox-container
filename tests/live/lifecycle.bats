@@ -11,6 +11,8 @@ bats_require_minimum_version 1.5.0
 AGENT_IMAGE=docker.io/library/debian:trixie-slim
 
 setup_file() {
+  # settings of sbxctr, which would replace the images of these tests
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/sbxlife$$:test}
   export NAME=sbxlife$$
@@ -39,6 +41,7 @@ teardown_file() {
 }
 
 setup() {
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   P=${NAME}x$BATS_TEST_NUMBER
   cp -R "$BATS_FILE_TMPDIR/project" "$BATS_TEST_TMPDIR/project"
   # the folder without symlinks (macOS links /var)

@@ -234,6 +234,8 @@ GET='import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeo
   mkdir "$BATS_TEST_TMPDIR/xdg"
   ln -s "${XDG_CONFIG_HOME:-$HOME/.config}/containers" "$BATS_TEST_TMPDIR/xdg/containers"
   export XDG_CONFIG_HOME=$BATS_TEST_TMPDIR/xdg UP=${ID}up
+  # sbxctr reads them too
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   local ca=$XDG_CONFIG_HOME/sbxctr/ca
   mkdir "$dir"
   cd "$dir"

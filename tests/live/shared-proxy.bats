@@ -13,6 +13,8 @@ AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:1
 URL=https://api.github.com/zen
 
 setup_file() {
+  # settings of sbxctr, which would replace the images of these tests
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxshare$$
   export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test}
@@ -38,6 +40,7 @@ teardown_file() {
 }
 
 setup() {
+  unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   T=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
   # Podman reads its own settings there, too
   mkdir -p "$T/xdg/sbxctr"
