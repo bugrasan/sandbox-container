@@ -95,7 +95,7 @@ pub const KEYS: &[Key] = {
             User,
             "user",
             "~/.local/bin",
-            "folder that 'install' copies sbxctr.sh to",
+            "folder that 'install' copies sbxctr to",
         ),
         key(
             "aliases",

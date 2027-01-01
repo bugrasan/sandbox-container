@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the sbxctr.sh `config` group (alias cf), version 8:
+# Tests of the sbxctr `config` group (alias cf), version 8:
 # docs/spec-cli.md (PR, OP, ER, H, CF rules, with V7-04 and V7-09 to V7-13)
 # and docs/spec-toml-config.md (S1, S3, S4, S13); the group covers show,
 # path, gen, keys, validate, and mounts, plus the mount entry validation; the
@@ -30,7 +30,7 @@ teardown() {
 # the hint line; $1 is the message, $2 the help topic; needs
 # `run --separate-stderr`
 usage_err_is() {
-  local want="sbxctr.sh: error: $1"$'\n'"hint: ${3:-see 'sbxctr.sh help${2:+ $2}'}"
+  local want="sbxctr: error: $1"$'\n'"hint: ${3:-see 'sbxctr help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status" >&2; return 1; }
   [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
   [ "$stderr" = "$want" ] || { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
@@ -39,7 +39,7 @@ usage_err_is() {
 # ER-07 lines for the working folder $1 (V7-20: the hint names PROG; HN-03:
 # the next step moves to the hint line)
 no_project_msg() {
-  printf "sbxctr.sh: error: no project root found: no sbxctr.toml in %s or above\nhint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" "$1"
+  printf "sbxctr: error: no project root found: no sbxctr.toml in %s or above\nhint: run 'sbxctr init --here' in the project folder, or create a project with 'init'" "$1"
 }
 
 # Rows KEY|VALUE|SCOPE as the table of config show (CF-12): columns padded to
@@ -63,7 +63,7 @@ fmt_table() {
 # without the Markdown backticks of the spec)
 KEY_TABLE=(
   'code_dir|SBXCTR_CODE_DIR|user|user|~/code|folder that holds the project folders'
-  "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr.sh to"
+  "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr to"
   'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
   'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
@@ -191,7 +191,7 @@ expected_gen() {
 @test "CF-01 bare config and cf print the same group help, exit 0" {
   run "$SCRIPT" config
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "Usage: sbxctr.sh config <command> [options]        alias: cf" ]
+  [ "${lines[0]}" = "Usage: sbxctr config <command> [options]        alias: cf" ]
   local want=$output
   run "$SCRIPT" cf
   [ "$status" -eq 0 ]
@@ -253,7 +253,7 @@ expected_gen() {
   run --separate-stderr "$SCRIPT" config --user show
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "${stderr##*$'\n'}" = "hint: see 'sbxctr.sh help config'" ]
+  [ "${stderr##*$'\n'}" = "hint: see 'sbxctr help config'" ]
 }
 
 # --- OP: option parsing in the config verbs ---
@@ -305,7 +305,7 @@ expected_gen() {
     run --separate-stderr "$SCRIPT" config "$v" --bogus -h
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
-    [[ "${lines[0]}" == "Usage: sbxctr.sh config $v"* ]]
+    [[ "${lines[0]}" == "Usage: sbxctr config $v"* ]]
   done
   run "$SCRIPT" config gen --user --force --dry-run --help
   [ "$status" -eq 0 ]
@@ -335,7 +335,7 @@ expected_gen() {
     run "$SCRIPT" config "$v" -h
     [ "$status" -eq 0 ]
     mapfile -t L <<<"$output"
-    [ "${L[0]}" = "Usage: sbxctr.sh $usage" ]
+    [ "${L[0]}" = "Usage: sbxctr $usage" ]
     [ -z "${L[1]}" ]
     [ "${L[2]}" = "$desc" ]
     [ -z "${L[3]}" ]
@@ -623,7 +623,7 @@ multiline_detail() {
   write_proj '[user]' 'code_dir = "/p"' 'aliases = "a"'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:1: [user] is allowed in the user file only
+  [ "$stderr" = "sbxctr: warning: $PROJ_CFG:1: [user] is allowed in the user file only
 hint: move it to $USER_CFG" ]
   grep -Eq '^user\.code_dir +/u +user$' <<<"$output"
   grep -Eq '^user\.aliases +"" +default$' <<<"$output"
@@ -636,7 +636,7 @@ hint: move it to $USER_CFG" ]
   printf '[agent]\nworking_dir = "/workspaces/x"\n' >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $USER_CFG:2: 'working_dir' is a project setting
+  [ "$stderr" = "sbxctr: warning: $USER_CFG:2: 'working_dir' is a project setting
 hint: put it in the sbxctr.toml of the project" ]
   grep -Eq '^agent\.working_dir +"" +default$' <<<"$output"
 }
@@ -668,7 +668,7 @@ hint: put it in the sbxctr.toml of the project" ]
   printf '[user]\ncomplete_names = "x"\n' >"$USER_CFG"
   SBXCTR_COMPLETE_NAMES=y run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [[ "$stderr" == "sbxctr.sh: warning: $USER_CFG:2: "* ]]
+  [[ "$stderr" == "sbxctr: warning: $USER_CFG:2: "* ]]
   grep -Eq '^user\.aliases +"" +default$' <<<"$output"
   [[ "$output" != *complete_names* ]]
 }
@@ -704,7 +704,7 @@ hint: put it in the sbxctr.toml of the project" ]
   write_proj '[project]' 'runtime = 1.5'
   run --separate-stderr "$SCRIPT" config show
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: $PROJ_CFG:2: value must be text, a whole number, true, or false
+  [ "$stderr" = "sbxctr: warning: $PROJ_CFG:2: value must be text, a whole number, true, or false
 hint: put the value in double quotes" ]
 }
 
@@ -1015,14 +1015,14 @@ hint: put the value in double quotes" ]
   echo mine >"$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $USER_CFG exists
+  [ "$stderr" = "sbxctr: error: $USER_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   [ "$(cat "$USER_CFG")" = mine ]
   rm "$USER_CFG"
   ln -s "$TMP/nowhere" "$USER_CFG"
   run --separate-stderr "$SCRIPT" config gen --user
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $USER_CFG exists
+  [ "$stderr" = "sbxctr: error: $USER_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   [ -L "$USER_CFG" ]
 }
@@ -1030,7 +1030,7 @@ hint: use --force to replace it (a backup is kept)" ]
 @test "CF-34 gen --project without a mode flag fails: the project file exists" {
   run --separate-stderr "$SCRIPT" config gen --project
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: $PROJ_CFG exists
+  [ "$stderr" = "sbxctr: error: $PROJ_CFG exists
 hint: use --force to replace it (a backup is kept)" ]
   cmp "$PROJ_CFG" "$FIXTURE/project/sbxctr.toml"
 }
@@ -1299,7 +1299,7 @@ hint: use --force to replace it (a backup is kept)" ]
   before=$(cat "$PROJ_CFG")
   run --separate-stderr "$SCRIPT" config gen --project --force
   [ "$status" -eq 1 ]
-  [[ "$stderr" == "sbxctr.sh: error: $PROJ_CFG:3: invalid TOML: "* ]]
+  [[ "$stderr" == "sbxctr: error: $PROJ_CFG:3: invalid TOML: "* ]]
   [ "$(cat "$PROJ_CFG")" = "$before" ]
 }
 
@@ -1584,7 +1584,7 @@ mount_errors() {
   set_mounts nonsense:/etc/x
   run --separate-stderr "$SCRIPT" config mounts
   [ "$status" -eq 1 ]
-  stderr_has_line "sbxctr.sh: error: invalid mount 'nonsense:/etc/x'"
+  stderr_has_line "sbxctr: error: invalid mount 'nonsense:/etc/x'"
 }
 
 @test "AD-92 mounts changes no file that is not valid UTF-8 or not valid TOML" {
@@ -1871,7 +1871,7 @@ long_config_home() {
   tty_lines | grep -Eq '^'$'\e''\[31msbxctr\.sh: error: no project root found: '
   [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
   tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
-  [[ $output == *"'sbxctr.sh init --here'"* ]]
+  [[ $output == *"'sbxctr init --here'"* ]]
 }
 
 @test "S13.4 config show: a leading ~ in the env value of every path key is the home folder" {
@@ -1896,7 +1896,7 @@ lock_file() {
   for c in 'config show' ps; do
     sbx $c
     [ "$status" -eq 1 ]
-    [ "$stderr" = "sbxctr.sh: error: cannot read $f
+    [ "$stderr" = "sbxctr: error: cannot read $f
 hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$c: $stderr" >&2; return 1; }
   done
   for c in 'config validate' 'config validate --user'; do
@@ -1915,7 +1915,7 @@ hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$
   lock_file "$f"
   sbx ps
   [ "$status" -eq 1 ]
-  [ "$stderr" = "sbxctr.sh: error: cannot read $f
+  [ "$stderr" = "sbxctr: error: cannot read $f
 hint: make it readable for your user, for example 'chmod u+r $f'" ] || { echo "$stderr" >&2; return 1; }
   sbx config validate --project
   [ "$status" -eq 1 ]

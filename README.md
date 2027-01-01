@@ -7,7 +7,7 @@ Runs a coding agent in a container whose only way out is a Squid proxy sidecar, 
 
 | File | Purpose |
 |---|---|
-| `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (needs Podman 6.2 or later and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` looks for newer images, asks, and applies them; `exec` runs a command in a container (`--service agent\|proxy`); `keep` copies files of a container to the project; `cred` manages your credentials; `pm` (`podman`) runs the containers with rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr.sh`, links `sbxctr` and your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
+| `src/`, `Cargo.toml` | Sandbox control `sbxctr`, one Rust binary (needs Podman 6.2 or later and Git); each release carries it for Linux (x86-64, arm64) and macOS (Apple silicon), and `./sbxctr install` installs it as the command `sbxctr`: `init` creates a project folder (`init --here` uses the current one); `update` looks for newer images, asks, and applies them; `exec` runs a command in a container (`--service agent\|proxy`); `keep` copies files of a container to the project; `cred` manages your credentials; `pm` (`podman`) runs the containers with rootless Podman; `dk` (`docker`) is not implemented yet; `config` (`cf`) shows, writes, and checks the config files and manages mounts; `completion` prints or installs shell completion; `doctor` checks the host tools; `install` copies the binary to `~/.local/bin/sbxctr`, links your aliases to it, and installs shell completion (a tagged version such as `7-my_tag` needs `--force`); `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart` run the group of the default runtime; see `sbxctr help` and `sbxctr help <group>` |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `dnsutils`, `iproute2`, and `xxd`; `sudo` removed |
 | `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; with the helper `proxy-credential` (AD-95, AD-102), and the rules of the proxy in `squid.conf` (AD-99); its list `allowed-hosts` is empty (AD-104) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `rust.yaml` (format, lints, unit tests, and crate checks), `release.yaml` (release of a tag such as `10.0.0`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
@@ -215,7 +215,7 @@ Install options:
 ./sbxctr install [--install-dir <dir>] [--aliases <list>] [--completion <list>|--no-completion] [--force]
 ```
 
-- It writes `<dir>/sbxctr.sh` (default `~/.local/bin`), the symlink `<dir>/sbxctr`, one symlink per alias, and completion for the shell in `$SHELL` (`bash` or `zsh`)
+- It writes `<dir>/sbxctr` (default `~/.local/bin`), one symlink per alias, and completion for the shell in `$SHELL` (`bash` or `zsh`)
 - `--aliases sc,sbx` adds the names `sc` and `sbx`; `--completion bash,zsh` picks the shells; `--no-completion` skips completion
 - It checks every target first and writes nothing when one fails; `--force` replaces only the existing targets selected for this run (by `<dir>`, the aliases, and the completion shells), without a backup
 - A tagged version such as `7-my_tag` is refused with `install: version <VERSION> is a tagged build; use --force to continue`; `--force` allows it
@@ -244,16 +244,23 @@ sbxctr exec --service proxy    # bash in the proxy
 sbxctr keep .copilot           # copy files of the agent to sbx-keep/
 ```
 
-Shell completion for `sbxctr.sh`, `sbxctr`, and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
+Shell completion for `sbxctr` and your aliases; `install` does this for you (default paths; see `INSTRUCTIONS.md`, "Shell completion"):
 
 ```bash
-sbxctr completion bash --write   # bash: writes ~/.local/share/bash-completion/completions/sbxctr.sh and a link per name
+sbxctr completion bash --write   # bash: writes ~/.local/share/bash-completion/completions/sbxctr and a link per alias
 sbxctr completion zsh --write    # zsh: writes ~/.local/share/zsh/site-functions/_sbxctr; add the printed fpath line to ~/.zshrc
 ```
 
 Docker: the `dk` group of `sbxctr` is not implemented; version 11 is for Podman only.
 
 ## Projects of version 10
+
+`./sbxctr install --force` of version 11 replaces the command `sbxctr`, which was a link to the file `sbxctr.sh`.
+It leaves that file and its completion, so delete both by hand:
+
+```bash
+rm ~/.local/bin/sbxctr.sh ~/.local/share/bash-completion/completions/sbxctr.sh
+```
 
 Version 11 works in an existing project folder, but it reads less of it:
 - Delete what nothing reads any more: `sbx-base/`, `sbx-local/SHADOWS`, `sbx-local/.ancestor/`, and the shadows in `sbx-local/`, such as `squid.conf` and `compose.mounts.yaml`

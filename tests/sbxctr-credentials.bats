@@ -142,7 +142,7 @@ refused() {
   : >"$STUB_LOG"
   run --separate-stderr "$SCRIPT" start
   [ "$status" -eq 1 ]
-  assert_error_hint 'container demo.proxy was made for other enabled credentials' "run 'sbxctr.sh up'"
+  assert_error_hint 'container demo.proxy was made for other enabled credentials' "run 'sbxctr up'"
   no_change
   [ "$(asked)" = 0 ]
   "$SCRIPT" up
@@ -164,7 +164,7 @@ refused() {
   for cmd in up proxy-restart; do
     : >"$STUB_LOG"
     run -1 --separate-stderr "$SCRIPT" "$cmd"
-    [[ $stderr == *"error: there is no credential for mine in $AGE"*"run 'sbxctr.sh cred set mine', or 'sbxctr.sh cred disable mine'"* ]]
+    [[ $stderr == *"error: there is no credential for mine in $AGE"*"run 'sbxctr cred set mine', or 'sbxctr cred disable mine'"* ]]
     STUB_AGE_FAIL=1 run -1 "$SCRIPT" "$cmd"
     no_change
     [ "$(cat "$VOLUME/files/credentials")" = "$before" ]
@@ -305,7 +305,7 @@ refused() {
 
 @test "TK-11 cred provision sets the variables and runs one script or all, in a running agent" {
   run -1 --separate-stderr "$SCRIPT" cred provision
-  [[ $stderr == *'error: container demo.agent does not run'*"run 'sbxctr.sh up'"* ]]
+  [[ $stderr == *'error: container demo.agent does not run'*"run 'sbxctr up'"* ]]
   own mine a.example.org 'provision = true'
   echo 'echo mine' >"$AVAILABLE/mine"
   enable mine
@@ -517,7 +517,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   "$SCRIPT" stop
   run --separate-stderr "$SCRIPT" start
   [ "$status" -eq 1 ]
-  [[ $stderr == *"sbxctr.sh up"* ]]
+  [[ $stderr == *"sbxctr up"* ]]
 }
 
 @test "AD-104 a file with a part for a login, or with neither part, is refused" {
@@ -533,7 +533,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   cp "$SHIPPED/npm-no-cred.toml" "$AVAILABLE/"
   run --separate-stderr "$SCRIPT" cred set npm-no-cred <<<x
   [ "$status" -eq 1 ]
-  assert_error_hint 'npm-no-cred only opens hosts and has no login' "run 'sbxctr.sh cred enable npm-no-cred', then 'sbxctr.sh up'"
+  assert_error_hint 'npm-no-cred only opens hosts and has no login' "run 'sbxctr cred enable npm-no-cred', then 'sbxctr up'"
   [ "$(asked)" = 0 ]
   run -0 --separate-stderr "$SCRIPT" cred enable --yes npm-no-cred
   [ "$output" = 'npm-no-cred Enabled for this project; opens registry.npmjs.org' ]
@@ -550,7 +550,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   own mine a.example.org
   run -0 --separate-stderr "$SCRIPT" cred enable --yes mine
   [ "$output" = 'mine Enabled for this project; opens a.example.org' ]
-  [[ $stderr == *"hint: run 'sbxctr.sh up' to apply it"* ]]
+  [[ $stderr == *"hint: run 'sbxctr up' to apply it"* ]]
   [ "$(readlink "$ENABLED/mine.toml")" = "$AVAILABLE/mine.toml" ]
   run -0 "$SCRIPT" credential enable --yes mine
   run -0 --separate-stderr "$SCRIPT" cred disable mine
@@ -584,7 +584,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
     [ -z "$(ls "$ENABLED")" ]
   done
   run -1 --separate-stderr "$SCRIPT" cred enable mine other </dev/null
-  assert_error_hint 'no terminal for the question; nothing was changed' "run 'sbxctr.sh cred enable --yes mine other'"
+  assert_error_hint 'no terminal for the question; nothing was changed' "run 'sbxctr cred enable --yes mine other'"
   [ -z "$(ls "$ENABLED")" ]
   answer n cred enable mine npm-no-cred
   [[ $output == *'mine New opens a.example.org'*'npm-no-cred New opens registry.npmjs.org'*'Enable? [y/N]'* ]] || { echo "$output" >&2; return 1; }
@@ -592,7 +592,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   answer y cred enable mine other npm-no-cred mine
   [[ $output == *'opens b.example.org; runs its script in the agent'* ]]
   [ "$(ls "$ENABLED" | paste -sd' ')" = 'mine.toml npm-no-cred.toml other.toml' ]
-  [[ $output == *"after 'sbxctr.sh cred set mine' and 'sbxctr.sh cred set other'"* ]]
+  [[ $output == *"after 'sbxctr cred set mine' and 'sbxctr cred set other'"* ]]
   # nothing new, so no question
   run -0 --separate-stderr "$SCRIPT" cred enable mine other </dev/null
   [[ $output == *'mine Enabled it was already'* ]]
@@ -624,7 +624,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   [[ $stderr == *'error: the credentials other and claude both name api.anthropic.com'* ]]
   [ ! -e "$ENABLED/other.toml" ]
   run -1 --separate-stderr "$SCRIPT" cred enable --yes nobody
-  [[ $stderr == *"error: there is no credential with this name"*"run 'sbxctr.sh cred list'"* ]]
+  [[ $stderr == *"error: there is no credential with this name"*"run 'sbxctr cred list'"* ]]
   # a path does not lead out of the folder
   ln -s nowhere "$USERDIR/x.toml"
   run -2 --separate-stderr "$SCRIPT" cred disable ../x
@@ -663,7 +663,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   [ "$(cat "$AGE")" = $'sealed for passphrase\n[claude]\nsecret = "'"$SECRET"'"' ]
   [ "$(stat -c %a "$AGE" 2>/dev/null || stat -f %Lp "$AGE")" = 600 ]
   grep -qx "$AGE Created claude" "$TMP/out"
-  grep -q "hint: run 'sbxctr.sh up' to give it to the proxy" "$TMP/out"
+  grep -q "hint: run 'sbxctr up' to give it to the proxy" "$TMP/out"
   run ! grep -q "$SECRET" "$TMP/out" "$STUB_LOG"
   # no file is left behind
   run ! compgen -G "$USERDIR/.*[a-z]*"
@@ -675,7 +675,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   seal '# mine' '[claude]' 'secret = "a"' '' '[old]' 'user = "u"' 'secret = "b"'
   run -0 --separate-stderr "$SCRIPT" cred set mine <<<new
   [ "$(tail -n +2 "$AGE")" = $'# mine\n[claude]\nsecret = "a"\n\n[old]\nuser = "u"\nsecret = "b"\n\n[mine]\nsecret = "new"' ]
-  [[ $output$stderr == *"$AGE Updated mine"*"run 'sbxctr.sh cred enable mine', then 'sbxctr.sh up'"* ]]
+  [[ $output$stderr == *"$AGE Updated mine"*"run 'sbxctr cred enable mine', then 'sbxctr up'"* ]]
   run -0 "$SCRIPT" cred set claude <<<again
   [ "$(sed -n 4p "$AGE")" = 'secret = "again"' ]
   # also without its file
@@ -685,7 +685,7 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   run -0 "$SCRIPT" cred unset mine
   [[ $output == *'Unchanged no credential for mine'* ]]
   run -0 --separate-stderr "$SCRIPT" cred unset claude
-  [[ $stderr == *"run 'sbxctr.sh cred disable claude'"* ]]
+  [[ $stderr == *"run 'sbxctr cred disable claude'"* ]]
   [ ! -e "$AGE" ]
 }
 

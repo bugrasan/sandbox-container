@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of the images of sbxctr.sh: the image of each service (IM-04), IMAGES.lock,
+# Tests of the images of sbxctr: the image of each service (IM-04), IMAGES.lock,
 # and the check against the registry. Rule IDs come from
 # docs/spec-layout-v2.md (IM, IL) and docs/spec-toml-config.md (S13); podman
 # is stubbed (fake digests and images)
@@ -155,7 +155,7 @@ up_with_policy() {
   set_key agent image 'ghcr.io/me/a b:1'
   sbx up
   [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
+  [[ ${stderr%%$'\n'*} == "sbxctr: error: [agent] image 'ghcr.io/me/a b:1' is invalid"* ]] ||
     { echo "$stderr" >&2; return 1; }
   no_change
 }

@@ -190,11 +190,11 @@ joined() { sed -n 's/,mac=.*//; s/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args"
 
 @test "start needs the containers of up" {
   run --separate-stderr "$SCRIPT" start
-  assert_error_hint 'container demo.agent does not exist' "run 'sbxctr.sh up'"
+  assert_error_hint 'container demo.agent does not exist' "run 'sbxctr up'"
   "$SCRIPT" up
   rm -r "$STUB_LOG.ctr/c/$SHARED"
   run --separate-stderr "$SCRIPT" start
-  assert_error_hint "container $SHARED does not exist" "run 'sbxctr.sh up'"
+  assert_error_hint "container $SHARED does not exist" "run 'sbxctr up'"
 }
 
 @test "a network with another address is connected again before the agent starts" {
@@ -267,7 +267,7 @@ joined() { sed -n 's/,mac=.*//; s/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args"
   run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 0 ]
   [[ $stderr == *'warning: the shared proxy still uses its old settings, because agents of other projects run: demo'* ]]
-  [[ $stderr == *"hint: when an interruption is fine, run 'sbxctr.sh up --allow-proxy-restart' or 'sbxctr.sh proxy-restart'"* ]]
+  [[ $stderr == *"hint: when an interruption is fine, run 'sbxctr up --allow-proxy-restart' or 'sbxctr proxy-restart'"* ]]
   no_change
   # a restart of the old proxy must not find the new host
   run ! grep a.org "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts"
@@ -429,7 +429,7 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   # without the date, which would be one more request
   [[ $output == *"proxy Outdated $IMAGE"* ]] || { echo "$output" >&2; return 1; }
   log_lacks 'podman manifest'
-  [[ $output == *"run 'sbxctr.sh update'"* ]]
+  [[ $output == *"run 'sbxctr update'"* ]]
   log_lacks 'podman pull'
   [ "$(containers running)" = "demo.agent $SHARED" ]
   # while it runs, up does not ask the registry
@@ -610,7 +610,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
   "$SCRIPT" cred enable --yes b
   run --separate-stderr "$SCRIPT" start
-  assert_error_hint "container $SHARED was made for other enabled credentials" "run 'sbxctr.sh up'"
+  assert_error_hint "container $SHARED was made for other enabled credentials" "run 'sbxctr up'"
 }
 
 # Both credentials, and a file without a login, for two projects that run
@@ -654,7 +654,7 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   both
   answer n cred disable a
   [[ $output == *'The running proxy still uses a. Making it new interrupts the agents of these projects for a short time: demo, shop'* ]] || { echo "$output" >&2; return 1; }
-  [[ $output == *'warning: the running proxy still uses a'*"run 'sbxctr.sh cred disable --yes a' when an interruption is fine"* ]]
+  [[ $output == *'warning: the running proxy still uses a'*"run 'sbxctr cred disable --yes a' when an interruption is fine"* ]]
   [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
   no_change
   # without a terminal, the same without the question
@@ -713,7 +713,7 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   write_conf '[proxy]' 'allowed_hosts = ["b.example.org"]'
   "$SCRIPT" cred enable --yes b
   run -0 --separate-stderr "$SCRIPT" cred disable --yes open
-  [[ $stderr == *"hint: run 'sbxctr.sh up' to apply b"* ]]
+  [[ $stderr == *"hint: run 'sbxctr up' to apply b"* ]]
   # open without a login, as before, and not refused for a missing one
   [ "$(open)" = "b.example.org a.example.org" ]
   [ "$(grep -v '^#' "$USERDIR/proxy/credential-hosts")" = a.example.org ]
@@ -744,7 +744,7 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   both
   echo nonsense >"$USERDIR/credentials.available/b.toml"
   run -1 --separate-stderr "$SCRIPT" cred disable --yes a
-  [[ $stderr == *'error: '*b.toml*'warning: the running proxy still uses a'*"hint: correct the error, then run 'sbxctr.sh cred disable --yes a'"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *'error: '*b.toml*'warning: the running proxy still uses a'*"hint: correct the error, then run 'sbxctr cred disable --yes a'"* ]] || { echo "$stderr" >&2; return 1; }
   [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
   no_change
 }
@@ -826,10 +826,10 @@ open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
   ln -s "$USERDIR/credentials.available/a.toml" sbx-local/credentials/
   seal own "$LOCAL"
   run --separate-stderr "$SCRIPT" start
-  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr.sh up'"
+  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr up'"
   "$SCRIPT" up
   "$SCRIPT" stop
   write_proj
   run --separate-stderr "$SCRIPT" start
-  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr.sh up'"
+  assert_error_hint '[proxy] mode has changed since the containers were made' "run 'sbxctr up'"
 }

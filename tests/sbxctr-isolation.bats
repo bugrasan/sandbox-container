@@ -179,7 +179,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   "$SCRIPT" stop
   write_proj '[agent]' 'isolation = "gvisor"'
   run -1 --separate-stderr "$SCRIPT" start
-  assert_error_hint '[agent] isolation has changed since demo.agent was made' "run 'sbxctr.sh up'"
+  assert_error_hint '[agent] isolation has changed since demo.agent was made' "run 'sbxctr up'"
   run ! running demo.agent
   "$SCRIPT" up
   [ "$(runtime demo.agent)" = runsc ]
@@ -215,7 +215,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   : >"$STUB_LOG"
   run -1 --separate-stderr "$SCRIPT" up
   assert_error_hint 'the shared proxy must be made new, as it runs in gVisor and cannot join the network of a new agent; this would interrupt agents of other projects: demo' \
-    "run 'sbxctr.sh up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]"
+    "run 'sbxctr up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]"
   no_change
   up_answer n || [ "$status" -eq 1 ]
   [[ $output == *'must be made new, as it runs in gVisor'*'Do it now? [y/N]'*'error:'* ]] || { echo "$output" >&2; return 1; }
@@ -306,7 +306,7 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   "$SCRIPT" up
   run -1 --separate-stderr "$SCRIPT" keep f
   assert_error_hint 'podman cannot copy files out of demo.agent while it runs, as it is in gVisor' \
-    "run 'sbxctr.sh stop', then the same command, then 'sbxctr.sh start'"
+    "run 'sbxctr stop', then the same command, then 'sbxctr start'"
   run -1 --separate-stderr "$SCRIPT" keep /tmp/f
   [[ $stderr == *'a stop can delete files in /tmp; copy them to /workspaces first'* ]]
   run -1 --separate-stderr "$SCRIPT" keep --service proxy /tmp/log

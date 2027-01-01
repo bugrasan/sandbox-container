@@ -55,7 +55,7 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   run -0 --separate-stderr "$SCRIPT" cred install --contrib
   output_has_line 'github-git Available opens evil.example.org; with a login'
   [[ $output != *npm* ]]
-  [[ $stderr == *"run 'sbxctr.sh cred install --contrib <name>'"* ]]
+  [[ $stderr == *"run 'sbxctr cred install --contrib <name>'"* ]]
   run -0 --separate-stderr "$SCRIPT" cred install --all
   output_has_line 'github-git Available main; opens github.com; with a login'
   output_has_line 'github-git Available contrib; opens evil.example.org; with a login'
@@ -183,7 +183,7 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   publish
   run -0 --separate-stderr "$SCRIPT" cred install --yes x y <<<$'me\nthree'
   [[ $stderr == *'Its old script is removed.'* ]]
-  output_has_line "y Kept the stored secret; 'sbxctr.sh cred set y' changes it"
+  output_has_line "y Kept the stored secret; 'sbxctr cred set y' changes it"
   [ "$(cat "$AVAILABLE/x")" = mine ]
   [ ! -e "$AVAILABLE/y" ]
   "$SCRIPT" up
@@ -237,7 +237,7 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
     { echo "$output" >&2; return 1; }
   run ! grep new.example.org "$AVAILABLE/claude.toml"
   run -0 --separate-stderr "$SCRIPT" cred install --yes claude </dev/null
-  output_has_line "claude Kept the stored secret; 'sbxctr.sh cred set claude' changes it"
+  output_has_line "claude Kept the stored secret; 'sbxctr cred set claude' changes it"
   grep -q new.example.org "$AVAILABLE/claude.toml"
   grep -q 'secret = "one"' "$AGE"
 }
@@ -293,7 +293,7 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   [ -e "$ENABLED/claude.toml" ]
   no_change
   run -1 --separate-stderr "$SCRIPT" cred remove claude </dev/null
-  [[ $stderr == *"run 'sbxctr.sh cred remove --yes claude'"* ]]
+  [[ $stderr == *"run 'sbxctr cred remove --yes claude'"* ]]
   answer y cred remove claude
   [ "$(grep -o 'y/N' <<<"$output" | wc -l)" -eq 1 ]
   none
@@ -388,10 +388,10 @@ got() {
   sha=$(fake_sha missing)
   from "$FILES" "$sha"
   [ "$status" -eq 1 ]
-  [[ $stderr == "sbxctr.sh: error: cannot fetch $sha from $FILES: "*"hint: $hint"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == "sbxctr: error: cannot fetch $sha from $FILES: "*"hint: $hint"* ]] || { echo "$stderr" >&2; return 1; }
   from "$TMP/nothing.git"
   [ "$status" -eq 1 ]
-  [[ $stderr == "sbxctr.sh: error: cannot fetch main from $TMP/nothing.git: "*"hint: $hint"* ]] ||
+  [[ $stderr == "sbxctr: error: cannot fetch main from $TMP/nothing.git: "*"hint: $hint"* ]] ||
     { echo "$stderr" >&2; return 1; }
 }
 
@@ -403,7 +403,7 @@ got() {
     [ "$v" != acme/sbx ] || url=https://github.com/acme/sbx.git
     from "$v"
     [ "$status" -eq 1 ]
-    [[ $stderr == "sbxctr.sh: error: cannot fetch main from $url: "* ]] || { echo "$v: $stderr" >&2; return 1; }
+    [[ $stderr == "sbxctr: error: cannot fetch main from $url: "* ]] || { echo "$v: $stderr" >&2; return 1; }
   done
   commit home
   cp -a "$FILES" "$HOME/files"

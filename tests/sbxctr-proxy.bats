@@ -74,13 +74,13 @@ shown() {
     write_proj '[proxy]' "$v"
     run --separate-stderr "$SCRIPT" up
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: ${v%% *} for [proxy] in $PROJFILE cannot be used"
+    stderr_has_line "sbxctr: error: ${v%% *} for [proxy] in $PROJFILE cannot be used"
     no_change
     write_proj '[proxy]'
     write_conf '[proxy]' "$v"
     run --separate-stderr "$SCRIPT" up
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: ${v%% *} for [proxy] in $CONF cannot be used"
+    stderr_has_line "sbxctr: error: ${v%% *} for [proxy] in $CONF cannot be used"
     no_change
     rm "$CONF"
   done
@@ -143,7 +143,7 @@ shown() {
     write_proj "$text"
     run --separate-stderr "$SCRIPT" up
     [ "$status" -eq 1 ]
-    stderr_has_line "sbxctr.sh: error: allowed_hosts for [proxy] in $PROJFILE cannot be used"
+    stderr_has_line "sbxctr: error: allowed_hosts for [proxy] in $PROJFILE cannot be used"
     no_change
   done
 }

@@ -64,7 +64,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | Key | Section | Files | Default | Use |
 |---|---|---|---|---|
 | `code_dir` | `user` | user | `~/code` | Folder that holds the project folders |
-| `install_dir` | `user` | user | `~/.local/bin` | Folder that `install` copies `sbxctr.sh` to |
+| `install_dir` | `user` | user | `~/.local/bin` | Folder that `install` copies `sbxctr` to |
 | `aliases` | `user` | user | empty | Extra command names for `install` and `completion`, comma-separated |
 | `hints` | `user` | user | `on` | Print a `hint:` line after each error and warning: `on` or `off` (see "Hints") |
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
@@ -224,7 +224,7 @@ hint: run 'sbxctr up', which sets it
 - Output of other tools, such as `podman` and `git diff`, passes through unchanged
 
 The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
-- A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr.sh`, other text at its end
+- A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr`, other text at its end
 - After a table with a cut cell, one line `hint: use '--console plain' to see the full content` follows
 - The details of `!` and `✘` lines, errors, warnings, and hints wrap at blanks instead; in hints and on stderr, text in single quotes, such as a command, stays in one line
 - Label lines, command blocks, diffs, generated files, and help are never cut or wrapped
@@ -917,7 +917,7 @@ Download it, and run `install` to put the binary, the command links, and shell c
 ```bash
 curl -fsSL -o sbxctr https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr-x86_64-unknown-linux-musl
 chmod +x sbxctr
-./sbxctr install                                  # ~/.local/bin/sbxctr.sh, the link ~/.local/bin/sbxctr, and completion for $SHELL
+./sbxctr install                                  # ~/.local/bin/sbxctr, and completion for $SHELL
 ./sbxctr install --install-dir ~/bin              # the same in ~/bin
 ./sbxctr install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
 ./sbxctr install --completion bash,zsh            # completion for both shells
@@ -933,22 +933,20 @@ Example, with `HOME=/home/u` and `PROG` `sbxctr`:
 
 ```text
 $ sbxctr install --install-dir /home/u/bin --aliases=sc --completion=bash,zsh
- ✔ /home/u/bin/sbxctr.sh                                       Installed
- ✔ /home/u/bin/sbxctr                                          Linked
- ✔ /home/u/bin/sc                                              Linked
- ✔ /home/u/.local/share/bash-completion/completions/sbxctr.sh  Written
- ✔ /home/u/.local/share/bash-completion/completions/sbxctr     Linked
- ✔ /home/u/.local/share/bash-completion/completions/sc         Linked
- ✔ /home/u/.local/share/zsh/site-functions/_sbxctr             Written
+ ✔ /home/u/bin/sbxctr                                       Installed
+ ✔ /home/u/bin/sc                                           Linked
+ ✔ /home/u/.local/share/bash-completion/completions/sbxctr  Written
+ ✔ /home/u/.local/share/bash-completion/completions/sc      Linked
+ ✔ /home/u/.local/share/zsh/site-functions/_sbxctr          Written
 add this line to ~/.zshrc before compinit:
   fpath=(/home/u/.local/share/zsh/site-functions $fpath)
 ```
 
 - It prints one status line per target: `Installed` for the copy, `Linked` for a symlink, and `Written` for a completion file
-- Targets, in this order: the copy `<dir>/sbxctr.sh` (mode 755), the symlink `<dir>/sbxctr` with the value `sbxctr.sh`, one symlink per alias, then the completion files of each shell (section 10)
+- Targets, in this order: the copy `<dir>/sbxctr` (mode 755), one symlink per alias with the value `sbxctr`, then the completion files of each shell (section 10)
 - `<dir>` comes from `--install-dir`, then `SBXCTR_INSTALL_DIR`, then `install_dir` in the user file, then `~/.local/bin`; the project file is never read for it
 - Aliases come from `--aliases`, even when empty, else from `SBXCTR_ALIASES`, then `aliases` in the user file; the list is comma-separated
-  - an alias holds letters, digits, `.`, `_`, `+`, and `-`, and does not start with `.` or `-`; `sbxctr.sh` and `sbxctr` are reserved
+  - an alias holds letters, digits, `.`, `_`, `+`, and `-`, and does not start with `.` or `-`; `sbxctr` is reserved
   - a bad item in `--aliases` is a usage error (exit 2); a bad item in the key or the environment is skipped with a warning
 - Completion shells: `--completion` lists them; `--no-completion` installs none; without both, `install` reads the basename of `$SHELL`
   - `bash` and `zsh` install that shell; any other value or an unset `SHELL` installs no completion and prints `SHELL is '<value>', not bash or zsh; no completion installed (use --completion)`
@@ -961,8 +959,8 @@ add this line to ~/.zshrc before compinit:
 - A tagged build installs only with `--force`, so existing targets selected for the run, such as an installed release copy and selected links, are replaced without a backup
 - It creates missing folders, writes each target through a temporary entry and `mv -f`, and keeps no backup with `--force`
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
-- It never removes or edits other files: a dropped alias keeps its old link, a plain file `<dir>/sbxctr` from an older install needs `--force`, and `~/.bashrc` and `~/.zshrc` are never edited
-- A link reports its own name in messages and in `-v`: through `sbxctr` it is `sbxctr`, through `sc` it is `sc`
+- It never removes or edits other files: a dropped alias keeps its old link, the file `sbxctr.sh` of version 10 stays (`README.md`, "Projects of version 10"), and `~/.bashrc` and `~/.zshrc` are never edited
+- An alias reports its own name in messages and in `-v`: through `sc` it is `sc`
 - To test the tagged-build check of `install`, use a test build with another version (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
 
 Every copy of `sbxctr` finds its project from the current folder, never from its own location:
@@ -972,7 +970,7 @@ Every copy of `sbxctr` finds its project from the current folder, never from its
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the program, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
 
-- A project holds no copy of `sbxctr.sh`; all projects use the installed one
+- A project holds no copy of `sbxctr`; all projects use the installed one
 - Hints in messages name the command as you called it, for example `run 'sbxctr update'`
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins
 - `runtime` in `[project]` of `sbxctr.toml` sets the runtime of the top-level commands for that project (section 1)
@@ -1293,16 +1291,16 @@ Both files must be outside of every `mnt-home/` and `mnt-workspaces/`, because a
 
 ## 10. Shell completion
 
-`sbxctr.sh` prints its own completion code for bash and zsh.
+`sbxctr` prints its own completion code for bash and zsh.
 `install` also writes it (section 7).
-It completes the names `sbxctr.sh`, `sbxctr`, and then each alias in list order.
+It completes the name `sbxctr`, and then each alias in list order.
 The aliases come from `--aliases` when given, even when empty, else from `SBXCTR_ALIASES`, then `aliases` in the user file; with the option, the key is not read.
 Item rules and errors are those of `install` (section 7): a bad item in `--aliases` is a usage error, and a bad item in the key or the environment is skipped with a warning.
 
 | Command | Effect |
 |---|---|
-| `sbxctr completion bash [--aliases <list>]` | Print bash completion; load it with `eval "$(sbxctr.sh completion bash)"` |
-| `sbxctr completion zsh [--aliases <list>]` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr.sh completion zsh)"` |
+| `sbxctr completion bash [--aliases <list>]` | Print bash completion; load it with `eval "$(sbxctr completion bash)"` |
+| `sbxctr completion zsh [--aliases <list>]` | Print zsh completion; load it after `compinit` with `eval "$(sbxctr completion zsh)"` |
 | `sbxctr completion bash --write [--force]` | Write the bash completion file and a symlink for `sbxctr` and each alias |
 | `sbxctr completion zsh --write [--force]` | Write the zsh completion file `_sbxctr` and print the `fpath` line to add |
 
@@ -1322,20 +1320,20 @@ Completed words:
 | `install` | `--install-dir` (completes folders), `--aliases`, `--completion` (then `bash`, `zsh`), `--no-completion`, `--force`; `--completion` and `--no-completion` hide each other; no words after `--aliases` |
 
 - The commands that take `--console` (section 1, "Output") also complete it, and after it `auto`, `tty`, and `plain`
-- `--write` for bash writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr.sh`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr.sh`
-  - bash-completion loads these files by command name, so `sbxctr` and each alias get a symlink with the value `sbxctr.sh` in the same folder
+- `--write` for bash writes `${BASH_COMPLETION_USER_DIR%%:*}/completions/sbxctr`, or `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/sbxctr`
+  - bash-completion loads these files by command name, so each alias gets a symlink with the value `sbxctr` in the same folder
 - `--write` for zsh writes `${XDG_DATA_HOME:-~/.local/share}/zsh/site-functions/_sbxctr`; add the printed `fpath=(...)` line to `~/.zshrc` before `compinit`
 - `--write` uses the same checks as `install` and runs them on the file and on each bash symlink before it writes anything
   - a tagged version is refused without `--force`: `completion: version <VERSION> is a tagged build; use --force to continue`
-  - an existing target, also a dangling symlink or a link that already points to `sbxctr.sh`, needs `--force`
+  - an existing target, also a dangling symlink or a link that already points to `sbxctr`, needs `--force`
   - a folder target is refused, also with `--force`
   - `--force` allows a tagged build and replaces the file and every symlink; no backup is kept
   - printing without `--write` works on any build; `--force` without `--write` is a usage error
 - After you change `aliases`, rerun the command with `--force`, because the targets already exist
 - The generated code runs no commands; it completes fixed words, and folders after `init --dir`, `init --code-dir`, and `install --install-dir`
-- A path such as `./sbxctr.sh` or `/abs/path/sbxctr.sh` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
+- A path such as `./sbxctr` or `/abs/path/sbxctr` completes too: bash falls back to the name after the last `/`, and zsh does the same (tested in an interactive bash 5.2 and zsh 5.9, `tests/sbxctr-completion.bats`)
 
-`eval "$(sbxctr.sh completion bash)"` needs `sbxctr.sh` on your `PATH`.
+`eval "$(sbxctr completion bash)"` needs `sbxctr` on your `PATH`.
 A link on `PATH`, like a copy made by `install`, runs `pm` and `config` for the project of the current folder (section 7).
 
 ## 11. The host

@@ -59,6 +59,9 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - The image digests for `IMAGES.lock` come from Podman directly
 - `init` and `update` look for the newest image of a major version, such as `sbx-agent:2`, and `IMAGES.lock` pins its digest (AD-109)
 - `update` looks only for newer images; its options are `--dry-run` and `--yes`
+- **The installed file is `sbxctr`**, no longer `sbxctr.sh` with a link `sbxctr`, and the aliases link to it (AD-111)
+  - After `./sbxctr install --force`, delete the old file and its completion by hand: `rm ~/.local/bin/sbxctr.sh ~/.local/share/bash-completion/completions/sbxctr.sh`
+  - Aliases that are not in your list any more still point to the old file
 - `doctor` no longer checks Bash and the GNU tools, which only `sbxctr test` needed
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)

@@ -24,7 +24,7 @@ Statements marked "unverified" or "untested" have not been run.
 - From any folder at or below a folder that holds `sbxctr.toml`: the command walks up from the current folder (`pwd -P`) to the first such folder
 - It never uses its own location; a project holds no copy of `sbxctr` (`docs/spec-layout-v2.md`, CM-01)
 - Without a marker: `no project root found: no sbxctr.toml in <folder> or above; run '<command> init --here' ...`; run `init --here` in the project folder of an existing project, or `cd` into a project
-- The installed copy `<dir>/sbxctr.sh` is a copy, not a link; `sbxctr` and the aliases are symlinks to the copy (AD-14, AD-30)
+- The installed `<dir>/sbxctr` is a copy, not a link; the aliases are symlinks to it (AD-14, AD-111)
 - To update it, download the release asset of your platform and run `./sbxctr install --force`
 - Nested projects: the nearest `sbxctr.toml` above the current folder wins; one in `mnt-workspaces/` or `mnt-home/` of another project is refused, because the agent can write there (AD-93)
 

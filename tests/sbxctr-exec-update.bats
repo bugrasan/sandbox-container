@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh exec and update; rule IDs in the test names come from
+# Tests of sbxctr exec and update; rule IDs in the test names come from
 # docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05, UQ);
 # a fake podman on PATH, no containers, no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
@@ -114,7 +114,7 @@ no_podman_call() {
 # exec and update tests run without --separate-stderr
 assert_usage_output() {
   local want
-  want="sbxctr.sh: error: $1"$'\n'"hint: ${3:-see 'sbxctr.sh help $2'}"
+  want="sbxctr: error: $1"$'\n'"hint: ${3:-see 'sbxctr help $2'}"
   [ "$output" = "$want" ] || { echo "got: $output" >&2; return 1; }
 }
 
@@ -237,8 +237,8 @@ opt_line() {
   cd "$PLAIN"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: error: no project root found: no sbxctr.toml in $PLAIN or above
-hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  [ "$output" = "sbxctr: error: no project root found: no sbxctr.toml in $PLAIN or above
+hint: run 'sbxctr init --here' in the project folder, or create a project with 'init'" ]
   no_podman_call
 }
 
@@ -283,7 +283,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   hide_command podman
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "sbxctr.sh: error: podman not found" ]
+  [ "${lines[0]}" = "sbxctr: error: podman not found" ]
   [[ ${lines[1]} == "hint: "* ]]
 }
 
@@ -380,7 +380,7 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   local want
-  want="Usage: sbxctr.sh exec [--service agent|proxy] [--] [<command>...]
+  want="Usage: sbxctr exec [--service agent|proxy] [--] [<command>...]
 
 Run a command in a running container of this project (default: bash).
 
@@ -398,7 +398,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   cd "$TMP/p/_proj"
   run "$SCRIPT" exec --bogus --service --help </dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == "Usage: sbxctr.sh exec "* ]]
+  [[ "$output" == "Usage: sbxctr exec "* ]]
   no_podman_call
   run "$SCRIPT" exec ls --help </dev/null
   [ "$status" -eq 0 ]
@@ -423,7 +423,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   local want
-  want="Usage: sbxctr.sh update [--dry-run] [--yes]
+  want="Usage: sbxctr update [--dry-run] [--yes]
 
 Show newer images, then ask and apply.
 
@@ -460,7 +460,7 @@ proxy Up to date 2" ] || { echo "$output" >&2; return 1; }
   export SBXCTR_CONSOLE=maybe
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'maybe'; using auto"
+  stderr_has_line "sbxctr: warning: SBXCTR_CONSOLE is 'maybe'; using auto"
   output_has_status "agent Up to date 2"
 }
 
@@ -468,15 +468,15 @@ proxy Up to date 2" ] || { echo "$output" >&2; return 1; }
   cd "$PLAIN"
   run "$SCRIPT" update --bogus --help
   [ "$status" -eq 0 ]
-  [[ "$output" == "Usage: sbxctr.sh update "* ]]
+  [[ "$output" == "Usage: sbxctr update "* ]]
 }
 
 @test "ER-07 V7-20 update outside a project dies with the project hint" {
   cd "$PLAIN"
   run "$SCRIPT" update
   [ "$status" -eq 1 ]
-  [ "$output" = "sbxctr.sh: error: no project root found: no sbxctr.toml in $PLAIN or above
-hint: run 'sbxctr.sh init --here' in the project folder, or create a project with 'init'" ]
+  [ "$output" = "sbxctr: error: no project root found: no sbxctr.toml in $PLAIN or above
+hint: run 'sbxctr init --here' in the project folder, or create a project with 'init'" ]
   log_lacks curl
 }
 
@@ -572,8 +572,8 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 # --- the question, the images, and the lock (UQ, IL, LF, EP) ---
 
 # The text of UQ-05 for services $1 and for the agent
-UP_IMAGES="The next 'sbxctr.sh up' downloads missing images and recreates: "
-UP_AGENT="With the next 'sbxctr.sh up', the agent may be recreated; its files outside the mounts are lost"
+UP_IMAGES="The next 'sbxctr up' downloads missing images and recreates: "
+UP_AGENT="With the next 'sbxctr up', the agent may be recreated; its files outside the mounts are lost"
 
 # The registry has a newer proxy image
 proxy_change() {

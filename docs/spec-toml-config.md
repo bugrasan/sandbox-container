@@ -59,7 +59,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
 | key | section | file scope | default | explanation |
 |---|---|---|---|---|
 | `code_dir` | user | user | `~/code` | folder that holds the project folders |
-| `install_dir` | user | user | `~/.local/bin` | folder that `install` copies sbxctr.sh to |
+| `install_dir` | user | user | `~/.local/bin` | folder that `install` copies sbxctr to |
 | `aliases` | user | user | empty | extra command names for install and completion, comma-separated |
 | `hints` | user | user | `on` | print a hint line after each error and warning: on or off |
 | `name` | project | project | none, required | project name, used for the containers (WS-07 of `docs/spec-layout-v2.md`) |
@@ -125,7 +125,7 @@ A key has `#` without a blank, `#image = "..."`, and an explanation has `# `, so
 [user]
 # folder that holds the project folders
 #code_dir = "~/code"
-# folder that 'install' copies sbxctr.sh to
+# folder that 'install' copies sbxctr to
 #install_dir = "~/.local/bin"
 # extra command names for install and completion, comma-separated
 #aliases = ""
