@@ -326,7 +326,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - TK-19 `cred enable [--yes] <credential>...` checks all files together, shows a line `<name>  New  opens <hosts>` for each new one, and asks once; a script is named too. All links are made, or none. Without a terminal it needs `--yes`, else exit 1 and no change. Without a new file there is no question; the next `up` applies the change
 - TK-20 `cred disable [--yes] <credential>...` removes the links first, then makes the running proxy new, when it was made for one of them: the shared one, also outside of a project, or that of the project with `mode = "dedicated"`
   - it asks before, with the names of the projects whose agents run, in the words of `up` (SP-08); `--yes`, or no running agent, means no question
-  - with "no", or without a terminal and `--yes`, the proxy stays, with a warning whose hint is the same command with `--yes`; this works also when the link is gone already. A failure gives the warning too, unless the proxy has the files no more, and exit 1
+  - with "no", or without a terminal and `--yes`, the proxy stays, with a warning whose hint is the same command with `--yes`, or `cred cleanup --force` for a name whose file is gone; this works also when the link is gone already. A failure gives the warning too, unless the proxy has the files no more, and exit 1
   - it needs neither `age` nor its files, nor a registry: the new proxy has the image of the old one, and gets the other logins from it, read under the lock of SP-07. The volume holds the name of the file for each login, so that of a disabled file never stays behind another file for the same host
   - when the logins were not up to date, for example after `cred set`, the next `up` asks `age`; a file that still waits for `up` is left out until then, with a hint
 - TK-21 `cred install [--contrib | --all]` without a name fetches `repo` at `branch` (SY-03) and prints a line per file: `<name>  Available`, `Installed`, or `Changed`, with its hosts, and `with a login` or `no login`; a wrong file is a warning. It lists `credentials/`, with `--contrib` `credentials-contrib/`, and with `--all` both, with the source `main` or `contrib`. `--all` with a name, and with `--contrib`, is a usage error
@@ -337,6 +337,14 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - files that are installed and enabled already get no question; without a login, `age` is not needed; without a terminal it needs `--yes`, and reads the secrets from stdin, one per line, each after the line for its user if it has one
 - TK-23 The file `<name>` of `credentials-contrib/` is `<name>-contrib` on this computer, for its file, its link, and its secret; a file of `credentials/` with this ending is refused
 - TK-24 `cred remove [--yes] <credential>...` asks once, with the projects whose agents it interrupts; then it does what TK-20 says, removes the secrets, and last the files of `credentials.available/`, except one that is enabled for the shared proxy while the project has its own; its secret stays too when both use the same age file. When `age` fails, the secret and the files stay, and the login is gone from the proxy; the command can run again
+- TK-25 `cred cleanup [--force]` removes what has no credential file any more (AD-113), for the place that the other `cred` commands use
+  - links in `folder` to a file of `credentials.available/` that is gone; a dead link to another place stays, with its secret
+  - secrets in `age_file` without a file in `credentials.available/`, and without one of yours in the folder of the enabled files of this place or of the user; the secret of a disabled file stays. It does not see the folders of other projects that use the same `age_file`
+  - logins and hosts that the running proxy still has of such a name; it is made new as in TK-20
+  - it prints a line `<name>  Remove  <what>` for each and asks once, with the projects whose agents it interrupts; `--force` skips both. Without a terminal it needs `--force`, else exit 1 and no change
+  - `age` runs only when there is an age file, and decrypts it once. Before the question, its failure changes nothing; with `--force`, the links and the login in the proxy are gone before `age` runs, and the command can run again. An age file that changed since it was read stays
+  - nothing to remove: a line that says so, and exit 0
+  - with an age file, it is an error when `credentials.available` is missing or leads to nothing, for example to a disk that is not mounted, as all secrets would look unused; so is a folder of enabled files that leads to nothing
 
 ## IN – `init`
 

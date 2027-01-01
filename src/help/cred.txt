@@ -18,12 +18,14 @@ Commands:
   unset      remove the secret of a credential
   enable     enable credential files, which opens their hosts
   disable    disable credential files, at once when the proxy runs
+  cleanup    remove dead links, and secrets whose credential file is gone
   provision  set the variables of the agent, and run the scripts there again
 
 Options:
   --check      list: decrypt the age file, and show what is stored
   --contrib    install: the files of the community, which nobody here checks
   --all        install: list the files of both folders
+  --force      cleanup: go on without the question
   -y, --yes    install, remove, enable, disable: go on without the question
   -h, --help   show this help
 

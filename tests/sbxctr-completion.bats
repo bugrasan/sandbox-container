@@ -748,11 +748,12 @@ bash_names() {
 
 @test "CO-07 cred offers its commands, and the names of the credential files" {
   gen_completion
-  check_line "cred " list install remove set unset enable disable provision --help
+  check_line "cred " list install remove set unset enable disable cleanup provision --help
   check_line "credential e" enable
-  check_line "help cred " list install remove set unset enable disable provision
+  check_line "help cred " list install remove set unset enable disable cleanup provision
   check_line "cred list " --check --console --help
   check_line "cred set " --console --help
+  check_line "cred cleanup " --force --console --help
   check_line "cred install " --contrib --all --yes --console --help
   check_line "cred install --contrib " --yes --console --help
   mkdir -p "$XDG_CONFIG_HOME/sbxctr/credentials.available"

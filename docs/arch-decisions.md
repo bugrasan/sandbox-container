@@ -1719,6 +1719,24 @@ Consequences:
 - A public address of the host or of a device in the LAN counts as a public host
 - By its IP address, the agent can reach a host with a credential with a login of its own; the login of the user never goes there
 
+## AD-113 – `cred cleanup` removes what has no credential file
+
+Context:
+- Somebody who deletes a file of `credentials.available/` by hand leaves its link, its secret, and its login in the running proxy
+- `cred disable` and `cred remove` need a name that has a file, so after `disable` and a "no", the hint named a command that failed ([#122](https://github.com/bugrasan/sandbox-container/issues/122))
+
+Decision of the user (2027-01-01):
+- `cred cleanup` removes dead links and the secrets without a file. The secret of a disabled file stays
+- It lists all and asks once. The option without a question is `--force`, not `--yes`: a deleted secret does not come back
+- The running proxy loses such a login at once, as with `cred disable` (AD-104)
+- `up` and `cred disable` at the same time, the other case of #122, is left to the user
+
+Consequences:
+- It also finds a name that only the running proxy has, such as a file without a login; else the hint of `cred disable` would not always work
+- A missing `credentials.available` is an error, and a dead link to another place stays: with a disk that is not mounted, `--force` would delete secrets that are in use
+- With `--force`, the login leaves the proxy before `age` runs: a lost passphrase must not keep it there
+- Projects with one `age_file` do not see the files in the folders of each other, so `cleanup` lists such a secret as unused
+
 ## AD-114 – the Copilot CLI has a token of its own, without `api.github.com`
 
 Context:

@@ -143,11 +143,12 @@ _sbxctr_pick() {
         enable|disable|remove)
           _sbxctr_creds
           _sbxctr_opt --yes; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        cleanup) _sbxctr_opt --force; _sbxctr_opt --console; _sbxctr_opt --help ;;
         set|unset|provision)
           if (( n == 3 )); then _sbxctr_creds; fi
           _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='list install remove set unset enable disable provision --help'
+             _sbxctr_R='list install remove set unset enable disable cleanup provision --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     help)
@@ -157,7 +158,7 @@ _sbxctr_pick() {
       elif (( n == 3 )); then
         case $prev in
           config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
-          cred|credential) _sbxctr_R='list install remove set unset enable disable provision' ;;
+          cred|credential) _sbxctr_R='list install remove set unset enable disable cleanup provision' ;;
           pm|podman) _sbxctr_R='up ps stop start down proxy-restart' ;;
         esac
       fi ;;

@@ -1182,6 +1182,7 @@ The file changes nothing for Claude Code.
 | `sbxctr cred unset <credential>` | Remove them from the age file |
 | `sbxctr cred enable <credential>...` | Show the hosts that the files open, ask, and add a link for each; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
 | `sbxctr cred disable <credential>...` | Remove the links, and make the running proxy new at once, without these logins and their hosts. It asks first, as that interrupts the agents for a short time, and needs no passphrase. The secrets stay in the age file |
+| `sbxctr cred cleanup` | Remove links that lead to nothing, and secrets whose credential file is gone. It lists them and asks once; `--force` skips the question. When the running proxy still has such a login, it is made new, as with `disable`. The secrets of disabled files stay. It does not see files of yours in the folder of another project that uses the same age file |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |
@@ -1206,7 +1207,7 @@ age_identity = "~/.config/sbxctr/key.txt"
 - With `age_identity`, `cred set` encrypts for your `age` key instead of a passphrase; it asks for an old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
 - To edit the age file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/credentials.age >"$XDG_RUNTIME_DIR/c"`, edit it, `age -p -o ~/.config/sbxctr/credentials.age "$XDG_RUNTIME_DIR/c"`, and remove it. Each credential is a section such as `[claude]` with `secret = "..."`, and `user = "..."` where it needs one
 - An enabled credential without a secret stops `up`
-- `install`, `remove`, `enable`, and `disable` take `--yes` to go on without the question, for scripts. Without a terminal and `--yes`, they change nothing; only `disable` removes the links, but leaves the running proxy as it is, with a warning
+- `install`, `remove`, `enable`, and `disable` take `--yes` to go on without the question, for scripts; `cleanup` takes `--force`. Without a terminal and this option, they change nothing; only `disable` removes the links, but leaves the running proxy as it is, with a warning
 - A variable of a disabled credential, such as `GH_TOKEN`, stays in the agent until the next `up`; it is only a dummy
 
 ### Credential files

@@ -73,8 +73,14 @@ pub fn same_logins(a: &str, b: &str) -> bool {
 
 /// Whether the proxy with this label was made for the file `name`
 pub fn uses(label: &str, name: &str) -> bool {
-    let names = label.split('/').filter_map(|p| p.split(':').next());
-    names.flat_map(|p| p.split(',')).any(|n| n == name)
+    files_in(label).iter().any(|n| n == name)
+}
+
+/// The names of the files that the proxy with this label was made for
+pub fn files_in(label: &str) -> Vec<String> {
+    let parts = label.split('/').filter_map(|p| p.split(':').next());
+    let names = parts.flat_map(|p| p.split(',')).filter(|n| !n.is_empty());
+    names.map(str::to_string).collect()
 }
 
 /// The archive for the proxy and its source; none when the proxy has the credentials
