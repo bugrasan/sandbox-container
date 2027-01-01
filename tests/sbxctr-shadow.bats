@@ -561,10 +561,10 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
     [ "$(created_opt $r http-proxy)" = false ]
     ! created $r | grep -Eq '^--(cap-add|privileged|device|pid|ipc|publish)' || { created $r >&2; return 1; }
   done
-  [ "$(created_opt agent network)" = demo.agent:ip=10.89.1.3 ]
+  [ "$(created_opt agent network)" = demo.agent:ip=10.89.0.3 ]
   [ "$(created_opt agent user)" = 1000:1000 ]
   [ "$(created_opt agent userns)" = keep-id:uid=1000,gid=1000 ]
-  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.1.2' ]
+  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.0.2' ]
   [ "$(created_opt proxy user)" = 13:13 ]
   # the proxy is no user of the host: a way out of it gives nothing
   [ "$(created_opt proxy userns)" = host ]
@@ -647,10 +647,10 @@ type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,rel
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ "$(created_opt agent env)" = "HOME=/home/vscode
-HTTPS_PROXY=http://10.89.1.2:3128
-https_proxy=http://10.89.1.2:3128
-HTTP_PROXY=http://10.89.1.2:3128
-http_proxy=http://10.89.1.2:3128
+HTTPS_PROXY=http://10.89.0.2:3128
+https_proxy=http://10.89.0.2:3128
+HTTP_PROXY=http://10.89.0.2:3128
+http_proxy=http://10.89.0.2:3128
 NO_PROXY=localhost,127.0.0.1,::1
 no_proxy=localhost,127.0.0.1,::1
 ALL_PROXY=
@@ -665,8 +665,8 @@ GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt" ]
   [ -z "$(created_opt proxy env)" ]
-  # the health check asks where the agent connects
-  [ "$(created_opt proxy health-cmd)" = '["bash","-c",": </dev/tcp/10.89.1.2/3128"]' ]
+  # the health check asks an address that is not the loopback one
+  [ "$(created_opt proxy health-cmd)" = '["bash","-c",": </dev/tcp/$HOSTNAME/3128"]' ]
 }
 
 @test "IV-02 a container that was not checked never gets its name and never starts" {

@@ -301,10 +301,10 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   "$SCRIPT" up
   write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
   : >"$STUB_LOG"
-  run run_in_tty "'$SCRIPT' up" <<<n
+  up_answer n
   [[ $output == *'for a short time:'*demo*'Do it now? [y/N]'*'old settings'* ]] || { echo "$output" >&2; return 1; }
   no_change
-  run run_in_tty "'$SCRIPT' up" <<<y
+  up_answer y
   grep -q "^podman create --name=$SHARED.new " "$STUB_LOG" || { echo "$output" >&2; return 1; }
   [[ $output != *'old settings'* ]]
 }
@@ -373,14 +373,18 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
 
 # --- the lock ---
 
+# Takes the lock of the shared proxy with the file 9 of the test; macOS has no flock
+hold_lock() {
+  exec 9<"$XDG_CONFIG_HOME/sbxctr/proxy"
+  python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' 9<&9
+}
+
 @test "a second command waits until the first one is done with the shared proxy" {
   local first i
   "$SCRIPT" up
   second
   "$SCRIPT" up
-  # down holds the lock while it stops nothing: hold it from outside
-  exec 9<"$XDG_CONFIG_HOME/sbxctr/proxy"
-  flock 9
+  hold_lock
   : >"$STUB_LOG"
   "$SCRIPT" down >"$TMP/out" 2>&1 9<&- &
   first=$!
@@ -433,11 +437,11 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
 
 @test "in a terminal, up asks before it pulls a newer image" {
   export STUB_DIGEST_SALT=new
-  run run_in_tty "'$SCRIPT' up" <<<n
+  up_answer n
   [[ $output == *"newer image for the shared proxy: $IMAGE"*'Pull it now? [y/N]'* ]] || { echo "$output" >&2; return 1; }
   log_lacks 'podman pull'
   "$SCRIPT" stop
-  run run_in_tty "'$SCRIPT' up" <<<y
+  up_answer y
   log_has "podman pull -- $IMAGE"
   # it is up to date now
   "$SCRIPT" stop
@@ -589,8 +593,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   second
   # the proxy has them at the first look, and the other project stops it then: the
   # lock is held until this is done
-  exec 9<"$USERDIR/proxy"
-  flock 9
+  hold_lock
   : >"$STUB_LOG"
   "$SCRIPT" up >"$TMP/out" 2>&1 9<&- &
   local up=$! i

@@ -1347,6 +1347,28 @@ run_in_tty() {
   fi
 }
 
+# Runs up on a terminal and types $1 at its question; sets output and status. The
+# input ends after up, as a terminal stays open, too
+up_answer() {
+  local out=$TMP/tty.out i
+  : >"$out"
+  rm -f "$TMP/tty.end"
+  {
+    for ((i = 0; i < 400; i++)); do
+      ! grep -qF '[y/N]' "$out" || break
+      command -p sleep 0.05
+    done
+    echo "$1"
+    for ((i = 0; i < 400; i++)); do
+      [ ! -e "$TMP/tty.end" ] || break
+      command -p sleep 0.05
+    done
+  } | { run_in_tty "'$SCRIPT' up --console plain" >"$out" && status=0 || status=$?
+    touch "$TMP/tty.end"; exit "$status"; } && status=0 || status=$?
+  output=$(<"$out")
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
 # Like run_in_tty, for command $2 on a terminal that is $1 columns wide (OUT-11)
 run_in_cols() { run_in_tty "stty cols $1; $2"; }
 
