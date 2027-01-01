@@ -145,7 +145,6 @@ Flags come after the command.
 | Command | Effect |
 |---|---|
 | `sbxctr config show [--user\|--project]` | Print the effective values with their origin (`env`, `project`, `user`, or `default`); each key reads `<section>.<key>`, for example `project.runtime`; the header lists the file paths (section 6) |
-| `sbxctr config path [--user\|--project]` | Print the path of each file, labeled; with a flag, only the bare path |
 | `sbxctr config keys` | Print every key once per section with its env name, files, section, default, and explanation |
 | `sbxctr config gen --user` | Write the user file with every section and every key commented out, its default, and a one-line explanation; a key line starts with `#` without a blank (`#hints = "on"`), an explanation with `# `; fails if the file exists |
 | `sbxctr config gen --project` | Same for the project file, with only the keys that the project file may hold; needs a project, which always has one, so add `--dry-run`, `--diff`, or `--force` |
@@ -225,7 +224,7 @@ hint: run 'sbxctr up', which sets it
 - Output of other tools, such as `podman` and `git diff`, passes through unchanged
 
 The terminal form is as wide as the terminal, at least 80 and at most 120 columns; the plain form has no limit:
-- A cell of the status lines, `config show`, `config path`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr`, other text at its end
+- A cell of the status lines, `config show`, or `config keys` that does not fit is cut and marked with `...`; a path is cut at its start, as in `.../completions/sbxctr`, other text at its end
 - After a table with a cut cell, one line `hint: use '--console plain' to see the full content` follows
 - The details of `!` and `✘` lines, errors, warnings, and hints wrap at blanks instead; in hints and on stderr, text in single quotes, such as a command, stays in one line
 - Label lines, command blocks, diffs, generated files, and help are never cut or wrapped
@@ -980,7 +979,7 @@ add this line to ~/.zshrc before compinit:
 
 Every copy of `sbxctr` finds its project from the current folder, never from its own location:
 1. It walks up from the current folder (`pwd -P`) to the first folder that holds a regular file `sbxctr.toml`; that folder is the project root
-2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config path`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
+2. The name is `[project] name` of that file (section 2, "Project name"); `update`, `config show`, `config gen`, and `config keys` work without it, and `config validate` reports a missing one
 3. It runs from the project root
 4. It stops with `no project root found: no sbxctr.toml in <folder> or above` when there is no marker; `init`, `install`, `completion`, `help`, `-h`, `--help`, `-v`, and `--version` need no project
 5. There is no fallback to the folder of the program, so any copy can work on any project; `init --here` adds the marker to a project folder that has none
@@ -1380,7 +1379,7 @@ Completed words:
 | Top level | `init`, `update`, `exec`, `keep`, `completion`, `config`, `cf`, `pm`, `podman`, `dk`, `docker`, `install`, `help`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `doctor`, `-h`, `--help`, `-v`, `--version` |
 | `init` | its options; `--code-dir` and `--dir` complete folders; `--here`, `--dir`, and `--code-dir` hide each other |
 | `update` | `--dry-run`, `--yes`, `-y`, `--console`, `--help`; `--yes` and `--dry-run` hide each other |
-| `config`, `cf` | `show`, `path`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
+| `config`, `cf` | `show`, `gen`, `keys`, `validate`, `mounts`, then the options of each command |
 | `pm`, `podman` | `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, `--help` |
 | `start`, `pm start` | `--help` |
 | `exec` | `--service` with the values `agent` and `proxy` |

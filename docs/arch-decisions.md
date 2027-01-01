@@ -329,7 +329,7 @@ Context:
 - `[project]` repeated what the file scope already says
 
 Decision:
-- `config` (alias `cf`) has the verbs `show`, `path`, `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
+- `config` (alias `cf`) has the verbs `show`, `path` (removed by AD-115), `gen`, `keys`, `validate`, `policy`, and `mounts`; read verbs default to both scopes, and `gen` needs `--user` or `--project`
   - `cf check` is `config validate`, `cf local` is `config policy`, and `cf mounts` is `config mounts` with `--update` as the default
   - there is no `get`, `set`, `unset`, or `edit`
 - The user file is `${XDG_CONFIG_HOME:-$HOME/.config}/sbxctr/config.toml`; the project file and root marker is `<root>/sbxctr.toml`

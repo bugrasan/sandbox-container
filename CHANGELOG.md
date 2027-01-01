@@ -89,6 +89,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
 - The base files: the folder `sbx-base/` with its `MANIFEST`, the keys `base_repo` and `base_ref`, `init --base-repo` and `--base-ref`, and `update --base` and `--images` (AD-109)
 - `shadow`, `diff`, the key `stale_shadow`, `sbx-local/SHADOWS`, and `sbx-local/.ancestor/`
 - The builds of images: `build`, `up --build`, `update --rebuild`, the keys `build` and `base_image`, and `pull_policy = "build"`; build your own image with `podman build`, and name it with the key `image`
+- `config path` and `cf path`; the first lines of `config show` have the paths ([issue #21](https://github.com/bugrasan/sandbox-container/issues/21))
 - `sbxctr test`; its checks are now part of the tests of this repository, in `tests/live/acceptance.sh`
 - The Bash script `sbxctr.sh` in the repository, the reference for the Rust program; the tag `10.0.0` has it
 

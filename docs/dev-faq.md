@@ -12,7 +12,7 @@ Statements marked "unverified" or "untested" have not been run.
 - The project name and the repo folders in `mnt-workspaces/` are independent; no project name is reserved, but a repo folder cannot be `worktrees`
 - `init` creates `<code dir>/<name>`; `--here` uses the current folder, and `--dir` a folder of your choice
 - The name has no environment variable: one left over in a shell would point `up` or `down` in every project at the containers of one
-- Without a valid name, the commands that act on containers stop; `update`, `config show`, `config path`, `config gen`, and `config keys` still work
+- Without a valid name, the commands that act on containers stop; `update`, `config show`, `config gen`, and `config keys` still work
 
 **Why does `sbxctr` stop with `the name '<name>' is in use by <folder>`?**
 - The containers are named after the project, so `up` in a second folder of the same name would replace the containers of the first
@@ -47,7 +47,7 @@ Statements marked "unverified" or "untested" have not been run.
 - These keys describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
 - `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
 - A key under the wrong section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped, for example `runtime` under `[agent]`
-- Fix: move the line to the file and section that the message names; `sbxctr config path --user` prints the real path of the user file
+- Fix: move the line to the file and section that the message names; the first line of `sbxctr config show --user` has the real path of the user file
 - `[project] name`, `[agent] working_dir`, and `[agent] mounts` are project-only keys; in the user file, `working_dir` for example prints `<file>:<n>: 'working_dir' is a project setting; put it in the sbxctr.toml of the project` and is skipped
 - The scope limits only the files: an env variable overrides both, but `name` has none
 - `sbxctr config keys` shows the `section:` and `files:` lines of each key, and `config gen --project` writes only the keys that the project file may hold

@@ -110,11 +110,6 @@ pub enum ConfigCmd {
     )]
     Show(ScopeArgs),
     #[command(
-        about = "Print the config file paths.",
-        override_usage = "[--user|--project]"
-    )]
-    Path(ScopeArgs),
-    #[command(
         about = "Write a commented config template.",
         override_usage = "--user|--project [--dry-run|--diff|--force]"
     )]
@@ -497,7 +492,7 @@ fn exclusive(display: &str) -> &'static [(&'static str, &'static str)] {
         "update" => &[("yes", "dry-run")],
         "install" => &[("completion", "no-completion")],
         "cred install" => &[("contrib", "all")],
-        "config show" | "config path" | "config validate" => &[("user", "project")],
+        "config show" | "config validate" => &[("user", "project")],
         "config gen" => &[
             ("user", "project"),
             ("dry-run", "diff"),

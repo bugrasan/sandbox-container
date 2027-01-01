@@ -54,7 +54,7 @@ setup() {
   WORD1="init update exec attach keep completion config cf cred credential pm podman install doctor help up ps stop start down proxy-restart dk docker -h --help -v --version"
   PM_WORDS="up ps stop start down proxy-restart"
   # V7-15: the config verbs have no policy
-  CONFIG_WORDS="show path gen keys validate mounts ca"
+  CONFIG_WORDS="show gen keys validate mounts ca"
 }
 
 teardown() {
@@ -584,7 +584,7 @@ bash_names() {
   gen_completion
   local c
   for c in up "podman ps" stop start "pm down" proxy-restart \
-    "config show" "cf path" "cf keys"; do
+    "config show" "cf validate" "cf keys"; do
     check_line "$c --con" --console
     check_line "$c --console " auto tty plain
   done
@@ -692,19 +692,15 @@ bash_names() {
     check_line "$g keys " --console --help
   done
   check_line "config m" mounts
-  check_line "cf p" path
   check_line "cf s" show
   check_line "cf -" --help
 }
 
-@test "CO-07 config show, path, validate: --user and --project hide each other" {
+@test "CO-07 config show and validate: --user and --project hide each other" {
   gen_completion
-  local v
-  for v in show path; do
-    check_line "config $v " --user --project --console --help
-    check_line "config $v --user " --console --help
-    check_line "cf $v --project " --console --help
-  done
+  check_line "config show " --user --project --console --help
+  check_line "config show --user " --console --help
+  check_line "cf show --project " --console --help
   check_line "config validate " --user --project --console --help
   check_line "config validate --user " --console --help
   check_line "cf validate --project " --console --help

@@ -238,11 +238,11 @@ ps_name() {
   hint_after "[project] name is not set in $PROJFILE" 'add name = "demo" under [project]'
 }
 
-@test "WS-07 config show, path, gen, and keys work without a valid name" {
+@test "WS-07 config show, gen, and keys work without a valid name" {
   local toml cmd
   for toml in '# none' '[project]\nname = "Bad Name"'; do
     printf "$toml\n" >"$PROJFILE"
-    for cmd in "config show" "config path" "config gen --project --dry-run" "config keys"; do
+    for cmd in "config show" "config gen --project --dry-run" "config keys"; do
       # shellcheck disable=SC2086
       run --separate-stderr "$SCRIPT" $cmd
       [ "$status" -eq 0 ] || { echo "$cmd: $stderr" >&2; return 1; }

@@ -71,7 +71,6 @@ fn dispatch(app: &mut App, argv: &[String], raw: &[OsString]) -> Result<()> {
         Cmd::Dk { .. } => app.docker(),
         Cmd::Config { cmd } => match cmd {
             ConfigCmd::Show(a) => app.config_show(a),
-            ConfigCmd::Path(a) => app.config_path(a),
             ConfigCmd::Gen(a) => app.config_gen(a),
             ConfigCmd::Keys(_) => app.config_keys(),
             ConfigCmd::Validate(a) => app.config_validate(a),

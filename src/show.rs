@@ -1,4 +1,4 @@
-//! config show, path, keys, and gen; diffs and backups
+//! config show, keys, and gen; diffs and backups
 
 use similar::TextDiff;
 
@@ -39,29 +39,6 @@ impl App {
         let bak = sys::free_path(format!("{file}.bak-{}", sys::utc_stamp()));
         std::fs::copy(file, &bak).or_fail(format!("cannot write {bak}"))?;
         self.ui.ok(&bak, "Saved", &format!("backup of {file}"));
-        Ok(())
-    }
-
-    pub fn config_path(&mut self, a: &ScopeArgs) -> Result<()> {
-        let user = config::user_config_path();
-        if a.user || a.project {
-            let mut path = user;
-            if a.project {
-                self.find_root()?;
-                path = self.project_file();
-            }
-            let w = self.ui.columns();
-            let cell = self.ui.cell(&path, w);
-            outln(&cell);
-            return Ok(());
-        }
-        let project = if self.find_root_quiet() {
-            self.project_file()
-        } else {
-            "(none)".into()
-        };
-        self.ui.show(9, "user:", &user, "");
-        self.ui.show(9, "project:", &project, "");
         Ok(())
     }
 

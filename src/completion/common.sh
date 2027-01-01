@@ -113,7 +113,7 @@ _sbxctr_pick() {
     cf|config)
       _sbxctr_K=words
       case $verb in
-        show|path|validate)
+        show|validate)
           _sbxctr_opt --user --project; _sbxctr_opt --project --user
           _sbxctr_opt --console
           _sbxctr_opt --help ;;
@@ -130,7 +130,7 @@ _sbxctr_pick() {
           _sbxctr_opt --diff; _sbxctr_opt --console; _sbxctr_opt --help ;;
         ca) _sbxctr_opt --replace; _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
-             _sbxctr_R='show path gen keys validate mounts ca --help'
+             _sbxctr_R='show gen keys validate mounts ca --help'
            else _sbxctr_K=none; fi ;;
       esac ;;
     cred|credential)
@@ -157,7 +157,7 @@ _sbxctr_pick() {
         _sbxctr_R='init update exec attach keep completion install doctor help dk docker config cf cred credential pm podman up ps stop start down proxy-restart'
       elif (( n == 3 )); then
         case $prev in
-          config|cf) _sbxctr_R='show path gen keys validate mounts ca' ;;
+          config|cf) _sbxctr_R='show gen keys validate mounts ca' ;;
           cred|credential) _sbxctr_R='list install remove set unset enable disable cleanup provision' ;;
           pm|podman) _sbxctr_R='up ps stop start down proxy-restart' ;;
         esac

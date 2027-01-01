@@ -249,9 +249,9 @@ Next steps:
   [ -d "$TMP/work/proj/mnt-workspaces/project/.git" ]
   [ -f "$TMP/work/proj/sbxctr.toml" ]
   cd "$TMP/work/proj/mnt-workspaces"
-  sbx config path --project
+  sbx config show --project
   [ "$status" -eq 0 ]
-  [ "$output" = "$TMP/work/proj/sbxctr.toml" ]
+  output_has_line "project:     $TMP/work/proj/sbxctr.toml"
 }
 
 @test "V7-14 --dir with an invalid name exits 1" {
@@ -265,9 +265,9 @@ Next steps:
   run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$PROJ/mnt-workspaces/project"
-  sbx config path --project
+  sbx config show --project
   [ "$status" -eq 0 ]
-  [ "$output" = "$PROJ/sbxctr.toml" ]
+  output_has_line "project:     $PROJ/sbxctr.toml"
 }
 
 @test "WS-07 init --dir accepts worktrees as a project name" {
@@ -1462,9 +1462,9 @@ Next steps:
   run_here --repo "$REPO"
   [ "$status" -eq 0 ]
   cd "$HERE/mnt-workspaces/project"
-  sbx config path --project
+  sbx config show --project
   [ "$status" -eq 0 ]
-  [ "$output" = "$HERE/sbxctr.toml" ]
+  output_has_line "project:     $HERE/sbxctr.toml"
   sbx config validate
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status "local files OK 0 mounts"
