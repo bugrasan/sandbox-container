@@ -315,6 +315,7 @@ jobs:
           } >>"$GITHUB_ENV"
           # an empty line for the user, which the credential file has
           printf '\n%s\n' "$TOKEN" | XDG_CONFIG_HOME=$config \
+            SBXCTR_PROXY_MODE=dedicated \
             SBXCTR_CREDENTIALS_AGE_IDENTITY=$RUNNER_TEMP/credential.key \
             src/target/release/sbxctr cred set github-git
 

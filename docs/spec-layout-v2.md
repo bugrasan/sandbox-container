@@ -328,7 +328,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - IM-17 The image of the shared proxy (AD-103) is `image` of the user file, else the default of IM-02, as it is on this machine
   - `update` without `--base`, and an `up` that has to start the proxy, compare its digests with the one of RD-01
   - `update` shows `proxy  Outdated  <image> (<date>); shared by all projects` and pulls it after its question; `up` asks `Pull it now? [y/N]`, and without a terminal prints the line with the hint `run '<RUN> update --images'`
-  - `up` waits at most 10 seconds for the registry, and goes on without a message when the check fails
+  - `up` waits at most 10 seconds for the registry, shows no date, and goes on without a message when the check fails; `update --rebuild` pulls the image only when it is missing
   - not checked: a `localhost/` image, one with a digest, and the `pull_policy` values `never`, `always`, `daily`, `weekly`, and `every_<duration>`; an image that is not on this machine is pulled without a question
 - IM-06 Removed: `images lock` (AD-85); `init` and `update` write the lock (UL)
 - IM-07 Removed: `images update` (AD-85)

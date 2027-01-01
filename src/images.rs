@@ -739,7 +739,11 @@ impl App {
             Err(e) => SharedImage::Failed(e),
             Ok(d) if local.contains(&d) => SharedImage::UpToDate,
             Ok(d) => {
-                let date = image_date(&format!("{}@{d}", image_repo(&reference)))?;
+                // the date is another request, which has no limit
+                let date = match limit {
+                    None => image_date(&format!("{}@{d}", image_repo(&reference)))?,
+                    Some(_) => String::new(),
+                };
                 SharedImage::Newer(reference, date)
             }
         })

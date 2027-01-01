@@ -338,6 +338,31 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   [ "$(containers)" = "demo.agent $SHARED" ]
 }
 
+@test "Ctrl-C while the shared proxy is made new leaves the other agents with a proxy" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  start_held stop proxy-restart
+  signal_held INT
+  wait_held
+  [ "$HELD_STATUS" -eq 130 ]
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  [ "$(containers)" = "demo.agent $SHARED shop.agent" ]
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
+  grep -q target=/config/allowed-hosts "$STUB_LOG.ctr/c/$SHARED/args"
+}
+
+@test "proxy-restart stops the shared proxy when only an agent with its own proxy runs" {
+  second
+  "$SCRIPT" up
+  "$SCRIPT" stop
+  cd "$DEMO"
+  SBXCTR_PROXY_MODE=dedicated "$SCRIPT" up
+  "$SCRIPT" proxy-restart
+  [ "$(containers running)" = 'demo.agent demo.proxy' ]
+}
+
 @test "a failed change to an own proxy leaves the agent with the shared one" {
   "$SCRIPT" up
   write_proj '[proxy]' 'mode = "dedicated"'
@@ -390,8 +415,13 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
 
 @test "up without a terminal names a newer image, and goes on with the one here" {
   export STUB_DIGEST_SALT=new STUB_CREATED="$(printf '%s' "${IMAGE}new" | sha256sum | sed 's/ .*//; s/^/sha256:/')=2027-01-02T00:00:00Z"
+  run "$SCRIPT" update --images --dry-run
+  [[ $output == *"proxy Outdated $IMAGE (2027-01-02); shared by all projects"* ]] || { echo "$output" >&2; return 1; }
+  : >"$STUB_LOG"
   run -0 --separate-stderr "$SCRIPT" up
-  [[ $output == *"proxy Outdated $IMAGE (2027-01-02)"* ]] || { echo "$output" >&2; return 1; }
+  # without the date, which would be one more request
+  [[ $output == *"proxy Outdated $IMAGE"* ]] || { echo "$output" >&2; return 1; }
+  log_lacks 'podman manifest'
   [[ $output == *"run 'sbxctr.sh update --images'"* ]]
   log_lacks 'podman pull'
   [ "$(containers running)" = "demo.agent $SHARED" ]
@@ -419,6 +449,17 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   STUB_RESOLVE_ERR='no route' run -0 --separate-stderr "$SCRIPT" up
   [ -z "$stderr" ]
   [[ $output != *Outdated* ]]
+  "$SCRIPT" stop
+  # no systemd for the user, as after su
+  mv "$TMP/stubs/systemctl" "$TMP/systemctl"
+  printf '#!/bin/sh\necho "Failed to connect to bus" >&2\nexit 1\n' >"$TMP/stubs/systemctl"
+  chmod +x "$TMP/stubs/systemctl"
+  run -0 --separate-stderr "$SCRIPT" up
+  [ -z "$stderr" ]
+  run --separate-stderr "$SCRIPT" update --images
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'error: cannot start the socket of podman: Failed to connect to bus'* ]]
+  mv "$TMP/systemctl" "$TMP/stubs/systemctl"
   "$SCRIPT" stop
   local key
   export STUB_DIGEST_SALT=new
@@ -453,6 +494,11 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   run -0 "$SCRIPT" update --images --yes
   [[ $output == *"proxy Pulled $IMAGE"* ]]
   log_has "podman pull -- $IMAGE"
+  # also --rebuild asks before it pulls: here, nothing has checked the image
+  export STUB_DIGEST_SALT=newer
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" update --base --rebuild --yes
+  log_lacks "podman pull -- $IMAGE"
   STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update --images
   [[ $output == *'cannot check the images: no route; nothing was changed'* ]]
 }

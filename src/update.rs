@@ -465,6 +465,8 @@ impl App {
         for i in &self.rt.images {
             match i.step {
                 Step::Build => self.build_image(i, false)?,
+                // IM-17: only after a question; up pulls a missing one
+                _ if i.name == PROXY && self.is_shared() => {}
                 // it exists only here, or must not be pulled
                 _ if i.image.starts_with("localhost/") || i.pull == "never" => {}
                 _ => self.pull_image(&i.image)?,

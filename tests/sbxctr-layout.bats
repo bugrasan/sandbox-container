@@ -663,6 +663,12 @@ log_git() {
     assert_error_hint "base_repo $SBXCTR_BASE_REPO is writable by the agent" \
       'use a checkout outside mnt-workspaces/ and mnt-home/'
   done
+  # a link of the agent, which leads outside now
+  ln -s "$BASE_REPO" "$other/mnt-home/link"
+  export SBXCTR_BASE_REPO=$other/mnt-home/link
+  sbx update --base --yes
+  assert_error_hint "base_repo $SBXCTR_BASE_REPO is writable by the agent" \
+    'use a checkout outside mnt-workspaces/ and mnt-home/'
   # a worktree outside, whose Git folder is in there
   git -C "$other/mnt-home/sbx" worktree add -q "$TMP/tree" HEAD
   export SBXCTR_BASE_REPO=$TMP/tree

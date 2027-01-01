@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use crate::app::{App, agent_folder, prog};
 use crate::config::DEFAULT_BASE_REPO;
 use crate::error::{Error, IoContext, Result, fail, fail_hint};
+use crate::proxy::agent_can_write;
 use crate::sys::{self, VERSION, overlaps, re, real};
 use crate::ui::Message;
 
@@ -221,15 +222,17 @@ pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
         real(&format!("{root}/mnt-workspaces")),
         real(&format!("{root}/mnt-home")),
     ];
-    repo_git_dirs(url)
-        .iter()
-        .any(|d| mounts.iter().any(|m| overlaps(d, m)) || agent_folder(d).is_some())
-        .then(|| {
-            (
-                format!("base_repo {url} is writable by the agent"),
-                "use a checkout outside mnt-workspaces/ and mnt-home/".into(),
-            )
-        })
+    // also a link on the way, which the agent can point to another repo
+    let writable = agent_can_write(root, url)
+        || repo_git_dirs(url)
+            .iter()
+            .any(|d| mounts.iter().any(|m| overlaps(d, m)) || agent_folder(d).is_some());
+    writable.then(|| {
+        (
+            format!("base_repo {url} is writable by the agent"),
+            "use a checkout outside mnt-workspaces/ and mnt-home/".into(),
+        )
+    })
 }
 
 /// Checks base_repo and base_ref for project `root`

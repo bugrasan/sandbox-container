@@ -122,11 +122,12 @@ impl App {
 
     /// Whether any agent uses the shared proxy now, and the other projects that do
     pub fn shared_users(&self) -> Result<(bool, Vec<String>)> {
-        let others = match self.shared_proxy()? {
-            Some(s) => self.other_users(&s)?,
-            None => Vec::new(),
+        let Some(s) = self.shared_proxy()? else {
+            return Ok((false, Vec::new()));
         };
-        Ok((!others.is_empty() || self.is_running(AGENT)?, others))
+        let others = self.other_users(&s)?;
+        let own = s.projects.contains(&self.name) && self.is_running(AGENT)?;
+        Ok((own || !others.is_empty(), others))
     }
 
     /// Waits for other commands that change the shared proxy

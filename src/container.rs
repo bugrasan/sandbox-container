@@ -436,7 +436,12 @@ pub fn api_socket() -> Result<String> {
     let run = env("XDG_RUNTIME_DIR").ok_or_else(|| fail("XDG_RUNTIME_DIR is not set"))?;
     let mut c = Command::new("systemctl");
     c.args(["--user", "start", "podman.socket"]);
-    sys::must(c)?;
+    // a failure, not an exit: up goes on without the socket (IM-17)
+    let o = sys::capture(c)?;
+    if o.code != 0 {
+        let last = o.err.trim_end().lines().last().unwrap_or("no message");
+        return Err(fail(format!("cannot start the socket of podman: {last}")));
+    }
     Ok(format!("{run}/podman/podman.sock"))
 }
 
@@ -733,8 +738,15 @@ impl App {
             let _ = self.remove_unchecked(&name);
         }
         made?;
-        if old {
-            self.remove(&name, None)?;
+        if old && let Err(e) = self.remove(&name, None) {
+            if spec.role == PROXY {
+                // a signal, as a proxy takes long to stop: the agents that run need
+                // one, so the change is completed first
+                let _ = podman_out(["rm", "--force", "--volumes", "--ignore", &name], "");
+                let _ = podman_out(["rename", &unchecked(&name), &name], "");
+                let _ = podman_out(["start", &name], "");
+            }
+            return Err(e);
         }
         podman_out(
             ["rename", &unchecked(&name), &name],
