@@ -94,6 +94,16 @@ fn link_target(name: &str, place: &Place) -> String {
     }
 }
 
+/// What cleanup read from the age file
+#[derive(Default)]
+struct Stored {
+    /// As it was on the disk, to see a change
+    sealed: Vec<u8>,
+    text: String,
+    /// Those without a credential file
+    names: Vec<String>,
+}
+
 impl App {
     pub fn cred(&mut self, cmd: &CredCmd) -> Result<()> {
         self.load_config()?;
@@ -430,96 +440,141 @@ impl App {
     /// Removes dead links, and secrets and logins whose credential file is gone
     fn cred_cleanup(&mut self, a: &CredCleanupArgs, place: &Place) -> Result<()> {
         let available = definitions::available();
-        if sys::exists(&available) && !sys::is_dir(&available) {
+        // a folder that is away for a moment must not cost the secrets
+        let folders = [place.enabled.clone(), self.user_place().enabled];
+        let mut away = folders.iter().filter(|f| sys::exists(f) && !sys::is_dir(f));
+        let away = match sys::is_dir(&available) {
+            true => away.next(),
+            false => Some(&available),
+        };
+        let has_age = sys::resolves(&place.age_file);
+        if let Some(folder) = away.filter(|_| has_age) {
             return Err(fail_hint(
-                format!("{available} leads to no folder; nothing was changed"),
-                "bring the folder back: without it, all secrets look unused",
+                format!("{folder} is not there; nothing was changed"),
+                "bring the folder back, or create it: without it, secrets look unused",
             ));
         }
         let link = |folder: &str, n: &str| format!("{folder}/{n}.toml");
+        // a link to another place stays, as that can be away for a moment too
+        let home = sys::real(&available);
+        let is_dead = |link: &str| {
+            sys::is_link(link) && !sys::resolves(link) && sys::parent(&sys::real(link)) == home
+        };
         let mut dead = definitions::names(&place.enabled);
-        dead.retain(|n| {
-            let link = link(&place.enabled, n);
-            sys::is_link(&link) && !sys::resolves(&link)
-        });
-        // a file of yours can also be in the folder of the enabled ones. Both places can
+        dead.retain(|n| is_dead(&link(&place.enabled, n)));
+        // a file of yours can also be in a folder of enabled ones, and both places can
         // have the same age file
-        let folders = [place.enabled.clone(), self.user_place().enabled];
-        let gone = |n: &String| {
-            !definitions::has(&available, n) && !folders.iter().any(|f| sys::resolves(link(f, n)))
+        let unused = |n: &String| {
+            let mut links = folders.iter().map(|f| link(f, n));
+            !definitions::has(&available, n) && links.all(|l| !sys::exists(&l) || is_dead(&l))
         };
-        // without an age file, age is not needed
-        let text = match sys::resolves(&place.age_file) {
-            true => self.age_text(place)?,
-            false => String::new(),
-        };
-        let secrets = parse(&place.age_file, &text)?.into_keys();
-        let secrets: Vec<String> = secrets.filter(gone).collect();
         let mut used = self.files_of_proxy()?;
-        used.retain(|n| dead.contains(n) || gone(n));
+        used.retain(|n| {
+            let there = |folder: &str| definitions::has(folder, n);
+            dead.contains(n) || !there(&available) && !there(&place.enabled)
+        });
+        let mut out = [dead.as_slice(), &used].concat();
+        out.sort();
+        out.dedup();
 
-        let mut all = [dead.as_slice(), &secrets, &used].concat();
-        all.sort();
-        all.dedup();
-        if all.is_empty() {
-            self.ui.line(
-                Kind::Skip,
-                "credentials",
-                "Unchanged",
-                "nothing to remove",
-                "",
-            );
-            return Ok(());
-        }
+        // --force shows no list, so a login goes even when age fails then
+        let mut stored = None;
         if !a.force {
-            for n in &all {
-                let parts = [
-                    (&dead, "its dead link"),
-                    (&secrets, "its secret"),
-                    (&used, "its hosts in the running proxy"),
-                ];
-                let parts = parts.iter().filter(|(names, _)| names.contains(n));
-                let parts: Vec<&str> = parts.map(|(_, what)| *what).collect();
-                let shown = match definitions::is_name(n) {
-                    true => n.clone(),
-                    false => sys::quoted(n),
-                };
-                self.ui
-                    .line(Kind::Warn, &shown, "Remove", &parts.join(", "), "");
-            }
-            if !sys::stdin_is_tty() {
-                return Err(fail_hint(
-                    "no terminal for the question; nothing was changed",
-                    format!("run '{} cred cleanup --force'", prog()),
-                ));
-            }
-            self.ui.close_work();
-            let agents = match used.is_empty() {
-                true => Vec::new(),
-                false => self.proxy_agents()?,
-            };
-            if !agents.is_empty() {
-                let text = format!(
-                    "The running proxy is made new, which interrupts the agents of these projects for a short time: {}",
-                    agents.join(", ")
-                );
-                errln(&wrap(&text, self.ui.columns(), 0, false));
-            }
-            if !self.ui.confirm("Remove? [y/N] ")? {
+            let found = self.stored(place, &unused)?;
+            let secrets = &found.names;
+            let mut all = [out.as_slice(), secrets].concat();
+            all.sort();
+            all.dedup();
+            if !all.is_empty() && !self.ask_cleanup(&all, &dead, secrets, &used)? {
                 return Ok(());
             }
+            stored = Some(found);
         }
-        // first the login in the proxy: what follows can fail, as age asks
-        let out = all.iter().filter(|n| dead.contains(n) || used.contains(n));
-        let out: Vec<&str> = out.map(String::as_str).collect();
+        // first the login in the proxy, as with remove
         if !out.is_empty() {
+            let out: Vec<&str> = out.iter().map(String::as_str).collect();
             self.disable(&out, true, place)?;
         }
-        if !secrets.is_empty() {
-            let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
-            self.forget_in(&text, &secrets, place)?;
+        let stored = match stored {
+            Some(s) => s,
+            None => self.stored(place, &unused)?,
+        };
+        if !stored.names.is_empty() {
+            // another command can have changed it since the question
+            if std::fs::read(&place.age_file).ok().as_ref() != Some(&stored.sealed) {
+                return Err(fail_hint(
+                    format!("{} has changed; its secrets stay", place.age_file),
+                    format!("run '{} cred cleanup' again", prog()),
+                ));
+            }
+            let names: Vec<&str> = stored.names.iter().map(String::as_str).collect();
+            self.forget_in(&stored.text, &names, place)?;
+        } else if out.is_empty() {
+            let details = "nothing to remove";
+            self.ui
+                .line(Kind::Skip, "credentials", "Unchanged", details, "");
         }
         Ok(())
+    }
+
+    /// The age file with the names that `unused` picks; without one, age is not needed
+    fn stored(&mut self, place: &Place, unused: &dyn Fn(&String) -> bool) -> Result<Stored> {
+        let file = &place.age_file;
+        if !sys::resolves(file) {
+            return Ok(Stored::default());
+        }
+        let sealed = std::fs::read(file).or_fail(format!("cannot read {file}"))?;
+        let text = self.age_text(place)?;
+        let names = parse(file, &text)?.into_keys().filter(unused).collect();
+        Ok(Stored {
+            sealed,
+            text,
+            names,
+        })
+    }
+
+    /// Shows what cleanup removes, and asks
+    fn ask_cleanup(
+        &mut self,
+        all: &[String],
+        dead: &[String],
+        secrets: &[String],
+        used: &[String],
+    ) -> Result<bool> {
+        for n in all {
+            let parts = [
+                (dead, "its dead link"),
+                (secrets, "its secret"),
+                (used, "its hosts in the running proxy"),
+            ];
+            let parts = parts.iter().filter(|(names, _)| names.contains(n));
+            let parts: Vec<&str> = parts.map(|(_, what)| *what).collect();
+            let shown = match definitions::is_name(n) {
+                true => n.clone(),
+                false => sys::quoted(n),
+            };
+            self.ui
+                .line(Kind::Warn, &shown, "Remove", &parts.join(", "), "");
+        }
+        if !sys::stdin_is_tty() {
+            return Err(fail_hint(
+                "no terminal for the question; nothing was changed",
+                format!("run '{} cred cleanup --force'", prog()),
+            ));
+        }
+        self.ui.close_work();
+        let agents = match used.is_empty() {
+            true => Vec::new(),
+            false => self.proxy_agents()?,
+        };
+        if !agents.is_empty() {
+            let text = format!(
+                "The running proxy is made new, which interrupts the agents of these projects for a short time: {}",
+                agents.join(", ")
+            );
+            errln(&wrap(&text, self.ui.columns(), 0, false));
+        }
+        self.ui.confirm("Remove? [y/N] ")
     }
 
     /// The names of the files that the running proxy was made for

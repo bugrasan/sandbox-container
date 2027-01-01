@@ -1146,7 +1146,7 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 | `sbxctr cred unset <credential>` | Remove them from the age file |
 | `sbxctr cred enable <credential>...` | Show the hosts that the files open, ask, and add a link for each; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
 | `sbxctr cred disable <credential>...` | Remove the links, and make the running proxy new at once, without these logins and their hosts. It asks first, as that interrupts the agents for a short time, and needs no passphrase. The secrets stay in the age file |
-| `sbxctr cred cleanup` | Remove links that lead to nothing, and secrets whose credential file is gone. It lists them and asks once; `--force` skips the question. When the running proxy still has such a login, it is made new, as with `disable`. The secrets of disabled files stay |
+| `sbxctr cred cleanup` | Remove links that lead to nothing, and secrets whose credential file is gone. It lists them and asks once; `--force` skips the question. When the running proxy still has such a login, it is made new, as with `disable`. The secrets of disabled files stay. It does not see files of yours in the folder of another project that uses the same age file |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |

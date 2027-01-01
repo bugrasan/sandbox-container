@@ -669,22 +669,51 @@ open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
   [ "$output" = 'credentials Unchanged nothing to remove' ]
 }
 
-@test "TK-25 cred cleanup needs age only with an age file, and keeps all when the folder is away" {
-  ln -s "$AVAILABLE/old.toml" "$ENABLED/"
+@test "TK-25 cred cleanup changes nothing while a folder is away, and leaves a link to another place" {
+  ln -s "$TMP/disk/work.toml" "$ENABLED/"
+  seal '[claude]' "secret = \"$SECRET\"" '[work]' 'secret = "two"'
+  run -0 --separate-stderr "$SCRIPT" cred cleanup --force
+  [[ $output == *'nothing to remove'* ]]
+  [ -L "$ENABLED/work.toml" ]
   mv "$AVAILABLE" "$TMP/away"
-  ln -s "$TMP/nowhere" "$AVAILABLE"
-  run -1 --separate-stderr "$SCRIPT" cred cleanup --force
-  [[ $stderr == *"error: $AVAILABLE leads to no folder; nothing was changed"* ]]
+  local i
+  for i in 1 2; do
+    run -1 --separate-stderr "$SCRIPT" cred cleanup --force
+    assert_error_hint "$AVAILABLE is not there; nothing was changed" 'bring the folder back, or create it: without it, secrets look unused'
+    [ -L "$ENABLED/claude.toml" ]
+    # now a link to a disk that is not mounted
+    ln -sfn "$TMP/nowhere" "$AVAILABLE"
+  done
   grep -q "$SECRET" "$AGE"
-  rm "$AVAILABLE"
-  mv "$TMP/away" "$AVAILABLE"
+}
+
+@test "TK-25 cred cleanup --force takes the login out of the proxy, also when age fails" {
+  "$SCRIPT" up
+  rm "$AVAILABLE/claude.toml"
   hide_command age
   run -1 --separate-stderr "$SCRIPT" cred cleanup --force
   [[ $stderr == *'age not found'* ]]
-  [ -L "$ENABLED/old.toml" ]
+  [ ! -L "$ENABLED/claude.toml" ]
+  [ ! -s "$VOLUME/files/credentials" ]
+  grep -q "$SECRET" "$AGE"
+  # without an age file, age is not needed
   rm "$AGE"
+  ln -s "$AVAILABLE/old.toml" "$ENABLED/"
   run -0 --separate-stderr "$SCRIPT" cred cleanup --force
-  [ "$(ls "$ENABLED")" = claude.toml ]
+  [ -z "$(ls "$ENABLED")" ]
+}
+
+@test "TK-25 a file of the user with the same name does not hide a login in the own proxy" {
+  "$SCRIPT" up
+  mkdir -p "$USERDIR/credentials.enabled"
+  cp "$AVAILABLE/claude.toml" "$USERDIR/credentials.enabled/"
+  rm "$AVAILABLE/claude.toml"
+  run -0 --separate-stderr "$SCRIPT" cred disable claude </dev/null
+  [[ $stderr == *"run 'sbxctr cred cleanup --force'"* ]]
+  run -0 --separate-stderr "$SCRIPT" cred cleanup --force
+  [ ! -s "$VOLUME/files/credentials" ]
+  # the secret can be for that file
+  grep -q "$SECRET" "$AGE"
 }
 
 @test "TK-25 cred cleanup takes the login out of the own proxy" {

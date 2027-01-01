@@ -338,13 +338,13 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - TK-23 The file `<name>` of `credentials-contrib/` is `<name>-contrib` on this computer, for its file, its link, and its secret; a file of `credentials/` with this ending is refused
 - TK-24 `cred remove [--yes] <credential>...` asks once, with the projects whose agents it interrupts; then it does what TK-20 says, removes the secrets, and last the files of `credentials.available/`, except one that is enabled for the shared proxy while the project has its own; its secret stays too when both use the same age file. When `age` fails, the secret and the files stay, and the login is gone from the proxy; the command can run again
 - TK-25 `cred cleanup [--force]` removes what has no credential file any more (AD-113), for the place that the other `cred` commands use
-  - links in `folder` that lead to nothing
-  - secrets in `age_file` without a file in `credentials.available/`, and without one of yours in the folder of the enabled files; the secret of a disabled file stays
+  - links in `folder` to a file of `credentials.available/` that is gone; a dead link to another place stays, with its secret
+  - secrets in `age_file` without a file in `credentials.available/`, and without one of yours in the folder of the enabled files of this place or of the user; the secret of a disabled file stays. It does not see the folders of other projects that use the same `age_file`
   - logins and hosts that the running proxy still has of such a name; it is made new as in TK-20
   - it prints a line `<name>  Remove  <what>` for each and asks once, with the projects whose agents it interrupts; `--force` skips both. Without a terminal it needs `--force`, else exit 1 and no change
-  - `age` runs only when there is an age file, and decrypts it once; when it fails there, nothing is changed. The order is links, proxy, secrets, so that the command can run again after a failure
+  - `age` runs only when there is an age file, and decrypts it once. Before the question, its failure changes nothing; with `--force`, the links and the login in the proxy are gone before `age` runs, and the command can run again. An age file that changed since it was read stays
   - nothing to remove: a line that says so, and exit 0
-  - when `credentials.available` is a link that leads to nothing, for example to a disk that is not mounted, it is an error, as all secrets would look unused
+  - with an age file, it is an error when `credentials.available` is missing or leads to nothing, for example to a disk that is not mounted, as all secrets would look unused; so is a folder of enabled files that leads to nothing
 
 ## IN – `init`
 

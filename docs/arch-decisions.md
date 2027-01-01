@@ -1699,4 +1699,6 @@ Decision of the user (2027-01-01):
 
 Consequences:
 - It also finds a name that only the running proxy has, such as a file without a login; else the hint of `cred disable` would not always work
-- A `credentials.available` that leads to nothing is an error: with a disk that is not mounted, `--force` would delete all secrets
+- A missing `credentials.available` is an error, and a dead link to another place stays: with a disk that is not mounted, `--force` would delete secrets that are in use
+- With `--force`, the login leaves the proxy before `age` runs: a lost passphrase must not keep it there
+- Projects with one `age_file` do not see the files in the folders of each other, so `cleanup` lists such a secret as unused
