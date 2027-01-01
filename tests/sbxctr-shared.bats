@@ -278,7 +278,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 0 ]
   [[ $stderr == *'warning: the shared proxy still uses its old settings, because agents of other projects run: demo'* ]]
-  [[ $stderr == *"hint: run 'sbxctr.sh proxy-restart' when an interruption is fine"* ]]
+  [[ $stderr == *"hint: when an interruption is fine, run 'sbxctr.sh up --allow-proxy-restart' or 'sbxctr.sh proxy-restart'"* ]]
   no_change
   # a restart of the old proxy must not find the new host
   run ! grep a.org "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts"
@@ -307,6 +307,25 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   up_answer y
   grep -q "^podman create --name=$SHARED.new " "$STUB_LOG" || { echo "$output" >&2; return 1; }
   [[ $output != *'old settings'* ]]
+}
+
+@test "AD-106 up --allow-proxy-restart makes the proxy new without a question" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  write_conf '[proxy]' 'allowed_hosts = ["a.org"]'
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" up --allow-proxy-restart
+  [[ $output == *'agents'*'Interrupted'*'demo'* ]]
+  [[ $output != *'old settings'* ]]
+  grep -q "^podman create --name=$SHARED.new " "$STUB_LOG"
+  [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
+  log_lacks 'podman stop demo.agent'
+  # it is a permission, not an order
+  : >"$STUB_LOG"
+  run -0 "$SCRIPT" up --allow-proxy-restart
+  [[ $output != *'Interrupted'* ]]
+  no_change
 }
 
 @test "files that Squid refuses leave the shared proxy as it is" {
@@ -447,6 +466,16 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   # it is up to date now
   "$SCRIPT" stop
   run -0 "$SCRIPT" up
+  [[ $output != *Outdated* ]]
+}
+
+@test "AD-106 up --allow-proxy-pull pulls a newer image without a question" {
+  "$SCRIPT" up --allow-proxy-pull
+  log_lacks 'podman pull'
+  "$SCRIPT" stop
+  export STUB_DIGEST_SALT=new
+  run -0 "$SCRIPT" up --allow-proxy-pull
+  log_has "podman pull -- $IMAGE"
   [[ $output != *Outdated* ]]
 }
 

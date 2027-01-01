@@ -1144,8 +1144,7 @@ impl App {
             let others;
             (used, others) = self.shared_users()?;
             if !others.is_empty() {
-                let text = format!("of other projects, for a short time: {}", others.join(", "));
-                self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
+                self.say_interrupted(&others);
             }
         } else {
             let at = self.network(&owner, AGENT)?;

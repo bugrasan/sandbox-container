@@ -179,6 +179,9 @@ impl App {
             Err(e) => return Err(e),
         };
         let text = newer_text(&image, &date);
+        if self.rt.allow_proxy_pull {
+            return self.pull_image(&image);
+        }
         if !sys::stdin_is_tty() {
             let hint = format!("run '{} update --images'", prog());
             self.ui.line(Kind::Warn, PROXY, "Outdated", &text, &hint);
@@ -208,7 +211,14 @@ impl App {
             return Ok(false);
         }
         let others = self.other_users(&old)?;
-        if others.is_empty() || !sys::stdin_is_tty() {
+        if others.is_empty() {
+            return Ok(false);
+        }
+        if self.rt.allow_proxy_restart {
+            self.say_interrupted(&others);
+            return Ok(true);
+        }
+        if !sys::stdin_is_tty() {
             return Ok(false);
         }
         let text = format!(
@@ -220,6 +230,12 @@ impl App {
         self.ui.confirm("Do it now? [y/N] ")
     }
 
+    /// Names the projects whose agents lose their connections to the shared proxy
+    pub fn say_interrupted(&mut self, others: &[String]) {
+        let text = format!("of other projects, for a short time: {}", others.join(", "));
+        self.ui.line(Kind::Warn, "agents", "Interrupted", &text, "");
+    }
+
     /// The warning when the shared proxy keeps its old settings
     pub fn warn_old_proxy(&mut self, others: &[String]) {
         self.ui.warn(
@@ -227,7 +243,10 @@ impl App {
                 "the shared proxy still uses its old settings, because agents of other projects run: {}",
                 others.join(", ")
             ),
-            format!("run '{} proxy-restart' when an interruption is fine", prog()),
+            format!(
+                "when an interruption is fine, run '{0} up --allow-proxy-restart' or '{0} proxy-restart'",
+                prog()
+            ),
         );
     }
 

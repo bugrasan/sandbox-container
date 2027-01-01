@@ -17,6 +17,10 @@ pub struct Runtime {
     pub images: Vec<Image>,
     /// The bound of the proxy health wait in seconds
     pub proxy_timeout: u64,
+    /// The answers that up got as options: make the shared proxy new although other
+    /// agents use it, and pull a newer image for it
+    pub allow_proxy_restart: bool,
+    pub allow_proxy_pull: bool,
 }
 
 impl App {
@@ -103,6 +107,8 @@ impl App {
                 self.run_acceptance()
             }
             RunCmd::Up(a) => {
+                self.rt.allow_proxy_restart = a.allow_proxy_restart;
+                self.rt.allow_proxy_pull = a.allow_proxy_pull;
                 if let Some((msg, hint)) = self.base_version_problem(&manifest) {
                     self.ui.warn(format!("sbx-base/ {msg}"), hint);
                 }

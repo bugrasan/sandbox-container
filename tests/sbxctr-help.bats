@@ -639,6 +639,10 @@ Commands:
 
 Options:
   --build        up: build the images first
+  --allow-proxy-restart
+                 up: make the shared proxy new although others use it
+  --allow-proxy-pull
+                 up: pull a newer image for the shared proxy
   --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
@@ -968,8 +972,10 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
   # V7-21 adds --pull; its description reads V7-17 (pulls newer base images)
   check_cmd_help 'pm build' 'pm build [--pull]' 'Build the local images.' \
     '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help 'pm up' 'pm up [--build]' 'Start the sandbox.' \
-    '--build|build the images first' "$CONSOLE_OPT"
+  check_cmd_help 'pm up' 'pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
+    '--build|build the images first' \
+    '--allow-proxy-restart|make the shared proxy new although others use it' \
+    '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm start' 'pm start' \
@@ -984,8 +990,10 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
 @test "H-08 H-09 V7-06 the top-level shortcuts show their name without pm" {
   check_cmd_help build 'build [--pull]' 'Build the local images.' \
     '--pull|pull newer base images' "$CONSOLE_OPT"
-  check_cmd_help up 'up [--build]' 'Start the sandbox.' \
-    '--build|build the images first' "$CONSOLE_OPT"
+  check_cmd_help up 'up [--build] [--allow-proxy-restart] [--allow-proxy-pull]' 'Start the sandbox.' \
+    '--build|build the images first' \
+    '--allow-proxy-restart|make the shared proxy new although others use it' \
+    '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
   check_cmd_help stop stop 'Stop the containers.' "$CONSOLE_OPT"
   check_cmd_help start 'start' \
@@ -1003,11 +1011,11 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
   run_help help cf show
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr config show [--user|--project]" ]
   run_help podman up --help
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help podman up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help pm up
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr pm up [--build] [--allow-proxy-restart] [--allow-proxy-pull]" ]
   run_help help config gen
   [[ "$output" == "Usage: sbxctr config gen "* ]]
 }
