@@ -962,7 +962,7 @@ hint: install a newer sbxctr" ] ||
 
 # Every command that acts on containers; ps only lists them
 readonly CONTAINER_CMDS=(up start stop down proxy-restart
-  'update --rebuild' build 'exec true')
+  build 'exec true')
 
 # The lookup of CM-11 for the project demo; the format string is the one that
 # podman accepts ('{{index .Labels ...}}' fails)

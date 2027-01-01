@@ -1,17 +1,14 @@
 //! update: new versions of sbx-base/ and IMAGES.lock (CM-05, UP, UQ of
 //! docs/spec-layout-v2.md)
 
-use std::process::Command;
-
 use crate::app::{App, prog};
 use crate::base::{Manifest, Snapshot, fetch};
 use crate::checks::edited_fix;
 use crate::cli::UpdateArgs;
 use crate::container::PROXY;
-use crate::error::{Error, Result, fail, fail_hint};
+use crate::error::{Result, fail_hint};
 use crate::images::{
-    ImageCheck, ImageLock, Mode, SERVICES, SharedImage, State, Step, dockerfile_missing,
-    image_repo, image_var, short_digest,
+    ImageCheck, ImageLock, SERVICES, SharedImage, State, image_repo, image_var, short_digest,
 };
 use crate::shared::newer_text;
 use crate::sys::{self, env, real, within};
@@ -56,55 +53,6 @@ impl Report {
 }
 
 impl App {
-    /// CM-05: the checks of up, before any change of update --rebuild; only the
-    /// rebuild acts on containers and needs the name (WS-07)
-    fn update_rebuild_checks(&mut self, base: bool, images: bool) -> Result<String> {
-        self.project_name()?;
-        self.check_container_folder()?;
-        self.check_working_dir()?;
-        self.check_working_dir_host()?;
-        // a build folder below sbx-base/ is checked after the fetch, if there is one
-        self.resolve_images(if base { Mode::Prefetch } else { Mode::Build })?;
-        // IM-05: a malformed lock stops pm up, unless this run repairs it
-        if !images && let Some(n) = ImageLock::read(&self.root)?.bad.first() {
-            return Err(fail_hint(
-                format!("{}:{n}: malformed record", crate::images::LOCK_FILE),
-                format!("run '{} update --images'", prog()),
-            ));
-        }
-        let mode = self.stale_mode()?;
-        self.check_relative_worktrees()?;
-        self.check_proxy_timeout()?;
-        self.check_runtimes()?;
-        self.check_proxy_settings()?;
-        Ok(mode)
-    }
-
-    /// Before pm down of update --rebuild, sbx-base/ or a build folder below it
-    /// must hold a Dockerfile in the fetched snapshot, so that a missing one fails
-    /// with no change
-    fn check_new_build_folders(&self, new: &str) -> Result<()> {
-        let base = real(&self.base_dir());
-        for name in SERVICES {
-            // the caller's variable ignores build
-            if env(&image_var(name)).is_some() {
-                continue;
-            }
-            let Some(b) = self.get(name, "build") else {
-                continue;
-            };
-            let b = b.trim_end_matches('/');
-            let abs = real(&self.build_path(b));
-            if b.is_empty() || !within(&abs, &base) {
-                continue;
-            }
-            if !sys::is_file(format!("{new}{}/Dockerfile", &abs[base.len()..])) {
-                return Err(dockerfile_missing(b, name).into());
-            }
-        }
-        Ok(())
-    }
-
     /// Reads the installed sbx-base/ to compare with; a missing or unreadable one
     /// counts as none. UQ-06: warns about edited, missing, or extra files, which
     /// the swap drops; a shadow made now would record the edited file as its
@@ -402,17 +350,6 @@ impl App {
         }
     }
 
-    /// UP-10: the warning of update --rebuild
-    fn rebuild_warning(&mut self) {
-        self.ui.warn(
-            "rebuilding removes the containers and volumes; uncommitted work in them can be lost",
-            format!(
-                "to keep the containers, run '{} update' without --rebuild",
-                prog()
-            ),
-        );
-    }
-
     /// LF-03: applies the report: the base first, then the lock, with a status line
     /// for each, so that a failure of the second shows what was done
     fn update_apply(
@@ -445,41 +382,6 @@ impl App {
         Ok(())
     }
 
-    /// This program with a command of pm; the option --console goes along
-    fn own_command(&self, cmd: &str) -> Result<Command> {
-        let exe = std::env::current_exe()
-            .map_err(|_| fail("cannot find the program file of this command"))?;
-        let mut c = Command::new(exe);
-        c.args(["pm", cmd]);
-        if let Some(form) = &self.ui.console {
-            c.args(["--console", form]);
-        }
-        Ok(c)
-    }
-
-    /// UP-09 with the steps of CM-05 after pm down and the changes: build of the
-    /// services with a build key, pull of the others, up; the images of the
-    /// installed base and lock (UQ-10)
-    fn update_rebuild(&mut self) -> Result<()> {
-        self.manifest()?;
-        self.resolve_images(Mode::Build)?;
-        for i in &self.rt.images {
-            match i.step {
-                Step::Build => self.build_image(i, false)?,
-                // IM-17: only after a question; up pulls a missing one
-                _ if i.name == PROXY && self.is_shared() => {}
-                // it exists only here, or must not be pulled
-                _ if i.image.starts_with("localhost/") || i.pull == "never" => {}
-                _ => self.pull_image(&i.image)?,
-            }
-        }
-        let mut up = self.own_command("up")?;
-        if self.rt.allow_proxy_restart {
-            up.arg("--allow-proxy-restart");
-        }
-        sys::must(up)
-    }
-
     /// CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks once,
     /// and applies them. Nothing in the project changes before the answer
     pub fn update(&mut self, a: &UpdateArgs) -> Result<()> {
@@ -495,12 +397,6 @@ impl App {
             Some(self.base_source()?)
         } else {
             None
-        };
-        let mut rebuild = a.rebuild;
-        let mode = if rebuild {
-            self.update_rebuild_checks(base, images)?
-        } else {
-            String::new()
         };
         // CMD-33, UQ-07: no lifecycle command may run until the changes are done;
         // --dry-run writes nothing
@@ -530,17 +426,10 @@ impl App {
         }
         let folder = new.as_ref().map_or(self.base_dir(), Snapshot::dir);
         let mut stale = Vec::new();
-        if base || rebuild {
+        if base {
             stale = self.stale_shadows(&self.read_shadows()?, &folder)?;
         }
-        // ST-02: pm up would refuse the stale shadows after pm down has removed the
-        // containers, so this updates without a rebuild
-        let refused = rebuild && !stale.is_empty() && mode == "refuse";
-        rebuild &= !refused;
         if let Some(s) = &new {
-            if rebuild {
-                self.check_new_build_folders(&folder)?;
-            }
             self.report_base(&mut r, &s.manifest);
         }
         for n in &stale {
@@ -554,21 +443,14 @@ impl App {
         }
         self.ui.end();
         if r.new_base || r.new_lock || r.pull.is_some() {
-            // the warning of --rebuild says more than the effect of a later up
-            if !rebuild {
-                self.report_effect(&r, new.is_some().then_some(folder.as_str()));
-            }
+            self.report_effect(&r, new.is_some().then_some(folder.as_str()));
             if a.dry_run {
                 return Ok(());
             }
             if !a.yes && !sys::stdin_is_tty() {
                 // UQ-03: the scope of this run as options
                 let mut opts = String::new();
-                for (given, opt) in [
-                    (!images, " --base"),
-                    (!base, " --images"),
-                    (a.rebuild, " --rebuild"),
-                ] {
+                for (given, opt) in [(!images, " --base"), (!base, " --images")] {
                     opts += if given { opt } else { "" };
                 }
                 return Err(fail_hint(
@@ -576,48 +458,16 @@ impl App {
                     format!("run '{} update{opts} --yes' to apply the changes", prog()),
                 ));
             }
-            if rebuild {
-                self.rebuild_warning();
-            }
             // UQ-01: also an empty answer and the end of input change nothing
             if !a.yes && !self.ui.confirm("Apply? [y/N] ")? {
                 return Ok(());
             }
-        } else if rebuild {
-            self.rebuild_warning();
         }
         if a.dry_run {
             return Ok(());
         }
-        if rebuild {
-            self.rt.allow_proxy_restart = self.ask_before_down()?;
-            // TK-08: a wrong passphrase must not leave the sandbox down. up asks again, as
-            // the secrets are never kept
-            let c = self.check_credentials()?;
-            // the shared proxy keeps them while agents of other projects run
-            let stays = self.is_shared()
-                && !self.rt.allow_proxy_restart
-                && !self.shared_users()?.1.is_empty();
-            self.prepare_credentials(&self.proxy_owner(), &c, stays)?;
-            // CM-05: pm down takes the lock itself
-            self.release_lock();
-            if sys::run(self.own_command("down")?)? != 0 {
-                return Err(Error::Exit(1));
-            }
-            self.acquire_lock()?;
-        }
         self.update_apply(&r, new, check)?;
-        // pm up of --rebuild takes the lock itself
-        self.release_lock();
-        if refused {
-            // the messages of ST-02, against the base as it is now
-            return self.check_stale("refuse");
-        }
-        if rebuild {
-            self.update_rebuild()
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 }
 

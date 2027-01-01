@@ -149,11 +149,10 @@ EOF
   short_help sbxctr.sh | assert_output_is
 }
 
-@test "H-12 pm and dk are command rows with their aliases; --rebuild is not listed" {
+@test "H-12 pm and dk are command rows with their aliases" {
   run_help -h
   output_has_line "  pm             sandbox commands with podman (alias podman)"
   output_has_line "  dk             sandbox commands with docker (alias docker; not implemented)"
-  [[ "$output" != *--rebuild* ]]
 }
 
 @test "TL-01 -v and --version print '<PROG> version <VERSION>' to stdout" {
@@ -925,7 +924,7 @@ all_help_calls() {
 
 # One child bash runs every help call (a DEBUG trap in the test body would
 # slow each line); prints one line per violation, then "COUNT <n>"
-@test "H-01 H-03 H-04 H-11 every help call: stdout only, exit 0, at most 80 columns, no --rebuild" {
+@test "H-01 H-03 H-04 H-11 every help call: stdout only, exit 0, at most 80 columns" {
   local out
   out=$(SCRIPT=$SCRIPT CALLS=$(all_help_calls) ERRF=$TMP/help-stderr bash <<'CHILD'
 n=0
@@ -938,7 +937,6 @@ while IFS= read -r call; do
   [ ! -s "$ERRF" ] || echo "call '$call': stderr: $(cat "$ERRF")"
   [[ $stdout == "Usage: sbxctr.sh "* ]] ||
     echo "call '$call': stdout does not start with 'Usage: sbxctr.sh ': $stdout"
-  [[ $stdout != *rebuild* ]] || echo "call '$call': mentions rebuild"
   while IFS= read -r line; do
     # The two path lines of the config group help depend on $HOME and XDG
     [[ $line == "  user "* || $line == "  project "* ]] && continue

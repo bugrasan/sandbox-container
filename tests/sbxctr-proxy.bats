@@ -148,16 +148,6 @@ shown() {
   done
 }
 
-@test "update --rebuild finds a wrong host before it removes a container" {
-  "$SCRIPT" up
-  write_proj '[proxy]' 'allowed_hosts = ["https://a.org"]'
-  : >"$STUB_LOG"
-  run --separate-stderr "$SCRIPT" update --rebuild --yes
-  [ "$status" -eq 1 ]
-  [[ $stderr == *"host 'https://a.org' is a URL or has a path"* ]]
-  no_change
-}
-
 @test "a squid_file that never reads the allowed hosts gives a warning when there are some" {
   printf '# "/config/allowed-hosts"\nhttp_access allow all\n' >my.conf
   write_proj '[proxy]' 'squid_file = "my.conf"'

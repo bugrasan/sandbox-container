@@ -171,21 +171,6 @@ refused() {
   done
 }
 
-@test "TK-08 update --rebuild checks the secrets before it takes the sandbox down" {
-  "$SCRIPT" up
-  : >"$STUB_LOG"
-  STUB_AGE_FAIL=1 run -1 --separate-stderr "$SCRIPT" update --base --rebuild --yes
-  [[ $stderr == *"error: cannot decrypt $AGE"* ]]
-  no_change
-  seal '[other]' 'secret = "x"'
-  run -1 --separate-stderr "$SCRIPT" update --base --rebuild --yes
-  [[ $stderr == *"error: there is no credential for claude in $AGE"* ]]
-  no_change
-  seal '[claude]' 'secret = "a"'
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  assert_order "^age -d $AGE\$" '^podman stop .*demo.agent$' "^age -d $AGE\$" '^podman start demo.agent$'
-}
-
 @test "TK-08 credentials that do not arrive are an error, as Podman reports none" {
   "$SCRIPT" up
   "$SCRIPT" stop

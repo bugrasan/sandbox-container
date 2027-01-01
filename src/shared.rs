@@ -279,35 +279,6 @@ impl App {
         (!later && !old.projects.contains(&self.name)).then_some(NO_JOIN)
     }
 
-    /// Whether the up that follows a down has to make the shared proxy new while
-    /// others use it. Asks before the down, as the sandbox would stay away after a "no"
-    pub fn ask_before_down(&mut self) -> Result<bool> {
-        if !self.is_shared() {
-            return Ok(false);
-        }
-        let Some(old) = self.shared_proxy()? else {
-            return Ok(false);
-        };
-        let others = self.other_users(&old)?;
-        if others.is_empty() {
-            return Ok(false);
-        }
-        let wanted = self.isolation(PROXY)?;
-        let why = match old.isolation == wanted {
-            false => OTHER_ISOLATION,
-            true if !wanted.joins_while_running() => NO_JOIN,
-            true => return Ok(false),
-        };
-        if sys::stdin_is_tty() && self.ask_interruption(&must_be_new(why), &others)? {
-            return Ok(true);
-        }
-        Err(interrupts(
-            why,
-            &others,
-            "run the command in a terminal and answer with yes, or when the other agents have stopped".into(),
-        ))
-    }
-
     /// Names the projects whose agents lose their connections to the shared proxy
     pub fn say_interrupted(&mut self, others: &[String]) {
         let text = format!("for a short time, those of {}", others.join(", "));

@@ -253,21 +253,6 @@ running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
   running shop.agent
 }
 
-@test "update --rebuild asks before it takes the sandbox down" {
-  both
-  "$SCRIPT" up
-  second
-  "$SCRIPT" up --allow-proxy-restart
-  : >"$STUB_LOG"
-  run -1 --separate-stderr "$SCRIPT" update --images --rebuild --yes
-  [[ $stderr == *'error: the shared proxy must be made new'*': demo'* ]] || { echo "$stderr" >&2; return 1; }
-  no_change
-  # a missing runtime is found before, too
-  STUB_NO_RUNTIME=runsc run -1 --separate-stderr "$SCRIPT" update --images --rebuild --yes
-  [[ $stderr == *'podman does not find runsc'* ]] || { echo "$stderr" >&2; return 1; }
-  no_change
-}
-
 @test "another isolation of the shared proxy does not wait behind a warning" {
   "$SCRIPT" up
   second

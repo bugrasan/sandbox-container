@@ -234,11 +234,11 @@ bash_names() {
   [ ! -e "$XDG_DATA_HOME" ]
 }
 
-@test "CO-02 generated code names no removed command and no --rebuild" {
+@test "CO-02 generated code names no removed command" {
   local w
   gen_completion
   for w in "$BASH_COMP" "$ZSH_COMP"; do
-    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|rebuild|sbxctr\.sh (sh|zsh)\b' "$w"
+    run grep -nE 'sh-file|zsh-file|user-config|[ (]uc[ )]|[ (]mark[ )]|sbxctr\.sh (sh|zsh)\b' "$w"
     [ "$status" -eq 1 ] || { echo "$output" >&2; return 1; }
   done
 }
@@ -567,7 +567,7 @@ bash_names() {
   [ "$output" = kind=dirs ]
 }
 
-@test "CO-07 OUT-04 UQ-04 update offers its options, never --rebuild; --yes and --dry-run hide each other" {
+@test "CO-07 OUT-04 UQ-04 update offers its options; --yes and --dry-run hide each other" {
   gen_completion
   check_line "update " --base --images --dry-run --yes --console --help
   check_line "update --dry-run " --base --images --console --help
@@ -576,7 +576,6 @@ bash_names() {
   check_line "update --base " --images --dry-run --yes --console --help
   check_line "update --images " --base --dry-run --yes --console --help
   check_line "update --" --base --images --dry-run --yes --console --help
-  check_line "update --re"
   check_line "update -" --base --images --dry-run --yes --console --help
   check_line "update --console " auto tty plain
   check_line "update --console plain " --base --images --dry-run --yes --help

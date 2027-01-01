@@ -522,11 +522,6 @@ IMAGE=ghcr.io/bugrasan/sbx-proxy:2
   run -0 "$SCRIPT" update --images --yes
   [[ $output == *"proxy Pulled $IMAGE"* ]]
   log_has "podman pull -- $IMAGE"
-  # also --rebuild asks before it pulls: here, nothing has checked the image
-  export STUB_DIGEST_SALT=newer
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  log_lacks "podman pull -- $IMAGE"
   STUB_RESOLVE_ERR='no route' run -1 "$SCRIPT" update --images
   [[ $output == *'cannot check the images: no route; nothing was changed'* ]]
 }
@@ -577,21 +572,6 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(asked)" = 2 ]
   "$SCRIPT" down
   [ ! -e "$STUB_LOG.ctr/vol.$VOLUME_NAME" ]
-}
-
-@test "update --rebuild asks for the secret only when the shared proxy ends with the project" {
-  credentials
-  "$SCRIPT" up
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  # before down, and in up
-  [ "$(asked)" = 2 ]
-  second
-  "$SCRIPT" up
-  : >"$STUB_LOG"
-  run -0 "$SCRIPT" update --base --rebuild --yes
-  [ "$(asked)" = 0 ]
-  run ! grep -E "^podman (create|stop|start|restart|rm) .*$SHARED( |\$)" "$STUB_LOG"
 }
 
 @test "a new secret reaches the shared proxy without an interruption" {

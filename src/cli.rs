@@ -302,8 +302,6 @@ pub struct UpdateArgs {
     pub dry_run: bool,
     #[arg(long, short = 'y', help = "apply the changes without the question")]
     pub yes: bool,
-    #[arg(long, hide = true)]
-    pub rebuild: bool,
     #[command(flatten)]
     common: Common,
 }
@@ -513,7 +511,7 @@ pub struct DownArgs {
 fn exclusive(display: &str) -> &'static [(&'static str, &'static str)] {
     match display {
         "init" => &[("here", "dir"), ("here", "code-dir"), ("code-dir", "dir")],
-        "update" => &[("rebuild", "dry-run"), ("yes", "dry-run")],
+        "update" => &[("yes", "dry-run")],
         "install" => &[("completion", "no-completion")],
         "cred install" => &[("contrib", "all")],
         "config show" | "config path" | "config validate" => &[("user", "project")],

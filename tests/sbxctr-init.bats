@@ -187,12 +187,6 @@ opt_line() {
   [ ! -e "$SBXCTR_CODE_DIR" ]
 }
 
-@test "H-04 no help text mentions the hidden --rebuild" {
-  cd "$TMP"
-  run "$SCRIPT" init -h
-  [[ "$output" != *--rebuild* ]]
-}
-
 @test "V7-14 OUT-08 Git older than 2.48 is an Outdated line right after the label lines, with its hint" {
   fake_git_version 2.47.3
   run_init --name demo --repo "$REPO"
