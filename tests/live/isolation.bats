@@ -42,6 +42,8 @@ setup_file() {
   podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
   # the copy for the IDs can take longer than one test may
   podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$AGENT_IMAGE" true
+  export SSH_IMAGE=localhost/$ID-ssh:test
+  [ -n "$(exempt microvm)" ] || build_ssh_image
   # the rules of the image, but Squid does not wait 15 s at its end
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
   sed 's/^shutdown_lifetime .*/shutdown_lifetime 2 seconds/' "$BATS_FILE_TMPDIR/image.conf" >"$BATS_FILE_TMPDIR/squid.conf"
@@ -56,6 +58,7 @@ setup_file() {
 teardown_file() {
   [ -n "${ID-}" ] || return 0
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
+  podman rmi "$SSH_IMAGE" >/dev/null 2>&1 || true
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
@@ -83,7 +86,6 @@ teardown() {
   podman rm -f -t 0 "$A.agent" "$B.agent" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
   podman volume rm "$SHARED.credentials" "$SHARED.credentials-vm" >/dev/null 2>&1 || true
   podman network rm "$A.agent" "$B.agent" "$SHARED" >/dev/null 2>&1 || true
-  [ -z "${SSH_IMAGE-}" ] || podman rmi "$SSH_IMAGE" >/dev/null 2>&1 || true
   chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
@@ -274,8 +276,7 @@ closed_walls() {
 
 # An agent image with sshd as issue #131 describes it, small, from that of Debian. It has
 # no host key and no group tty, and nothing in it starts sshd
-ssh_image() {
-  SSH_IMAGE=localhost/$ID-ssh:test
+build_ssh_image() {
   podman build -q -t "$SSH_IMAGE" - >/dev/null <<'EOF'
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server git curl ca-certificates \
@@ -285,8 +286,11 @@ ENV PATH=/opt/own:/usr/local/bin:/usr/bin:/bin QUOTED="a \"b\" \\ c"
 LABEL sbxctr.sshd=1
 USER vscode
 EOF
-  sed -i "s|^image = .*sbx-agent.*|image = \"$SSH_IMAGE\"|" "$T/xdg/sbxctr/config.toml"
+  podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$SSH_IMAGE" true
 }
+
+# The agents of this test use it
+ssh_image() { sed -i "s|^image = .*sbx-agent.*|image = \"$SSH_IMAGE\"|" "$T/xdg/sbxctr/config.toml"; }
 
 # terminal <project> <line> <text>: types a line after attach, waits for the text, and
 # leaves with Ctrl-P Ctrl-Q; fails when the text does not come
@@ -416,16 +420,6 @@ PY
   # a terminal with its size
   run -5 script -qec "cd \"$T/$A\" && stty rows 40 cols 133 && '$SBXCTR' exec sh -c 'stty size; test -t 0 && echo terminal; exit 5'" /dev/null </dev/null
   [[ $output == *'40 133'*terminal* ]] || { echo "$output" >&2; return 1; }
-
-  # a stop keeps the host key, and nothing of it is on the host
-  local key=$T/$A/sbx-local/.ssh
-  [ "$(stat -c %a "$key" "$key/id_ed25519" | paste -sd' ')" = '700 600' ]
-  cp "$key/known_hosts" "$T/first"
-  sbx "$A" stop
-  sbx "$A" start
-  vm true </dev/null
-  cmp "$key/known_hosts" "$T/first"
-  [ "$(find "$key" -type f -printf '%f\n' | sort | paste -sd' ')" = 'id_ed25519 id_ed25519.pub known_hosts' ]
 }
 
 @test "AD-110 only the login key of the project opens an agent, and each has its own host key" {
@@ -447,6 +441,14 @@ PY
   run sbx "$A" exec bash -c ": <'/dev/tcp/$address/2222'" </dev/null
   [ "$status" -ne 0 ]
   run ! timeout 4 bash -c ": <'/dev/tcp/$address/2222'"
+  # a stop keeps the host key, and nothing of it is on the host
+  [ "$(stat -c %a "$a" "$a/id_ed25519" | paste -sd' ')" = '700 600' ]
+  cp "$a/known_hosts" "$T/first"
+  sbx "$A" stop
+  sbx "$A" start
+  sbx "$A" exec true </dev/null
+  cmp "$a/known_hosts" "$T/first"
+  [ "$(find "$a" -type f -printf '%f\n' | sort | paste -sd' ')" = 'id_ed25519 id_ed25519.pub known_hosts' ]
   # a container with another isolation never starts sshd
   sed -i 's/^isolation = "microvm"/isolation = "container"/' "$T/xdg/sbxctr/config.toml"
   sbx "$A" up
