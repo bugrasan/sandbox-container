@@ -81,7 +81,7 @@ KEY_TABLE=(
   'git_app_name|SBXCTR_GIT_APP_NAME|user,project|agent||git author name when git_author is app'
   'git_app_email|SBXCTR_GIT_APP_EMAIL|user,project|agent||git author email when git_author is app'
   'base_image|SBXCTR_BASE_IMAGE|user,project|agent||base image for building the agent (empty: the Dockerfile default)'
-  'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:1|image name of the service (Compose image)'
+  'image|SBX_AGENT_IMAGE|user,project|agent|ghcr.io/bugrasan/sbx-agent:2|image name of the service (Compose image)'
   'image|SBX_PROXY_IMAGE|user,project|proxy|ghcr.io/bugrasan/sbx-proxy:2|image name of the service (Compose image)'
   'build|SBXCTR_AGENT_BUILD|user,project|agent||folder with a Dockerfile; set, the service is built (Compose build)'
   'build|SBXCTR_PROXY_BUILD|user,project|proxy||folder with a Dockerfile; set, the service is built (Compose build)'

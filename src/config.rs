@@ -206,7 +206,7 @@ pub const KEYS: &[Key] = {
             "image",
             Both,
             "agent",
-            "ghcr.io/bugrasan/sbx-agent:1",
+            "ghcr.io/bugrasan/sbx-agent:2",
             IMAGE,
         ),
         key(

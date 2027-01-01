@@ -18,7 +18,7 @@ setup_file() {
   mkdir -p "$t/src"
   cp -a "$REPO_ROOT/images" "$t/images"
   cp -a "$REPO_ROOT/sbx-base" "$t/sbx-base"
-  sed 's|/sbx-proxy:[0-9]*"|/sbx-proxy:1"|' "$REPO_ROOT/src/config.rs" >"$t/src/config.rs"
+  sed 's#/sbx-\(agent\|proxy\):[0-9]*"#/sbx-\1:1"#' "$REPO_ROOT/src/config.rs" >"$t/src/config.rs"
   # fixed start versions, so a release of an image never changes these tests
   printf '1.0.0\n' | tee "$t"/images/{agent,proxy,broker}/VERSION >/dev/null
   echo readme >"$t/README.md"
@@ -187,15 +187,14 @@ assert_errors() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "RL-05 RL-09 a gh-token-client change needs agent and broker bumps" {
+@test "RL-05 RL-09 a change of an image needs a bump of this image only" {
   touch_image broker gh-token-client
-  set_version broker 1.0.1
   commit_all
   checks
   [ "$status" -eq 1 ]
   assert_errors 1
-  grep '^error: ' <<<"$output" | grep -q agent
-  set_version agent 1.0.1
+  grep '^error: ' <<<"$output" | grep -q broker
+  set_version broker 1.0.1
   commit_all
   checks
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }

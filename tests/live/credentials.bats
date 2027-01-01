@@ -5,7 +5,7 @@
 # age uses a throwaway key. Not part of `bats tests`; run:
 #   bats tests/live/credentials.bats
 # SBX_PROXY_IMAGE: image to test, default a build of images/proxy/Dockerfile
-# SBX_AGENT_IMAGE: image to test, default the published one
+# SBX_AGENT_IMAGE: image to test, default a build of images/agent/Dockerfile
 # shellcheck disable=SC2016
 
 bats_require_minimum_version 1.5.0
@@ -16,7 +16,7 @@ API=api.anthropic.com
 setup_file() {
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC NAME=sbxcred$$ SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr
-  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}
+  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-localhost/$NAME-agent:test}
   export PROXY_IMAGE=localhost/$NAME:test CERTS=$BATS_FILE_TMPDIR/certs
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   mkdir "$BATS_FILE_TMPDIR/bin" "$CERTS"
@@ -24,6 +24,8 @@ setup_file() {
   # age of the host, with a line per call
   printf '#!/bin/sh\necho "$1" >>"$AGE_LOG"\nexec "%s" "$@"\n' "$(command -v age)" >"$BATS_FILE_TMPDIR/bin/age"
   chmod +x "$BATS_FILE_TMPDIR/bin/age"
+  [ -n "${SBX_AGENT_IMAGE:-}" ] ||
+    podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
   local i
   for i in "$AGENT_IMAGE" "$STUB_IMAGE"; do
     podman image exists "$i" || podman pull -q "$i" || { sleep 10; podman pull -q "$i"; }
@@ -66,6 +68,7 @@ setup_file() {
 
 teardown_file() {
   podman rmi "$PROXY_IMAGE" "$PROXY_IMAGE-base" >/dev/null || true
+  [ -n "${SBX_AGENT_IMAGE:-}" ] || podman rmi "$AGENT_IMAGE" >/dev/null || true
   # sbx-base/ is read-only, which would keep bats from removing it
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }

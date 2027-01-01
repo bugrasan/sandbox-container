@@ -19,20 +19,22 @@ setup_file() {
   export SRC NAME=sbxgit$$ SBXCTR=${SBXCTR_BIN:-$SRC/target/release/sbxctr}
   export XDG_CONFIG_HOME=$SBX_REMOTE_CONFIG URL=https://github.com/$SBX_TEST_GIT_REPO.git
   podman build -q -t "localhost/$NAME:test" -f "$SRC/images/proxy/Dockerfile" "$SRC"
+  podman build -q -t "localhost/$NAME-agent:test" -f "$SRC/images/agent/Dockerfile" "$SRC"
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
   "$SBXCTR" init --here --name "$NAME" --base-repo "$SRC" \
     --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
-  sed -i.bak "s|^\[proxy\]\$|&\nimage = \"localhost/$NAME:test\"|" sbxctr.toml
+  sed -i.bak -e "s|^\[proxy\]\$|&\nimage = \"localhost/$NAME:test\"|" \
+    -e "s|^\[agent\]\$|&\nimage = \"localhost/$NAME-agent:test\"|" sbxctr.toml
   "$SBXCTR" cred enable github-git
   "$SBXCTR" up
 }
 
 teardown_file() {
   cd "$BATS_FILE_TMPDIR/project" && "$SBXCTR" down --now
-  podman rmi "localhost/$NAME:test" >/dev/null || true
+  podman rmi "localhost/$NAME:test" "localhost/$NAME-agent:test" >/dev/null || true
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
