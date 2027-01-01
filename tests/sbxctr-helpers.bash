@@ -652,6 +652,8 @@ mkdir -p "$ctr/c"
 stub_hold() {
   local i
   [[ " ${STUB_HOLD-} " == *" $1 "* ]] || return 0
+  # bash forgets a Ctrl-C that comes while a sleep ends by itself
+  trap 'trap - INT; kill -INT $$' INT
   echo "$1 $$" >"${STUB_LOG%/*}/held"
   for ((i = 0; i < 600; i++)); do
     [ ! -e "${STUB_LOG%/*}/release" ] || return 0
