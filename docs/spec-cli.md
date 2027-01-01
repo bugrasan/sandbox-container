@@ -573,17 +573,19 @@ The CA of the proxy (AD-98); it belongs to the host user, so the command needs n
 
 The logins of the user for the proxy (AD-102). No message, argument, variable, or plain file ever holds a secret. The group has the alias `credential`.
 
-- TK-01 The enabled credentials are the files `*.toml` in `folder` of `[proxy.credentials]`, by default `credentials.enabled/` next to the user config, or `sbx-local/credentials/` of a project with its own proxy (SP-12 of `docs/spec-layout-v2.md`); other files do not count. Without one there is no question, no volume, and no variable
+- TK-01 The enabled credentials are the files `*.toml` in `folder` of `[proxy.credentials]`, by default `credentials.enabled/` next to the user config, or `sbx-local/credentials/` of a project with its own proxy (SP-12 of `docs/spec-layout-v2.md`); other files do not count. Without one that has a login there is no question, no volume, and no variable, and `age` is not needed
 - TK-02 `up`, `start`, `proxy-restart`, `update`, and `config validate` check before any change: the keys, each enabled file (TK-03), `age`, `age-plugin-yubikey` when `age_identity` needs it, and that `age_file` and `age_identity` exist. A path in a folder of the agent is refused before it is read, also a credential file or its script, and also behind a symlink. A relative path in a variable starts at the folder where the command was called. `doctor` lists `age` as required when a credential is enabled
 - TK-03 A credential file is `<name>.toml`; `<name>` has the characters of a project name
   - `format = 1` is required; a higher number is an error that asks for a newer `sbxctr`, before any other part is read
+  - it has either `[inject]` or `[allow]`; both, or none of them, is an error
   - `[inject]` has `hosts`, `header`, and `format`; `user`, `provision`, and `[env]` are optional; any other key is an error with file and line
-  - `hosts` is a list of exact names; `header` is `Authorization` or `X-Api-Key`; `format` contains `{secret}` or `{basic}`, and no `"` or `\`
-  - two enabled files with the same host or variable, and a variable that `sbxctr` sets itself, are errors
+  - `[allow]` has only `hosts`, which are open without a login (AD-104); these can have a leading dot, for all subdomains. `user`, `provision`, and `[env]` are errors next to it
+  - `hosts` of `[inject]` is a list of exact names; `header` is `Authorization` or `X-Api-Key`; `format` contains `{secret}` or `{basic}`, and no `"` or `\`
+  - two enabled files with a login for the same host, or with the same variable, and a variable that `sbxctr` sets itself, are errors
 - TK-04 `sbxctr` prints `Decrypting <file>` and runs `age -d` before it changes a container; after each start of the proxy, and before the agent starts, it sends the archive through a pipe to `podman volume import`; the line is `<volume>  Loaded  <credentials>`
 - TK-05 The volume `<name>.proxy.credentials`, or `sbxctr.shared.proxy.credentials` (SP-11 of `docs/spec-layout-v2.md`), is in memory, has the label of the project, and is mounted only in the proxy, read-only; a volume of this name with other settings is refused. `down` removes it, that of the shared proxy with the last project
 - TK-06 `age` runs only when the proxy does not have the credentials of this age file and these files: the volume holds a hash of both, which goes with the credentials
-- TK-07 A restart of the proxy keeps the credentials; after `stop`, a reboot, or `proxy-restart` they are sent again. `start` ends with an error when the proxy was made for other hosts, with the hint to run `up`; the label `sbxctr.credentials` has a hash of them
+- TK-07 A restart of the proxy keeps the credentials; after `stop`, a reboot, or `proxy-restart` they are sent again. `start` ends with an error when the proxy was made for other hosts, with the hint to run `up`; the label `sbxctr.credentials` has a hash of them, also of those without a login
 - TK-08 A failure of `age`, or a missing or invalid secret, ends the command with exit 1 before any container changes, so a running agent keeps its credentials; `update --rebuild` runs `age` for this before `down`, and its `up` asks again. Credentials that do not arrive end it before the agent starts; the proxy then refuses their hosts
 - TK-09 A missing or invalid secret, or an invalid file, is an error that names the credential or the line, never the content
 - TK-10 `up` and `proxy-restart` refuse a proxy image or a `squid_file` that does not read `/config/credential-hosts`, before any container changes
@@ -594,7 +596,10 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
 - TK-13 For a credential with `{basic}`, `cred set` first asks for the user; an empty answer takes the one of the credential file
 - TK-14 An input of several lines is refused, a long line is not cut, and no error of `cred` quotes an argument that is no known name, as it can be the secret; INT and TERM end `age` at once, and the terminal shows input again
 - TK-15 `cred enable` and `cred disable` add and remove a link from `folder` to `credentials.available/`, and nothing else; `enable` refuses a file that TK-03 refuses, also together with the enabled ones, and `disable` refuses to remove a file that is no link
-- TK-16 `cred list` prints one line per file of both folders: `<name>  Enabled` or `Disabled`, with the hosts; a wrong file is a warning. `--check` decrypts `age_file` and adds `stored` or `not stored`
+  - `enable` shows the hosts: `<name>  Enabled  opens <hosts>`, after `for this project; ` with a proxy of its own
+- TK-16 `cred list` prints one line per file of both folders: `<name>  Enabled` or `Disabled`, with the hosts; a wrong file is a warning. `--check` decrypts `age_file` and adds `stored` or `not stored`; a file without a login shows `no login`
+- TK-17 The agent reaches the hosts of `allowed_hosts` or `allowed_hosts_file`, and those of all enabled files, and no others (AD-104). `up` and `proxy-restart` compute them each time; no config file changes. A host with and without a login gets the login
+- TK-18 `cred set` and `cred provision <name>` refuse a file without a login
 
 ## IN – `init`
 

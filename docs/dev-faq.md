@@ -281,9 +281,9 @@ Statements marked "unverified" or "untested" have not been run.
 - It runs the program that `SBXCTR_BIN` names, by default the binary of the bats suite (`target/bats/sbxctr`)
 - Run it with `bats --jobs 4 tests/live` as a normal user, not as root; a missing or unsupported Podman (`PODMAN_MIN` in `src/images.rs`) or a missing image fails the run; only a test that is exempt on macOS is skipped there
 - All tests of `keep` are there, and those of the life cycle (`lifecycle.bats`, AD-97) and of the proxy image (`proxy-image.bats`, AD-95, and `squid-conf.bats`, AD-99): these two build the image, or test the one that `SBX_PROXY_IMAGE` names, and need `curl`, `openssl`, `python3`, and network for the images
-- `shared-proxy.bats` (AD-103) uses two projects with one proxy, the published agent image, and the internet; each test has a config folder and a proxy name of its own (`SBX_TEST_SHARED`, only in a build with `test-hooks`), so yours stays as it is
-- `ca.bats` (AD-98) checks the CA of `config ca` with the published agent image and a build of the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
-- `credentials.bats` (AD-102) runs `up` with the files of `credentials-config/`, `age` with a throwaway key, and `claude` of the published agent image against a stub that plays `api.anthropic.com`; it needs `age`, `jq`, and `openssl`
+- `shared-proxy.bats` (AD-103) uses two projects with one proxy, a build of the agent image, and the internet; each test has a config folder and a proxy name of its own (`SBX_TEST_SHARED`, only in a build with `test-hooks`), so yours stays as it is
+- `ca.bats` (AD-98) checks the CA of `config ca` with builds of the agent and the proxy image, or those that `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` name; it needs `openssl` and network for the images, also for one of Red Hat
+- `credentials.bats` (AD-102) runs `up` with the files of `credentials-config/`, `age` with a throwaway key, and `claude`, `git`, and `gh` of a build of the agent image against a stub that plays their hosts; it needs `age`, `jq`, and `openssl`
 - `tests/remote/` has the tests with a real login, which nothing runs by itself: `gh workflow run gh-test.yaml --ref <branch> -f pr=<n> -f cells=unit -f credential=true` (`docs/spec-gh-test.md`, G7)
 - Only the proxy image: `bats tests/live/proxy-image.bats`; `bats tests/proxy-image.bats` tests its token helper without a container
 - `/gh-test podman` runs it on the Podman cells
@@ -357,9 +357,9 @@ Statements marked "unverified" or "untested" have not been run.
 **How do I bump an image version?**
 - Each image has its own semantic version in `images/<image>/VERSION`, starting at `1.0.0` (AD-57)
 - Any change to the files of an image needs a higher `VERSION` in the same PR; `.github/scripts/image-checks.sh` fails the `images.yaml` checks otherwise (RL-07)
-- The files of an image are `images/<image>/**`; `images/broker/gh-token-client` also goes into the agent image, so a change to it bumps both `agent` and `broker` (RL-05, RL-09)
+- The files of an image are `images/<image>/**` (RL-05)
 - A patch or minor bump needs nothing else: CI publishes `:X.Y.Z`, `:X.Y`, `:X`, and a dated tag, and projects on `:X` get it at their next pull
-- A major bump also changes the major in the default of `sbx-base/compose.yaml` or `sbx-base/compose.broker.yaml`, for example `ghcr.io/bugrasan/sbx-agent:2`; the check fails when the two differ, and projects get the new major with the next base snapshot
+- A major bump also changes the major in the default in `src/config.rs`, for example `ghcr.io/bugrasan/sbx-agent:2`; the check fails when the two differ. CI publishes the new major only after the merge, so tests must build the image until then
 - Check a range locally: `.github/scripts/image-checks.sh <base sha> <head sha>`
 - Images are published from `main` and from `feat/rust-port`; an image that changes on `feat/rust-port` gets a new major version, else it is built but not published, because `main` owns the tags of its major (AD-96)
 - A newly published image stays private until the owner sets it to public in the package settings on GHCR, after its first CI run; GHCR package visibility is set by the owner, not by CI

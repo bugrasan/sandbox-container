@@ -1,8 +1,8 @@
 Usage: {prog} cred <command> [options]          alias: credential
 
 Give the agent logins without their secrets: the proxy puts them into its
-requests. A credential file says which hosts get which login; the secrets are
-in an encrypted age file.
+requests. An enabled credential file opens its hosts, most with a login; the
+secrets are in an encrypted age file.
 
 Files, next to {user_config}:
   credentials.available/  all credential files

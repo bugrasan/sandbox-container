@@ -1764,6 +1764,8 @@ Consequences:
 
 ## AD-99 – the proxy image holds the Squid rules and the default hosts
 
+Changed by [AD-104](#ad-104--an-enabled-credential-file-opens-its-hosts-and-nothing-else-is-open): there are no default hosts any more.
+
 Context:
 - To allow one more host, a user had to copy `sbx-base/squid.conf` and edit Squid rules
 - The new `squid.conf` depends on the scripts of the image (AD-95), and a file that is fetched on its own can be of another version
@@ -1840,6 +1842,8 @@ Consequences:
 
 ## AD-102 – the proxy gets the credentials of the user, and files say where they go
 
+Changed by [AD-104](#ad-104--an-enabled-credential-file-opens-its-hosts-and-nothing-else-is-open): an enabled file also opens its hosts.
+
 Context:
 - The proxy image can add a login to a request (AD-95), but nothing gave it one
 - Which host needs which header differs per provider and per tool: GitHub takes `Basic` for `git` and `Bearer` for its API
@@ -1915,3 +1919,39 @@ Consequences:
 - They also share its speed, and its log, which only you can read
 - The limit of TD-26 affects all projects together
 - `tests/live/shared-proxy.bats` checks this with real containers; only a build with `test-hooks` can use another name for the proxy, so that a test never touches yours
+
+## AD-104 – an enabled credential file opens its hosts, and nothing else is open
+
+Context:
+- The proxy image had about 20 default hosts, and a credential file could not allow one (AD-102). A list of the user replaced the default as a whole
+- `gh` sends the files of a release to `uploads.github.com`, which was not in the default list: one more host meant a copy of all others
+- With 20 credentials of two hosts each, a user would keep 40 hosts in the config by hand. An enabled credential whose host is blocked has no use
+- A disabled credential left its hosts open
+
+Decision of the user (2027-01-01):
+- No host is open by default. The list in the proxy image is empty (2.4.0), so a mount that misses its place blocks everything. `sbxctr` always mounts its own list, also an empty one: an older image in `IMAGES.lock` still has the old default
+- An enabled credential file opens its hosts, and a disabled one closes them with the next `up`; its secret stays in the `age` file
+- The open hosts are `allowed_hosts`, or `allowed_hosts_file`, together with the hosts of the enabled files. `sbxctr` computes them each time and writes them into no config file, so nobody has to remove them there
+- A file with `[allow]` instead of `[inject]` opens hosts without a login: for downloads, npm, or VS Code. Such a file is named `<name>-no-cred` by custom; it can have domains with all their subdomains, and needs no `age`
+- Each file has exactly one of the two sections. Else a login that lost its section would open its hosts without one and without a message
+- The same host with and without a login is no conflict: it gets the login
+- `cred enable` shows the hosts that the file opens
+
+The first files:
+- `github-git` and `github-api` have a secret each, so that both can be tokens with different rights. `git` needs `Basic` with the user `x-access-token`, the API `Bearer`
+- `github-no-cred` has the hosts of downloads. GitHub answers with a link to them that is signed already; with the login, the token would go to two more hosts, and a storage server can refuse a request that has both
+- `claude-api-key` has a script: Claude Code asks whether to use `ANTHROPIC_API_KEY` and suggests no, until `~/.claude.json` has the last 20 characters of the key in `customApiKeyResponses.approved` (tested with 2.1.358)
+- No file for Copilot: the proxy removes its login (AD-102). No file for the logs and artifacts of GitHub Actions: they are on changing hosts below `.blob.core.windows.net`, which would open the storage of everybody at Azure
+- The agent image 2.0.0 has no client of the former broker, no wrapper for `gh`, and no credential helper of the system any more, and no `socat`
+
+Rejected:
+- A second list of hosts inside of a file with a login: one file would then do two things, and npm or VS Code would still need another way
+- Default hosts that a disabled credential blocks: a list of blocked hosts that overrides `allowed_hosts` is hard to follow
+
+Consequences:
+- Replaces the default hosts of AD-99, and of AD-102 the rule that a credential file never allows a host
+- A new sandbox reaches nothing until you enable a file or set `allowed_hosts`; the files of `config gen` show hosts of common tools as a comment
+- A credential file of somebody else can open a host and send it your secret. `cred enable` is the barrier: read the file before, and the hosts that it shows
+- `gh release download` needs two files, `github-api` and `github-no-cred`
+- `sbxctr test` skips the checks of an open host (AT-01, AT-16) when `api.github.com` is not open
+- A disabled credential works until the next `up`; that `cred disable` applies it at once comes with the next change
