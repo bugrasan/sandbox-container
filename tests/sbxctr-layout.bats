@@ -895,7 +895,6 @@ hint: install a newer sbxctr" ] ||
 }
 
 @test "MF-06 AD-94 semantic versions compare part by part, also with the tags until v8" {
-  ! is_script || skip "only the binary: the Bash script has whole numbers"
   set_version 10.2.0
   local v
   for v in v8 10.1.9; do
@@ -1590,7 +1589,6 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 }
 
 @test "WS-04 the agent can name a repo, so the hint to paste quotes the name" {
-  ! is_script || skip "only the binary: the Bash script prints the name as it is"
   git_at_least 2.48 || skip "needs a host Git 2.48 or later"
   make_workspace_repo "$WS/x;id" https://example.com/x.git t t@t
   git -C "$WS/x;id" config --unset worktree.useRelativePaths
@@ -1604,7 +1602,6 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
 }
 
 @test "WS-04 the name of a repo cannot send escape sequences to the terminal" {
-  ! is_script || skip "only the binary: the Bash script prints the name as it is"
   local name=$'x\e]0;t\a'
   make_workspace_repo "$WS/$name" https://example.com/x.git t t@t
   git -C "$WS/$name" config --unset worktree.useRelativePaths
@@ -1807,28 +1804,6 @@ STUB
     grep -Eq "^touch (-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
     grep -Eq "^rm (-f )?(-- )?${wd:-/workspaces}/\.acceptance-" "$TMP/agent.log"
     [ -z "$(find "$WS" -name '.acceptance-*')" ]
-  done
-}
-
-@test "CM-10 doctor requires sha256sum and jq" {
-  script_only 'jq and sha256sum'
-  stub_tool git 'git version 2.53.0'
-  local t
-  for t in sha256sum jq; do
-    (hide_command "$t"; run "$SCRIPT" doctor; echo "$status" >"$TMP/rc"; printf '%s\n' "$output" >"$TMP/out")
-    [ "$(cat "$TMP/rc")" -eq 1 ] || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
-    grep -Eq "^$t Missing( |\$)" "$TMP/out" || { echo "$t: $(cat "$TMP/out")" >&2; return 1; }
-  done
-}
-
-@test "CM-10 OUT-10 doctor lists sha256sum and jq as OK" {
-  script_only 'jq and sha256sum'
-  stub_tool git 'git version 2.53.0'
-  run "$SCRIPT" doctor
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  local t
-  for t in sha256sum jq; do
-    grep -Eq "^$t OK( |\$)" <<<"$output" || { echo "$t: $output" >&2; return 1; }
   done
 }
 
@@ -2037,15 +2012,10 @@ EOF
   sbx -v
   [ "$status" -eq 0 ]
   [ -n "$REPO_VERSION" ]
-  if is_script; then
-    [ "$output" = "sbxctr.sh version $REPO_VERSION" ]
-  else
-    [[ $output =~ ^"sbxctr.sh version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
-  fi
+  [[ $output =~ ^"sbxctr.sh version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
 }
 
 @test "AD-94 the default base_ref of a semantic version is the version without a v" {
-  ! is_script || skip "only the binary: the Bash script has whole numbers"
   set_version 10.0.0
   sbx config keys
   [ "$status" -eq 0 ]
@@ -2407,42 +2377,6 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
   done
 }
 
-# Prints the calls of stdin that have fewer words than their function needs
-CALL_WORDS=$(cat <<'EOF3'
-import re, shlex, sys
-need = {'warn': 2, 'check_warn': 3, 'st_line': 5, 'override_failed': 2,
-        'mount_problem': 2, 'conf_warn': 3}
-for line in sys.stdin:
-    call = line.strip(' ;|{(\n')
-    # a command substitution counts as one plain word
-    while re.search(r'\$\([^()]*\)', call):
-        call = re.sub(r'\$\([^()]*\)', 'X', call)
-    lex = shlex.shlex(call, posix=True, punctuation_chars=';|&(){}')
-    lex.whitespace_split, lex.commenters = True, ''
-    name, n = lex.get_token(), 0
-    if name not in need:
-        continue
-    while (word := lex.get_token()) is not None and word[:1] not in (';', '|', '&', '}', ')'):
-        n += 1
-    if n < need[name]:
-        print(n, line.strip())
-EOF3
-)
-
-@test "HN-01 OUT-08 static: every warning and every ! or ✘ line passes a hint" {
-  script_only 'its text'
-  # joins continued lines, then looks at the words of each call; the failed
-  # steps of init print their hint themselves, on stderr
-  local calls bad
-  calls=$(sed -E '/^(init_fail|init_stop)\(\) \{/,/^\}/d; /^ *#/d' "$SCRIPT" |
-    sed -e ':a' -e '/\\$/N; s/\\\n */ /; ta' |
-    grep -vE '(^| )warn( \| err)?( \]|\))' |
-    grep -oE '(^|[ ;|{(])(warn|check_warn|st_line (warn|err)|override_failed|mount_problem|conf_warn) .*')
-  [ "$(wc -l <<<"$calls")" -gt 70 ]
-  bad=$(python3 -c "$CALL_WORDS" <<<"$calls")
-  [ -z "$bad" ] || { echo "$bad" >&2; return 1; }
-}
-
 @test "OUT-12 update --dry-run at 80 columns shows the changed file names in full, also next to a stale shadow" {
   command -v script >/dev/null || skip "script not installed"
   local cmd f files=(a-new-file.yaml another-file.conf)
@@ -2640,4 +2574,3 @@ hint: set SBXCTR_HINTS to on or off
 sbxctr.sh: error: unknown command 'bogus'
 hint: see 'sbxctr.sh help'" ] || { echo "$stderr" >&2; return 1; }
 }
-

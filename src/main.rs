@@ -1,5 +1,4 @@
-//! sbxctr manages sandbox projects: a hardened agent container with a proxy. See
-//! docs/port-map.md for the modules
+//! sbxctr manages sandbox projects: a hardened agent container with a proxy
 
 mod age;
 mod app;

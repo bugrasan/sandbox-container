@@ -1308,24 +1308,6 @@ Next steps:
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
 }
 
-@test "V7-14 OUT-03 tty: stderr output of a good fetch never lands in the working line" {
-  script_only 'mktemp'
-  # mktemp of the fetch's work folder writes a line to stderr, inside the fetch
-  cat >"$TMP/stubs/mktemp" <<'STUB'
-#!/usr/bin/env bash
-[[ $* != *.sbx-fetch.* ]] || echo 'stub-fetch-note' >&2
-exec /usr/bin/mktemp "$@"
-STUB
-  chmod +x "$TMP/stubs/mktemp"
-  cd "$HERE" || return 1
-  # stdout and stderr in one stream, as on a terminal
-  run "$SCRIPT" init --here --console tty </dev/null
-  [ "$status" -eq 0 ] || { printf '%q\n' "$output" >&2; return 1; }
-  # the working line ends with a newline before the note; the status line follows
-  local re=" … sbx-base/ +Fetching +$(cell_ere "$BASE_REPO") at v8 *"$'\n'"stub-fetch-note"$'\n'" ✔ sbx-base/ +Fetched +v8"$'\n'
-  [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
-}
-
 @test "OUT-04 --console beats SBXCTR_CONSOLE" {
   export SBXCTR_CONSOLE=tty
   run_here --repo "$REPO" --console plain

@@ -5,15 +5,8 @@
 
 # RUN of spec-cli PR-02 for PROG sbxctr.sh: the hint text the user runs
 RUN_HINT=sbxctr.sh
-# The program under test: the Rust binary built for these tests, or another
-# one, such as SBXCTR_BIN=$PWD/sbxctr.sh for the Bash script it was ported from
+# The program under test: the binary built for these tests, or another one
 SBXCTR_BIN=${SBXCTR_BIN:-$BATS_TEST_DIRNAME/../target/bats/sbxctr}
-
-# Succeeds when the program under test is the Bash script
-is_script() { [ "$(head -c 2 "$SBXCTR_BIN")" = '#!' ]; }
-
-# Skips a test of something that only the Bash script has, such as getopt
-script_only() { is_script || skip "only the Bash script: $1"; }
 
 # The hint about a folder at the path of a file to install (IM-09, CO-11)
 FOLDER_FIX='remove or rename the folder, then run the command again'
@@ -361,30 +354,23 @@ fake_sha() {
   echo "${s%% *}"
 }
 
-# Gives the program version $1; $2 is its file when it is not $SCRIPT. The
-# binary for these tests reads the version from the environment (feature
-# test-hooks); the Bash script holds it
+# Gives the program version $1, which the binary for these tests reads from the
+# environment (feature test-hooks)
 set_version() {
   export SBXCTR_TEST_VERSION=$1
-  ! is_script || sed -i "s/^readonly VERSION=.*\$/readonly VERSION=$1/" "${2:-$SCRIPT}"
 }
 
 # Gives $SCRIPT the version of the repository back, which setup pins, and sets
 # REPO_VERSION to it
 repo_version() {
-  if is_script; then
-    REPO_VERSION=$(sed -n 's/^readonly VERSION=//p' "$SBXCTR_BIN")
-    set_version "$REPO_VERSION"
-  else
-    REPO_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml")
-  fi
+  REPO_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml")
   unset SBXCTR_TEST_VERSION
 }
 
 # True when $REPO_VERSION is that of a release, not a tagged one such as
-# 10.0.0-dev; the Bash script has whole numbers
+# 10.0.0-dev
 repo_is_release() {
-  [[ $REPO_VERSION =~ ^[0-9]+(\.[0-9]+\.[0-9]+)?$ ]]
+  [[ $REPO_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
 # --- running the script ---

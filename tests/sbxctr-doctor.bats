@@ -234,16 +234,15 @@ dm_entry() {
   local prefix=$TMP/brewprefix
   mkdir -p "$prefix/opt/coreutils/libexec/gnubin"
   printf '#!/usr/bin/env bash\necho "brew $*" >>"$STUB_LOG"\necho %q\n' "$prefix" >"$TMP/stubs/brew"
-  local t want=0
+  local t
   for t in realpath find; do
     printf '#!/usr/bin/env bash\nexit 1\n' >"$prefix/opt/coreutils/libexec/gnubin/$t"
     chmod +x "$prefix/opt/coreutils/libexec/gnubin/$t"
   done
   chmod +x "$TMP/stubs/brew"
   run "$SCRIPT" doctor
-  # only the command test needs them; the Bash script itself does as well
-  ! is_script || want=1
-  [ "$status" -eq "$want" ]
+  # only the command test needs them
+  [ "$status" -eq 0 ]
   grep -Eq '^.*GNU.* (Missing|Error)( |$)|^[^ ].* (Missing|Error) .*GNU' <<<"$output" || { echo "$output" >&2; return 1; }
   grep -Fxq 'brew --prefix' "$STUB_LOG"
 }

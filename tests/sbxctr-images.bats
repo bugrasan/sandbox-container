@@ -531,29 +531,11 @@ up_with_policy() {
 
 # Runs only the check of the images for base folder $1 (default sbx-base/),
 # then writes the lock with $2 = write_lock: a hidden command of the binary for
-# these tests, and the functions of the Bash script. Prints
-# a line "<image>|<state>|<reference>|<pin>|<why>|<old date>|<new date>" per
+# these tests. Prints a line
+# "<image>|<state>|<reference>|<pin>|<why>|<old date>|<new date>" per
 # image, or "failed: <error>" with exit 3 when check_images returns 1
 check() {
-  if ! is_script; then
-    run --separate-stderr "$SCRIPT" __check-images "$@"
-    return
-  fi
-  mkdir -p "$TMP/fn"
-  {
-    sed '/^main "\$@"$/,$d' "$SCRIPT"
-    cat <<'BODY'
-OS=$(uname)
-load_config
-load_context
-check_images "${1:-$BASE_DIR}" || { echo "failed: $IMG_ERR"; exit 3; }
-for i in agent proxy; do
-  echo "$i|${IMG_STATE[$i]}|${IMG_REF[$i]-}|${IMG_PIN[$i]-}|${IMG_WHY[$i]-}|${IMG_OLD_DATE[$i]-}|${IMG_NEW_DATE[$i]-}"
-done
-eval "${2-}"
-BODY
-  } >"$TMP/fn/sbxctr.sh"
-  run --separate-stderr bash "$TMP/fn/sbxctr.sh" "$@"
+  run --separate-stderr "$SCRIPT" __check-images "$@"
 }
 
 # The pin of reference $1 as the check returns it (salt $2)

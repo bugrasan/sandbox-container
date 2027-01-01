@@ -197,7 +197,6 @@ hint: to keep the containers, run '\''sbxctr.sh update'\'' without --rebuild'
 }
 
 @test "OP-13 an argument that is not valid UTF-8 is a usage error outside the words of exec" {
-  ! is_script || skip "only the binary: Bash passes the bytes on"
   make_project "$TMP/p/_proj"
   cd "$TMP/p/_proj"
   run --separate-stderr "$SCRIPT" keep $'caf\xe9'

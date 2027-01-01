@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh v8 `completion` (spec-cli CO-02, CO-05, CO-06,
-# CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), the
-# completed words of the command set, and the sourcing guard (PR-01,
-# PR-05); bash 5.2 and zsh 5.9, no bash-completion package needed
+# CO-08 to CO-12, with OP-12 and IM-06 for --aliases, and V7-15), and the
+# completed words of the command set; bash 5.2 and zsh 5.9, no
+# bash-completion package needed
 #
 # Interface of the generated code that these tests rely on (as in pm.sh):
 #
@@ -1509,45 +1509,4 @@ $dir/sbx Linked" ]
   [[ "$stderr" == *"sbxctr.toml:2: 'aliases' is a user setting"$'\n'"hint: put it in $(readlink -f "$CONF")"* ]]
   [ "$(tail -n 1 <<<"$output")" = "complete -F _sbxctr sbxctr.sh sbxctr userone" ]
   [[ "$output" != *projone* ]]
-}
-
-# --- sourcing guard (PR-01, PR-05) ---
-
-@test "PR-05 sourcing in bash prints the eval hint and returns 2" {
-  script_only 'sourcing'
-  run bash --norc --noprofile -c '. "$1" -v; echo "returned $?"' _ "$SCRIPT"
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'hint: load bash completion with: eval "$(sbxctr completion bash)"'
-  output_has_line "returned 2"
-  [[ "$output" != *"5-toml"* ]]
-}
-
-@test "PR-05 a refused source prints two lines and leaves nothing in the shell" {
-  script_only 'sourcing'
-  local sh list
-  for sh in bash zsh; do
-    case $sh in
-      bash) list='compgen -v; declare -F; shopt; set -o' ;;
-      zsh) list='print -rl -- ${(ko)parameters} ${(ko)functions}; setopt' ;;
-    esac
-    # stdout is the difference of the names before and after
-    run --separate-stderr "$sh" -f -c "l() { $list; }; a='' b='' r=0
-      a=\$(l); . \"\$1\" -v || r=\$?; b=\$(l)
-      [ \"\$r\" = 2 ] && [ \"\$a\" = \"\$b\" ] || { echo \"\$r\"; diff <(echo \"\$a\") <(echo \"\$b\"); }" _ "$SCRIPT"
-    [ -z "$output" ] || { echo "$sh: $output" >&2; return 1; }
-    [ "$stderr" = "sbxctr.sh: error: run this file as a command with bash; do not source it
-hint: load $sh completion with: eval \"\$(sbxctr completion $sh)\"" ] ||
-      { echo "$sh: $stderr" >&2; return 1; }
-  done
-}
-
-@test "PR-05 sourcing in zsh prints the eval hint and returns 2" {
-  script_only 'sourcing'
-  run zsh -f -c '. "$1" -v; print -r -- "returned $?"' _ "$SCRIPT"
-  [ "$status" -eq 0 ]
-  output_has_line "sbxctr.sh: error: run this file as a command with bash; do not source it"
-  output_has_line 'hint: load zsh completion with: eval "$(sbxctr completion zsh)"'
-  output_has_line "returned 2"
-  [[ "$output" != *"5-toml"* ]]
 }

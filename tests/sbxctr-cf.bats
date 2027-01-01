@@ -1778,13 +1778,6 @@ long_config_home() {
   mkdir -p "${USER_CFG%/*}"
 }
 
-# Runs function $1 of the script with the arguments $2..., then prints
-# variable WRAP; only the functions are loaded, not the main program
-wrap_text() {
-  bash -c 'eval "$(sed -n "/^con_wrap() {/,/^}/p" "$1")"; shift; con_wrap "$@"; printf "%s\n" "$WRAP"' \
-    _ "$SCRIPT" "$@"
-}
-
 @test "OUT-04 auto: TERM=dumb takes the plain form on a terminal; tty beats it" {
   command -v script >/dev/null || skip "script missing"
   run_tty_clean "TERM=dumb '$SCRIPT' config validate"
@@ -1934,19 +1927,6 @@ wrap_text() {
   [ "$(grep -o $'\e\\[36mhint: ' <<<"$output" | wc -l)" -eq 1 ]
   tty_lines | grep -Eq '^  [^ ].*'$'\e''\[0m$'
   [[ $output == *"'sbxctr.sh init --here'"* ]]
-}
-
-@test "OUT-14 wrapping: quoted text is never broken, apostrophes and unclosed quotes are plain" {
-  script_only 'sourcing (unit test of wrap in src/ui.rs)'
-  [ "$(wrap_text "run 'one two three' now" 12 2)" = $'run\n  \'one two three\'\n  now' ]
-  [ "$(wrap_text "use it ('one two three'), then go" 12 2)" = $'use it\n  (\'one two three\'),\n  then go' ]
-  [ "$(wrap_text "the agent's old file isn't here" 12 2)" = $'the agent\'s\n  old file\n  isn\'t here' ]
-  [ "$(wrap_text "an 'open quote goes on" 12 2)" = $'an \'open\n  quote goes\n  on' ]
-  [ "$(wrap_text "a verylongwordhere b" 8 2)" = $'a\n  verylongwordhere\n  b' ]
-  # only the first line wraps; the later ones are commands
-  [ "$(wrap_text $'one two three\n  a command that is long' 9 2)" = $'one two\n  three\n  a command that is long' ]
-  # with break (the details of a table) a quote wider than the cell breaks
-  [ "$(wrap_text "run 'one two three' now" 12 0 break)" = $'run \'one two\nthree\' now' ]
 }
 
 @test "S13.4 config show: a leading ~ in the env value of every path key is the home folder" {

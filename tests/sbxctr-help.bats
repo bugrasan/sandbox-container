@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of docs/spec-cli.md: PR (program name, getopt prerequisite), OP
+# Tests of docs/spec-cli.md: PR (program name), OP
 # (option parsing), ER (messages and exit codes), H (help), TL (top level),
 # and VE (version), with the V7 changes of version 8; no container engine
 # needed. Help texts are compared with an installed copy named sbxctr, so the
@@ -127,112 +127,6 @@ EOF
   [[ "$stderr" == *"run 'sbxctr.sh init --here' in the project folder"* ]]
   run --separate-stderr "$INSTALLED" config show --project
   [[ "$stderr" == *"run 'sbxctr init --here' in the project folder"* ]]
-}
-
-# --- PR: getopt prerequisite ---
-
-# Puts a fake getopt that exits $1 for every call first on PATH
-fake_getopt() {
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexit %s\n' "$1" \
-    >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-}
-
-# Asserts the failure of PR-04 for program name $1 after run --separate-stderr
-assert_getopt_failure() {
-  [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
-  [ -z "$output" ] || { echo "stdout: $output" >&2; return 1; }
-  # HN-01 HN-03: the error line, then one hint block with the steps
-  [ "${stderr%%$'\n'*}" = "$1: error: util-linux getopt not found: 'getopt -T' must exit 4" ] &&
-    [ "${stderr#*$'\n'}" = 'hint: install util-linux getopt:
-  # Linux: the package util-linux
-  # macOS, then put "$(brew --prefix gnu-getopt)/bin" first on PATH:
-  brew install gnu-getopt' ] ||
-    { printf 'stderr: %s\n' "$stderr" >&2; return 1; }
-}
-
-@test "PR-03 PR-04 a missing getopt (status 127) fails with the install hint" {
-  script_only 'getopt'
-  hide_command getopt
-  run --separate-stderr "$SCRIPT" -h
-  assert_getopt_failure sbxctr.sh
-  run --separate-stderr "$INSTALLED" -h
-  assert_getopt_failure sbxctr
-}
-
-@test "PR-03 PR-04 a getopt whose -T exits 0 (BSD) or anything but 4 fails" {
-  script_only 'getopt'
-  local rc
-  for rc in 0 1 2 3 5; do
-    fake_getopt "$rc"
-    run --separate-stderr "$SCRIPT" -h
-    assert_getopt_failure sbxctr.sh || { echo "exit $rc" >&2; return 1; }
-  done
-}
-
-@test "PR-03 the check runs before any argument is read, also before -h and -v" {
-  script_only 'getopt'
-  fake_getopt 0
-  local args
-  for args in "" -h --help -v --version help bogus "pm up --bogus" "init --here"; do
-    run --separate-stderr "$SCRIPT" $args
-    assert_getopt_failure sbxctr.sh || { echo "args: $args" >&2; return 1; }
-  done
-  [ ! -e "$HOME/code" ]
-  no_change
-}
-
-@test "PR-03 the script runs 'getopt -T' first and passes on exit status 4" {
-  script_only 'getopt'
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
-    "$(command -v getopt)" >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-  run --separate-stderr "$SCRIPT" -v
-  [ "$status" -eq 0 ]
-  [ "$(grep '^getopt ' "$STUB_LOG" | head -n 1)" = "getopt -T" ]
-}
-
-@test "OP-01 every command calls getopt with the name '<PROG> <command>'" {
-  script_only 'getopt'
-  printf '#!/usr/bin/env bash\necho "getopt $*" >>"$STUB_LOG"\nexec %q "$@"\n' \
-    "$(command -v getopt)" >"$TMP/stubs/getopt"
-  chmod +x "$TMP/stubs/getopt"
-  cd "$DEMO"
-  local -a cmds=("pm up" "completion bash" "config path" "pm ps")
-  local -a names=("pm up" completion "config path" "pm ps")
-  local i
-  for i in "${!cmds[@]}"; do
-    : >"$STUB_LOG"
-    run --separate-stderr "$SCRIPT" ${cmds[$i]}
-    [ "$status" -eq 0 ] || { echo "${cmds[$i]}: $stderr" >&2; return 1; }
-    grep -E "^getopt .*(-n|--name)[= ]?sbxctr\\.sh ${names[$i]}( |\$)" "$STUB_LOG" ||
-      { echo "no getopt call named '${names[$i]}'" >&2; cat "$STUB_LOG" >&2; return 1; }
-  done
-}
-
-@test "PR-05 the sourcing hint names completion bash (and the first line names the file)" {
-  script_only 'sourcing'
-  run --separate-stderr bash --norc --noprofile -c 'source "$1"' _ "$SCRIPT"
-  [ "$status" -eq 2 ]
-  [[ "$stderr" == *"run this file as a command with bash; do not source it"* ]]
-  [[ "$stderr" == *$'\nhint: load bash completion with: eval "$('*' completion bash)"'* ]]
-  [[ "$stderr" != *' sh)"'* ]]
-}
-
-@test "PR-04 PR-05 HN-02 the errors before the start have no color and ignore hints" {
-  script_only 'getopt'
-  command -v script >/dev/null || skip "script not installed"
-  unset NO_COLOR
-  export SBXCTR_HINTS=off
-  fake_getopt 0
-  run run_in_tty "'$SCRIPT' -h"
-  [ "$status" -eq 1 ]
-  [[ $output == *'hint: install util-linux getopt:'* ]]
-  no_escape "$output"
-  run run_in_tty "bash --norc --noprofile -c '. \"\$1\"' _ '$SCRIPT'"
-  [ "$status" -eq 2 ]
-  [[ $output == *'hint: load bash completion with: eval '* ]]
-  no_escape "$output"
 }
 
 # --- TL: top level ---
@@ -476,7 +370,6 @@ plain_installed() {
   [ "$status" -eq 0 ]
   GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write
   [ "$status" -eq 0 ]
-  [[ "$output" != *"getopt not found"* ]]
 }
 
 @test "OP-05 options end at --, so the rest is an operand" {

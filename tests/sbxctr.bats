@@ -112,7 +112,6 @@ ps_name() {
 }
 
 @test "CM-01 context: a project that the agent of another project can write is refused" {
-  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
   local m d
   for m in mnt-workspaces mnt-home; do
     d=$DEMO/$m/repo/deep
@@ -131,7 +130,6 @@ ps_name() {
 }
 
 @test "CM-01 context: a project between the planted one and the outer one does not hide it" {
-  ! is_script || skip "only the binary: the Bash script uses the project (AD-93)"
   local d=$DEMO/mnt-workspaces/repo
   mkdir -p "$d/sub"
   with_name one </dev/null >"$d/sbxctr.toml"
@@ -1669,7 +1667,7 @@ REPO_ROOT=$BATS_TEST_DIRNAME/..
 
 @test "repo: code files use SBXI_ and SBXCTR_ names, not the old internal names" {
   run grep -nwE 'SBX_(NAME|MOUNT_TARGETS)|SBXCTR_(NAME|MOUNT_TARGETS)|egress-proxy' \
-    "$REPO_ROOT/sbxctr.sh" "$REPO_ROOT/sbx-base/acceptance.sh" "$REPO_ROOT"/src/*.rs
+    "$REPO_ROOT/sbx-base/acceptance.sh" "$REPO_ROOT"/src/*.rs
   [ "$status" -eq 1 ]
   [ -z "$output" ]
 }
