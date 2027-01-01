@@ -17,6 +17,8 @@ Options:
                  up: make the shared proxy new although others use it
   --allow-proxy-pull
                  up: pull a newer image for the shared proxy
+  --allow-all-hosts
+                 proxy-restart: open all public hosts until the proxy stops
   --now          down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 

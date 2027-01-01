@@ -658,6 +658,7 @@ bash_names() {
     check_line "$g up " --allow-proxy-restart --allow-proxy-pull --console --help
     check_line "$g up --allow-proxy-pull " --allow-proxy-restart --console --help
     check_line "$g ps " --console --help
+    check_line "$g proxy-restart " --allow-all-hosts --console --help
     check_line "$g p" ps proxy-restart
   done
 }
@@ -675,6 +676,7 @@ bash_names() {
 @test "CO-07 V7-15 top-level up offers its options, other commands --help" {
   gen_completion
   check_line "up " --allow-proxy-restart --allow-proxy-pull --console --help
+  check_line "proxy-restart " --allow-all-hosts --console --help
   check_line "start " --console --help
   check_line "ps " --console --help
   check_line "stop " --console --help

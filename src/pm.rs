@@ -107,11 +107,14 @@ impl App {
                 self.provision_agent(&credentials, None)?;
                 self.hint_attach()
             }
-            RunCmd::ProxyRestart(_) => {
+            RunCmd::ProxyRestart(a) => {
                 self.check_proxy_timeout()?;
                 self.check_runtimes()?;
                 self.resolve_images()?;
-                let (files, credentials) = self.check_proxy_settings()?;
+                let (mut files, credentials) = self.check_proxy_settings()?;
+                if a.allow_all_hosts {
+                    files = self.opened(files)?;
+                }
                 self.proxy_restart(&files, &credentials, None)
             }
             RunCmd::Up(a) => {
