@@ -353,9 +353,7 @@ jobs:
           config=$RUNNER_TEMP/credential
           mkdir -p "$config/sbxctr/credentials.available"
           [[ ! -e ~/.config/containers ]] || ln -s ~/.config/containers "$config/containers"
-          printf '%s\n' 'format = 1' 'user = "x-access-token"' '[inject]' 'hosts = ["github.com"]' \
-            'header = "Authorization"' 'format = "Basic {basic}"' \
-            >"$config/sbxctr/credentials.available/github-git.toml"
+          cp src/credentials-config/github-git.toml "$config/sbxctr/credentials.available/"
           age-keygen -o "$RUNNER_TEMP/credential.key" 2>/dev/null
           {
             echo "SBX_REMOTE_CONFIG=$config"

@@ -4,6 +4,7 @@ use std::process::Command;
 
 use crate::app::{App, Report};
 use crate::config::{self, Scope};
+use crate::definitions::{self, File};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
 use crate::sys::{self, env, install_fix, known, version_ge};
@@ -225,7 +226,13 @@ impl App {
         }
         self.check_git();
         let place = self.credential_place();
-        let credentials = !crate::definitions::names(&place.enabled).is_empty();
+        // a file that only opens hosts needs no age; one that is wrong may need it
+        let credentials = definitions::names(&place.enabled).iter().any(|n| {
+            !matches!(
+                definitions::load(&self.root, &place.enabled, n),
+                Ok(File::Open(_))
+            )
+        });
         if credentials {
             self.check_tool("age", None)?;
         }

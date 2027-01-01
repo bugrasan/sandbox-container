@@ -1,0 +1,11 @@
+# git over HTTPS with GitHub. The secret is a fine-grained personal access token
+# for the repositories that the agent may use, with the right Contents: read for
+# clone and fetch, write for push. gh has a file and a token of its own,
+# github-api.
+format = 1
+user = "x-access-token"
+
+[inject]
+hosts = ["github.com"]
+header = "Authorization"
+format = "Basic {basic}"

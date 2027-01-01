@@ -8,7 +8,7 @@ Version 7 has no upgrade path from older project folders: create the project aga
 
 ## [Unreleased]
 
-Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no credential for GitHub yet.** There is no migration from version 10.
+Version 11.0.0 is in work: **the token broker is gone, the proxy adds your credentials instead, and no host is open by default.** There is no migration from version 10.
 
 ### Added
 
@@ -20,11 +20,13 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
   - All agents that use it reach the same hosts and can use the same credentials
   - A project with its own proxy has its own credentials, in `sbx-local/credentials/` and `sbx-local/credentials.age`, also for `cred`
 - `sbxctr test` checks that an agent reaches no other project through the proxy (AT-21 to AT-23)
-- `[proxy] allowed_hosts` sets the hosts that the agent may reach, as a list that replaces the default one; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
-- The proxy adds your credentials to the requests of the agent, which has only dummies; the first one is a Claude subscription (AD-102)
+- `[proxy] allowed_hosts` opens hosts for the agent; `allowed_hosts_file` takes them from a file, and `squid_file` replaces the whole `squid.conf` (AD-99)
+- The proxy adds your credentials to the requests of the agent, which has only dummies; there are files for a Claude subscription, a Claude API key, `git` with GitHub, and `gh` (AD-102, AD-104)
   - `cred enable claude` switches it on for all projects, and `cred set claude` stores the secret in a file that `age` encrypts, with a passphrase or your key; `list`, `unset`, `disable`, and `provision` manage the rest
   - `up`, `start`, and `proxy-restart` ask for the passphrase and send the credentials to the proxy, where they are only in memory
   - Credential files are small TOML files with hosts, header, dummy variables, and optionally a script that runs in the agent; the repository has them in `credentials-config/`
+  - An enabled file also opens its hosts, and a disabled one closes them with the next `up`. Files with `[allow]` open hosts without a login, such as `npm-no-cred` and `vscode-no-cred`
+  - `git` and `gh` have a token each, so they can have different rights
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
@@ -32,6 +34,10 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
 
 ### Changed
 
+- **No host is open by default** (AD-104): the agent reaches only those of `allowed_hosts` and of the enabled credential files. Proxy image 2.4.0 has an empty list
+  - The files of `config gen` show hosts of common tools as a comment
+  - `sbxctr test` skips AT-01 and AT-16 when `api.github.com` is not open
+- Agent image 2.0.0: `git` and `gh` are those of the base image, without the client of the token broker, its credential helper, and `socat`; the default of `[agent] image` names `sbx-agent:2`
 - `sbxctr` makes the containers itself with Podman; `docker-compose` is no longer needed, and `age` only for credentials (AD-97)
   - The networks are `<name>.agent` and `<name>.proxy`; the container `<name>.socket` and the volume `<name>_egress` are gone
   - `up` makes a container new only when its settings or its image changed
@@ -47,13 +53,13 @@ Version 11.0.0 is in work: **the token broker is gone, and the proxy adds no cre
 - Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; `compose.yaml` and the default of `[proxy] image` name `sbx-proxy:2` (AD-95)
   - A project keeps its image until `sbxctr update`
   - The image also brings a start script and a token helper for the coming isolation design, and no `socat`
-- The proxy decrypts the traffic of the agent, with the rules and the default hosts of its image from 2.2.1 on (AD-99); the default hosts are the same as before
+- The proxy decrypts the traffic of the agent, with the rules of its image from 2.2.1 on (AD-99)
   - Tools that accept only the certificate of their vendor, or that need HTTP/2, fail
   - The log shows each request without headers and query string, and takes at most 16 MB of memory
 
 ### Removed
 
-- The GitHub token broker with `[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, and `--revoke-grace`; tokens come back as a function of the proxy
+- The GitHub token broker with `[broker]`, `broker-restart`, `broker-check`, `--max-runtime`, and `--revoke-grace`; the proxy adds credentials instead
 - The base file `squid.conf`, with its examples for LAN hosts and an open proxy: set `allowed_hosts`, or `squid_file` for own rules; a shadow `sbx-local/squid.conf` has no effect any more
 - The base files `compose*.yaml`, and `up --unsafe`, which skipped the check of these files
 

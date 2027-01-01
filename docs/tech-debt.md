@@ -70,16 +70,6 @@ TD-10 is a workaround for an upstream defect and links it; TD-26 is an upstream 
 - Fix: enable encrypted swap on the host
 - Decision: [AD-102](arch-decisions.md#ad-102--the-proxy-gets-the-credentials-of-the-user-and-files-say-where-they-go)
 
-## TD-08 – git helpers in user-writable config can bypass the broker helper
-
-- The agent image sets the broker's credential helper at the system level: `credential.helper` is reset with an empty value, then set to `gh-token-client credential`
-- `~/.gitconfig` and `.git/config` in the agent are writable by the agent and can add helpers after the system level
-- A mount of `.config/gh` or `.config` can bring personal `gh` credentials into the agent; `config validate` only warns about it
-- The setup is a convenience, not a control: the real limits are the token's repos, permissions, and lifetime, and the proxy allowlist
-- The agent can also read the token from the socket and use it without any helper (LIM-02 in `spec-gh-token-broker.md`)
-- Fix: none planned
-- Decision: [AD-33](arch-decisions.md#ad-33--the-token-broker-runs-without-a-network)
-
 ## TD-09 – macOS support is untested
 
 - The macOS path (Bash 4.3 check, Homebrew GNU tools on `PATH`, Podman machine socket lookup, `doctor`) was written from documentation only

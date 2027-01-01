@@ -1,0 +1,5 @@
+# The updates of Claude Code, without a login. Not needed to work with it.
+format = 1
+
+[allow]
+hosts = ["downloads.claude.ai"]

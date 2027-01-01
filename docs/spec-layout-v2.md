@@ -66,7 +66,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 - RS-02 Every read of a base file by `sbxctr` goes through RS-01, including the mounts file and `acceptance.sh`
 - RS-03 Neither file present: die `<f> missing in sbx-base/ and sbx-local/; run '<RUN> update --base'`, exit 1
 - RS-04 Removed: `COMPOSE_FILE` (AD-97)
-- RS-05 The proxy uses the files of its image (AD-99). With `allowed_hosts` or `allowed_hosts_file`, `up` writes `sbx-local/allowed-hosts` and mounts it at `/config/allowed-hosts`; with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Those of the shared proxy are in `~/.config/sbxctr/proxy/` (SP-02). Files on the disk that differ from the settings make the proxy new
+- RS-05 The proxy uses the files of its image (AD-99). `up` always writes the open hosts (TK-17 of `docs/spec-cli.md`) to `sbx-local/allowed-hosts`, also when there are none, and mounts it at `/config/allowed-hosts`, so the list of the image never counts (AD-104); with `squid_file`, it writes a copy to `sbx-local/squid-in-use.conf` and mounts that at `/config/squid.conf`; with an enabled credential, it writes the hosts to `sbx-local/credential-hosts` and mounts that at `/config/credential-hosts` (AD-102); all read-only. Those of the shared proxy are in `~/.config/sbxctr/proxy/` (SP-02). Files on the disk that differ from the settings make the proxy new
 - RS-06 Removed: relative paths in compose files (AD-97)
 - RS-07 `mnt-workspaces/` is mounted at `/workspaces`; the agent starts in `[agent] working_dir` when it is set, else in the folder of its image (O73, AD-78)
   - `sbxctr test` passes the value to `acceptance.sh` as `SBX_WORKING_DIR`, empty when the key is unset (CM-07)
@@ -300,7 +300,7 @@ Keys are named with their section, as `[agent] working_dir`; the sections are in
 ## IM – images
 
 - IM-01 The image variables are `SBX_AGENT_IMAGE` and `SBX_PROXY_IMAGE` (F8)
-- IM-02 The defaults name the floating major (D23): `ghcr.io/bugrasan/sbx-agent:1` and `ghcr.io/bugrasan/sbx-proxy:2`, in the key table of `src/config.rs`
+- IM-02 The defaults name the floating major (D23): `ghcr.io/bugrasan/sbx-agent:2` and `ghcr.io/bugrasan/sbx-proxy:2`, in the key table of `src/config.rs`
 - IM-03 Each of the sections `[agent]` and `[proxy]` takes the Compose fields `image`, `build`, and `pull_policy` for its service (T7, AD-72; [Compose spec](https://raw.githubusercontent.com/compose-spec/compose-spec/main/spec.md), [build](https://raw.githubusercontent.com/compose-spec/compose-spec/main/build.md)):
   - `image`: the image name, remote (`ghcr.io/...`) or local (`localhost/...`)
   - `build`: a folder, relative to `<root>` or absolute, that holds a `Dockerfile`; set, it builds the image (BI-01)
@@ -516,7 +516,7 @@ The minimum version of Podman:
   - a CI check (in `image-checks.sh` or its own step) fails when the repo folder `sbx-base/` holds a reserved name of LY-04 or a folder
 - RL-03 It creates the GitHub release `<tag>` with one binary `sbxctr-<target>` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, and their checksums in `SHA256SUMS`; integrity of a fetched base rests on Git and the `MANIFEST` hashes (DF1)
 - RL-04 `images.yaml` builds `agent`, `proxy`, and `broker` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
-- RL-05 The files of an image: `images/<image>/**`; the agent also `images/broker/gh-token-client` (O17)
+- RL-05 The files of an image: `images/<image>/**` (O17)
 - RL-06 Triggers (O15, O36, D22):
   - `pull_request` and `push` to `main` or `feat/rust-port` with changes under `images/**`, `src/config.rs`, or the workflow: checks (RL-07), then build; push only on `push`
   - `schedule` weekly, Monday 03:17 UTC, and `workflow_dispatch`: checks (RL-07), then build every image with `--no-cache` and push
@@ -532,7 +532,7 @@ The minimum version of Podman:
   - a push publishes `:<X.Y.Z>`, `:<X.Y>`, `:<X>`, and the immutable `:<X.Y.Z>-<yyyymmdd>.<run number>.<run attempt>`; a re-run keeps the run number, so the attempt keeps the tag of an earlier attempt
   - the weekly rebuild pushes the same four tags with a new date and run number
   - each image carries the label `org.opencontainers.image.source` with the repo URL
-- RL-09 Each image starts at `VERSION` `1.0.0` (DF7); a change to `gh-token-client` bumps both `agent` and `broker`
+- RL-09 Each image starts at `VERSION` `1.0.0` (DF7)
 - RL-10 Each platform entry of the image index has the annotation `org.opencontainers.image.created` with the build time in UTC; `update` shows it as the build date (AD-85)
 
 ## HN – hints on errors (T1, T5, AD-68)

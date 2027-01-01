@@ -1,0 +1,10 @@
+# The extensions of VS Code, without a login
+format = 1
+
+[allow]
+hosts = [
+  "marketplace.visualstudio.com",
+  ".gallery.vsassets.io",
+  ".gallerycdn.vsassets.io",
+  ".vscode-cdn.net",
+]

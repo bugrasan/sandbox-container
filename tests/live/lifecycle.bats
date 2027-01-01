@@ -49,7 +49,7 @@ setup() {
   cd "$DIR" || return
   mkdir mnt-home/.claude
   echo mounted >mnt-home/.claude/file
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nmode = "dedicated"\nimage = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\nmounts = [\n  ".claude:/home/vscode/.claude:ro",\n]\n[proxy]\nmode = "dedicated"\nimage = "%s"\nallowed_hosts = ["github.com"]\n' \
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" >sbxctr.toml
 }
 
@@ -118,7 +118,7 @@ ids() { podman inspect --format '{{.Id}}' "$P.agent" "$P.proxy"; }
   [ "$(field proxy "$nets")" = "$P.agent $P.proxy " ]
   local mounts='{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}'
   [ "$(field agent "$mounts" | grep . | LC_ALL=C sort)" = $'/etc/ssl/certs/ca-certificates.crt false\n/home/vscode/.claude false\n/workspaces true' ]
-  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = '/ca/ca-key.pem false' ]
+  [ "$(field proxy "$mounts" | grep . | LC_ALL=C sort)" = $'/ca/ca-key.pem false\n/config/allowed-hosts false' ]
 }
 
 @test "the walls hold inside the containers" {
@@ -323,17 +323,18 @@ reach() {
   local agent
   agent=$(field agent '{{.Id}}')
   [ "$(ask example.com:443)" = 403 ]
-  echo 'allowed_hosts = [".example.com"]' >>sbxctr.toml
+  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = [".example.com"]/' sbxctr.toml
   run -0 "$SBXCTR" up
   [ "$(ask example.com:443)" = 200 ]
   [ "$(ask github.com:443)" = 403 ]
-  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = []/' sbxctr.toml
+  # without the key, nothing is open (AD-104)
+  sed -i.bak '/^allowed_hosts = /d' sbxctr.toml
   run -0 "$SBXCTR" up
   [ "$(ask example.com:443)" = 403 ]
   # a wrong entry leaves the running proxy as it is
   local proxy
   proxy=$(field proxy '{{.Id}}')
-  sed -i.bak 's/^allowed_hosts = .*/allowed_hosts = ["https:\/\/github.com"]/' sbxctr.toml
+  echo 'allowed_hosts = ["https://github.com"]' >>sbxctr.toml
   run -1 "$SBXCTR" up
   [ "$(field proxy '{{.Id}} {{.State.Status}}')" = "$proxy running" ]
   [ "$(field agent '{{.Id}}')" = "$agent" ]

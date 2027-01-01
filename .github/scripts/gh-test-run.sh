@@ -229,7 +229,11 @@ set_build_keys() {
     BEGIN { want["[agent]"] = "agent"; want["[proxy]"] = "proxy" }
     # The shared proxy cannot be built (AD-103); its live tests are in tests/live
     function print_keys(s) {
-      if (s == "[proxy]") print "mode = \"dedicated\""
+      if (s == "[proxy]") {
+        print "mode = \"dedicated\""
+        # No host is open by default (AD-104), and AT-01 needs this one
+        print "allowed_hosts = [\"api.github.com\"]"
+      }
       printf "build = \"sbx-base/images/%s\"\n", want[s]
     }
     /^[[:space:]]*\[/ {

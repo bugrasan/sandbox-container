@@ -2,7 +2,8 @@
 //! header from the proxy, what the agent sees instead of the secret, and what must
 //! run there. They hold no secret, so they can be shared; the secrets are in the age
 //! file (src/credentials.rs). A link in the folder of the enabled ones switches a
-//! definition on, as in sites-enabled of Apache
+//! definition on, as in sites-enabled of Apache. An enabled file also opens its hosts,
+//! and a file with [allow] does only that, without a login (AD-104)
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -34,7 +35,15 @@ struct Content {
     provision: bool,
     #[serde(default)]
     env: BTreeMap<String, String>,
-    inject: Inject,
+    inject: Option<Inject>,
+    allow: Option<Allow>,
+}
+
+/// The hosts that are open without a login
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Allow {
+    hosts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -61,6 +70,29 @@ pub struct Definition {
     pub inject: Inject,
     /// A script or a program for the agent
     pub script: Option<Vec<u8>>,
+}
+
+/// A file of the user: one with a login, or one that only opens hosts
+#[derive(Clone, Debug)]
+pub enum File {
+    Login(Definition),
+    Open(Vec<String>),
+}
+
+impl File {
+    pub fn hosts(&self) -> &[String] {
+        match self {
+            File::Login(d) => &d.inject.hosts,
+            File::Open(hosts) => hosts,
+        }
+    }
+
+    pub fn login(self) -> Option<Definition> {
+        match self {
+            File::Login(d) => Some(d),
+            File::Open(_) => None,
+        }
+    }
 }
 
 impl Definition {
@@ -103,7 +135,7 @@ pub fn has(folder: &str, name: &str) -> bool {
 
 /// Reads the definition `name` of a folder. A file that an agent can write is
 /// refused before it is read: `root` is the project, if any
-pub fn load(root: &str, folder: &str, name: &str) -> Result<Definition, Message> {
+pub fn load(root: &str, folder: &str, name: &str) -> Result<File, Message> {
     let path = file(folder, name);
     if !is_name(name) {
         return Err((
@@ -165,13 +197,31 @@ fn read_script(path: &str) -> Result<Vec<u8>, Message> {
     std::fs::read(path).or_else(|_| problem("is not readable", "make it readable".into()))
 }
 
+/// The checked hosts of a list, each once
+fn each(
+    list: &[String],
+    check: fn(&str) -> Result<String, Message>,
+) -> Result<Vec<String>, Message> {
+    let mut hosts: Vec<String> = Vec::new();
+    for h in list {
+        let h = check(h)?;
+        if !hosts.contains(&h) {
+            hosts.push(h);
+        }
+    }
+    match hosts.is_empty() {
+        true => Err(("hosts is empty".into(), "name at least one host".into())),
+        false => Ok(hosts),
+    }
+}
+
 /// Reads the text of definition `name`; `place` is its file for messages
 fn parse(
     name: &str,
     place: &str,
     text: &str,
     script: impl FnOnce() -> Result<Vec<u8>, Message>,
-) -> Result<Definition, Message> {
+) -> Result<File, Message> {
     let toml_error = |e: toml_edit::de::Error| {
         let line = sys::line_at(text, e.span().map_or(0, |s| s.start));
         let why: Vec<&str> = e.message().lines().collect();
@@ -198,19 +248,28 @@ fn parse(
         }
     }
     let c: Content = toml_edit::de::from_str(text).map_err(toml_error)?;
-    let mut inject = c.inject;
-    let mut hosts: Vec<String> = Vec::new();
-    for h in &inject.hosts {
-        match hosts::exact(h) {
-            Ok(h) if hosts.contains(&h) => {}
-            Ok(h) => hosts.push(h),
-            Err((msg, hint)) => return bad(msg, &hint),
+    let named = |(why, hint): Message| (format!("{place}: {why}"), hint);
+    let mut inject = match (c.inject, c.allow) {
+        (Some(inject), None) => inject,
+        (None, Some(allow)) => {
+            if c.user.is_some() || c.provision || !c.env.is_empty() {
+                return bad(
+                    "user, provision, and [env] need a login".into(),
+                    "a file with [allow] has only hosts; remove the rest",
+                );
+            }
+            let hosts = each(&allow.hosts, hosts::host).map_err(named)?;
+            return Ok(File::Open(hosts));
         }
-    }
-    if hosts.is_empty() {
-        return bad("hosts is empty".into(), "name at least one host");
-    }
-    inject.hosts = hosts;
+        // without this error, a login that lost its section would open hosts
+        _ => {
+            return bad(
+                "needs either [inject] or [allow]".into(),
+                "write [inject] for hosts with a login, or [allow] for hosts without one",
+            );
+        }
+    };
+    inject.hosts = each(&inject.hosts, hosts::exact).map_err(named)?;
     if !HEADERS.contains(&inject.header.as_str()) {
         return bad(
             format!("header {} is not possible", quoted(&inject.header)),
@@ -235,13 +294,13 @@ fn parse(
     if c.user.as_deref().is_some_and(|u| !is_user(u)) {
         return bad("user is not valid".into(), USER_HINT);
     }
-    Ok(Definition {
+    Ok(File::Login(Definition {
         name: name.into(),
         user: c.user,
         env: c.env.into_iter().collect(),
         inject,
         script: c.provision.then(script).transpose()?,
-    })
+    }))
 }
 
 /// Whether proxy-credential takes this text as a part of a header
@@ -298,15 +357,62 @@ mod tests {
 
     const GOOD: &str = "format = 1\nuser = \"me\"\n[env]\nA_TOKEN = \"x\"\n[inject]\nhosts = [\"A.example.org\", \"b.example.org\"]\nheader = \"Authorization\"\nformat = \"Basic {basic}\"\n";
 
-    fn read(text: &str) -> Result<Definition, Message> {
+    fn file(text: &str) -> Result<File, Message> {
         parse("s", "/s.toml", text, || Ok(b"script".to_vec()))
     }
 
+    fn read(text: &str) -> Result<Definition, Message> {
+        file(text).map(|f| f.login().unwrap())
+    }
+
     #[test]
-    fn the_file_for_claude_is_valid() {
-        let d = read(include_str!("../credentials-config/claude.toml")).unwrap();
-        assert_eq!(d.inject.hosts, ["api.anthropic.com"]);
-        assert!(d.script.is_some() && !d.is_basic());
+    fn the_files_of_the_repository_are_valid() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials-config");
+        let all = names(folder);
+        assert!(all.len() > 4);
+        for n in all {
+            let d = load("/nowhere", folder, &n).unwrap().login();
+            assert_eq!(d.is_none(), n.ends_with("-no-cred"), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_login_has_only_hosts() {
+        let text = "format = 1\n[allow]\nhosts = [\"A.org\", \".b.org\", \"a.org\"]\n";
+        let f = file(text).unwrap();
+        assert_eq!(f.hosts(), ["a.org", ".b.org"]);
+        assert!(f.login().is_none());
+        let only = "/s.toml: user, provision, and [env] need a login";
+        let either = "/s.toml: needs either [inject] or [allow]";
+        for (from, to, want) in [
+            ("[allow]", "user = \"me\"\n[allow]", only),
+            ("[allow]", "provision = true\n[allow]", only),
+            ("[allow]", "[env]\nA = \"b\"\n[allow]", only),
+            (text, GOOD, ""),
+            (text, &format!("{GOOD}[allow]\nhosts = [\"a.org\"]"), either),
+            (text, "format = 1", either),
+            (
+                "[\"A.org\", \".b.org\", \"a.org\"]",
+                "[]",
+                "/s.toml: hosts is empty",
+            ),
+            (
+                "A.org",
+                "https://a.org",
+                "/s.toml: host 'https://a.org' is a URL",
+            ),
+            (
+                "hosts",
+                "header = \"X\"\nhosts",
+                "/s.toml:3: unknown field `header`",
+            ),
+        ] {
+            assert!(text.contains(from), "{from}");
+            match file(&text.replacen(from, to, 1)) {
+                Ok(_) => assert!(want.is_empty(), "{to}"),
+                Err((msg, _)) => assert!(!want.is_empty() && msg.starts_with(want), "{msg}"),
+            }
+        }
     }
 
     #[test]
@@ -327,6 +433,7 @@ mod tests {
             ("[env]", "[env", "/s.toml:3: "),
             ("format = \"B", "#", "/s.toml:5: missing field `format`"),
             ("[inject]", "[[inject]]", "/s.toml:5: "),
+            ("[inject]", "[allow]", "/s.toml:7: unknown field `header`"),
             (
                 "[inject]",
                 "[injects]",

@@ -4,13 +4,12 @@
 use crate::sys::{quoted, re};
 use crate::ui::Message;
 
-/// The list of the proxy image of this checkout; the image that runs can have
-/// another one
-const DEFAULT: &str = include_str!("../images/proxy/allowed-hosts");
+/// Hosts that common tools need, for the files of config gen
+const EXAMPLE: &str = include_str!("example-hosts");
 
 /// The host of `entry` in small letters, with its leading dot, or what is wrong
 /// with it. Squid takes a wrong entry without a word, and it never matches
-fn host(entry: &str) -> Result<String, Message> {
+pub fn host(entry: &str) -> Result<String, Message> {
     let bad = |why: &str, hint: String| Err((format!("host {} {why}", quoted(entry)), hint));
     let form = || "write a name such as github.com, or .github.com with all its subdomains";
     let h = entry.to_ascii_lowercase();
@@ -83,7 +82,7 @@ fn covers(host: &str, other: &str) -> bool {
 }
 
 /// A list without the hosts that another entry covers: Squid stops on them
-fn reduced(hosts: Vec<String>) -> Vec<String> {
+pub fn reduced(hosts: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for h in hosts {
         if !out.iter().any(|o| covers(o, &h)) {
@@ -139,9 +138,10 @@ pub fn file_text(hosts: &[String]) -> String {
     text
 }
 
-/// The default hosts, for the comment in the files of config gen
-pub fn default_hosts() -> Vec<String> {
-    from_file(DEFAULT).expect("the list of the image is valid")
+/// The lines of the example for allowed_hosts: a comment per tool, and its hosts
+pub fn example() -> impl Iterator<Item = &'static str> {
+    // the first comment is about the file itself
+    EXAMPLE.lines().skip_while(|l| !l.starts_with("# VS Code"))
 }
 
 #[cfg(test)]
@@ -247,8 +247,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_list_is_valid_and_has_no_covered_host() {
-        let lines = DEFAULT.lines().filter(|l| !l.starts_with('#'));
-        assert_eq!(default_hosts(), lines.collect::<Vec<_>>());
+    fn the_example_is_valid_and_has_no_covered_host() {
+        let hosts = example().filter(|l| !l.starts_with('#'));
+        assert_eq!(from_file(EXAMPLE).unwrap(), hosts.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_proxy_image_opens_no_host() {
+        let image = include_str!("../images/proxy/allowed-hosts");
+        assert_eq!(from_file(image).unwrap(), ["none.invalid"]);
     }
 }

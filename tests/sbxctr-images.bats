@@ -21,7 +21,7 @@ teardown() {
   teardown_fixture
 }
 
-AGENT_REF=ghcr.io/bugrasan/sbx-agent:1
+AGENT_REF=ghcr.io/bugrasan/sbx-agent:2
 PROXY_REF=ghcr.io/bugrasan/sbx-proxy:2
 # The references of a lock: the versions of sbx-base/images/ of the fixture
 AGENT_VREF=ghcr.io/bugrasan/sbx-agent:$(head -n 1 "$BATS_TEST_DIRNAME/../images/agent/VERSION")
@@ -438,7 +438,8 @@ up_with_policy() {
   set_key agent build sbx-base/images/agent
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local one
+  local one version
+  version=$(head -n 1 "$BASE/images/agent/VERSION")
   one=$(created_image agent)
   cp -a "$DEMO" "$TMP/_other"
   set_key_in "$TMP/_other/sbxctr.toml" project name other
@@ -446,8 +447,8 @@ up_with_policy() {
   cd "$TMP/_other"
   sbx up
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$one" = "localhost/sbx-agent:demo-1.0.0" ]
-  [ "$(DEMO_NAME=other created_image agent)" = "localhost/sbx-agent:other-1.0.0" ]
+  [ "$one" = "localhost/sbx-agent:demo-$version" ]
+  [ "$(DEMO_NAME=other created_image agent)" = "localhost/sbx-agent:other-$version" ]
 }
 
 # --- build and up --build (BI-04, BI-05, V7-17, V7-21) ---

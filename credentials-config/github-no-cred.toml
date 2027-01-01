@@ -1,0 +1,7 @@
+# The downloads of GitHub, without a login: files of releases, and source code as
+# an archive. github.com and api.github.com send a signed link to them, so
+# 'gh release download' needs this file and github-api.
+format = 1
+
+[allow]
+hosts = ["release-assets.githubusercontent.com", "codeload.github.com"]

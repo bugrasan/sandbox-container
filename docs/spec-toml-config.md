@@ -292,7 +292,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 - `allowed_hosts`, `allowed_hosts_file`, and `squid_file` (AD-99):
   - the project file wins over the user file for the hosts, whichever of the two keys it has; in one file, `allowed_hosts_file` wins with a warning
   - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
-  - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the list of the image can be wider
+  - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the agent would have other hosts than you want
   - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
 - `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` and any key of `[proxy.credentials]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
 - `folder`, `age_file`, and `age_identity` of `[proxy.credentials]` (AD-102), a section inside of `[proxy]`: TK-01 to TK-16 of `docs/spec-cli.md`; a value of a wrong type, or a key in another section, ends `up`
@@ -343,7 +343,7 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `pull_policy` | agent, proxy, broker | user, project | `missing` | Compose pull policy: always, never, missing, build, daily, weekly, every_<d> |
 | `mode` | proxy | user, project | `shared` | `shared`: one proxy for all projects, with the settings of the user file; `dedicated`: one for this project (AD-103) |
 | `proxy_timeout` | proxy | user, project | `60` | seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
-| `allowed_hosts` | proxy | user, project | the list of the proxy image | list of the hosts that the agent may reach; `[]` allows none (AD-99) |
+| `allowed_hosts` | proxy | user, project | empty | list of the hosts that the agent may reach, besides those of the enabled credential files (AD-99, AD-104) |
 | `allowed_hosts_file` | proxy | user, project | empty | file with the allowed hosts, one per line |
 | `squid_file` | proxy | user, project | empty | own `squid.conf` |
 | `folder` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.enabled` | folder with the enabled credential files (AD-102) |

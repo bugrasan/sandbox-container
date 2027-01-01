@@ -28,18 +28,10 @@ done
 base=$(git rev-parse "$1^{commit}")
 head=$(git rev-parse "$2^{commit}")
 
-# The files of an image (RL-05): its folder; the agent also bundles the
-# broker's gh-token-client (RL-09)
-image_paths() {
-  echo "images/$1/"
-  [[ $1 != agent ]] || echo images/broker/gh-token-client
-}
-
-# True when a file of image $1 differs between base and head
+# True when a file of image $1, which are those in its folder (RL-05), differs
+# between base and head
 image_changed() {
-  local -a paths
-  mapfile -t paths < <(image_paths "$1")
-  ! git diff --quiet "$base" "$head" -- "${paths[@]}"
+  ! git diff --quiet "$base" "$head" -- "images/$1/"
 }
 
 # First line of images/$1/VERSION at commit $2, without CR; empty if missing

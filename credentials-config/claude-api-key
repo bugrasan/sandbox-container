@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs in the agent after each up. Without these keys, Claude Code asks for a
+# login at its first start, and then whether to use ANTHROPIC_API_KEY, which has
+# only a dummy. It knows an approved key by its last 20 characters.
+set -eu
+umask 077
+file=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+id=$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)
+
+command -v jq >/dev/null || {
+  echo "jq is missing; start claude and approve the API key once" >&2
+  exit 1
+}
+[ -s "$file" ] || echo '{}' >"$file"
+new=$(jq --arg id "$id" '.hasCompletedOnboarding = true
+  | .customApiKeyResponses.approved |= ((. // []) - [$id] + [$id])
+  | .customApiKeyResponses.rejected |= ((. // []) - [$id])' "$file")
+# no write without a change, and no rename: the file can be a mount
+[ "$(jq . "$file")" = "$new" ] || printf '%s\n' "$new" >"$file"

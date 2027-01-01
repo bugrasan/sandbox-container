@@ -1,5 +1,5 @@
 //! The files of the proxy that the user can set (AD-99): the allowed hosts, and a
-//! Squid file of their own. Without them, those of the proxy image apply
+//! Squid file of their own. Without the second, that of the proxy image applies
 
 use crate::app::{App, agent_folder, file_value, prog};
 use crate::config::{find_key, user_config_path};
@@ -145,6 +145,19 @@ impl App {
         let mut files = self.check_proxy_files()?;
         let credentials = self.check_credentials()?;
         files.credential_hosts = credentials.hosts();
+        // always a list, also an empty one: the image that runs can have open hosts
+        let mut open = files.hosts.take().unwrap_or_default();
+        open.extend(credentials.open_hosts());
+        if let Some((path, text)) = files.squid.as_ref().filter(|_| !open.is_empty()) {
+            let rules = text.lines().filter(|l| !l.trim_start().starts_with('#'));
+            if !rules.into_iter().any(|l| l.contains(HOSTS_TARGET)) {
+                self.ui.warn(
+                    format!("squid_file {path} does not read {HOSTS_TARGET}, so your allowed hosts have no effect"),
+                    format!("add a rule with \"{HOSTS_TARGET}\", as in the squid.conf of the proxy image"),
+                );
+            }
+        }
+        files.hosts = Some(hosts::reduced(open));
         Ok((files, credentials))
     }
 
@@ -168,8 +181,7 @@ impl App {
     }
 
     /// Checks allowed_hosts, allowed_hosts_file, and squid_file, and returns what
-    /// they say. A value that cannot be used ends the command: the hosts of the
-    /// image can be more than the user wants
+    /// they say. A value that cannot be used ends the command
     fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
         // config validate has a line for each of them already
         if !self.ui.report {
@@ -182,7 +194,7 @@ impl App {
                 let msg = format!("{key} for [proxy] in {file} cannot be used");
                 self.ui.problem(
                     msg,
-                    "correct it as the warning says; without it, the setting of the proxy image would apply",
+                    "correct it as the warning says; without it, the proxy would have other rules than you want",
                 )?;
             }
         }
@@ -207,7 +219,7 @@ impl App {
                 files.hosts = self.hosts_of_file(&path)?;
             }
         }
-        files.squid = self.check_squid_file(files.hosts.is_some())?;
+        files.squid = self.check_squid_file()?;
         Ok(files)
     }
 
@@ -241,9 +253,8 @@ impl App {
         }
     }
 
-    /// Checks squid_file; Squid checks its rules before the proxy starts. `hosts`:
-    /// the user set the allowed hosts
-    fn check_squid_file(&mut self, hosts: bool) -> Result<Option<(String, String)>> {
+    /// Checks squid_file; Squid checks its rules before the proxy starts
+    fn check_squid_file(&mut self) -> Result<Option<(String, String)>> {
         let Some(path) = self.get("proxy", "squid_file") else {
             return Ok(None);
         };
@@ -254,13 +265,6 @@ impl App {
             return Ok(None);
         }
         let text = sys::read(&path)?;
-        let rules = text.lines().filter(|l| !l.trim_start().starts_with('#'));
-        if hosts && !rules.into_iter().any(|l| l.contains(HOSTS_TARGET)) {
-            self.ui.warn(
-                format!("squid_file {path} does not read {HOSTS_TARGET}, so your allowed hosts have no effect"),
-                format!("add a rule with \"{HOSTS_TARGET}\", as in the squid.conf of the proxy image"),
-            );
-        }
         Ok(Some((path, text)))
     }
 

@@ -1,9 +1,9 @@
 # Agent sandbox, phase 1
 
-Runs a coding agent in a container whose only way out is a Squid proxy sidecar, which allows only a reviewed list of hostnames.
+Runs a coding agent in a container whose only way out is a Squid proxy sidecar, which allows only the hostnames that you open.
 `sbxctr` creates the project layout, fetches the base files, and makes the containers with rootless Podman.
 
-**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds the credential of a Claude subscription, and none for GitHub yet. Use [10.0.0](https://github.com/bugrasan/sandbox-container/releases/tag/10.0.0) if the agent needs a GitHub token.
+**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds your credentials for Claude and GitHub instead, and no host is open by default.
 
 | File | Purpose |
 |---|---|
@@ -11,8 +11,8 @@ Runs a coding agent in a container whose only way out is a Squid proxy sidecar, 
 | `sbxctr.sh` | The Bash script that `sbxctr` was until version 8; kept as the reference of the port (AD-88) |
 | `sbx-base/` | Base files; `init` and `update` fetch them with Git from `[project] base_repo` at `base_ref` into the project's `sbx-base/` and write a `MANIFEST` |
 | `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20 to AT-23, and AT-L1 to AT-L6 against a running project; `sbxctr test` runs it |
-| `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (unused, AD-97); `sudo` removed |
-| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; with the helper `proxy-credential` (AD-95, AD-102), the rules of the proxy in `squid.conf`, and the default hosts in `allowed-hosts` (AD-99) |
+| `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `dnsutils`, `iproute2`, and `xxd`; `sudo` removed |
+| `images/proxy/` | `Dockerfile` and `VERSION` of `sbx-proxy`: `docker.io/library/debian:trixie-slim` plus `squid-openssl`; runs as UID 13, with the start script `proxy-start`; with the helper `proxy-credential` (AD-95, AD-102), and the rules of the proxy in `squid.conf` (AD-99); its list `allowed-hosts` is empty (AD-104) |
 | `images/broker/` | The GitHub token broker of version 10; `sbxctr` does not start it any more (AD-97) |
 | `.github/workflows/` | `gh-test.yaml` (PR test matrix), `rust.yaml` (format, lints, unit tests, and crate checks), `release.yaml` (release of a tag such as `10.0.0`), and `images.yaml` (builds and publishes the images to GitHub Container Registry, GHCR) |
 | `.github/scripts/` | `image-checks.sh` (checks the image `VERSION` bumps) and the `gh-test-*.sh` scripts |
@@ -77,7 +77,7 @@ sandbox-container/
 |---|---|
 | `<project folder>/mnt-workspaces/` | `/workspaces`, read-write; the working directory is `[agent] working_dir`, or the image default `/home/vscode` when it is unset |
 | `<project folder>/mnt-home/<source>` | `/home/vscode/<target>`, as listed in `[agent] mounts` |
-| `sbx-local/allowed-hosts`, only with your own list; for the shared proxy in `~/.config/sbxctr/proxy/`, as the next one | `/config/allowed-hosts` in `proxy`, read-only |
+| `sbx-local/allowed-hosts`, the open hosts; for the shared proxy in `~/.config/sbxctr/proxy/`, as the next one | `/config/allowed-hosts` in `proxy`, read-only |
 | `sbx-local/squid-in-use.conf`, a copy of `[proxy] squid_file`, if set | `/config/squid.conf` in `proxy`, read-only |
 | `sbx-local/credential-hosts`, only with an enabled credential | `/config/credential-hosts` in `proxy`, read-only |
 | the volume `<name>.proxy.credentials`, in memory, only with an enabled credential | `/run/credentials` in `proxy`, read-only |
@@ -201,16 +201,17 @@ Change a base file with a shadow:
 - After `sbxctr update`, a shadow is stale when its base file changed; `up` refuses to start until you merge (`sbxctr diff <file>`, edit, then `sbxctr shadow --ack <file>`), unless `[project] stale_shadow = "warn"`
 - Details: `INSTRUCTIONS.md`, section 4 and "Update the sandbox"
 
-Change the hosts that the agent may reach:
-- Set `allowed_hosts = ["github.com", ".example.org"]` in `[proxy]` of `~/.config/sbxctr/config.toml`, then run `sbxctr up`; the list replaces the one of the proxy image, for all projects
+Open hosts for the agent; without that, it reaches none:
+- Copy `credentials-config/*` to `~/.config/sbxctr/credentials.available/`. Each of these files opens hosts, with or without a login: run, for example, `sbxctr cred enable npm-no-cred`, then `sbxctr up`
+- For other hosts, set `allowed_hosts = ["example.com", ".example.org"]` in `[proxy]` of `~/.config/sbxctr/config.toml`, then run `sbxctr up`; it applies to all projects
 - For a list of one project, set it in `sbxctr.toml` together with `mode = "dedicated"`; the project then gets a proxy of its own
 - For own Squid rules, set `squid_file` to a `squid.conf` of your own
-- Details: `INSTRUCTIONS.md`, section 9
+- Details: `INSTRUCTIONS.md`, sections 8 and 9
 
-Use your Claude subscription without giving the agent the credential:
-- Copy `credentials-config/claude*` to `~/.config/sbxctr/credentials.available/`, and run `sbxctr cred enable claude`
-- On the host, run `claude setup-token`, then `sbxctr cred set claude`, then `sbxctr up`; never log in inside the agent
-- Details, and other credentials: `INSTRUCTIONS.md`, section 8
+Use your logins without giving the agent the credentials:
+- Claude subscription: on the host, run `claude setup-token`, then `sbxctr cred enable claude`, `sbxctr cred set claude`, and `sbxctr up`; never log in inside the agent
+- GitHub: the same with `github-git` for `git` and `github-api` for `gh`, each with a fine-grained token of its own
+- Details, the rights of these tokens, and the API key of Claude: `INSTRUCTIONS.md`, section 8
 
 Start and stop:
 
@@ -230,7 +231,7 @@ Aliases: `pm` = `podman`, `dk` = `docker`, `cf` = `config`.
 The commands `build`, `up`, `ps`, `stop`, `start`, `down`, `proxy-restart`, and `test` also work without a group, for example `sbxctr up`; they run the group of the default runtime (`runtime`, default `podman`).
 
 Images:
-- By default, `up` uses the images that CI publishes to GHCR: `ghcr.io/bugrasan/sbx-agent:1` and `sbx-proxy:2`
+- By default, `up` uses the images that CI publishes to GHCR: `ghcr.io/bugrasan/sbx-agent:2` and `sbx-proxy:2`
 - `[agent]` and `[proxy]` take `image`, `build`, and `pull_policy` (default `missing`) for their container, with the values of Compose
 - `build` names a folder with a `Dockerfile`: `build = "sbx-base/images/agent"` builds the fetched agent image, and `build = "sbx-local/images/agent"` a custom one
 - `sbxctr build` builds every service with `build` (`--pull` pulls newer base images), and `sbxctr up --build` builds first; without `image`, the tag is `localhost/sbx-<image>:<name>-<version>`

@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::app::{App, prog};
 use crate::ca;
-use crate::credentials::{self, Credentials, Prepared};
+use crate::credentials::{self, Credentials, Prepared, same_logins};
 use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::network::{Addresses, PROXY_PORT};
@@ -955,7 +955,7 @@ impl App {
         let name = proxy.name();
         let make = !same && others.is_empty();
         // an old proxy that stays has no place for other credentials
-        let load = make || before.is_some_and(|f| f.credentials == proxy.credentials);
+        let load = make || before.is_some_and(|f| same_logins(&f.credentials, &proxy.credentials));
         if make {
             if !c.is_empty() {
                 self.ready_credential_volume(&proxy.owner)?;
@@ -1011,7 +1011,7 @@ impl App {
         };
         let same = spec.is_up_to_date(&found, files);
         let kept = !same && !renew && !others.is_empty();
-        if kept && found.credentials != spec.credentials {
+        if kept && !same_logins(&found.credentials, &spec.credentials) {
             return Ok(None);
         }
         Ok(Some(found.running && (same || kept)))
