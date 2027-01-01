@@ -465,6 +465,27 @@ ship() {
   grep -qx ANTHROPIC_API_KEY=sk-ant-api03-sbxctr-dummy "$AGENT_ENV"
 }
 
+@test "AD-114 Copilot has a token of its own next to git and gh, and OpenRouter a key" {
+  disable claude
+  ship github-git github-api github-copilot openrouter
+  seal '[github-git]' 'secret = "git-SECRET"' '[github-api]' 'secret = "api-SECRET"' \
+    '[github-copilot]' 'secret = "copilot-SECRET"' '[openrouter]' 'secret = "router-SECRET"'
+  "$SCRIPT" up
+  [ "$(grep -v '^github.com ' "$VOLUME/files/credentials" | sort)" = "$(printf '%s\n' \
+    'api.business.githubcopilot.com Authorization: Bearer copilot-SECRET' \
+    'api.enterprise.githubcopilot.com Authorization: Bearer copilot-SECRET' \
+    'api.github.com Authorization: Bearer api-SECRET' \
+    'api.githubcopilot.com Authorization: Bearer copilot-SECRET' \
+    'api.individual.githubcopilot.com Authorization: Bearer copilot-SECRET' end \
+    'openrouter.ai Authorization: Bearer router-SECRET' \
+    'uploads.github.com Authorization: Bearer api-SECRET')" ]
+  grep -qx GH_TOKEN=sbxctr-dummy "$AGENT_ENV"
+  grep -qx COPILOT_GITHUB_TOKEN=github_pat_sbxctr_dummy "$AGENT_ENV"
+  grep -qx COPILOT_API_URL=https://api.githubcopilot.com "$AGENT_ENV"
+  grep -qx OPENROUTER_API_KEY=sk-or-v1-sbxctr-dummy "$AGENT_ENV"
+  run ! grep SECRET "$AGENT_ENV"
+}
+
 @test "AD-104 a file without a login opens its hosts, and asks for nothing" {
   disable claude
   rm "$AGE"

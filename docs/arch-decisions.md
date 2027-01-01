@@ -1491,7 +1491,7 @@ The first files:
 - `github-git` and `github-api` have a secret each, so that both can be tokens with different rights. `git` needs `Basic` with the user `x-access-token`, the API `Bearer`
 - `github-no-cred` has the hosts of downloads. GitHub answers with a link to them that is signed already; with the login, the token would go to two more hosts, and a storage server can refuse a request that has both
 - `claude-api-key` has a script: Claude Code asks whether to use `ANTHROPIC_API_KEY` and suggests no, until `~/.claude.json` has the last 20 characters of the key in `customApiKeyResponses.approved` (tested with 2.1.358)
-- No file for Copilot: the proxy removes its login (AD-102). No file for the logs and artifacts of GitHub Actions: they are on changing hosts below `.blob.core.windows.net`, which would open the storage of everybody at Azure
+- Changed by AD-114: there is a file for Copilot. No file for the logs and artifacts of GitHub Actions: they are on changing hosts below `.blob.core.windows.net`, which would open the storage of everybody at Azure
 - The agent image 2.0.0 has no client of the former broker, no wrapper for `gh`, and no credential helper of the system any more. It does not install `socat`, which the base image has anyway
 
 Rejected:
@@ -1736,3 +1736,24 @@ Consequences:
 - A missing `credentials.available` is an error, and a dead link to another place stays: with a disk that is not mounted, `--force` would delete secrets that are in use
 - With `--force`, the login leaves the proxy before `age` runs: a lost passphrase must not keep it there
 - Projects with one `age_file` do not see the files in the folders of each other, so `cleanup` lists such a secret as unused
+
+## AD-114 – the Copilot CLI has a token of its own, without `api.github.com`
+
+Context:
+- The user has Copilot on one GitHub account, and uses `git` and `gh` with another one. So `github-copilot`, `github-git`, and `github-api` must work at the same time, and only one enabled file can give a login to a host
+- Trial with the Copilot CLI 1.0.129, a dummy token, and stub servers:
+  - It sends `COPILOT_GITHUB_TOKEN` as `Authorization: Bearer` to the Copilot host, and also to `api.github.com`: `/copilot_internal/user` (plan and Copilot host), `managed_settings`, `team_customizations`, and the list of its releases
+  - Without an answer of `/copilot_internal/user` (401, 403, 404), it stops
+  - With `COPILOT_API_URL`, it uses the host in it and goes on without that answer, and also with that of an account without Copilot. `copilot help environment` does not list this variable
+
+Decision:
+- `github-copilot` gives its token only to the four hosts of Copilot, and sets `COPILOT_API_URL` to `https://api.githubcopilot.com`. `api.github.com` stays with `github-api`
+- `openrouter` has the host `openrouter.ai` and the variable `OPENROUTER_API_KEY`, for agents such as pi or Hermes, and sets nothing for Claude Code
+
+Rejected:
+- Two files with the same host, where the proxy chooses the login by the dummy that the program sends: not needed for Copilot, and the proxy would have to look at a header of the agent. It comes after 11.0.0 (#139), or at once when the CLI drops `COPILOT_API_URL`
+
+Consequences:
+- The CLI does not know the plan of the account. It takes the settings of an organization from the account of `github-api`, or has none: they are no protection in the sandbox
+- A new version of the CLI can change `COPILOT_API_URL`; the live test runs the CLI of the agent image
+- Not checked without a real token: that `api.githubcopilot.com` accepts every plan. The file has the other hosts too, so a change of the variable is enough
