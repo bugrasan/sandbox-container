@@ -26,6 +26,11 @@ setup_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
+  # the rules of the image, but Squid does not wait 15 s at its end; for tests that
+  # make the proxy new several times, as one test may take 60 s
+  podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf |
+    sed 's/^shutdown_lifetime .*/shutdown_lifetime 2 seconds/' >"$BATS_FILE_TMPDIR/squid.conf"
+  grep -q '^shutdown_lifetime 2 seconds$' "$BATS_FILE_TMPDIR/squid.conf"
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
@@ -319,6 +324,7 @@ reach() {
 }
 
 @test "AD-99 allowed_hosts opens and closes a host, and only the proxy becomes new" {
+  echo "squid_file = \"$BATS_FILE_TMPDIR/squid.conf\"" >>sbxctr.toml
   "$SBXCTR" up
   local agent
   agent=$(field agent '{{.Id}}')
