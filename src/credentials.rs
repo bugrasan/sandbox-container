@@ -15,7 +15,7 @@ use crate::config::find_key;
 use crate::container::{AGENT, Owner, PROJECT, PROXY, agent_env, podman, podman_out};
 use crate::definitions::{self, Definition, File, is_user, is_value};
 use crate::error::{IoContext, Result, fail_hint};
-use crate::isolation::isolation_of;
+use crate::isolation::{Isolation, isolation_of};
 use crate::proxy::agent_can_write;
 use crate::sys;
 
@@ -26,11 +26,11 @@ const HEADERS: &str = "credentials";
 const SOURCE: &str = "source";
 /// The name of the credential file for each host, for a later proxy
 const OWNERS: &str = "owners";
-/// The user of the proxy, in the container and in the archive
-const PROXY_UID: u64 = 13;
 /// Without uid and gid, the proxy cannot open the volume after a stop and a start:
 /// Podman gives it to the user of the container only the first time
-const VOLUME_OPTIONS: &str = "size=1m,mode=0700,uid=13,gid=13";
+fn volume_options(id: u64) -> String {
+    format!("size=1m,mode=0700,uid={id},gid={id}")
+}
 
 /// What a script in the agent gets: the agent decides what it does, so it must not hold
 /// up sbxctr or fill the memory of the host
@@ -171,16 +171,16 @@ pub fn lines(all: &[Definition], secrets: &Secrets, file: &str) -> Result<String
     Ok(out + "end\n")
 }
 
-/// The archive for podman volume import. All files belong to the proxy; `source`
+/// The archive for podman volume import. All files belong to user `id`, the proxy; `source`
 /// comes last, so it is never there without the credentials
-fn archive(lines: &str, owners: &str, source: &str) -> std::io::Result<Vec<u8>> {
+fn archive(id: u64, lines: &str, owners: &str, source: &str) -> std::io::Result<Vec<u8>> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, text) in [(HEADERS, lines), (OWNERS, owners), (SOURCE, source)] {
         let mut h = tar::Header::new_ustar();
         h.set_size(text.len() as u64);
         h.set_mode(0o600);
-        h.set_uid(PROXY_UID);
-        h.set_gid(PROXY_UID);
+        h.set_uid(id);
+        h.set_gid(id);
         tar.append_data(&mut h, name, text.as_bytes())?;
     }
     tar.into_inner()
@@ -212,7 +212,7 @@ struct Volume {
 
 /// What differs from the volume that sbxctr makes; one on the disk would keep the
 /// credentials
-fn volume_problem(project: &str, text: &str) -> Option<&'static str> {
+fn volume_problem(project: &str, id: u64, text: &str) -> Option<&'static str> {
     let Ok([v]) = serde_json::from_str::<[Volume; 1]>(text) else {
         return Some("podman volume inspect does not show it");
     };
@@ -225,7 +225,7 @@ fn volume_problem(project: &str, text: &str) -> Option<&'static str> {
         return Some("it was not made for this project");
     }
     let memory = v.driver == "local" && is(&v.options, "type", "tmpfs");
-    (!memory || !is(&v.options, "o", VOLUME_OPTIONS))
+    (!memory || !is(&v.options, "o", &volume_options(id)))
         .then_some("it is not in memory as it should be")
 }
 
@@ -325,23 +325,24 @@ impl Credentials {
     }
 
     /// Asks age for the secrets and returns the archive for the proxy
-    fn ask(&self, source: &str) -> Result<Vec<u8>> {
+    fn ask(&self, id: u64, source: &str) -> Result<Vec<u8>> {
         let file = &self.place.age_file;
         let secrets = parse(file, &age::decrypt(file, self.place.identity.as_deref())?)?;
         let lines = lines(&self.enabled, &secrets, file)?;
-        archive(&lines, &self.owners().join("\n"), source).or_fail("cannot pack the credentials")
+        let owners = self.owners().join("\n");
+        archive(id, &lines, &owners, source).or_fail("cannot pack the credentials")
     }
 
     /// The archive for a proxy that gets its credentials from `held`, without age. They
     /// count as up to date only when they were, which `before` says: the credentials
     /// with the files that were disabled. Else the next up must ask age
-    pub fn keep(&self, held: &Held, before: &Credentials) -> Result<(Vec<u8>, String)> {
+    pub fn keep(&self, id: u64, held: &Held, before: &Credentials) -> Result<(Vec<u8>, String)> {
         let source = match (before.source(), self.source()) {
             (Ok(old), Ok(new)) if old == held.source => new,
             _ => held.source.clone(),
         };
         let owners = self.owners().join("\n");
-        let archive = archive(&held.of(&self.enabled), &owners, &source);
+        let archive = archive(id, &held.of(&self.enabled), &owners, &source);
         Ok((archive.or_fail("cannot pack the credentials")?, source))
     }
 }
@@ -543,10 +544,11 @@ impl App {
 
     /// Makes the volume when it is missing, and checks it
     pub fn ready_credential_volume(&self, owner: &Owner) -> Result<()> {
-        let name = owner.credential_volume();
+        let isolation = self.isolation(PROXY)?;
+        let name = owner.credential_volume(isolation);
         let (label, opts) = (
             format!("--label={PROJECT}={}", owner.name),
-            format!("--opt=o={VOLUME_OPTIONS}"),
+            format!("--opt=o={}", volume_options(isolation.proxy_id())),
         );
         podman_out(
             [
@@ -565,7 +567,7 @@ impl App {
             ["volume", "inspect", &name],
             &format!("cannot read the settings of the volume {name}"),
         )?;
-        match volume_problem(&owner.name, &text) {
+        match volume_problem(&owner.name, isolation.proxy_id(), &text) {
             None => Ok(()),
             Some(why) => Err(fail_hint(
                 format!("the volume {name} is not one of the sandbox: {why}"),
@@ -576,19 +578,28 @@ impl App {
         }
     }
 
-    pub fn remove_credential_volume(&mut self, owner: &Owner) -> Result<()> {
-        let name = owner.credential_volume();
+    /// Removes the volumes of an owner, but not the one that a proxy with the
+    /// isolation `kept` uses
+    pub fn remove_credential_volumes(
+        &mut self,
+        owner: &Owner,
+        kept: Option<Isolation>,
+    ) -> Result<()> {
         let filter = format!("--filter=label={PROJECT}={}", owner.name);
         let all = podman_out(
             ["volume", "ls", "--format={{.Name}}", &filter],
             &format!("cannot list the volumes of '{}'", owner.name),
         )?;
-        if all.lines().any(|l| l == name) {
-            podman_out(
-                ["volume", "rm", &name],
-                &format!("cannot remove the volume {name}"),
-            )?;
-            self.ui.ok(&name, "Removed", "volume");
+        let kept = kept.map(|i| owner.credential_volume(i));
+        let names = [Isolation::Container, Isolation::MicroVm].map(|i| owner.credential_volume(i));
+        for name in names.iter().filter(|n| Some(*n) != kept.as_ref()) {
+            if all.lines().any(|l| l == name) {
+                podman_out(
+                    ["volume", "rm", name],
+                    &format!("cannot remove the volume {name}"),
+                )?;
+                self.ui.ok(name, "Removed", "volume");
+            }
         }
         Ok(())
     }
@@ -596,7 +607,11 @@ impl App {
     /// Whether the proxy has the credentials of this source. They are gone after a stop,
     /// and `source` with them, so nothing on the disk can be wrong about it
     fn has_credentials(&self, owner: &Owner, source: &str) -> Result<bool> {
-        let o = sys::capture(podman(["volume", "export", &owner.credential_volume()]))?;
+        let o = sys::capture(podman([
+            "volume",
+            "export",
+            &owner.credential_volume(self.isolation(PROXY)?),
+        ]))?;
         Ok(o.code == 0 && text_in(o.out.as_bytes(), SOURCE).is_some_and(|s| s == source))
     }
 
@@ -616,12 +631,13 @@ impl App {
             return Ok(None);
         }
         self.ui.close_work();
-        Ok(Some((c.ask(&source)?, source)))
+        let id = self.isolation(PROXY)?.proxy_id();
+        Ok(Some((c.ask(id, &source)?, source)))
     }
 
     /// What the running proxy has of the credentials
     pub fn held_credentials(&self, owner: &Owner) -> Result<Held> {
-        let name = owner.credential_volume();
+        let name = owner.credential_volume(isolation_of(&owner.container(PROXY))?);
         let what = format!("cannot read the credentials in the volume {name}");
         let text = podman_out(["volume", "export", &name], &what)?;
         let file = |name| text_in(text.as_bytes(), name).unwrap_or_default();
@@ -642,7 +658,7 @@ impl App {
         if c.is_empty() {
             return Ok(());
         }
-        let name = owner.credential_volume();
+        let name = owner.credential_volume(self.isolation(PROXY)?);
         // another project can have stopped the shared proxy since it had them
         let prepared = match prepared {
             None => self.prepare_credentials(owner, c, true)?,
@@ -673,6 +689,7 @@ impl App {
     /// variables at once, and the container stays the same
     pub fn provision_agent(&mut self, c: &Credentials, only: Option<&str>) -> Result<()> {
         let agent = self.container(AGENT);
+        let isolation = isolation_of(&agent)?;
         let text = podman_out(
             [
                 "inspect",
@@ -686,10 +703,11 @@ impl App {
         let want: Vec<(String, String)> = c.enabled.iter().flat_map(|d| d.env.clone()).collect();
         let options = env_options(&now, &want);
         if !options.is_empty() {
-            if !isolation_of(&agent)?.changes_env() {
+            if !isolation.changes_env() {
                 return Err(fail_hint(
                     format!(
-                        "the variables of {agent} are not those of the enabled credentials, and gVisor cannot change them"
+                        "the variables of {agent} are not those of the enabled credentials, and cannot change with isolation = \"{}\"",
+                        isolation.name()
                     ),
                     format!("run '{} up', which makes the agent new", prog()),
                 ));
@@ -700,8 +718,16 @@ impl App {
             podman_out(&args, &format!("cannot set the variables of {agent}"))?;
         }
         for d in &c.enabled {
-            if only.is_none_or(|n| n == d.name) {
+            if only.is_some_and(|n| n != d.name) || d.script.is_none() {
+                continue;
+            }
+            if isolation.has_exec() {
                 self.run_script(&agent, d)?;
+            } else {
+                self.ui.warn(
+                    format!("the script of the credential {} cannot run in the agent, as a microVM has no exec", d.name),
+                    "programs that use it there can ask for a login; its variables and its hosts work",
+                );
             }
         }
         Ok(())
@@ -861,7 +887,7 @@ mod tests {
 
     #[test]
     fn the_archive_belongs_to_the_proxy_and_names_its_source() {
-        let a = archive("x\nend\n", "h n", "hash").unwrap();
+        let a = archive(13, "x\nend\n", "h n", "hash").unwrap();
         assert_eq!(text_in(&a, SOURCE).unwrap(), "hash");
         assert_eq!(text_in(&a, HEADERS).unwrap(), "x\nend\n");
         let mut tar = tar::Archive::new(a.as_slice());
@@ -887,7 +913,10 @@ mod tests {
                 ("source".into(), 13, 13, 0o600)
             ]
         );
-        assert_eq!(text_in(&archive("x", "", "").unwrap()[..512], SOURCE), None);
+        assert_eq!(
+            text_in(&archive(0, "x", "", "").unwrap()[..512], SOURCE),
+            None
+        );
         assert_eq!(text_in(b"", SOURCE), None);
     }
 
@@ -930,7 +959,8 @@ mod tests {
     #[test]
     fn only_a_volume_in_memory_is_taken() {
         let good = r#"[{"Driver":"local","Labels":{"sbxctr.project":"d"},"Options":{"type":"tmpfs","device":"tmpfs","o":"size=1m,mode=0700,uid=13,gid=13","SIZE":"1m"}}]"#;
-        assert_eq!(volume_problem("d", good), None);
+        assert_eq!(volume_problem("d", 13, good), None);
+        assert!(volume_problem("d", 0, good).is_some());
         for (from, to) in [
             ("\"d\"", "\"e\""),
             ("\"local\"", "\"x\""),
@@ -938,12 +968,12 @@ mod tests {
             ("mode=0700", "mode=0777"),
         ] {
             assert!(
-                volume_problem("d", &good.replace(from, to)).is_some(),
+                volume_problem("d", 13, &good.replace(from, to)).is_some(),
                 "{from}"
             );
         }
         for bad in ["", "[]", "[{}]"] {
-            assert!(volume_problem("d", bad).is_some());
+            assert!(volume_problem("d", 13, bad).is_some());
         }
     }
 }

@@ -16,6 +16,7 @@ use crate::credentials::{
 };
 use crate::definitions::{self, Definition, File, USER_HINT};
 use crate::error::{Error, IoContext, Result, fail, fail_hint, usage, usage_hint};
+use crate::isolation::isolation_of;
 use crate::sys;
 use crate::ui::Kind;
 
@@ -537,7 +538,8 @@ impl App {
         };
         // the others wait for up: the proxy has no secret for them
         let waiting = c.retain(|n| uses(&old.credentials, n));
-        let credentials = c.keep(&held, before)?;
+        let id = self.isolation(PROXY)?.proxy_id();
+        let credentials = c.keep(id, &held, before)?;
         let files = self.check_proxy_files()?;
         let files = self.open_hosts(files, &c);
         self.proxy_restart(&files, &c, Some(Kept { credentials, lock }))?;
@@ -573,6 +575,16 @@ impl App {
             return Err(fail_hint(
                 format!("container {} does not run", self.container(AGENT)),
                 format!("run '{} up'", prog()),
+            ));
+        }
+        let agent = self.container(AGENT);
+        if !isolation_of(&agent)?.has_exec() {
+            return Err(fail_hint(
+                format!("{agent} runs in a microVM, which has no exec for the scripts"),
+                format!(
+                    "'{} up' sets the variables of the enabled credentials",
+                    prog()
+                ),
             ));
         }
         self.provision_agent(&c, only)

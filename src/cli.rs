@@ -51,6 +51,12 @@ pub enum Cmd {
     )]
     Exec(ExecArgs),
     #[command(
+        about = "Open the terminal of an agent in a microVM, which has only this one.\n\
+                 Ctrl-P, then Ctrl-Q leaves it, and the agent goes on.",
+        override_usage = ""
+    )]
+    Attach(Common),
+    #[command(
         about = "Copy files and folders of a container to a new folder in sbx-keep/.\n\
                  A path is absolute, or relative to the home folder of the agent.\n\
                  A copy can hold credentials.",

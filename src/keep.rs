@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::{ExecArgs, KeepArgs, print_command_help};
+use crate::container::{AGENT, podman};
 use crate::error::{Result, fail, fail_hint, usage_hint};
 use crate::images::SERVICES;
 use crate::isolation::isolation_of;
@@ -182,16 +183,72 @@ impl App {
         self.project_name()?;
         self.check_container_folder()?;
         self.warn_ca();
+        let ctr = self.service_container(service)?;
+        if self.runs(&ctr)? && !isolation_of(&ctr)?.has_exec() {
+            return Err(fail_hint(
+                format!("{ctr} runs in a microVM, which has no exec"),
+                match service {
+                    "agent" => format!("run '{} attach' to open its one terminal", prog()),
+                    _ => format!(
+                        "see 'podman logs {ctr}', or copy its log with '{} keep --service proxy /tmp/log'",
+                        prog()
+                    ),
+                },
+            ));
+        }
         let mut c = Command::new("podman");
         c.args(["exec", "-i"]);
         if sys::stdin_is_tty() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
             c.arg("-t");
         }
-        c.arg(self.service_container(service)?);
+        c.arg(ctr);
         if words.is_empty() {
             c.arg("bash");
         }
         let e = c.args(words).exec();
+        Err(fail(format!(
+            "cannot run podman: {}",
+            crate::error::reason(&e)
+        )))
+    }
+
+    /// Whether there is such a container; else podman says what is missing
+    fn runs(&self, ctr: &str) -> Result<bool> {
+        Ok(sys::capture(podman(["container", "exists", ctr]))?.code == 0)
+    }
+
+    /// AT: opens the one terminal of an agent in a microVM (AD-107). Leaving it with
+    /// the keys of Podman keeps the agent and its shell as they are
+    pub fn attach(&mut self) -> Result<()> {
+        self.load_project_config()?;
+        self.project_name()?;
+        self.check_container_folder()?;
+        self.warn_ca();
+        let ctr = self.container(AGENT);
+        if !self.is_running(AGENT)? {
+            return Err(fail_hint(
+                format!("container {ctr} does not run"),
+                format!("run '{} up'", prog()),
+            ));
+        }
+        if isolation_of(&ctr)?.has_exec() {
+            return Err(fail_hint(
+                format!("{ctr} does not run in a microVM, so it has no terminal of its own"),
+                format!("run '{} exec' to open a shell", prog()),
+            ));
+        }
+        if !sys::stdin_is_tty() || !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            return Err(fail_hint(
+                "attach needs a terminal",
+                "run it without a pipe or a redirection",
+            ));
+        }
+        self.ui.print_hint(
+            "press Ctrl-P, then Ctrl-Q, to leave; the agent goes on. 'herdr' opens more windows",
+        );
+        let mut c = Command::new("podman");
+        c.args(["attach", "--detach-keys=ctrl-p,ctrl-q", &ctr]);
+        let e = c.exec();
         Err(fail(format!(
             "cannot run podman: {}",
             crate::error::reason(&e)

@@ -621,6 +621,8 @@ assert_tty_columns() {
 #   STUB_NET            the same for podman network inspect
 #   STUB_RUNTIME        the runtime of each new container, whatever was asked for
 #   STUB_NO_RUNTIME     words: runtimes that podman does not find
+#   STUB_LIBKRUN        empty: krun was built without libkrun
+#   STUB_PROBE_RC       124: a proxy in a microVM does not answer
 #   STUB_PID            the process of a running container; $SBXCTR_ROOT/proc/<pid>
 #                       proves its runtime
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
@@ -807,7 +809,7 @@ case $sub in
       import)
         [ -d "$v" ] || fail "no such volume $2"
         # Podman says nothing when the volume is not mounted
-        [ -e "$ctr/c/${2%.credentials}/running" ] || { cat >/dev/null; exit 0; }
+        [ -e "$ctr/c/${2%.credentials*}/running" ] || { cat >/dev/null; exit 0; }
         tar -xf - -C "$v/files" ;;
       export)
         [ -d "$v" ] || fail "no such volume $last"
@@ -931,11 +933,14 @@ case $sub in
   restart) known; runsc_flags ;;
   info)
     [[ " ${STUB_NO_RUNTIME-} " != *" $runtime "* ]] || fail "default OCI runtime \"$runtime\" not found: invalid argument"
-    printf '%s|%s version release-20261230.0\nspec: 1.2.1\n' "$runtime" "$runtime" ;;
+    case $runtime in
+      krun) printf 'krun|crun version 1.32\ncommit: c5854df\n+SYSTEMD %s\n' "${STUB_LIBKRUN-+LIBKRUN}" ;;
+      *) printf '%s|%s version release-20261230.0\nspec: 1.2.1\n' "$runtime" "$runtime" ;;
+    esac ;;
   stop)
     known
     stub_hold stop
-    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials/files/"*
+    [[ $last != *.proxy ]] || rm -f "$ctr/vol.$last.credentials"*/files/*
     rm -f "$ctr/c/$last/running" ;;
   rm)
     [[ " $* " != *" --ignore "* ]] || [ -d "$ctr/c/$last" ] || exit 0
@@ -952,6 +957,8 @@ case $sub in
     [ "$word" = healthy ] ;;
   container) [ -d "$ctr/c/$last" ] || exit 1 ;;
   run)
+    # the question to a proxy in a microVM
+    [[ " $* " != *' timeout '*'/dev/tcp/'* ]] || exit "${STUB_PROBE_RC:-0}"
     # Squid names each rule that it reads
     [ -n "${STUB_OLD_IMAGE-}${STUB_PARSE_RC-}" ] ||
       echo 'Processing: acl credential_host dstdomain -n "/config/credential-hosts"' >&2

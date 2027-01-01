@@ -1,0 +1,225 @@
+#!/usr/bin/env bats
+# Tests of isolation = "microvm" (AD-107), with stubbed container tools: the VM of
+# agent and proxy, and what the commands do without exec. tests/live/isolation.bats
+# uses real VMs
+# shellcheck disable=SC2030,SC2031,SC2154
+
+bats_require_minimum_version 1.5.0
+load sbxctr-helpers
+
+SHARED=sbxctr.shared.proxy
+
+setup_file() {
+  fixture_template
+}
+
+setup() {
+  setup_fixture
+  unset SBXCTR_PROXY_MODE
+  cd "$DEMO" || return 1
+  export SBXCTR_ROOT=$TMP/root
+  mkdir -p "$SBXCTR_ROOT"/{dev,usr/bin,proc/4242/fd}
+  : >"$SBXCTR_ROOT/dev/kvm"
+  : >"$SBXCTR_ROOT/usr/bin/passt"
+  ln -s anon_inode:kvm-vm "$SBXCTR_ROOT/proc/4242/fd/7"
+}
+
+teardown() {
+  teardown_fixture
+}
+
+# Agent and shared proxy in a microVM, with more lines for [agent]
+both() { write_conf '[proxy]' 'isolation = "microvm"' '[agent]' 'isolation = "microvm"' "$@"; }
+
+args() { cat "$STUB_LOG.ctr/c/$1/args"; }
+runtime() { cat "$STUB_LOG.ctr/c/$1/runtime"; }
+running() { [ -e "$STUB_LOG.ctr/c/$1/running" ]; }
+has() { args "$1" | grep -qxF -- "$2" || { echo "$1 lacks $2" >&2; args "$1" >&2; return 1; }; }
+
+# The words after the start script: what it sets in the Git config of the agent
+git_words() { args demo.agent | sed '1,/^sbxctr$/d' | paste -sd'|'; }
+
+@test "both containers are virtual machines with a size, a network card, and their stop signal" {
+  both 'vm_memory = "2048"'
+  "$SCRIPT" up
+  [ "$(runtime demo.agent) $(runtime "$SHARED")" = 'krun krun' ]
+  local c
+  for c in demo.agent "$SHARED"; do
+    has "$c" --annotation=krun.use_passt=1
+    has "$c" --restart=unless-stopped
+  done
+  has demo.agent --annotation=krun.ram_mib=2048
+  has demo.agent --annotation=krun.cpus=2
+  has demo.agent --stop-signal=KILL
+  has demo.agent --tty
+  has demo.agent --interactive
+  has "$SHARED" --annotation=krun.ram_mib=512
+  has "$SHARED" --annotation=krun.cpus=1
+  has "$SHARED" --stop-signal=INT
+  # the user who can open /dev/kvm
+  has "$SHARED" --userns=keep-id:uid=13,gid=13
+  run ! grep -e --health "$STUB_LOG.ctr/c/$SHARED/args"
+  log_lacks 'podman healthcheck'
+  log_lacks 'podman exec'
+  log_has "podman run --rm --init --network=$SHARED "
+  log_has 'podman --runtime=krun run --rm --network=none .*--userns=keep-id:uid=13,gid=13 --annotation=krun.cpus=1 .* squid -k parse'
+}
+
+@test "a proxy that does not answer stops up before the agent" {
+  both
+  STUB_PROBE_RC=124 run -1 --separate-stderr "$SCRIPT" up
+  assert_error_hint 'the proxy is not healthy within 60s' "see 'podman logs $SHARED', or raise proxy_timeout"
+  run ! running demo.agent
+}
+
+@test "a VM joins the network of a new agent while it runs" {
+  both
+  "$SCRIPT" up
+  cp -a "$DEMO" "$TMP/shop"
+  cd "$TMP/shop"
+  sed -i 's/^name = .*/name = "shop"/' sbxctr.toml
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  log_has 'podman network connect .* shop.agent '
+  run ! grep -E "^podman (--runtime=krun )?(create|start|stop|rm) .*$SHARED( |\$)" "$STUB_LOG"
+}
+
+@test "what a microVM needs is checked before any change, and by doctor" {
+  both
+  needs() { # <name> <why>
+    : >"$STUB_LOG"
+    run -1 --separate-stderr "$SCRIPT" up
+    [[ $stderr == *"error: $1, which isolation = \"microvm\" needs, cannot be used: $2"* ]] || { echo "$stderr" >&2; return 1; }
+    no_change
+    run "$SCRIPT" doctor
+    [[ $output == *"$1 Missing needed for isolation = \"microvm\"; $2"* ]] || { echo "$output" >&2; return 1; }
+  }
+  STUB_NO_RUNTIME=krun needs krun 'podman does not find it'
+  STUB_LIBKRUN='' needs krun 'it was built without libkrun'
+  rm "$SBXCTR_ROOT/usr/bin/passt"
+  needs /usr/bin/passt 'there is no such file'
+  : >"$SBXCTR_ROOT/usr/bin/passt"
+  rm "$SBXCTR_ROOT/dev/kvm"
+  needs /dev/kvm 'you cannot open it: No such file or directory'
+  : >"$SBXCTR_ROOT/dev/kvm"
+  run "$SCRIPT" doctor
+  [[ $output == *'krun OK 1.32'*'/dev/kvm OK'*'/usr/bin/passt OK'* ]] || { echo "$output" >&2; return 1; }
+  # a normal container needs none of them
+  write_conf
+  rm "$SBXCTR_ROOT/dev/kvm"
+  run "$SCRIPT" doctor
+  [[ $output != *kvm* ]]
+}
+
+@test "a container without a virtual machine is stopped after its start" {
+  both
+  rm "$SBXCTR_ROOT/proc/4242/fd/7"
+  run -1 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"error: $SHARED does not run in microvm; it is stopped"* ]] || { echo "$stderr" >&2; return 1; }
+  run ! running "$SHARED"
+}
+
+@test "a wrong size stops up and config validate" {
+  local line text
+  for line in 'vm_memory = "128"|MiB from 256 to 1048576' 'vm_memory = "4g"|MiB from 256 to 1048576' 'vm_cpus = "0"|a number of CPUs from 1 to 64'; do
+    both "${line%|*}"
+    text="[agent] ${line%% *} '$(cut -d'"' -f2 <<<"$line")' is invalid"
+    : >"$STUB_LOG"
+    run -1 --separate-stderr "$SCRIPT" up
+    assert_error_hint "$text" "use ${line#*|}"
+    no_change
+    run -1 "$SCRIPT" config validate
+    [[ $output == *"$text"* ]]
+  done
+}
+
+# --- the commands without exec ---
+
+@test "exec names attach, and the log for a proxy" {
+  both
+  "$SCRIPT" up
+  run -1 --separate-stderr "$SCRIPT" exec ls </dev/null
+  assert_error_hint 'demo.agent runs in a microVM, which has no exec' "run 'sbxctr.sh attach' to open its one terminal"
+  run -1 --separate-stderr "$SCRIPT" exec --service proxy ls </dev/null
+  assert_error_hint "$SHARED runs in a microVM, which has no exec" \
+    "see 'podman logs $SHARED', or copy its log with 'sbxctr.sh keep --service proxy /tmp/log'"
+  log_lacks 'podman exec'
+}
+
+@test "attach opens the terminal of a running microVM only" {
+  run -1 --separate-stderr "$SCRIPT" attach
+  assert_error_hint 'container demo.agent does not run' "run 'sbxctr.sh up'"
+  "$SCRIPT" up
+  run -1 --separate-stderr "$SCRIPT" attach
+  assert_error_hint 'demo.agent does not run in a microVM, so it has no terminal of its own' "run 'sbxctr.sh exec' to open a shell"
+  both
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *"hint: run 'sbxctr.sh attach' to open the terminal of the agent"* ]] || { echo "$stderr" >&2; return 1; }
+  run -1 --separate-stderr "$SCRIPT" attach </dev/null
+  assert_error_hint 'attach needs a terminal' 'run it without a pipe or a redirection'
+  log_lacks 'podman attach'
+  run run_in_tty "'$SCRIPT' attach"
+  [[ $output == *'press Ctrl-P, then Ctrl-Q, to leave'* ]] || { echo "$output" >&2; return 1; }
+  log_has 'podman attach --detach-keys=ctrl-p,ctrl-q demo.agent$'
+}
+
+@test "test and cred provision say why they cannot run" {
+  both
+  "$SCRIPT" up
+  run -1 --separate-stderr "$SCRIPT" test
+  assert_error_hint 'demo.agent runs in a microVM, which has no exec for the tests' \
+    "open its terminal with 'sbxctr.sh attach' and try there"
+  run -1 --separate-stderr "$SCRIPT" cred provision
+  [[ $stderr == *'error: demo.agent runs in a microVM, which has no exec for the scripts'* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "the start script sets the Git identity, and another one makes the agent new" {
+  both 'git_author = "app"' 'git_app_name = "Me O'\''Neil"' 'git_app_email = "me@example.org"'
+  "$SCRIPT" up
+  [ "$(git_words)" = "user.name|Me O'Neil|user.email|me@example.org|worktree.useRelativePaths|true" ] || { git_words >&2; return 1; }
+  : >"$STUB_LOG"
+  "$SCRIPT" up
+  no_change
+  both 'git_author = "app"' 'git_app_name = "Other"' 'git_app_email = "me@example.org"'
+  "$SCRIPT" up
+  log_has 'podman --runtime=krun create --name=demo.agent.new '
+  # without an identity, and with a Git that is too old on the host
+  both
+  write_proj '[project]' 'relative_worktrees = "off"'
+  "$SCRIPT" up
+  [ -z "$(git_words)" ]
+}
+
+@test "the start script runs git config, and then the login shell" {
+  both 'git_author = "app"' 'git_app_name = "A  B"' 'git_app_email = "me@example.org"'
+  "$SCRIPT" up
+  local script
+  # shellcheck disable=SC2153
+  script=$(args demo.agent | grep '^while ')
+  mkdir "$TMP/vm"
+  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c git config --global user.email old@example.org
+  HOME=$TMP/vm GIT_CONFIG_GLOBAL=$TMP/vm/c run bash -c "$script" sbxctr user.name 'A  B' user.email '' <<<'echo "shell:$(shopt -q login_shell && echo login)"'
+  [[ $output == *shell:login* ]] || { echo "$output" >&2; return 1; }
+  [ "$(cat "$TMP/vm/c")" = $'[user]\n\tname = A  B' ] || { cat "$TMP/vm/c" >&2; return 1; }
+}
+
+@test "the credentials get a volume for the user of the VM, and the old one goes" {
+  local dir=$XDG_CONFIG_HOME/sbxctr
+  mkdir -p "$dir/credentials.enabled"
+  printf 'format = 1\nprovision = true\n[env]\nX_TOKEN = "one"\n[inject]\nhosts = ["a.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' >"$dir/credentials.enabled/x.toml"
+  printf '#!/bin/sh\n' >"$dir/credentials.enabled/x"
+  printf '%s\n' 'sealed for passphrase' '[x]' 'secret = "s"' >"$dir/credentials.age"
+  "$SCRIPT" up
+  [ -d "$STUB_LOG.ctr/vol.$SHARED.credentials" ]
+  both
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'warning: the script of the credential x cannot run in the agent, as a microVM has no exec'* ]] || { echo "$stderr" >&2; return 1; }
+  log_has "podman volume create .*--opt=o=size=1m,mode=0700,uid=0,gid=0 $SHARED.credentials-vm\$"
+  [ ! -e "$STUB_LOG.ctr/vol.$SHARED.credentials" ]
+  grep -qx 'a.org X-Api-Key: s' "$STUB_LOG.ctr/vol.$SHARED.credentials-vm/files/credentials"
+  has demo.agent --env=X_TOKEN=one
+  log_lacks 'podman update'
+  "$SCRIPT" down
+  [ ! -e "$STUB_LOG.ctr/vol.$SHARED.credentials-vm" ]
+}
