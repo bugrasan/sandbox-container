@@ -8,7 +8,7 @@ use crate::container::{AGENT, PROXY};
 use crate::definitions::{self, File};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
-use crate::isolation::{Isolation, runtime_version};
+use crate::isolation::Isolation;
 use crate::sys::{self, env, install_fix, known, version_ge};
 use crate::ui::{Kind, outln};
 
@@ -187,24 +187,30 @@ impl App {
         Ok(())
     }
 
-    /// The runtimes that isolation in [agent] and [proxy] needs (AD-106)
+    /// The runtimes that isolation in [agent] and [proxy] needs (AD-106, AD-107)
     fn check_runtime_tools(&mut self) -> Result<()> {
         // a wrong value belongs to config validate
-        let asked = [AGENT, PROXY].map(|role| self.isolation(role).ok());
-        if !asked.contains(&Some(Isolation::GVisor)) {
-            return Ok(());
-        }
-        if sys::is_mac() {
-            let hint = "remove isolation from [agent] and [proxy]";
-            self.check_failed("runsc", "Error", "gVisor works on Linux only", hint);
-            return Ok(());
-        }
-        match runtime_version(Isolation::GVisor)? {
-            Some(v) => self.ui.ok("runsc", "OK", &v),
-            None => {
-                let details = "needed for isolation = \"gvisor\"; podman does not find it";
-                let hint = "install gVisor, with runsc in /usr/local/bin";
-                self.check_failed("runsc", "Missing", details, hint);
+        let mut asked: Vec<Isolation> = [AGENT, PROXY]
+            .into_iter()
+            .filter_map(|role| self.isolation(role).ok())
+            .filter(|i| *i != Isolation::Container)
+            .collect();
+        asked.dedup();
+        for i in asked {
+            if sys::is_mac() {
+                let details = format!("isolation = \"{}\" works on Linux only", i.name());
+                let hint = "remove isolation from [agent] and [proxy]";
+                self.check_failed(i.name(), "Error", &details, hint);
+                continue;
+            }
+            for n in i.needs()? {
+                match n.state {
+                    Ok(v) => self.ui.ok(n.name, "OK", &v),
+                    Err((why, hint)) => {
+                        let details = format!("needed for isolation = \"{}\"; {why}", i.name());
+                        self.check_failed(n.name, "Missing", &details, &hint);
+                    }
+                }
             }
         }
         Ok(())

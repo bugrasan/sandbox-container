@@ -243,3 +243,13 @@ These cases are judged too rare for more code:
 - Workaround: stop all containers that use a Podman network, then start them ([INSTRUCTIONS.md](../INSTRUCTIONS.md#change-of-the-network-laptops))
 - Not tested: macOS, where `pasta` runs in the Podman machine
 - Decision: [AD-100](arch-decisions.md#ad-100--an-internal-network-connects-each-agent-to-its-proxy)
+
+## TD-27 – the log of a proxy in a microVM ends when its folder is full
+
+- Squid writes each request to `/tmp/log/access.log`, a folder of 16 MB in memory, and to stdout for `podman logs`. In a microVM it cannot open stdout, so the file is the only log; nothing rotates it
+- When the folder is full, later requests are missing without a message, until the proxy starts again. An agent can fill it on purpose, with about 150,000 requests
+- Impact: the walls stay as they are; only the record of the requests is incomplete, and `sbxctr test` can fail AT-16
+- SSVC: Exploitation none, Automatable yes, Technical Impact partial, Mission and Well-Being Impact low → track; CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:L/A:N
+- Possible fix: a way from Squid to the output of the container in the proxy image, for example a program of its own that gets the lines, so that `podman logs` works in a microVM too
+- Workaround: `sbxctr proxy-restart`, or the proxy in a container or in gVisor
+- Decision: [AD-107](arch-decisions.md#ad-107--a-microvm-as-a-choice-for-agent-and-proxy)

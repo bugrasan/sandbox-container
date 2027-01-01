@@ -15,6 +15,7 @@ use crate::error::{Error, Result, fail, fail_hint};
 use crate::images::{Image, Step, full_name};
 use crate::isolation::{self, Isolation};
 use crate::network::{Addresses, PROXY_PORT, mac};
+use crate::pm::RELATIVE;
 use crate::proxy::ProxyFiles;
 use crate::shared::{self, not_renewed};
 use crate::sys::{self, env, re, real};
@@ -89,9 +90,14 @@ impl Owner {
         format!("{}.{role}", self.name)
     }
 
-    /// The volume in memory with the credentials for its proxy
-    pub fn credential_volume(&self) -> String {
-        format!("{}.credentials", self.container(PROXY))
+    /// The volume in memory with the credentials for its proxy. Its owner cannot
+    /// change, so that of a microVM is another one
+    pub fn credential_volume(&self, isolation: Isolation) -> String {
+        let end = match isolation {
+            Isolation::MicroVm => "credentials-vm",
+            Isolation::Container | Isolation::GVisor => "credentials",
+        };
+        format!("{}.{end}", self.container(PROXY))
     }
 }
 
@@ -100,6 +106,8 @@ pub struct Spec {
     pub owner: Owner,
     role: &'static str,
     pub isolation: Isolation,
+    /// The CPUs and the memory in MiB of a microVM
+    vm: (u64, u64),
     /// The ID of the image that is on this machine
     image: String,
     /// What the user set, for ps
@@ -131,7 +139,9 @@ pub struct Spec {
     stop_timeout: u32,
     health: Option<String>,
     /// Empty: that of the image
-    command: &'static [&'static str],
+    command: Vec<String>,
+    /// More words of the command, which make no new container when they change
+    late: Vec<String>,
 }
 
 impl Spec {
@@ -169,6 +179,20 @@ impl Spec {
             o.push("--sysctl=net.ipv4.ip_forward=0".into());
         }
         o.push(format!("--stop-timeout={}", self.stop_timeout));
+        if self.isolation == Isolation::MicroVm {
+            o.extend(self.vm_options());
+            // TERM does not arrive in the VM. INT does, as a typed Ctrl-C: it ends
+            // Squid, but no shell, and the end of a normal agent is a KILL too
+            o.push(match self.role {
+                PROXY => "--stop-signal=INT".into(),
+                _ => "--stop-signal=KILL".into(),
+            });
+            if self.role == AGENT {
+                // its one terminal, for attach. Podman would write all that is on it
+                // to the journal of the host
+                o.extend(["--interactive", "--tty", "--log-driver=none"].map(String::from));
+            }
+        }
         if !self.memory.is_empty() {
             o.push("--read-only".into());
             o.push("--read-only-tmpfs=false".into());
@@ -184,7 +208,7 @@ impl Spec {
         if !self.workdir.is_empty() {
             o.push(format!("--workdir={}", self.workdir));
         }
-        if let Some(h) = &self.health {
+        if let Some(h) = self.health.as_ref().filter(|_| self.isolation.has_exec()) {
             o.push(format!("--health-cmd={h}"));
             o.push("--health-interval=2s".into());
             o.push("--health-timeout=5s".into());
@@ -192,6 +216,18 @@ impl Spec {
             o.push("--health-retries=15".into());
         }
         o
+    }
+
+    /// The size of a microVM, and a network card of its own through passt. Without
+    /// it, crun passes each connection to the host side, and local servers fail:
+    /// those of Squid for its helpers, and those of development tools in the agent
+    fn vm_options(&self) -> [String; 3] {
+        let (cpus, memory) = self.vm;
+        [
+            format!("--annotation=krun.cpus={cpus}"),
+            format!("--annotation=krun.ram_mib={memory}"),
+            "--annotation=krun.use_passt=1".into(),
+        ]
     }
 
     /// Whether container `found` has these settings. The mounted files are read at
@@ -206,7 +242,7 @@ impl Spec {
         parts.push(self.isolation.name().into());
         parts.push(self.image.clone());
         parts.push(self.contents.clone());
-        parts.extend(self.command.iter().map(|c| c.to_string()));
+        parts.extend(self.command.iter().cloned());
         sys::sha256_text(&parts.join("\0"))
     }
 }
@@ -375,6 +411,13 @@ fn broken_walls(spec: &Spec, text: &str) -> Vec<String> {
         out.push(format!("its user is '{}', not {user}", i.config.user));
     }
     out
+}
+
+fn unhealthy(name: &str, limit: u64) -> Error {
+    fail_hint(
+        format!("the proxy is not healthy within {limit}s"),
+        format!("see 'podman logs {name}', or raise proxy_timeout"),
+    )
 }
 
 /// The error of a command that needs a container
@@ -603,7 +646,7 @@ impl App {
     }
 
     /// `image` is the ID of the image on this machine
-    fn agent_spec(&self, image: String, at: &Addresses, c: &Credentials) -> Result<Spec> {
+    fn agent_spec(&mut self, image: String, at: &Addresses, c: &Credentials) -> Result<Spec> {
         let mut binds = vec![Bind {
             source: self.ws_dir(),
             target: "/workspaces".into(),
@@ -620,6 +663,7 @@ impl App {
             owner: self.owner(),
             role: AGENT,
             isolation,
+            vm: self.vm_size(AGENT)?,
             image,
             reference: self.image_of(AGENT).image.clone(),
             by_id: false,
@@ -637,7 +681,14 @@ impl App {
             workdir: self.rt.working_dir.clone(),
             stop_timeout: 10,
             health: None,
-            command: &["sleep", "infinity"],
+            command: match isolation.has_exec() {
+                true => ["sleep", "infinity"].map(String::from).to_vec(),
+                false => self.shell_command()?,
+            },
+            late: match !isolation.has_exec() && self.sets_relative_worktrees() {
+                true => vec![RELATIVE.into()],
+                false => Vec::new(),
+            },
         })
     }
 
@@ -650,14 +701,17 @@ impl App {
     ) -> Result<Spec> {
         let mut binds = vec![ca::proxy_bind()];
         binds.extend(files.binds(&owner.files, ""));
+        let isolation = self.isolation(PROXY)?;
         Ok(Spec {
             role: PROXY,
-            isolation: self.isolation(PROXY)?,
+            isolation,
+            vm: self.vm_size(PROXY)?,
             image,
             reference: self.image_of(PROXY).image.clone(),
             by_id: false,
             uid: 13,
-            keep_id: false,
+            // only you can open /dev/kvm; the VM is between the proxy and your user
+            keep_id: isolation == Isolation::MicroVm,
             networks: vec![(owner.container(PROXY), None)],
             joined: Vec::new(),
             // Squid does not start without a writable /dev/shm (AD-95)
@@ -665,7 +719,8 @@ impl App {
             memory: &["/tmp", "/tmp/log:size=16m", "/dev/shm:size=64m"],
             env: Vec::new(),
             binds,
-            volume: (!c.is_empty()).then(|| (owner.credential_volume(), credentials::TARGET)),
+            volume: (!c.is_empty())
+                .then(|| (owner.credential_volume(isolation), credentials::TARGET)),
             credentials: c.label(),
             owner,
             contents: files.contents(),
@@ -678,7 +733,8 @@ impl App {
             health: Some(format!(
                 r#"["bash","-c",": </dev/tcp/$HOSTNAME/{PROXY_PORT}"]"#
             )),
-            command: &[],
+            command: Vec::new(),
+            late: Vec::new(),
         })
     }
 
@@ -816,7 +872,7 @@ impl App {
             true => spec.image.clone(),
             false => spec.reference.clone(),
         });
-        args.extend(spec.command.iter().map(|c| c.to_string()));
+        args.extend(spec.command.iter().chain(&spec.late).cloned());
         podman_out(&args, &format!("cannot create {name}"))?;
         let text = podman_out(
             ["inspect", "--type=container", &new],
@@ -878,19 +934,53 @@ impl App {
         let limit = self.rt.proxy_timeout;
         let deadline = sys::now() + limit as i64;
         self.ui.working(name, "Waiting", "until it is healthy");
+        if !isolation::isolation_of(name)?.has_exec() {
+            if sys::capture(self.probe(name, limit)?)?.code != 0 {
+                return Err(unhealthy(name, limit));
+            }
+            self.ui.ok(name, "Healthy", "");
+            return Ok(());
+        }
         loop {
             if sys::capture(podman(["healthcheck", "run", name]))?.code == 0 {
                 self.ui.ok(name, "Healthy", "");
                 return Ok(());
             }
             if sys::now() >= deadline {
-                return Err(fail_hint(
-                    format!("the proxy is not healthy within {limit}s"),
-                    format!("see 'podman logs {name}', or raise proxy_timeout"),
-                ));
+                return Err(unhealthy(name, limit));
             }
             sys::sleep(1)?;
         }
+    }
+
+    /// Asks a proxy in a microVM, which has no exec, until it answers: from a
+    /// container with the same image, in the network that only the proxy uses. An
+    /// open port is no proof, as passt opens it before Squid runs
+    fn probe(&self, name: &str, limit: u64) -> Result<Command> {
+        const ASK: &str = r#"until exec 3<>"/dev/tcp/$1/$2" && printf 'GET / HTTP/1.0\r\n\r\n' >&3 && read -t 1 -r line <&3 && [[ $line == HTTP/* ]]; do sleep 0.2; done"#;
+        let address = networks_of(name)?.remove(name).unwrap_or_default();
+        let image = podman_out(
+            ["inspect", "--type=container", "--format={{.Image}}", name],
+            &format!("cannot read the image of {name}"),
+        )?;
+        let user = format!("--user={0}:{0}", Isolation::Container.proxy_id());
+        let mut c = podman([
+            "run",
+            "--rm",
+            "--init",
+            &format!("--network={name}"),
+            "--http-proxy=false",
+            "--pull=never",
+            "--cap-drop=all",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+            &user,
+            image.trim(),
+            "timeout",
+            &limit.to_string(),
+        ]);
+        c.args(["bash", "-c", ASK, "-", &address, &PROXY_PORT.to_string()]);
+        Ok(c)
     }
 
     /// Lets Squid read its files in a container without network, with the walls and
@@ -911,6 +1001,10 @@ impl App {
             "--read-only",
         ]);
         c.arg(format!("--user={0}:{0}", spec.uid));
+        if spec.isolation == Isolation::MicroVm {
+            c.arg(format!("--userns=keep-id:uid={0},gid={0}", spec.uid));
+            c.args(spec.vm_options());
+        }
         for b in &spec.binds {
             let b = files.iter().find(|f| f.target == b.target).unwrap_or(b);
             c.arg(format!("--mount={}", b.option()));
@@ -961,6 +1055,7 @@ impl App {
         let at = self.network(&own, AGENT)?;
         let agent = self.agent_spec(agent, &at, c)?;
         let mut found = self.containers(&own)?;
+        self.rt.agent_ran = found.get(AGENT).is_some_and(|f| f.running);
         // held until the agent runs
         let _lock = match shared {
             true => Some(self.lock_shared()?),
@@ -1038,6 +1133,9 @@ impl App {
             true => self.proxy_started(&proxy.owner, c, prepared)?,
             false => self.wait_proxy(&name)?,
         }
+        if make {
+            self.remove_old_volume(&proxy)?;
+        }
         if moved {
             self.remove_own_proxy(&own)?;
         }
@@ -1045,10 +1143,20 @@ impl App {
         self.ensure(&agent, found.get(AGENT), false)
     }
 
+    /// Removes the volume of a proxy with another isolation. The new proxy runs, so a
+    /// failure is only a warning
+    fn remove_old_volume(&mut self, proxy: &Spec) -> Result<()> {
+        match self.remove_credential_volumes(&proxy.owner, Some(proxy.isolation)) {
+            Err(Error::Fail { msg, .. }) => self.ui.warn(msg, "'podman volume ls' shows it"),
+            r => return r,
+        }
+        Ok(())
+    }
+
     /// Removes the proxy that the project had before it came to the shared one
     fn remove_own_proxy(&mut self, own: &Owner) -> Result<()> {
         self.remove(&own.container(PROXY), None)?;
-        self.remove_credential_volume(own)?;
+        self.remove_credential_volumes(own, None)?;
         self.remove_these_networks(own, &[PROXY])
     }
 
@@ -1188,7 +1296,7 @@ impl App {
             }
             self.remove_unchecked(&name)?;
         }
-        self.remove_credential_volume(&owner)?;
+        self.remove_credential_volumes(&owner, None)?;
         self.release_shared(true, timeout)?;
         self.remove_networks(&owner)
     }
@@ -1261,9 +1369,11 @@ impl App {
         let found = self.containers(&owner)?;
         self.ensure(&spec, found.get(PROXY), true)?;
         if used {
-            return self.proxy_started(&owner, c, prepared);
+            self.proxy_started(&owner, c, prepared)?;
+            return self.remove_old_volume(&spec);
         }
         self.wait_proxy(&name)?;
+        self.remove_old_volume(&spec)?;
         self.stop_one(&name, None)?;
         self.ui.ok(&name, "Stopped", "");
         Ok(())
@@ -1356,6 +1466,7 @@ mod tests {
             },
             role: AGENT,
             isolation: Isolation::Container,
+            vm: (2, 4096),
             image: "id".into(),
             reference: "r:1".into(),
             by_id: false,
@@ -1372,7 +1483,8 @@ mod tests {
             workdir: String::new(),
             stop_timeout: 10,
             health: None,
-            command: &["sleep", "infinity"],
+            command: vec!["sleep".into(), "infinity".into()],
+            late: Vec::new(),
         }
     }
 
@@ -1412,7 +1524,7 @@ mod tests {
             |s| s.keep_id = false,
             |s| s.image = "other".into(),
             |s| s.workdir = "/workspaces/a".into(),
-            |s| s.command = &["sleep"],
+            |s| s.command = vec!["sleep".into()],
             |s| s.memory = &["/tmp"],
             |s| {
                 s.binds.push(Bind {
@@ -1430,6 +1542,9 @@ mod tests {
         // the name of the image alone starts no new container
         let mut s = spec();
         s.reference = "r:2".into();
+        assert_eq!(first, s.hash());
+        // nor does a word that must not cost the agent its files
+        s.late.push(RELATIVE.into());
         assert_eq!(first, s.hash());
         // nor does another agent that uses the proxy
         s.joined

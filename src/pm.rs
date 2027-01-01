@@ -5,9 +5,14 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, prog};
 use crate::cli::RunCmd;
+use crate::container::{AGENT, podman_out};
 use crate::error::{Result, fail_hint};
 use crate::images::{Image, Mode};
 use crate::sys::{self, re, real, sh_word};
+
+/// The last word of the command of an agent in a microVM, which makes its start script set
+/// worktree.useRelativePaths
+pub const RELATIVE: &str = "relative";
 
 /// The settings of a run
 #[derive(Default)]
@@ -21,6 +26,8 @@ pub struct Runtime {
     /// agents use it, and pull a newer image for it
     pub allow_proxy_restart: bool,
     pub allow_proxy_pull: bool,
+    /// Whether the agent ran already before up
+    pub agent_ran: bool,
 }
 
 impl App {
@@ -88,7 +95,8 @@ impl App {
                 let credentials = self.check_credentials()?;
                 self.ready_ca()?;
                 self.containers_start(&credentials)?;
-                self.provision_agent(&credentials, None)
+                self.provision_agent(&credentials, None)?;
+                self.hint_attach()
             }
             RunCmd::Build(a) => {
                 self.resolve_images(Mode::Build)?;
@@ -133,11 +141,14 @@ impl App {
                 }
                 self.ready_ca()?;
                 self.containers_up(a.build, &files, &credentials)?;
-                self.check_agent_git()?;
+                if self.isolation(AGENT)?.has_exec() {
+                    self.check_agent_git()?;
+                }
                 self.set_relative_worktrees()?;
                 self.set_git_identity()?;
                 self.provision_agent(&credentials, None)?;
                 self.ui.end();
+                self.hint_attach()?;
                 Ok(())
             }
         }
@@ -236,6 +247,10 @@ impl App {
             );
             return Ok(());
         }
+        let has_exec = self.isolation(AGENT)?.has_exec();
+        if !has_exec && !self.rt.agent_ran && self.start_sets_repos()? {
+            return Ok(());
+        }
         // OUT-10 WS-04: a status line per repo, in columns set up front
         let objects: Vec<String> = repos
             .iter()
@@ -244,7 +259,10 @@ impl App {
         self.ui.columns_for(&objects, &[]);
         for (r, object) in repos.iter().zip(&objects) {
             let repo = format!("/workspaces/{r}");
-            if self.agent_git(&["-C", &repo, "config", "worktree.useRelativePaths", "true"])? == 0 {
+            if has_exec
+                && self.agent_git(&["-C", &repo, "config", "worktree.useRelativePaths", "true"])?
+                    == 0
+            {
                 self.ui.ok(object, "Set", "worktree.useRelativePaths");
             } else {
                 self.ui.warn(
@@ -255,6 +273,62 @@ impl App {
                     ),
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// The main process of an agent without exec: it sets what up sets in others with
+    /// git config, and then becomes the login shell of the one terminal. Another identity
+    /// makes the agent new
+    pub fn shell_command(&mut self) -> Result<Vec<String>> {
+        const START: &str = r#"repos=$1; shift; while [ $# -gt 1 ]; do if [ -n "$2" ]; then git config --global "$1" "$2"; else git config --global --unset-all "$1"; fi; shift 2; done; if [ "$repos $1" = "on relative" ]; then for g in /workspaces/*/.git /workspaces/.[!.]*/.git; do [ ! -e "$g" ] || git -C "${g%/.git}" config worktree.useRelativePaths true; done; fi; exec bash -l"#;
+        // the setting counts, and the version of Git on the host does not: see late
+        let repos = self.setting("project", "relative_worktrees");
+        let mut command: Vec<String> = ["bash", "-c", START, "sbxctr", &repos]
+            .map(String::from)
+            .to_vec();
+        // a mounted Git config is the user's own file
+        if self.git_mount()?.is_some() {
+            return Ok(command);
+        }
+        let mode = self.setting("agent", "git_author");
+        if mode != "none" {
+            for (key, value) in self.git_identity(&mode)? {
+                command.extend([format!("user.{key}"), value]);
+            }
+        }
+        Ok(command)
+    }
+
+    /// Whether the agent was made with that: not when Git on the host was older then
+    fn start_sets_repos(&self) -> Result<bool> {
+        let agent = self.container(AGENT);
+        let words = podman_out(
+            [
+                "inspect",
+                "--type=container",
+                "--format={{json .Config.Cmd}}",
+                &agent,
+            ],
+            &format!("cannot read the command of {agent}"),
+        )?;
+        let words: Vec<String> = serde_json::from_str(&words).unwrap_or_default();
+        Ok(words.last().is_some_and(|w| w == RELATIVE))
+    }
+
+    /// Whether the start script sets worktree.useRelativePaths in the repos (WS-04). Git
+    /// before 2.48 on the host refuses what Git in the agent then makes. Its version must
+    /// not make the agent new, so it is no part of the settings
+    pub fn sets_relative_worktrees(&self) -> bool {
+        self.setting("project", "relative_worktrees") == "on"
+            && sys::version_ge(&sys::tool_version("git"), "2.48")
+    }
+
+    /// How to reach an agent without exec
+    fn hint_attach(&mut self) -> Result<()> {
+        if !self.isolation(AGENT)?.has_exec() {
+            let hint = format!("run '{} attach' to open the terminal of the agent", prog());
+            self.ui.print_hint(&hint);
         }
         Ok(())
     }
@@ -285,6 +359,10 @@ impl App {
                 &details,
                 "",
             );
+            return Ok(());
+        }
+        // shell_command has set it
+        if !self.isolation(AGENT)?.has_exec() {
             return Ok(());
         }
         let (mut set, mut failed) = (false, false);

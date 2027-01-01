@@ -340,7 +340,7 @@ impl App {
         // one that a signal left is in the networks too, and would keep them
         self.remove_unchecked(&name)?;
         let Some(mut shared) = self.shared_proxy()? else {
-            self.remove_credential_volume(&owner())?;
+            self.remove_credential_volumes(&owner(), None)?;
             return self.remove_networks(&owner());
         };
         if leave && shared.projects.contains(&self.name) {
@@ -349,7 +349,7 @@ impl App {
         }
         if shared.projects.is_empty() {
             self.remove(&name, timeout)?;
-            self.remove_credential_volume(&owner())?;
+            self.remove_credential_volumes(&owner(), None)?;
             return self.remove_networks(&owner());
         }
         let others = self.other_users(&shared)?;
