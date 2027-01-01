@@ -564,7 +564,7 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
   [ "$(created_opt agent network)" = demo.agent:ip=10.89.0.3 ]
   [ "$(created_opt agent user)" = 1000:1000 ]
   [ "$(created_opt agent userns)" = keep-id:uid=1000,gid=1000 ]
-  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.0.2' ]
+  [ "$(created_opt proxy network)" = $'demo.proxy\ndemo.agent:ip=10.89.0.2,mac=02:42:0a:59:00:02' ]
   [ "$(created_opt proxy user)" = 13:13 ]
   # the proxy is no user of the host: a way out of it gives nothing
   [ "$(created_opt proxy userns)" = host ]

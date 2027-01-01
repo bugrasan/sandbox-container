@@ -142,8 +142,13 @@ fn file_problem(root: &str, key: &str, path: &str) -> Option<Message> {
 impl App {
     /// The files of the proxy and its credentials, both checked before any change
     pub fn check_proxy_settings(&mut self) -> Result<(ProxyFiles, Credentials)> {
-        let mut files = self.check_proxy_files()?;
+        let files = self.check_proxy_files()?;
         let credentials = self.check_credentials()?;
+        Ok((self.open_hosts(files, &credentials), credentials))
+    }
+
+    /// Adds the hosts of the enabled credential files to the files of the proxy
+    pub fn open_hosts(&mut self, mut files: ProxyFiles, credentials: &Credentials) -> ProxyFiles {
         files.credential_hosts = credentials.hosts();
         // always a list, also an empty one: the image that runs can have open hosts
         let mut open = files.hosts.take().unwrap_or_default();
@@ -158,7 +163,7 @@ impl App {
             }
         }
         files.hosts = Some(hosts::reduced(open));
-        Ok((files, credentials))
+        files
     }
 
     /// The project file wins over the user file, whichever of the two keys it has
@@ -182,7 +187,7 @@ impl App {
 
     /// Checks allowed_hosts, allowed_hosts_file, and squid_file, and returns what
     /// they say. A value that cannot be used ends the command
-    fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
+    pub fn check_proxy_files(&mut self) -> Result<ProxyFiles> {
         // config validate has a line for each of them already
         if !self.ui.report {
             let broken = self

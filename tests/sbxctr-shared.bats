@@ -138,8 +138,8 @@ containers() {
   done | paste -sd' '
 }
 
-# The networks of the shared proxy
-joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | paste -sd' '; }
+# The networks of the shared proxy, without the hardware addresses
+joined() { sed -n 's/,mac=.*//; s/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | paste -sd' '; }
 
 @test "two projects use one proxy, and it ends with the last of them" {
   "$SCRIPT" up
@@ -155,7 +155,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
   [ "$(joined)" = 'demo.agent:ip=10.89.0.2 sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
   # only connected: no other command touches the proxy
-  assert_order "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$" '^podman start shop.agent$'
+  assert_order "^podman network connect --ip=10.89.2.2 --mac-address=02:42:0a:59:02:02 shop.agent $SHARED\$" '^podman start shop.agent$'
   run ! grep -E "^podman (create|start|stop|restart|rm|rename) .*$SHARED( |\$)" "$STUB_LOG"
 
   : >"$STUB_LOG"
@@ -215,7 +215,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   : >"$STUB_LOG"
   "$SCRIPT" start
   assert_order "^podman network disconnect demo.agent $SHARED\$" \
-    "^podman network connect --ip=10.89.0.2 demo.agent $SHARED\$" '^podman start demo.agent$'
+    "^podman network connect --ip=10.89.0.2 --mac-address=02:42:0a:59:00:02 demo.agent $SHARED\$" '^podman start demo.agent$'
   STUB_FAIL=connect run --separate-stderr "$SCRIPT" down
   "$SCRIPT" up
   second
@@ -244,7 +244,7 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   : >"$STUB_LOG"
   "$SCRIPT" up
   [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
-  assert_order '^podman rm .*shop.proxy$' "^podman network connect --ip=10.89.2.2 shop.agent $SHARED\$"
+  assert_order '^podman rm .*shop.proxy$' "^podman network connect --ip=10.89.2.2 --mac-address=02:42:0a:59:02:02 shop.agent $SHARED\$"
   [ ! -e "$STUB_LOG.ctr/net.shop.proxy" ]
 }
 
@@ -522,7 +522,7 @@ credentials() {
       "${n^^}" "$n" >"$USERDIR/credentials.available/$n.toml"
   done
   seal one
-  "$SCRIPT" cred enable a
+  "$SCRIPT" cred enable --yes a
 }
 
 # seal <secret of a> [folder]: writes an age file, as the stub of age reads it
@@ -590,7 +590,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   second
   "$SCRIPT" up
   printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
-  "$SCRIPT" cred enable open
+  "$SCRIPT" cred enable --yes open
   seal new
   : >"$STUB_LOG"
   run -0 --separate-stderr "$SCRIPT" up
@@ -608,7 +608,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   "$SCRIPT" up
   second
   "$SCRIPT" up
-  "$SCRIPT" cred enable a
+  "$SCRIPT" cred enable --yes a
   : >"$STUB_LOG"
   # the old proxy has not even a volume
   run -0 --separate-stderr "$SCRIPT" up
@@ -616,9 +616,145 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(asked)" = 0 ]
   "$SCRIPT" proxy-restart
   [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
-  "$SCRIPT" cred enable b
+  "$SCRIPT" cred enable --yes b
   run --separate-stderr "$SCRIPT" start
   assert_error_hint "container $SHARED was made for other enabled credentials" "run 'sbxctr.sh up'"
+}
+
+# Both credentials, and a file without a login, for two projects that run
+both() {
+  credentials
+  printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
+  "$SCRIPT" cred enable --yes b open
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+}
+open() { grep -v '^#' "$USERDIR/proxy/allowed-hosts" | paste -sd' '; }
+
+@test "TK-20 cred disable takes a login and its hosts from the shared proxy at once, without age" {
+  both
+  # also outside of a project
+  cd "$HOME"
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes a open
+  [[ $output == *'a Disabled'*'open Disabled'*'Interrupted'*'demo, shop'* ]] || { echo "$output" >&2; return 1; }
+  [[ $stderr != *warning* ]]
+  [ "$(asked)" = 0 ]
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ "$(open)" = b.example.org ]
+  [ "$(containers running)" = "demo.agent $SHARED shop.agent" ]
+  run ! grep -E '^podman (stop|rm|create) [^ ]*(demo|shop)[.]agent' "$STUB_LOG"
+  # the proxy is as up would make it
+  cd "$DEMO"
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr != *'old settings'* ]]
+  no_change
+  [ "$(asked)" = 0 ]
+  # the secret is still stored
+  "$SCRIPT" cred enable --yes a
+  "$SCRIPT" proxy-restart
+  grep -q 'a.example.org Authorization: Bearer one' <<<"$(given)"
+}
+
+@test "TK-20 cred disable asks before it interrupts the agents, and names them" {
+  both
+  answer n cred disable a
+  [[ $output == *'The running proxy still uses a. Making it new interrupts the agents of these projects for a short time: demo, shop'* ]] || { echo "$output" >&2; return 1; }
+  [[ $output == *'warning: the running proxy still uses a'*"run 'sbxctr.sh cred disable --yes a' when an interruption is fine"* ]]
+  [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
+  no_change
+  # without a terminal, the same without the question
+  run -0 --separate-stderr "$SCRIPT" cred disable b </dev/null
+  [[ $stderr == *'warning: the running proxy still uses b'* ]]
+  no_change
+  # the link is gone already, and the proxy still has the login
+  answer y cred disable a
+  [[ $output != *warning* ]]
+  # no login is left, and nothing of it in the memory of the proxy
+  run ! given
+  [ "$(open)" = open.example.org ]
+}
+
+@test "TK-20 after cred disable, up asks age when a secret was changed before" {
+  both
+  seal new
+  "$SCRIPT" cred disable --yes b
+  [ "$(given)" = $'a.example.org Authorization: Bearer one\nend' ]
+  "$SCRIPT" up
+  [ "$(asked)" = 1 ]
+  [ "$(given)" = $'a.example.org Authorization: Bearer new\nend' ]
+}
+
+@test "TK-20 cred disable needs neither age, nor its files, nor the registry" {
+  both
+  hide_command age
+  rm "$USERDIR/credentials.age"
+  write_conf '[proxy]' 'pull_policy = "always"' '[proxy.credentials]' 'age_identity = "/nowhere"'
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes a
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  log_lacks 'podman pull'
+}
+
+@test "TK-20 a disabled login does not stay behind another file for the same host" {
+  both
+  sed 's/a_TOKEN/C_TOKEN/; s/A_TOKEN/C_TOKEN/; s/Authorization/X-Api-Key/; s/Bearer //' \
+    "$USERDIR/credentials.available/a.toml" >"$USERDIR/credentials.available/c.toml"
+  "$SCRIPT" cred disable a </dev/null
+  "$SCRIPT" cred enable --yes c
+  # the proxy has a still, now under the host of c
+  : >"$STUB_LOG"
+  "$SCRIPT" cred disable --yes open
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  [ "$(open)" = b.example.org ]
+  [ "$(asked)" = 0 ]
+  # up brings the new one
+  printf '[c]\nsecret = "three"\n' >>"$USERDIR/credentials.age"
+  "$SCRIPT" proxy-restart
+  grep -qx 'a.example.org X-Api-Key: three' <<<"$(given)"
+}
+
+@test "TK-20 cred disable leaves a login that waits for up out of the proxy" {
+  both
+  "$SCRIPT" cred disable --yes b
+  write_conf '[proxy]' 'allowed_hosts = ["b.example.org"]'
+  "$SCRIPT" cred enable --yes b
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes open
+  [[ $stderr == *"hint: run 'sbxctr.sh up' to apply b"* ]]
+  # open without a login, as before, and not refused for a missing one
+  [ "$(open)" = "b.example.org a.example.org" ]
+  [ "$(grep -v '^#' "$USERDIR/proxy/credential-hosts")" = a.example.org ]
+  "$SCRIPT" proxy-restart
+  grep -q 'b.example.org Authorization: Bearer two' <<<"$(given)"
+}
+
+@test "TK-20 cred disable leaves a proxy alone that never used the file" {
+  both
+  "$SCRIPT" cred disable --yes b
+  "$SCRIPT" cred enable --yes b
+  : >"$STUB_LOG"
+  # b waits for up, so the proxy differs from the enabled files, but not by these
+  "$SCRIPT" cred enable --yes b
+  run -0 --separate-stderr "$SCRIPT" cred disable --yes b
+  [[ $output != *Interrupted* && $stderr != *'still uses'* ]]
+  no_change
+}
+
+@test "TK-20 cred disable keeps another login whose file names a new host" {
+  both
+  sed -i.bak 's/"b.example.org"/"b.example.org", "b2.example.org"/' "$USERDIR/credentials.available/b.toml"
+  "$SCRIPT" cred disable --yes a
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+}
+
+@test "TK-20 cred disable says so when the proxy cannot be made new" {
+  both
+  echo nonsense >"$USERDIR/credentials.available/b.toml"
+  run -1 --separate-stderr "$SCRIPT" cred disable --yes a
+  [[ $stderr == *'error: '*b.toml*'warning: the running proxy still uses a'*"hint: correct the error, then run 'sbxctr.sh cred disable --yes a'"* ]] || { echo "$stderr" >&2; return 1; }
+  [ ! -e "$USERDIR/credentials.enabled/a.toml" ]
+  no_change
 }
 
 @test "credentials that are lost while age asks are asked for again" {
@@ -676,7 +812,7 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   run -0 "$SCRIPT" config show
   grep -Eq "^proxy\.credentials\.age_file +$LOCAL/credentials\.age " <<<"$output"
   # its own ones
-  run -0 "$SCRIPT" cred enable b
+  run -0 "$SCRIPT" cred enable --yes b
   [ "$output" = $'b Enabled for this project' ] || [[ $output == 'b Enabled for this project'* ]]
   seal own "$LOCAL"
   "$SCRIPT" up

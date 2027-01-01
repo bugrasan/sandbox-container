@@ -211,9 +211,14 @@ impl App {
         if others.is_empty() || !sys::stdin_is_tty() {
             return Ok(false);
         }
+        self.ask_interruption("The settings of the shared proxy have changed", &others)
+    }
+
+    /// The question before a proxy is made new that agents use
+    pub fn ask_interruption(&mut self, why: &str, projects: &[String]) -> Result<bool> {
         let text = format!(
-            "The settings of the shared proxy have changed. Making it new interrupts the agents of these projects for a short time: {}",
-            others.join(", ")
+            "{why}. Making it new interrupts the agents of these projects for a short time: {}",
+            projects.join(", ")
         );
         self.ui.close_work();
         errln(&wrap(&text, self.ui.columns(), 0, false));

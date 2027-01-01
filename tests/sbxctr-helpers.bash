@@ -652,6 +652,8 @@ mkdir -p "$ctr/c"
 stub_hold() {
   local i
   [[ " ${STUB_HOLD-} " == *" $1 "* ]] || return 0
+  # bash forgets a Ctrl-C that comes while a sleep ends by itself
+  trap 'trap - INT; kill -INT $$' INT
   echo "$1 $$" >"${STUB_LOG%/*}/held"
   for ((i = 0; i < 600; i++)); do
     [ ! -e "${STUB_LOG%/*}/release" ] || return 0
@@ -684,7 +686,8 @@ last=${*: -1}
 fail() { echo "Error: $1" >&2; exit 125; }
 failing() { [[ " ${STUB_FAIL-} " == *" $1 "* ]]; }
 known() { [ -d "$ctr/c/$last" ] || fail "no container with name or ID \"$last\" found: no such container"; }
-image_id() { printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; }
+# an ID stands for itself
+image_id() { [[ ! $1 =~ ^[0-9a-f]{64}$ ]] || { echo "$1"; return; }; printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; }
 image_here() {
   [ ! -e "$ctr/image.$(image_id "$1")" ] || return 0
   [[ " ${STUB_NO_IMAGE-} " != *" $1 "* && ${STUB_NO_IMAGE-} != '*' ]]
@@ -755,6 +758,7 @@ case $sub in
         known
         cmd=$1 ip=''
         [[ $2 != --ip=* ]] || { ip=:ip=${2#*=}; shift; }
+        [[ $2 != --mac-address=* ]] || { ip+=,mac=${2#*=}; shift; }
         [ -e "$ctr/net.$2" ] || fail "unable to find network with name or ID $2: network not found"
         ! failing "$cmd" || fail "stub: network $cmd failed"
         f=$ctr/c/$last/args
@@ -831,6 +835,7 @@ case $sub in
       { echo PATH=/bin; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
       exit 0
     fi
+    [[ $* != *'{{.Image}}'* ]] || { cat "$ctr/c/$last/image"; exit 0; }
     f=$ctr/c/$last/args
     opt() { sed -n "s/^--$1=//p" "$f" | head -n 1; }
     has() { grep -qx -- "--$1" "$f" && echo true || echo false; }
@@ -842,7 +847,7 @@ case $sub in
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
     jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
       --argjson nets "$(sed -n 's/^--network=//p' "$f" |
-        jq -Rn '[inputs | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
+        jq -Rn '[inputs | sub(",mac=.*"; "") | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
       '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
         NetworkSettings: {Networks: $nets},
@@ -1350,8 +1355,11 @@ run_in_tty() {
 
 # Runs up on a terminal and types $1 at its question; sets output and status. The
 # input ends after up, as a terminal stays open, too
-up_answer() {
-  local out=$TMP/tty.out i
+up_answer() { answer "$1" up; }
+
+# answer <text> <argument>...: the same for another command
+answer() {
+  local text=$1 out=$TMP/tty.out i
   : >"$out"
   rm -f "$TMP/tty.end"
   {
@@ -1359,12 +1367,12 @@ up_answer() {
       ! grep -qF '[y/N]' "$out" || break
       command -p sleep 0.05
     done
-    echo "$1"
+    echo "$text"
     for ((i = 0; i < 400; i++)); do
       [ ! -e "$TMP/tty.end" ] || break
       command -p sleep 0.05
     done
-  } | { run_in_tty "'$SCRIPT' up --console plain" >"$out" && status=0 || status=$?
+  } | { run_in_tty "'$SCRIPT' ${*:2} --console plain" >"$out" && status=0 || status=$?
     touch "$TMP/tty.end"; exit "$status"; } && status=0 || status=$?
   output=$(<"$out")
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
