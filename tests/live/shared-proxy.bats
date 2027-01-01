@@ -25,6 +25,9 @@ setup_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
+  # Podman copies the image once for the user of the agent, which can take longer than
+  # one test may
+  podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$AGENT_IMAGE" true
   # the rules of the image, but Squid does not wait 15 s at its end: one test may
   # take 60 s
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"

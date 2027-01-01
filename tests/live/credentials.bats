@@ -32,6 +32,9 @@ setup_file() {
   for i in "$AGENT_IMAGE" "$STUB_IMAGE"; do
     podman image exists "$i" || podman pull -q "$i" || { sleep 10; podman pull -q "$i"; }
   done
+  # Podman copies the image once for the user of the agent, which can take longer than
+  # one test may
+  podman run --rm --network none --userns keep-id:uid=1000,gid=1000 "$AGENT_IMAGE" true
 
   printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=stub\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n' \
     >"$CERTS/ca.cnf"
