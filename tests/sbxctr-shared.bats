@@ -280,8 +280,8 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   [[ $stderr == *'warning: the shared proxy still uses its old settings, because agents of other projects run: demo'* ]]
   [[ $stderr == *"hint: run 'sbxctr.sh proxy-restart' when an interruption is fine"* ]]
   no_change
-  # a restart of the old proxy must not find the new file
-  [ ! -e "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts" ]
+  # a restart of the old proxy must not find the new host
+  run ! grep a.org "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts"
 
   run -0 "$SCRIPT" proxy-restart
   [[ $output == *'agents'*'Interrupted'*'demo'* ]]
@@ -315,7 +315,8 @@ joined() { sed -n 's/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args" | sort | pas
   : >"$STUB_LOG"
   STUB_PARSE_RC=1 run -1 "$SCRIPT" proxy-restart
   no_change
-  [ -z "$(ls "$XDG_CONFIG_HOME/sbxctr/proxy")" ]
+  [ "$(ls "$XDG_CONFIG_HOME/sbxctr/proxy")" = allowed-hosts ]
+  run ! grep a.org "$XDG_CONFIG_HOME/sbxctr/proxy/allowed-hosts"
 }
 
 @test "proxy-restart without a running agent leaves the shared proxy stopped" {
@@ -581,6 +582,24 @@ given() { cat "$STUB_LOG.ctr/vol.$VOLUME_NAME/files/credentials"; }
   [ "$(given)" = $'a.example.org Authorization: Bearer new\nend' ]
   [[ $stderr != *'old settings'* ]]
   run ! grep -E '^podman (create|stop|start|restart) ' "$STUB_LOG"
+}
+
+@test "AD-104 a new secret reaches the old proxy, although a new host without a login must wait" {
+  credentials
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  printf 'format = 1\n[allow]\nhosts = ["open.example.org"]\n' >"$USERDIR/credentials.available/open.toml"
+  "$SCRIPT" cred enable open
+  seal new
+  : >"$STUB_LOG"
+  run -0 --separate-stderr "$SCRIPT" up
+  [[ $stderr == *'the shared proxy still uses its old settings'* ]]
+  no_change
+  [[ $(given) == *'Bearer new'* ]]
+  run ! grep open.example.org "$USERDIR/proxy/allowed-hosts"
+  "$SCRIPT" proxy-restart
+  grep -qx open.example.org "$USERDIR/proxy/allowed-hosts"
 }
 
 @test "another enabled credential waits for proxy-restart, and up asks for no secret until then" {

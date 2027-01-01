@@ -5,18 +5,20 @@
 # age uses a throwaway key. Not part of `bats tests`; run:
 #   bats tests/live/credentials.bats
 # SBX_PROXY_IMAGE: image to test, default a build of images/proxy/Dockerfile
-# SBX_AGENT_IMAGE: image to test, default the published one
+# SBX_AGENT_IMAGE: image to test, default a build of images/agent/Dockerfile
 # shellcheck disable=SC2016
 
 bats_require_minimum_version 1.5.0
 
 STUB_IMAGE=docker.io/library/python:3-alpine
 API=api.anthropic.com
+# what the server plays
+NAMES=("$API" github.com {api,uploads,codeload}.github.com)
 
 setup_file() {
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC NAME=sbxcred$$ SBXCTR=$BATS_FILE_TMPDIR/bin/sbxctr
-  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-ghcr.io/bugrasan/sbx-agent:1}
+  export AGENT_IMAGE=${SBX_AGENT_IMAGE:-localhost/$NAME-agent:test}
   export PROXY_IMAGE=localhost/$NAME:test CERTS=$BATS_FILE_TMPDIR/certs
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   mkdir "$BATS_FILE_TMPDIR/bin" "$CERTS"
@@ -24,6 +26,8 @@ setup_file() {
   # age of the host, with a line per call
   printf '#!/bin/sh\necho "$1" >>"$AGE_LOG"\nexec "%s" "$@"\n' "$(command -v age)" >"$BATS_FILE_TMPDIR/bin/age"
   chmod +x "$BATS_FILE_TMPDIR/bin/age"
+  [ -n "${SBX_AGENT_IMAGE:-}" ] ||
+    podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
   local i
   for i in "$AGENT_IMAGE" "$STUB_IMAGE"; do
     podman image exists "$i" || podman pull -q "$i" || { sleep 10; podman pull -q "$i"; }
@@ -31,8 +35,8 @@ setup_file() {
 
   printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=stub\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n' \
     >"$CERTS/ca.cnf"
-  printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:%s,DNS:github.com\n' \
-    "$API" >"$CERTS/stub.ext"
+  printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\nsubjectAltName=%s\n' \
+    "$(printf 'DNS:%s\n' "${NAMES[@]}" | paste -sd,)" >"$CERTS/stub.ext"
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CERTS/ca.key" -out "$CERTS/ca.pem" \
     -days 2 -config "$CERTS/ca.cnf" -extensions ca 2>/dev/null
   openssl req -new -newkey rsa:2048 -nodes -keyout "$CERTS/stub.key" \
@@ -41,14 +45,15 @@ setup_file() {
     -CAcreateserial -out "$CERTS/stub.pem" -days 2 -extfile "$CERTS/stub.ext" 2>/dev/null
   chmod 644 "$CERTS"/*
 
-  # the image with two changes for the stub: its CA, and its private address
+  # the image with changes for the stub: its CA, its private address, and no wait
+  # for open connections at a stop, which lifecycle.bats has
   local base=$PROXY_IMAGE-base
   if [ -n "${SBX_PROXY_IMAGE:-}" ]; then
     podman tag "$SBX_PROXY_IMAGE" "$base"
   else
     podman build -q -t "$base" -f "$SRC/images/proxy/Dockerfile" "$SRC"
   fi
-  printf 'FROM %s\nUSER 0\nCOPY ca.pem /etc/ssl/certs/%s.0\nRUN sed -i "/^http_access deny private$/d" /config/squid.conf\nUSER 13:13\n' \
+  printf 'FROM %s\nUSER 0\nCOPY ca.pem /etc/ssl/certs/%s.0\nRUN sed -i -e "/^http_access deny private$/d" -e "s/^shutdown_lifetime .*/shutdown_lifetime 1 seconds/" /config/squid.conf\nUSER 13:13\n' \
     "$base" "$(openssl x509 -noout -hash -in "$CERTS/ca.pem")" >"$CERTS/Dockerfile"
   podman build -q -t "$PROXY_IMAGE" -f "$CERTS/Dockerfile" "$CERTS"
 
@@ -66,6 +71,8 @@ setup_file() {
 
 teardown_file() {
   podman rmi "$PROXY_IMAGE" "$PROXY_IMAGE-base" >/dev/null || true
+  # only the own build; setup_file has unset SBX_AGENT_IMAGE
+  [ "$AGENT_IMAGE" != "localhost/$NAME-agent:test" ] || podman rmi "$AGENT_IMAGE" >/dev/null || true
   # sbx-base/ is read-only, which would keep bats from removing it
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
@@ -82,11 +89,11 @@ setup() {
   [ ! -e "$config" ] || ln -s "$config" "$XDG_CONFIG_HOME/containers"
   cp -R "$BATS_FILE_TMPDIR/project" "$BATS_TEST_TMPDIR/project"
   cd "$BATS_TEST_TMPDIR/project" || return
-  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\n[proxy.credentials]\nage_identity = "%s"\n' \
+  printf '[project]\nname = "%s"\n[agent]\nimage = "%s"\n[proxy]\nmode = "dedicated"\nimage = "%s"\nallowed_hosts = ["github.com"]\n[proxy.credentials]\nage_identity = "%s"\n' \
     "$P" "$AGENT_IMAGE" "$PROXY_IMAGE" "$XDG_CONFIG_HOME/sbxctr/key.txt" >sbxctr.toml
   age-keygen -o "$XDG_CONFIG_HOME/sbxctr/key.txt" 2>/dev/null
   mkdir "$XDG_CONFIG_HOME/sbxctr/credentials.available"
-  cp "$SRC"/credentials-config/claude* "$XDG_CONFIG_HOME/sbxctr/credentials.available/"
+  cp "$SRC"/credentials-config/* "$XDG_CONFIG_HOME/sbxctr/credentials.available/"
   "$SBXCTR" cred enable claude
   give "$SECRET"
 }
@@ -104,8 +111,8 @@ give() { "$SBXCTR" cred set claude <<<"$1"; }
 
 # The server, in the network behind the proxy, which resolves its names
 start_stub() {
-  podman run -d --name "$P.stub" --network "$P.proxy" --network-alias "$API" \
-    --network-alias github.com -v "$CERTS:/certs:ro" -v "$SRC/tests/tls-stub.py:/stub.py:ro" \
+  podman run -d --name "$P.stub" --network "$P.proxy" \
+    "${NAMES[@]/#/--network-alias=}" -v "$CERTS:/certs:ro" -v "$SRC/tests/tls-stub.py:/stub.py:ro" \
     "$STUB_IMAGE" python3 /stub.py 443:/certs/stub.pem:/certs/stub.key >/dev/null
   local i
   for ((i = 0; i < 100; i++)); do
@@ -145,6 +152,77 @@ asked() { grep -cx -e -d "$AGE_LOG" || true; }
   agent curl -sS -m 20 -H 'Authorization: Bearer own' https://github.com/other >/dev/null
   podman logs "$P.stub" 2>/dev/null | grep -qF '"path": "/other"'
   [ -z "$(logins /other)" ]
+}
+
+# login <name> <secret>: a file of credentials-config/ instead of claude; an empty
+# line takes its user
+login() {
+  "$SBXCTR" cred disable claude
+  case $1 in
+    github-git) printf '\n%s\n' "$2" ;;
+    *) printf '%s\n' "$2" ;;
+  esac | "$SBXCTR" cred set "$1"
+  "$SBXCTR" cred enable "$1"
+}
+
+@test "AD-104 git and gh each use their own secret, and the agent has only a dummy" {
+  login github-git git-secret
+  login github-api api-secret
+  "$SBXCTR" up
+  start_stub
+  # the stub is no Git server; only the login counts
+  run ! agent env GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/o/r.git
+  [ "$(logins /o/r.git/info/refs)" = "[\"Authorization\", \"Basic $(printf x-access-token:git-secret | base64)\"]" ]
+  run agent gh api /from-gh
+  [ "$(logins /from-gh)" = '["Authorization", "Bearer api-secret"]' ]
+  # uploads to a release go to another host, with the same login
+  agent curl -sS -m 20 https://uploads.github.com/up >/dev/null
+  [ "$(logins /up)" = '["Authorization", "Bearer api-secret"]' ]
+  run -0 agent gh auth token
+  [ "$output" = sbxctr-dummy ]
+  # no other program stands between them: nothing of the former broker is left
+  [ "$(agent sh -c 'command -v gh')" = /usr/bin/gh ]
+  run ! agent git config --get-all credential.helper
+  run ! agent sh -c 'env | grep -i broker'
+}
+
+# status <url>: of the answer; the proxy gives its 403 as the server
+status() { agent curl -s -o /dev/null -m 20 -w '%{http_code}' -H 'Authorization: Bearer own' "$1"; }
+
+@test "AD-104 a file without a login opens its hosts, and no other host is open" {
+  "$SBXCTR" up
+  start_stub
+  [ "$(status https://codeload.github.com/closed)" = 403 ]
+  "$SBXCTR" cred enable github-no-cred
+  "$SBXCTR" up
+  [ "$(status https://codeload.github.com/open)" = 200 ]
+  podman logs "$P.stub" 2>/dev/null | grep -qF '"path": "/open"'
+  [ -z "$(logins /open)" ]
+  [ "$(status https://uploads.github.com/closed)" = 403 ]
+  "$SBXCTR" cred disable github-no-cred
+  "$SBXCTR" up
+  [ "$(status https://codeload.github.com/closed)" = 403 ]
+  run ! grep -F /closed <<<"$(podman logs "$P.stub" 2>/dev/null)"
+}
+
+@test "AD-104 claude works with an API key, and asks nothing about it" {
+  login claude-api-key sk-ant-api03-secret
+  "$SBXCTR" up
+  start_stub
+  podman exec -d "$P.agent" timeout 50 claude -p hi
+  local i
+  for ((i = 0; i < 80; i++)); do
+    [ -z "$(logins /v1/messages)" ] || break
+    sleep 0.5
+  done
+  [ "$(logins /v1/messages)" = '["X-Api-Key", "sk-ant-api03-secret"]' ]
+  # with a screen; the question about the folder would come before that about the key
+  agent sh -c 'f=~/.claude.json; new=$(jq ".projects[\"/tmp\"].hasTrustDialogAccepted = true" $f) && printf "%s" "$new" >$f'
+  podman exec -w /tmp -e TERM=xterm "$P.agent" sh -c \
+    'timeout 20 script -qfc "stty cols 120 rows 40; claude" /tmp/screen </dev/null >/dev/null 2>&1' || true
+  run -0 agent cat /tmp/screen
+  [[ $output == *'API Usage Billing'* && $output != *'custom API key'* ]] ||
+    { tr -cd '[:print:]\n' <<<"$output" | tail -c 1500 >&2; return 1; }
 }
 
 @test "AD-102 the secret is nowhere in the agent, nor on the disk or in a log" {

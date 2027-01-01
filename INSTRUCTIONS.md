@@ -3,7 +3,7 @@
 Run all commands as your normal user, never with `sudo`.
 `sbxctr` is one static binary; it runs Podman 6.2 or newer and Git, and `age` when the proxy gets credentials (section 8).
 
-**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds the credential of a Claude subscription (section 8); one for GitHub comes later.
+**This branch is on the way to version 11.0.0:** the token broker is gone. The proxy adds your credentials for Claude and GitHub instead (section 8), and no host is open by default.
 
 Install the command `sbxctr` once from the latest release (details and the assets of other platforms in section 7, "Install a copy and run it from any folder"):
 
@@ -17,10 +17,13 @@ Run `sbxctr help` for all commands, and `sbxctr help <group>` or `sbxctr <group>
 Examples use `sbxctr`, the link that `install` makes; it runs from any folder inside the project.
 Every command that needs a project finds it from the current folder: the first folder at or above it that holds a file `sbxctr.toml` (section 7).
 
-## Allow more hosts, or open up the proxy
+## Open the first hosts
 
-By default the agent reaches only the hosts of the list in the proxy image: Claude, GitHub and Copilot, npm, and the VS Code marketplace.
-To change the list for all your projects, set `allowed_hosts` in `[proxy]` of the user file, and run `sbxctr up`; for one project, use `sbxctr.toml` with `mode = "dedicated"` (section 9).
+**By default the agent reaches no host at all.** Two things open one:
+- an enabled credential file, such as `claude`, `github-git`, or `npm-no-cred`: `sbxctr cred enable <name>` (section 8)
+- the list `allowed_hosts` in `[proxy]` of the user file; for one project, use `sbxctr.toml` with `mode = "dedicated"` (section 9)
+
+Then run `sbxctr up`.
 
 There is no setting that allows every host.
 Who needs that writes an own Squid file (section 9, "Own Squid file"); with an open proxy the agent can send data to any public host, so a prompt injection can leak code and secrets.
@@ -79,7 +82,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `image`, `build`, `pull_policy` | `agent`, `proxy` | user, project | see section 7 | Image name, build folder, and pull policy of the service (section 7, "Images") |
 | `mode` | `proxy` | user, project | `shared` | `shared`: one proxy for all projects; `dedicated`: one for this project (section 7, "One proxy for all projects") |
 | `proxy_timeout` | `proxy` | user, project | `60` | Seconds `up` and `start` wait for a healthy proxy, 10 to 600 |
-| `allowed_hosts` | `proxy` | user, project | the list of the proxy image | List of the hosts that the agent may reach (section 9) |
+| `allowed_hosts` | `proxy` | user, project | empty | List of the hosts that the agent may reach, besides those of the enabled credential files (section 9) |
 | `allowed_hosts_file` | `proxy` | user, project | empty | File with the allowed hosts, instead of `allowed_hosts` (section 9) |
 | `squid_file` | `proxy` | user, project | empty | Own `squid.conf` instead of the one of the proxy image (section 9) |
 | `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files; `sbx-local/credentials/` for a project with its own proxy (section 8) |
@@ -857,7 +860,7 @@ In the user file, `mode = "dedicated"` gives every project its own proxy; the ot
 | Linux capabilities, new privileges | none | none |
 | Network | `<name>.agent`, which has no way out and resolves no names | the networks of the agents that use it, and its way out, `sbxctr.shared.proxy` or `<name>.proxy`; other containers of the host do not reach it |
 | Root file system | writable | read-only; `/tmp` and `/dev/shm` are in memory |
-| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | copies of your allowed hosts and `squid_file`, and the list of the hosts with a credential, if set, read-only |
+| Mounts | `mnt-workspaces/` and the entries of `[agent] mounts` | the list of the open hosts, and if set, that of the hosts with a login and a copy of `squid_file`, read-only |
 
 After it makes a container and before it starts it, `sbxctr` reads the settings back with `podman inspect`.
 When one differs, for example through `containers.conf`, it removes the container and stops with `podman made <container> without the settings of the sandbox`.
@@ -873,7 +876,7 @@ By default, the sandbox runs the images that CI builds from `images/<image>/` an
 
 | Variable | Service | Default |
 |---|---|---|
-| `SBX_AGENT_IMAGE` | `agent` | `ghcr.io/bugrasan/sbx-agent:1` |
+| `SBX_AGENT_IMAGE` | `agent` | `ghcr.io/bugrasan/sbx-agent:2` |
 | `SBX_PROXY_IMAGE` | `proxy` | `ghcr.io/bugrasan/sbx-proxy:2` |
 
 - Each image has its own version `X.Y.Z` in `images/<image>/VERSION`; `sbxctr` names only the major tag, such as `:1`
@@ -944,7 +947,7 @@ A service builds when its `build` key is set:
 | `sbxctr up --build` | Build, then start |
 
 - The Dockerfile is `<build>/Dockerfile`; without it, the command stops with `<build>/Dockerfile missing`
-- The build context is the `build` folder; for a folder below `sbx-base/images/` it is `sbx-base/`, because those Dockerfiles copy `images/broker/...`
+- The build context is the `build` folder; for a folder below `sbx-base/images/` it is `sbx-base/`, because the one of the proxy copies `images/proxy/...`
 - Without `image`, the tag is `localhost/sbx-<image>:<name>-<version>`; `<version>` is the first line of `VERSION` in the `build` folder, or `custom` without that file; so two projects with different names never share a local image
 - The agent build gets the build arguments `AGENT_UID=1000`, `AGENT_GID=1000`, and `BASE_IMAGE` when `[agent] base_image` is set
 - Without a service with `build`, `build` and `up --build` stop with `nothing to build; the images are published ones` (exit code 2); the hint names `sbxctr update` for newer images
@@ -971,9 +974,9 @@ The checkout must not lie inside `mnt-workspaces/` or `mnt-home/` of the project
 
 A custom image replaces one published image for one project:
 1. Create `sbx-local/images/<image>/Dockerfile`; `<image>` is `agent` or `proxy`.
-   The build context is that folder, so a copy of the repo's `images/agent/Dockerfile` does not find `images/broker/gh-token-client`; build on top of the published image instead, for example:
+   The build context is that folder. Build on top of the published image, for example:
    ```dockerfile
-   FROM ghcr.io/bugrasan/sbx-agent:1
+   FROM ghcr.io/bugrasan/sbx-agent:2
    USER root
    RUN apt-get update \
        && apt-get install -y --no-install-recommends <package> \
@@ -1103,19 +1106,45 @@ sbxctr exec --service agent -- ls -l     # -- ends the options
 
 Read the proxy log with `podman logs sbxctr.shared.proxy`; it shows the requests of all projects, each with the address of its agent.
 
-### Use your Claude subscription in the agent
+### Get the credential files
 
-The agent never gets the secret: it sees a dummy, and the proxy puts the real token into each request to `api.anthropic.com`.
+A credential file opens hosts for the agent, most of them with a login.
+The agent never gets the secret: it sees a dummy at most, and the proxy puts the real login into each request.
 The proxy also removes every login that the agent sends itself, for all hosts.
 
-You need `age` on the host ([installation](https://github.com/FiloSottile/age#installation)) and a Claude subscription.
+Copy the files of the repository once; none of them has an effect before you enable it:
 
-1. Copy the credential file and its script from the folder `credentials-config/` of the repository:
+```bash
+git clone --depth 1 --branch feat/rust-port https://github.com/bugrasan/sandbox-container.git /tmp/sbx
+mkdir -p ~/.config/sbxctr/credentials.available
+cp /tmp/sbx/credentials-config/* ~/.config/sbxctr/credentials.available/
+```
+
+| File | For | Opens | Secret |
+|---|---|---|---|
+| `claude` | Claude Code with a subscription | `api.anthropic.com` | token of `claude setup-token` |
+| `claude-api-key` | Claude Code with an API key, instead of `claude` | `api.anthropic.com` | API key of the Claude Console |
+| `github-git` | `git` over HTTPS | `github.com` | fine-grained token |
+| `github-api` | `gh`, and the API of GitHub | `api.github.com`, `uploads.github.com` | fine-grained token |
+| `github-no-cred` | downloads of releases and source archives | `release-assets.githubusercontent.com`, `codeload.github.com` | none |
+| `claude-no-cred` | updates of Claude Code | `downloads.claude.ai` | none |
+| `npm-no-cred` | packages of npm | `registry.npmjs.org` | none |
+| `vscode-no-cred` | extensions of VS Code | `marketplace.visualstudio.com` and three more | none |
+
+A file without a login needs only two commands, and no `age`:
+
+```bash
+sbxctr cred enable npm-no-cred
+sbxctr up
+```
+
+### Use your Claude subscription in the agent
+
+You need `age` on the host ([installation](https://github.com/FiloSottile/age#installation)), a Claude subscription, and the credential files (see above).
+
+1. Enable the file:
 
    ```bash
-   git clone --depth 1 --branch feat/rust-port https://github.com/bugrasan/sandbox-container.git /tmp/sbx
-   mkdir -p ~/.config/sbxctr/credentials.available
-   cp /tmp/sbx/credentials-config/claude* ~/.config/sbxctr/credentials.available/
    sbxctr cred enable claude
    ```
 
@@ -1148,6 +1177,49 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 - **Do not log in inside the agent** (`/login`): the proxy removes that login, and its token would be in a file that the agent can read
 - The agent cannot read the credential, but it can use it for everything that it allows
 
+With an API key instead of a subscription, take `claude-api-key` in all steps, and the key of the [Claude Console](https://platform.claude.com/settings/keys) in step 3.
+Only one of the two can be enabled: run `sbxctr cred disable claude` first.
+`/status` in `claude` shows which one is in use.
+
+### Use GitHub in the agent
+
+`git` and `gh` have a file and a token each, so you can give them different rights.
+
+1. Create two [fine-grained personal access tokens](https://github.com/settings/personal-access-tokens): a short expiration, `Only select repositories`, and these repository permissions. GitHub adds `Metadata: read` itself:
+
+   | File | Permissions |
+   |---|---|
+   | `github-git` | `Contents`: read for clone and fetch, write for push |
+   | `github-api` | `Pull requests`: write, or read to only list them. `Contents`: read for downloads; write only for releases and `gh pr merge`. If you need them: `Issues`: write, `Actions`: read |
+
+   - Leave `Workflows` out if you can: with it, `git` can push changes below `.github/workflows/`, which then run with the rights of the repository
+   - The agent can do with a token all that it allows. Protect your main branch on GitHub, so that a push cannot change it without a review
+
+2. Enable and store both. `cred set github-git` also asks for the user; press Enter for the default:
+
+   ```bash
+   sbxctr cred enable github-git
+   sbxctr cred set github-git
+   sbxctr cred enable github-api
+   sbxctr cred set github-api
+   sbxctr cred enable github-no-cred
+   sbxctr up
+   ```
+
+3. Use `git` with HTTPS addresses, and `gh` as usual:
+
+   ```bash
+   sbxctr exec git clone https://github.com/<owner>/<repo>.git
+   sbxctr exec gh pr list --repo <owner>/<repo>
+   ```
+
+- `git` over SSH does not work through the proxy
+- `gh pr create` and `gh repo clone` run `git`, so they need `github-git` too. `gh release download` needs `github-no-cred`
+- `gh auth token` prints only the dummy `sbxctr-dummy`; `gh auth login` in the agent has no effect
+- Fine-grained tokens have no permission for checks, so `gh pr checks`, and `gh pr view` of some private repositories, fail with `Resource not accessible by personal access token`; `gh run list` works with `Actions: read`
+- `gh run download` and `gh run view --log` load from changing hosts below `.blob.core.windows.net`. No file opens them: that domain has the storage of everybody at Azure, so the agent could send data there
+- With an expired token, GitHub refuses public repositories too: create a new one, and repeat step 2 with `cred set`
+
 ### Manage credentials (`cred`)
 
 | Command | Effect |
@@ -1155,7 +1227,8 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 | `sbxctr cred list` | Show all credential files, whether they are enabled, and their hosts; `--check` decrypts the age file and also shows what is stored |
 | `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
 | `sbxctr cred unset <credential>` | Remove them from the age file |
-| `sbxctr cred enable <credential>`, `disable` | Add or remove a link; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
+| `sbxctr cred enable <credential>` | Add a link, and show the hosts that the file opens; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
+| `sbxctr cred disable <credential>` | Remove the link. **The login works, and its hosts stay open, until the next `up` makes the proxy new**; when `up` warns that the shared proxy still uses its old settings, run `sbxctr proxy-restart`. The secret stays in the age file |
 | `sbxctr cred provision [<credential>]` | Set the variables of the running agent again, and run the scripts |
 
 | Path in `~/.config/sbxctr/` | Content |
@@ -1183,8 +1256,9 @@ age_identity = "~/.config/sbxctr/key.txt"
 
 ### Credential files
 
-A credential file says which hosts get which login.
+A credential file says which hosts are open, and which login they get.
 It holds no secret, so you can share it.
+**Look at the hosts of a file from somebody else before you enable it:** the agent can send data there, and a file with a login sends your secret there.
 Example `~/.config/sbxctr/credentials.available/registry.toml`; the name of the file is the name of the credential:
 
 ```toml
@@ -1201,14 +1275,25 @@ format = "Bearer {secret}"
 
 | Part | Meaning |
 |---|---|
-| `hosts` | Exact names, without subdomains. They must also be in the allowed hosts (section 9); a credential never opens a host |
+| `hosts` | The hosts that get the login, and that are open while the file is enabled. Exact names, without subdomains |
 | `format` in `[inject]` | The value of the header. `{secret}` is the token or password; `{basic}` is the Base64 text of `<user>:<secret>`, for `format = "Basic {basic}"` |
 | `user = "<name>"`, before the first section | The user for `{basic}`, if `cred set` got none |
 | `[env]` | Variables of the agent, for programs that do not start without a login. Never write a real secret here: the agent can read them |
 | `provision = true`, before the first section | The script or program `registry`, next to the file and without an ending, runs in the agent after each `up` and `start` |
 
 - A provider that needs several forms of login gets several files, for example one for `git` and one for its API; each has its own secret
-- Two enabled files must not name the same host or the same variable
+- Two enabled files must not give a login to the same host, or set the same variable
+
+A file that only opens hosts has `[allow]` instead of `[inject]`, and no other part; its name ends with `-no-cred` by custom:
+
+```toml
+format = 1
+
+[allow]
+hosts = ["registry.npmjs.org", ".vscode-cdn.net"]   # a leading dot: with all subdomains
+```
+
+If a host is in such a file, or in `allowed_hosts`, and also in a file with a login, it gets the login.
 
 About scripts:
 - Use one only when a variable is not enough. `claude` needs it, for example: without the key `hasCompletedOnboarding` in `~/.claude.json`, it asks for a login at its first start
@@ -1294,9 +1379,9 @@ allowed_hosts = [
 ]
 ```
 
-- The list **replaces** the one of the proxy image; `sbxctr config gen --project --dry-run` prints that one as a comment, ready to copy
+- The agent reaches these hosts and those of the enabled credential files (section 8), and no others
+- `sbxctr config gen --user --dry-run` prints hosts of common tools as a comment, ready to copy
 - In the user file, the list applies to all projects. In `sbxctr.toml` it needs `mode = "dedicated"` next to it (section 7, "One proxy for all projects"); that project does not get the hosts of the user file
-- `allowed_hosts = []` allows no host at all
 - An entry is only the name of a host: no `https://`, path, port, `*`, or IP address
 - `allowed_hosts_file = "<file>"` takes the list from a file instead, with one host per line and `#` comments; if one config file has both keys, the file wins
 
@@ -1320,7 +1405,7 @@ podman run --rm ghcr.io/bugrasan/sbx-proxy:2 cat /config/squid.conf >my-squid.co
 sbxctr up          # after squid_file = "<folder>/my-squid.conf" in the user file
 ```
 
-- The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, `allowed_hosts` has no effect, and `up` warns
+- The file can read the allowed hosts from `/config/allowed-hosts`, as the one of the image does; without such a rule, neither `allowed_hosts` nor a credential file opens a host, and `up` warns
 - With an enabled credential, start again from the file of the image 2.3.0 or later, and make your changes there. The rules for credentials are in several places, and a missing one lets a login of the agent pass, or refuses every credential. `up` stops only when the file does not read `/config/credential-hosts`
 - It must listen on `0.0.0.0:3128`, and use the CA at `/ca/ca-key.pem` to decrypt
 - A new proxy image can bring new rules; compare your file with it after an `update`
@@ -1537,7 +1622,7 @@ Each error and warning prints a `hint:` line with the next step (section 1, "Hin
 - `sbxctr: warning: <file>:<n>: <reason>` (in `config validate` the line `<file>:<n>  Error  <reason>`): fix or remove that line of the config file; a key outside its section (`config keys` lists it), a section of version 6, or a value that is not quoted prints such a warning; `CHANGELOG.md` lists where the keys of version 6 moved
 - Source missing in mounts: create the entry under `mnt-home/`, or remove the entry of `[agent] mounts` (`sbxctr config mounts` does it)
 - `up` or `proxy-restart` fails with `FATAL: Bungled ...`: Squid cannot use your `squid_file`; the lines above name the reason (section 9)
-- A site is blocked (403): add its host to `allowed_hosts` (section 9)
+- A site is blocked (403): enable the credential file that opens its host (section 8), or add the host to `allowed_hosts` (section 9)
 - The proxy is not healthy (`pm up` or `pm start` stops before the agent): read `podman logs sbxctr.shared.proxy`, or `<name>.proxy` with `mode = "dedicated"`; with an own `squid_file`, check that it listens on `0.0.0.0:3128`
 - A command fails because another one holds the project lock: wait for the other command; when none runs, follow the hint of the message
 - `sbxctr doctor` shows `Missing`: install the named tool; on macOS, also start the Podman machine

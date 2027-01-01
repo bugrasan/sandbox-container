@@ -9,7 +9,6 @@
 
 bats_require_minimum_version 1.5.0
 
-AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:1
 # not api.github.com, which limits the requests without a login
 URL=https://registry.npmjs.org/-/ping
 
@@ -18,14 +17,14 @@ setup_file() {
   unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxshare$$
-  export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test}
+  export PROXY_IMAGE=${SBX_LIVE_PROXY:-localhost/$ID:test} AGENT_IMAGE=localhost/$ID-agent:test
   [ "$(id -u)" -ne 0 ] || { echo 'run the live tests as a normal user, not as root' >&2; return 1; }
   # without test-hooks, the tests would change the proxy that you use
   ! "$SBXCTR" __check-images 2>&1 | grep -q 'unknown command' ||
     { echo "$SBXCTR has no test-hooks; build it with: cargo build --profile bats --features test-hooks" >&2; return 1; }
   [ -n "${SBX_LIVE_PROXY:-}" ] ||
     podman build -q -t "$PROXY_IMAGE" -f "$SRC/images/proxy/Dockerfile" "$SRC"
-  podman image exists "$AGENT_IMAGE" || podman pull -q "$AGENT_IMAGE"
+  podman build -q -t "$AGENT_IMAGE" -f "$SRC/images/agent/Dockerfile" "$SRC"
   # the rules of the image, but Squid does not wait 15 s at its end: one test may
   # take 60 s
   podman run --rm --network none "$PROXY_IMAGE" cat /config/squid.conf >"$BATS_FILE_TMPDIR/image.conf"
@@ -41,6 +40,7 @@ setup_file() {
 
 teardown_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
+  podman rmi "$AGENT_IMAGE" >/dev/null || true
   # sbx-base/ is read-only, which would keep bats from removing it
   chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
@@ -68,9 +68,11 @@ teardown() {
   chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
-# Writes the user file with more lines for [proxy]
+# Writes the user file with more lines for [proxy]; the hosts of HOSTS are open
+HOSTS='"registry.npmjs.org", "github.com", "codeload.github.com"'
 settings() {
-  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\nsquid_file = "%s"\n' "$AGENT_IMAGE" "$PROXY_IMAGE" "$BATS_FILE_TMPDIR/squid.conf" >"$T/xdg/sbxctr/config.toml"
+  printf '[agent]\nimage = "%s"\n[proxy]\nimage = "%s"\nsquid_file = "%s"\nallowed_hosts = [%s]\n' \
+    "$AGENT_IMAGE" "$PROXY_IMAGE" "$BATS_FILE_TMPDIR/squid.conf" "$HOSTS" >"$T/xdg/sbxctr/config.toml"
   [ $# -eq 0 ] || printf '%s\n' "$@" >>"$T/xdg/sbxctr/config.toml"
 }
 
@@ -177,7 +179,7 @@ reach() {
   sbx "$B" up
   local before a b
   before=$(life "$SHARED") a=$(address "$SHARED" "$A.agent") b=$(address "$SHARED" "$B.agent")
-  settings 'allowed_hosts = ["example.com"]'
+  HOSTS='"example.com"' settings
   run -0 sbx "$B" up
   [[ $output == *"agents of other projects run: $A"* ]]
   [ "$(life "$SHARED")" = "$before" ]

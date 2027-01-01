@@ -582,7 +582,8 @@ hint: remove sbx-local/acceptance.sh if you do not need it" ]
 type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca.pem,target=/etc/ssl/certs/ca-certificates.crt,ro
 type=bind,source=$DEMO/mnt-home/.claude,target=/home/vscode/.claude
 type=bind,source=$DEMO/mnt-home/.config/gh,target=/home/vscode/.config/gh,ro,relabel=private" ]
-  [ "$(created_opt proxy mount)" = "type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca-key.pem,target=/ca/ca-key.pem,ro" ]
+  [ "$(created_opt proxy mount | sort)" = "type=bind,source=$DEMO/sbx-local/allowed-hosts,target=/config/allowed-hosts,ro
+type=bind,source=$XDG_CONFIG_HOME/sbxctr/ca/ca-key.pem,target=/ca/ca-key.pem,ro" ]
 }
 
 @test "IV-01 a container that Podman makes with other walls is removed and never starts" {

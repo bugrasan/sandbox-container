@@ -1,0 +1,5 @@
+# The public packages of npm, without a login
+format = 1
+
+[allow]
+hosts = ["registry.npmjs.org"]

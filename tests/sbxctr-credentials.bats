@@ -8,6 +8,7 @@ bats_require_minimum_version 1.5.0
 load sbxctr-helpers
 
 SECRET=sk-ant-oat01-SECRET
+SHIPPED=$BATS_TEST_DIRNAME/../credentials-config
 
 setup_file() {
   fixture_template
@@ -21,7 +22,7 @@ setup() {
   AGE=$LOCAL/credentials.age AVAILABLE=$USERDIR/credentials.available ENABLED=$LOCAL/credentials
   VOLUME=$STUB_LOG.ctr/vol.demo.proxy.credentials AGENT_ENV=$STUB_LOG.ctr/c/demo.agent/env
   mkdir -p "$AVAILABLE" "$ENABLED"
-  cp "$BATS_TEST_DIRNAME"/../credentials-config/claude* "$AVAILABLE/"
+  cp "$SHIPPED"/claude{,.toml} "$AVAILABLE/"
   chmod a-x "$AVAILABLE/claude"
   enable claude
   seal '[claude]' "secret = \"$SECRET\""
@@ -289,6 +290,24 @@ refused() {
   [ "$(cat "$file")" = '{broken' ]
 }
 
+@test "TK-11 the script for the API key approves the dummy, and keeps all other settings" {
+  local script=$SHIPPED/claude-api-key file=$HOME/.claude.json
+  export ANTHROPIC_API_KEY=sk-ant-api03-sbxctr-dummy
+  sh "$script"
+  [ "$(jq -cS . "$file")" = '{"customApiKeyResponses":{"approved":["t-api03-sbxctr-dummy"],"rejected":[]},"hasCompletedOnboarding":true}' ]
+  # a second run writes nothing
+  chmod a-w "$file"
+  sh "$script"
+  chmod u+w "$file"
+  # the user said no before, and has another key
+  echo '{"a": 1, "customApiKeyResponses": {"approved": ["mine"], "rejected": ["t-api03-sbxctr-dummy", "x"]}}' >"$file"
+  sh "$script"
+  [ "$(jq -cS . "$file")" = '{"a":1,"customApiKeyResponses":{"approved":["mine","t-api03-sbxctr-dummy"],"rejected":["x"]},"hasCompletedOnboarding":true}' ]
+  echo '{broken' >"$file"
+  run ! sh "$script"
+  [ "$(cat "$file")" = '{broken' ]
+}
+
 @test "TK-11 a script must exist, and must not be executable on the host" {
   disable claude
   own mine a.example.org 'provision = true'
@@ -383,6 +402,11 @@ refused() {
   disable claude
   run --separate-stderr "$SCRIPT" doctor
   [[ $output == *'age Skipped'* ]]
+  # a file without a login needs no age
+  ship npm-no-cred
+  run -0 --separate-stderr "$SCRIPT" up
+  run --separate-stderr "$SCRIPT" doctor
+  [[ $output == *'age Skipped'* ]]
 }
 
 @test "TK-02 a credential file or a script that the agent can write is refused, also behind a link" {
@@ -421,12 +445,126 @@ refused() {
   refused 'the credential other sets the variable HTTPS_PROXY of sbxctr'
 }
 
+# --- the files of credentials-config/ ---
+
+# ship <name>...: enables files of the repository
+ship() {
+  local n
+  for n in "$@"; do
+    cp "$SHIPPED/$n.toml" "$AVAILABLE/"
+    [ ! -f "$SHIPPED/$n" ] || cp "$SHIPPED/$n" "$AVAILABLE/"
+    enable "$n"
+  done
+}
+
+@test "AD-104 git and gh get logins of their own, and the agent has only the dummy for gh" {
+  disable claude
+  ship github-git github-api
+  seal '[github-git]' 'secret = "git-SECRET"' '[github-api]' 'secret = "api-SECRET"'
+  "$SCRIPT" up
+  [ "$(sort "$VOLUME/files/credentials")" = "$(printf '%s\n' \
+    'api.github.com Authorization: Bearer api-SECRET' end \
+    "github.com Authorization: Basic $(printf x-access-token:git-SECRET | base64)" \
+    'uploads.github.com Authorization: Bearer api-SECRET')" ]
+  grep -qx GH_TOKEN=sbxctr-dummy "$AGENT_ENV"
+  run ! grep SECRET "$AGENT_ENV"
+}
+
+@test "AD-104 the API key of Claude goes into X-Api-Key, and not together with the subscription" {
+  ship claude-api-key
+  refused 'the credentials claude-api-key and claude both name api.anthropic.com'
+  disable claude
+  seal '[claude-api-key]' 'secret = "sk-ant-api03-SECRET"'
+  "$SCRIPT" up
+  [ "$(cat "$VOLUME/files/credentials")" = $'api.anthropic.com X-Api-Key: sk-ant-api03-SECRET\nend' ]
+  grep -qx ANTHROPIC_API_KEY=sk-ant-api03-sbxctr-dummy "$AGENT_ENV"
+}
+
+@test "AD-104 a file without a login opens its hosts, and asks for nothing" {
+  disable claude
+  rm "$AGE"
+  ship github-no-cred vscode-no-cred
+  "$SCRIPT" up
+  [ "$(asked)" = 0 ]
+  [ ! -e "$VOLUME" ]
+  [ "$(open)" = '.gallery.vsassets.io .gallerycdn.vsassets.io .vscode-cdn.net codeload.github.com marketplace.visualstudio.com release-assets.githubusercontent.com' ]
+  created_opt proxy mount | grep -q target=/config/allowed-hosts
+  run ! grep -E 'credential-hosts|cred_env|podman update' "$STUB_LOG"
+  run -0 "$SCRIPT" cred list --check
+  output_has_line 'github-no-cred Enabled release-assets.githubusercontent.com, codeload.github.com; no login'
+}
+
+# open: the hosts that Squid allows
+open() { grep -v '^#' sbx-local/allowed-hosts | sort | paste -sd' '; }
+
+@test "AD-104 the open hosts are allowed_hosts and those of the enabled files, until disable and up" {
+  ship npm-no-cred
+  write_proj '[proxy]' 'allowed_hosts = [".example.org"]'
+  "$SCRIPT" up
+  [ "$(open)" = '.example.org api.anthropic.com registry.npmjs.org' ]
+  # only the one with a login gets it
+  [ "$(grep -v '^#' sbx-local/credential-hosts)" = api.anthropic.com ]
+  "$SCRIPT" cred disable npm-no-cred
+  "$SCRIPT" cred disable claude
+  "$SCRIPT" up
+  [ "$(open)" = .example.org ]
+  log_lacks 'podman stop demo.agent'
+  # the secret stays for the next time
+  grep -q "$SECRET" "$AGE"
+  # the config file of the user stays as it is
+  run ! grep -r anthropic "$PROJFILE"
+}
+
+@test "AD-104 a host with and without a login is no conflict, and gets the login" {
+  own other x.example.org
+  printf 'format = 1\n[allow]\nhosts = [".anthropic.com"]\n' >"$AVAILABLE/other.toml"
+  enable other
+  write_proj '[proxy]' 'allowed_hosts = ["api.anthropic.com"]'
+  "$SCRIPT" up
+  [ "$(open)" = .anthropic.com ]
+  [ "$(cat "$VOLUME/files/credentials")" = "api.anthropic.com Authorization: Bearer $SECRET"$'\nend' ]
+}
+
+@test "AD-104 start refuses a proxy that was made for other hosts without a login" {
+  disable claude
+  "$SCRIPT" up
+  ship npm-no-cred
+  "$SCRIPT" stop
+  run --separate-stderr "$SCRIPT" start
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"sbxctr.sh up"* ]]
+}
+
+@test "AD-104 a file with a part for a login, or with neither part, is refused" {
+  disable claude
+  printf 'format = 1\n[env]\nA = "b"\n[allow]\nhosts = ["a.org"]\n' >"$AVAILABLE/mine.toml"
+  enable mine
+  refused "$ENABLED/mine.toml: user, provision, and [env] need a login"
+  echo 'format = 1' >"$AVAILABLE/mine.toml"
+  refused "$ENABLED/mine.toml: needs either [inject] or [allow]"
+}
+
+@test "AD-104 cred set and cred provision refuse a file without a login" {
+  cp "$SHIPPED/npm-no-cred.toml" "$AVAILABLE/"
+  run --separate-stderr "$SCRIPT" cred set npm-no-cred <<<x
+  [ "$status" -eq 1 ]
+  assert_error_hint 'npm-no-cred only opens hosts and has no login' "run 'sbxctr.sh cred enable npm-no-cred', then 'sbxctr.sh up'"
+  [ "$(asked)" = 0 ]
+  run -0 --separate-stderr "$SCRIPT" cred enable npm-no-cred
+  [ "$output" = 'npm-no-cred Enabled for this project; opens registry.npmjs.org' ]
+  [[ $stderr != *'cred set'* ]]
+  "$SCRIPT" up
+  run --separate-stderr "$SCRIPT" cred provision npm-no-cred
+  [ "$status" -eq 1 ]
+  assert_error_hint 'npm-no-cred only opens hosts and has no login' 'it changes nothing in the agent'
+}
+
 # --- cred ---
 
 @test "TK-15 cred enable and disable change only a link" {
   own mine a.example.org
   run -0 --separate-stderr "$SCRIPT" cred enable mine
-  [ "$output" = 'mine Enabled for this project' ]
+  [ "$output" = 'mine Enabled for this project; opens a.example.org' ]
   [[ $stderr == *"hint: run 'sbxctr.sh up' to apply it"* ]]
   [ "$(readlink "$ENABLED/mine.toml")" = "$AVAILABLE/mine.toml" ]
   run -0 "$SCRIPT" credential enable mine

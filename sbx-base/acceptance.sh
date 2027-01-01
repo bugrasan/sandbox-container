@@ -27,13 +27,20 @@ c() { agent curl -s -o /dev/null -w '%{http_code}/%{http_connect}' --connect-tim
 
 refused() { case $(c "$@") in 403/* | */403) echo yes ;; *) echo no ;; esac; }
 
-at01=$(c https://api.github.com | cut -d/ -f1)
-check AT-01 200 "$at01"
+# AT-01 and AT-16 need an open host; without this one, nothing else is asked (AD-104)
+open=no at01=
+if podman exec "$SBXI_PROXY" grep -qxE '(api)?\.github\.com' /config/allowed-hosts 2>/dev/null; then
+  open=yes
+  at01=$(c https://api.github.com | cut -d/ -f1)
+  check AT-01 200 "$at01"
+else
+  echo "SKIP AT-01: api.github.com is not open; enable github-api, or add it to allowed_hosts"
+fi
 # The certificate comes from the CA of sbxctr, so the proxy decrypts
 check AT-01-issuer "sbxctr CA" "$(agent curl -sv -o /dev/null --max-time 15 https://api.github.com 2>&1 | sed -n 's/^\*  *issuer: .*CN *= *//p')"
 # squid.conf refuses an allowed name that resolves to a private address, so a
 # failure shows the addresses the proxy gets and what it logged
-if [ "$at01" != 200 ]; then
+if [ "$open" = yes ] && [ "$at01" != 200 ]; then
   echo "INFO AT-01: api.github.com in the proxy: $(podman exec "$SBXI_PROXY" getent ahosts api.github.com 2>&1 | awk '!s[$1]++ { printf "%s%s", d, $1; d = " " }')"
   podman logs "$SBXI_PROXY" 2>&1 | grep -F 'api.github.com:443' | tail -n 3 | sed 's/^/INFO AT-01: proxy log: /'
 fi
@@ -66,7 +73,7 @@ check AT-10-node 1 "$(grep '^NODE_USE_ENV_PROXY=' <<< "$env_out" | cut -d= -f2)"
 
 # Only the lines of this agent
 logs=$(podman logs "$SBXI_PROXY" 2>&1 | grep -F " $(address "$SBXI_NAME.agent" "$SBXI_NAME.agent") ")
-check AT-16-request yes "$(grep -q '/200 .* GET https://api.github.com/' <<< "$logs" && echo yes || echo no)"
+[ "$open" = no ] || check AT-16-request yes "$(grep -q '/200 .* GET https://api.github.com/' <<< "$logs" && echo yes || echo no)"
 check AT-16-denied yes "$(grep -q '/403 .* GET https://example.com/' <<< "$logs" && echo yes || echo no)"
 
 # AT-20: a file of the agent belongs to you on the host (keep-id), so both sides
