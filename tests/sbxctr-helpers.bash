@@ -619,6 +619,10 @@ assert_tty_columns() {
 #                       per line, in place of the real ones (CM-11)
 #   STUB_WALLS          a jq filter over the output of podman inspect
 #   STUB_NET            the same for podman network inspect
+#   STUB_RUNTIME        the runtime of each new container, whatever was asked for
+#   STUB_NO_RUNTIME     words: runtimes that podman does not find
+#   STUB_PID            the process of a running container; $SBXCTR_ROOT/proc/<pid>
+#                       proves its runtime
 #   STUB_EXEC_OUT, STUB_EXEC_RC  output (default: a current Git) and status of
 #                       podman exec
 #   STUB_PARSE_RC       status of `squid -k parse`
@@ -678,6 +682,12 @@ STUB
 . "${BASH_SOURCE[0]%/*}/_stublib.bash"
 echo "podman $*" >>"$STUB_LOG"
 [ "${1-}" != --version ] || { echo "podman version ${STUB_PODMAN_CLIENT:-6.2.1}"; exit 0; }
+# options of podman itself
+runtime='' flags=''
+while [[ ${1-} == --runtime* ]]; do
+  case $1 in --runtime=*) runtime=${1#*=} ;; *) flags+=" ${1#*=}" ;; esac
+  shift
+done
 sub=${1-}
 shift || true
 last=${*: -1}
@@ -688,6 +698,11 @@ image_id() { printf '%s%s' "$1" "${STUB_IMAGE_SALT-}" | sha256sum | cut -c1-64; 
 image_here() {
   [ ! -e "$ctr/image.$(image_id "$1")" ] || return 0
   [[ " ${STUB_NO_IMAGE-} " != *" $1 "* && ${STUB_NO_IMAGE-} != '*' ]]
+}
+# without rights, runsc needs both flags at each start
+runsc_flags() {
+  [ "$(<"$ctr/c/$last/runtime")" != runsc ] || [ "$flags" = ' ignore-cgroups overlay2=none' ] ||
+    fail 'OCI runtime error: runsc: creating container: systemd error: Interactive authentication required.'
 }
 ! failing "$sub" || fail "stub: $sub failed"
 case $sub in
@@ -812,6 +827,7 @@ case $sub in
         *) [ "$image" != next ] || image=$a ;;
       esac
     done
+    echo "${STUB_RUNTIME:-${runtime:-crun}}" >"$ctr/c/$name/runtime"
     image_id "$image" >"$ctr/c/$name/image" ;;
   update)
     known
@@ -826,9 +842,14 @@ case $sub in
     done ;;
   inspect)
     known
+    case $* in
+      *'{{.OCIRuntime}}'*) cat "$ctr/c/$last/runtime"; exit 0 ;;
+      *'{{.State.Running}}'*) [ -e "$ctr/c/$last/running" ] && echo true || echo false; exit 0 ;;
+      *'{{.State.Pid}}'*) [ -e "$ctr/c/$last/running" ] && echo "${STUB_PID:-4242}" || echo 0; exit 0 ;;
+    esac
     # the variables of the agent, as one list
     if [[ $* == *.Config.Env* ]]; then
-      { echo PATH=/bin; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
+      { echo PATH=/bin; sed -n 's/^--env=//p' "$ctr/c/$last/args"; cat "$ctr/c/$last/env" 2>/dev/null; } | jq -Rnc '[inputs]'
       exit 0
     fi
     f=$ctr/c/$last/args
@@ -840,11 +861,11 @@ case $sub in
     mounts=$(sed -n 's/^--mount=type=volume,source=\([^,]*\),target=\([^,]*\)\(.*\)/\1\t\2\t\3/p' "$f" |
       jq -Rn --argjson binds "$mounts" '$binds + [inputs | split("\t") | {Type: "volume", Name: .[0], Source: "/volumes", Destination: .[1], RW: (.[2] | contains(",ro") | not)}]')
     [ "$(opt cap-drop)" = all ] && caps='[]' || caps='["CAP_CHOWN"]'
-    jq -n --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
+    jq -n --arg runtime "$(<"$ctr/c/$last/runtime")" --arg image "$(<"$ctr/c/$last/image")" --argjson caps "$caps" --arg user "$(opt user)" \
       --argjson nets "$(sed -n 's/^--network=//p' "$f" |
         jq -Rn '[inputs | split(":ip=") | {(.[0]): {IPAddress: (.[1] // "10.89.0.9")}}] | add // {}')" --arg sec "$(opt security-opt)" --argjson ro "$(has read-only)" \
       --argjson mounts "$mounts" --arg userns "$(opt userns)" \
-      '[{Image: $image, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
+      '[{Image: $image, OCIRuntime: $runtime, EffectiveCaps: $caps, BoundingCaps: $caps, Config: {User: $user}, Mounts: $mounts,
         NetworkSettings: {Networks: $nets},
         HostConfig: {NetworkMode: "bridge", Privileged: false, ReadonlyRootfs: $ro, SecurityOpt: [$sec],
           PidMode: "private", IpcMode: "shareable", Devices: [],
@@ -900,8 +921,12 @@ case $sub in
   start)
     known
     stub_hold start
+    runsc_flags
     : >"$ctr/c/$last/running" ;;
-  restart) known ;;
+  restart) known; runsc_flags ;;
+  info)
+    [[ " ${STUB_NO_RUNTIME-} " != *" $runtime "* ]] || fail "default OCI runtime \"$runtime\" not found: invalid argument"
+    printf '%s|%s version release-20261230.0\nspec: 1.2.1\n' "$runtime" "$runtime" ;;
   stop)
     known
     stub_hold stop

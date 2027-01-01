@@ -11,8 +11,9 @@ use std::time::Duration;
 use crate::app::{App, file_value, prog};
 use crate::config::{KEYS, user_config_path};
 use crate::container::{AGENT, Found, Owner, PROXY, ROLE, Spec, networks_of, podman_out};
-use crate::error::{Error, IoContext, Result};
+use crate::error::{Error, IoContext, Result, fail_hint};
 use crate::images::SharedImage;
+use crate::isolation::isolation_of;
 use crate::proxy::ProxyFiles;
 use crate::sys;
 use crate::ui::{Kind, Message, errln, wrap};
@@ -56,6 +57,20 @@ pub struct Shared {
 /// proxy before. The system ends the lock with the file, also after a crash
 pub struct SharedLock {
     _folder: File,
+}
+
+/// The error when the shared proxy has to be made new, and may not
+pub fn not_renewed(why: &str, others: &[String]) -> Error {
+    fail_hint(
+        format!(
+            "the shared proxy must be made new, as {why}; this would interrupt agents of other projects: {}",
+            others.join(", ")
+        ),
+        format!(
+            "run '{} up --allow-proxy-restart' when that is fine, or set mode = \"dedicated\" in [proxy]",
+            prog()
+        ),
+    )
 }
 
 impl App {
@@ -207,7 +222,8 @@ impl App {
         let Some(old) = self.shared_proxy()? else {
             return Ok(false);
         };
-        if spec.is_up_to_date(&old.found, files) {
+        let unfit = self.unfit(spec, &old)?;
+        if unfit.is_none() && spec.is_up_to_date(&old.found, files) {
             return Ok(false);
         }
         let others = self.other_users(&old)?;
@@ -218,16 +234,35 @@ impl App {
             self.say_interrupted(&others);
             return Ok(true);
         }
-        if !sys::stdin_is_tty() {
-            return Ok(false);
+        let mut yes = false;
+        if sys::stdin_is_tty() {
+            let why = match unfit {
+                Some(why) => format!("The shared proxy must be made new, as {why}"),
+                None => "The settings of the shared proxy have changed".into(),
+            };
+            let text = format!(
+                "{why}. Making it new interrupts the agents of these projects for a short time: {}",
+                others.join(", ")
+            );
+            self.ui.close_work();
+            errln(&wrap(&text, self.ui.columns(), 0, false));
+            yes = self.ui.confirm("Do it now? [y/N] ")?;
         }
-        let text = format!(
-            "The settings of the shared proxy have changed. Making it new interrupts the agents of these projects for a short time: {}",
-            others.join(", ")
-        );
-        self.ui.close_work();
-        errln(&wrap(&text, self.ui.columns(), 0, false));
-        self.ui.confirm("Do it now? [y/N] ")
+        match unfit {
+            Some(why) if !yes => Err(not_renewed(why, &others)),
+            _ => Ok(yes),
+        }
+    }
+
+    /// Why this project cannot use the shared proxy as it is, so that up cannot go on
+    /// with the old one. In gVisor, it joins a network only at its start
+    pub fn unfit(&self, spec: &Spec, old: &Shared) -> Result<Option<&'static str>> {
+        if isolation_of(&name())? != spec.isolation {
+            return Ok(Some("it has another isolation than the settings"));
+        }
+        let later = spec.isolation.joins_while_running();
+        Ok((!later && !old.projects.contains(&self.name))
+            .then_some("it runs in gVisor and cannot join the network of a new agent"))
     }
 
     /// Names the projects whose agents lose their connections to the shared proxy

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use crate::app::{App, prog};
 use crate::container::{AGENT, Owner, PROJECT, PROXY, networks_of, podman_out};
 use crate::error::{Result, fail, fail_hint};
+use crate::isolation::isolation_of;
 
 pub const PROXY_PORT: u16 = 3128;
 
@@ -145,6 +146,12 @@ impl App {
         let old = address()?;
         if old.as_deref() == Some(&at.to_string()) {
             return Ok(());
+        }
+        if !isolation_of(proxy)?.joins_while_running() {
+            return Err(fail_hint(
+                format!("{proxy} runs in gVisor, and is not connected to the network {network}"),
+                format!("run '{} up'", prog()),
+            ));
         }
         if old.is_some() {
             self.leave(proxy, network)?;

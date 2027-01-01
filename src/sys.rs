@@ -382,6 +382,14 @@ pub fn has(name: &str) -> bool {
     which::which(name).is_ok()
 }
 
+/// A folder that stands for / before /proc and /sys, in the tests only
+pub fn test_root() -> String {
+    match cfg!(feature = "test-hooks") {
+        true => env("SBXCTR_ROOT").unwrap_or_default(),
+        false => String::new(),
+    }
+}
+
 /// The first version number in the first 3 lines of `<name> --version`
 /// (shellcheck prints it on line 2); empty when there is none
 pub fn tool_version(name: &str) -> String {

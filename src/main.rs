@@ -18,6 +18,7 @@ mod hosts;
 mod images;
 mod init;
 mod install;
+mod isolation;
 mod keep;
 mod lock;
 mod mounts;

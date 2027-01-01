@@ -4,9 +4,11 @@ use std::process::Command;
 
 use crate::app::{App, Report};
 use crate::config::{self, Scope};
+use crate::container::{AGENT, PROXY};
 use crate::definitions::{self, File};
 use crate::error::{Error, Result};
 use crate::images::{PODMAN_MIN, podman_version};
+use crate::isolation::{Isolation, runtime_version};
 use crate::sys::{self, env, install_fix, known, version_ge};
 use crate::ui::{Kind, outln};
 
@@ -185,6 +187,29 @@ impl App {
         Ok(())
     }
 
+    /// The runtimes that isolation in [agent] and [proxy] needs (AD-106)
+    fn check_runtime_tools(&mut self) -> Result<()> {
+        // a wrong value belongs to config validate
+        let asked = [AGENT, PROXY].map(|role| self.isolation(role).ok());
+        if !asked.contains(&Some(Isolation::GVisor)) {
+            return Ok(());
+        }
+        if sys::is_mac() {
+            let hint = "remove isolation from [agent] and [proxy]";
+            self.check_failed("runsc", "Error", "gVisor works on Linux only", hint);
+            return Ok(());
+        }
+        match runtime_version(Isolation::GVisor)? {
+            Some(v) => self.ui.ok("runsc", "OK", &v),
+            None => {
+                let details = "needed for isolation = \"gvisor\"; podman does not find it";
+                let hint = "install gVisor, with runsc in /usr/local/bin";
+                self.check_failed("runsc", "Missing", details, hint);
+            }
+        }
+        Ok(())
+    }
+
     fn check_linux(&mut self) {
         if sys::has("systemctl") {
             self.ui.ok("systemctl", "OK", "");
@@ -224,6 +249,7 @@ impl App {
         } else {
             self.check_tool("podman", Some(PODMAN_MIN))?;
         }
+        self.check_runtime_tools()?;
         self.check_git();
         let place = self.credential_place();
         // a file that only opens hosts needs no age; one that is wrong may need it
@@ -279,12 +305,7 @@ fn swap_info() -> Result<String> {
     if !sys::is_linux() {
         return Ok("unknown".into());
     }
-    // a test-only hook that moves /proc and /sys
-    let root = if cfg!(feature = "test-hooks") {
-        env("SBXCTR_ROOT").unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let root = sys::test_root();
     let Ok(swaps) = sys::read(&format!("{root}/proc/swaps")) else {
         return Ok("unknown".into());
     };

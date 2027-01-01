@@ -84,6 +84,7 @@ impl App {
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
                 self.check_proxy_timeout()?;
+                self.check_runtimes()?;
                 let credentials = self.check_credentials()?;
                 self.ready_ca()?;
                 self.containers_start(&credentials)?;
@@ -98,6 +99,7 @@ impl App {
             }
             RunCmd::ProxyRestart(_) => {
                 self.check_proxy_timeout()?;
+                self.check_runtimes()?;
                 self.resolve_images(Mode::Check)?;
                 let (files, credentials) = self.check_proxy_settings()?;
                 self.proxy_restart(&files, &credentials)
@@ -118,6 +120,7 @@ impl App {
                 self.check_choices()?;
                 self.resolve_images(Mode::Check)?;
                 self.check_shadow_files()?;
+                self.check_runtimes()?;
                 self.check_mounts()?;
                 self.check_protected()?;
                 self.check_proxy_timeout()?;
