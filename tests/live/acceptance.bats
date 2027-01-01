@@ -41,13 +41,14 @@ teardown() {
   podman network rm "$ID.agent" "$ID.proxy" >/dev/null 2>&1 || true
 }
 
-@test "a new project with a repo starts, passes the acceptance tests, and ends" {
+# A new project with a repo, which runs
+start() {
   git init -q "$T/repo"
   git -C "$T/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   # init also locks the images, which this test does not use: only that may fail
   "$SBXCTR" init --name "$ID" --repo "$T/repo" --code-dir "$T/code" </dev/null >"$T/init.log" 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' "$T/init.log" || { cat "$T/init.log" >&2; return 1; }
-  cd "$T/code/$ID"
+  cd "$T/code/$ID" || return
   # no host is open by default (AD-104), and AT-01 needs this one
   sed -i.bak -e "/^\[agent\]/a image = \"$AGENT_IMAGE\"" \
     -e "/^\[proxy\]/a mode = \"dedicated\"\\nimage = \"$PROXY_IMAGE\"\\nallowed_hosts = [\"api.github.com\"]" \
@@ -55,14 +56,20 @@ teardown() {
   mkdir mnt-home/.claude
   "$SBXCTR" config mounts
   "$SBXCTR" up
+}
 
+@test "a new project with a repo starts and passes the acceptance tests" {
+  start
   run env SBXI_NAME="$ID" SBXI_ROOT="$PWD" SBXI_PROXY="$ID.proxy" \
     SBXI_MOUNT_TARGETS=/home/vscode/.claude SBX_WORKING_DIR=/workspaces/repo \
     bash "$SRC/tests/live/acceptance.sh"
   echo "$output"
   [ "$status" -eq 0 ]
   [[ $output == *'PASS AT-L1-cwd'*'PASS AT-L4 /home/vscode/.claude'* ]]
+}
 
+@test "a new project runs a command, keeps a file, and ends without a rest" {
+  start
   "$SBXCTR" exec sh -c 'echo kept >~/.note'
   "$SBXCTR" keep .note
   [ "$(cat sbx-keep/agent.*/home/vscode/.note)" = kept ]

@@ -164,7 +164,8 @@ refused() {
 }
 
 # websocket <host> <path> [header] [name of the protocol]: asks for a WebSocket
-# through the proxy, then sends a line; prints everything that comes back
+# through the proxy, then sends a line; prints everything that comes back. Without
+# -no_ign_eof, an open connection lasts until the timeout
 websocket() {
   {
     printf 'GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n' "$2" "$1" "${4:-websocket}"
@@ -172,7 +173,7 @@ websocket() {
     sleep 1
     echo secret-frame
     sleep 1
-  } | timeout 20 openssl s_client -quiet -verify_quiet -verify_return_error \
+  } | timeout 20 openssl s_client -quiet -no_ign_eof -verify_quiet -verify_return_error \
     -CAfile "$CERTS/proxy.pem" -proxy "$ADDRESS" -connect "$1:443" -servername "$1" 2>&1
 }
 
