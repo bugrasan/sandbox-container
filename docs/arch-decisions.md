@@ -1694,7 +1694,7 @@ Context:
 Decision of the user (2027-01-01):
 - `allow_all_hosts = true` in `[proxy]` opens the proxy for good, with the files and rules of `allowed_hosts`
 - `proxy-restart --allow-all-hosts` opens it for now: until the next `proxy-restart` without the option, or until the proxy stops. An `up` in between keeps it open
-- Open means all public hosts on all ports, with HTTPS only. Private addresses and the host stay closed
+- Open means all public hosts on all ports, with HTTPS only. Private addresses, and so the host and the LAN, stay closed
 - A login that the agent makes itself passes, except to the hosts for which the proxy adds one
 - The shared proxy is open for all projects. Each `up` and `proxy-restart` warns
 
@@ -1716,4 +1716,5 @@ Consequences:
 - With an open proxy, a prompt injection can send code and secrets to any host
 - The open mode needs the proxy image 2.5.0; with an older one, `up` stops and names `update`
 - `start` and `ps` warn as well
+- A public address of the host or of a device in the LAN counts as a public host
 - By its IP address, the agent can reach a host with a credential with a login of its own; the login of the user never goes there

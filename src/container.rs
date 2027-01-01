@@ -1190,7 +1190,7 @@ impl App {
             return Ok(Some(false));
         };
         let same = !unfit && spec.is_up_to_date(&found, files);
-        let kept = !same && !renew && !others.is_empty();
+        let kept = !same && !renew && !found.is_leftover() && !others.is_empty();
         if kept && !same_logins(&found.credentials, &spec.credentials) {
             return Ok(None);
         }
@@ -1345,7 +1345,8 @@ impl App {
         if !self.containers(&owner)?.contains_key(PROXY) {
             return Err(missing(&name));
         }
-        let stays = |used: bool| match used || files.open != Open::UntilStop {
+        let asked = files.open == Open::UntilStop && kept.is_none();
+        let stays = |used: bool| match used || !asked {
             true => Ok(()),
             false => Err(fail_hint(
                 "no agent uses the shared proxy, so it would stop at once, and not stay open",

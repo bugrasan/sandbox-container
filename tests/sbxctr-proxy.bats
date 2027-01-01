@@ -480,7 +480,7 @@ open_label() { created_opt proxy label | sed -n 's/^sbxctr\.open=//p'; }
 
 @test "AD-112 a wrong value of allow_all_hosts ends up, and does not count as false or true" {
   local v
-  for v in '"yes"' 1 '"True"'; do
+  for v in '"yes"' 1 '"True"' '""'; do
     write_proj '[proxy]' "allow_all_hosts = $v"
     refused "[proxy] allow_all_hosts is '$(tr -d '"' <<<"$v")'"
   done
@@ -501,6 +501,14 @@ open_label() { created_opt proxy label | sed -n 's/^sbxctr\.open=//p'; }
   write_proj '[proxy]'
   "$SCRIPT" up
   [ "$(open_label)" = always ]
+  # an own list or own rules of the project count, too
+  local key
+  for key in 'allowed_hosts = []' 'allowed_hosts_file = "hosts.txt"' 'squid_file = "my.conf"'; do
+    write_proj '[proxy]' "$key"
+    run -0 --separate-stderr "$SCRIPT" up
+    [[ $stderr != *'is open'* ]]
+    [ -z "$(open_label)" ]
+  done
 }
 
 @test "AD-112 an own squid_file cannot be opened" {

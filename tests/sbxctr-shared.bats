@@ -875,6 +875,32 @@ shared_open() { sed -n 's/^--label=sbxctr\.open=//p' "$STUB_LOG.ctr/c/$SHARED/ar
   [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
 }
 
+@test "AD-112 cred disable works whatever the open mode says, and never opens the proxy" {
+  both
+  # no agent runs any more, but the proxy does
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  rm "$STUB_LOG.ctr"/c/{demo,shop}.agent/running
+  "$SCRIPT" cred disable --yes a
+  [ -z "$(containers running)" ]
+  # an own file is no reason to keep the login
+  "$SCRIPT" cred enable --yes a
+  "$SCRIPT" up
+  "$SCRIPT" proxy-restart --allow-all-hosts
+  printf '%s\n' 'acl a dstdomain "/config/allowed-hosts"' 'acl b dstdomain "/config/credential-hosts"' >"$USERDIR/my.conf"
+  write_conf '[proxy]' 'squid_file = "my.conf"'
+  "$SCRIPT" cred disable --yes a
+  [ -z "$(shared_open)" ]
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+  # an old image that cannot open stays closed
+  rm "$CONF"
+  "$SCRIPT" cred enable --yes a
+  "$SCRIPT" proxy-restart
+  write_conf '[proxy]' 'allow_all_hosts = true'
+  STUB_NO_MODE=1 "$SCRIPT" cred disable --yes a
+  [ -z "$(shared_open)" ]
+  [ "$(given)" = $'b.example.org Authorization: Bearer two\nend' ]
+}
+
 @test "AD-112 the open mode ends with the last agent, and a stopped proxy is made new" {
   "$SCRIPT" up
   "$SCRIPT" proxy-restart --allow-all-hosts

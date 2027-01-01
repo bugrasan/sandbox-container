@@ -98,7 +98,7 @@ Path values (`code_dir` and `install_dir`) expand a leading `~` or `~/` to `$HOM
   - an empty `allowed_hosts` is a value; an empty `allowed_hosts_file` or `squid_file` counts as unset
   - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the agent would have other hosts than you want
   - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
-- `allow_all_hosts` (AD-112) is `true` or `false`, also in double quotes. Another value, one of a wrong type, or the key outside of `[proxy]` ends `up`, and so does `true` together with `squid_file`
+- `allow_all_hosts` (AD-112) is `true` or `false`, also in double quotes. Another value, also an empty one, one of a wrong type, or the key outside of `[proxy]` ends `up`, and so does `true` together with `squid_file`. A project file with a list or a `squid_file` of its own, and without this key, ignores that of the user file
 - `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` and any key of `[proxy.credentials]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
 - `repo` and `branch` of `[proxy.credentials]` (AD-108) are only in the user file, as the files of `cred install` are for all projects; the shared proxy does not depend on them
 - `folder`, `age_file`, and `age_identity` of `[proxy.credentials]` (AD-102), a section inside of `[proxy]`: TK-01 to TK-16 of `docs/spec-cli.md`; a value of a wrong type, or a key in another section, ends `up`

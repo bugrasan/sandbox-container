@@ -236,8 +236,9 @@ impl App {
         let Some(old) = self.shared_proxy()? else {
             return Ok(false);
         };
+        // it does not run, so nobody is asked; up looks again under the lock
         if old.found.is_leftover() {
-            return Ok(true);
+            return Ok(false);
         }
         let unfit = self.unfit(spec, &old);
         if unfit.is_none() && spec.is_up_to_date(&old.found, files) {

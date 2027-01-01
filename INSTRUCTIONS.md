@@ -1291,12 +1291,12 @@ sbxctr proxy-restart --allow-all-hosts   # for now
 sbxctr proxy-restart                     # close it again
 ```
 
-For good, set `allow_all_hosts = true` in `[proxy]`, in the same files as `allowed_hosts`, then run `sbxctr up`.
+For good, set `allow_all_hosts = true` in `[proxy]`, in the same files as `allowed_hosts`, then run `sbxctr up`. A project with a proxy and a list of its own ignores the key of the user file.
 
 **With an open proxy, the agent can send data to any public host.** A prompt injection, for example on a web page that it reads, can leak your code and your secrets.
 
 - Open are all public hosts on all ports, but only with HTTPS. Plain HTTP, SSH, and other protocols without TLS do not work
-- Your computer, your LAN, and the other agents stay closed
+- Private addresses stay closed, and so your computer, your LAN, and the other agents. But a computer with a public address, such as a rented server, counts as a public host there
 - The shared proxy is open for the agents of **all** projects
 - `up`, `start`, `ps`, and `proxy-restart` warn each time while the proxy is open. The log still has every request (`podman logs sbxctr.shared.proxy`)
 - The option lasts until the next `proxy-restart` without it, or until the proxy stops: with `stop`, `down`, the last agent, or a reboot. An `up` keeps it, also that of another project. After a `stop`, `start` does not work; run `sbxctr up`

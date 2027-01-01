@@ -2,7 +2,7 @@
 //! Squid file of their own. Without the second, that of the proxy image applies
 
 use crate::app::{App, agent_folder, file_value, prog};
-use crate::config::{find_key, user_config_path};
+use crate::config::{Values, find_key, user_config_path};
 use crate::container::{Bind, Owner, PROXY, Spec};
 use crate::credentials::Credentials;
 use crate::error::{IoContext, Result, fail_hint};
@@ -66,6 +66,17 @@ pub struct ProxyFiles {
 }
 
 impl ProxyFiles {
+    /// For a proxy that only loses a login (cred disable). That must not fail, so the
+    /// proxy is never more open than `old`, and a new squid_file closes it
+    pub fn not_wider(mut self, old: Open) -> ProxyFiles {
+        if self.squid.is_some() || old == Open::No {
+            self.open = Open::No;
+        } else if old == Open::UntilStop && self.open == Open::No {
+            self.open = old;
+        }
+        self
+    }
+
     /// The files that sbxctr makes: their name, the place in the proxy, and their
     /// text
     fn made(&self) -> Vec<(&'static str, &'static str, String)> {
@@ -260,7 +271,7 @@ impl App {
             }
         }
         files.squid = self.check_squid_file()?;
-        match self.setting("proxy", "allow_all_hosts").as_str() {
+        match self.all_hosts().as_str() {
             "false" => {}
             "true" => {
                 files.open = Open::Always;
@@ -277,6 +288,19 @@ impl App {
             )?,
         }
         Ok(files)
+    }
+
+    /// The value of allow_all_hosts. As for the hosts, the project file wins: its own
+    /// list or rules are not opened by the user file. An empty value is a wrong one
+    fn all_hosts(&self) -> String {
+        let id = "proxy.allow_all_hosts";
+        let of = |v: &Option<Values>| v.as_ref().and_then(|v| v.get(id).cloned());
+        let own = ["allowed_hosts", "allowed_hosts_file", "squid_file"]
+            .iter()
+            .any(|k| file_value(&self.project, &format!("proxy.{k}")).is_some());
+        of(&self.project)
+            .or_else(|| of(&self.user).filter(|_| !own))
+            .unwrap_or_else(|| "false".into())
     }
 
     /// The files for 'proxy-restart --allow-all-hosts'
@@ -325,7 +349,7 @@ impl App {
             false => "the proxy is open: the agent reaches all public hosts",
         };
         let run = format!("run '{} proxy-restart'", prog());
-        let hint = match self.setting("proxy", "allow_all_hosts") == "true" {
+        let hint = match self.all_hosts() == "true" {
             true => format!("to close it, remove allow_all_hosts from [proxy], and {run}"),
             false => format!("to close it, {run}"),
         };
