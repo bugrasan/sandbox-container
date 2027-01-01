@@ -263,8 +263,9 @@ jobs:
           overwrite: true
 
   # A real login: git with a private repository that exists only for this. The
-  # environment gives its secret to branches rust-* only. setup refuses forks, and
-  # only somebody with write access can start this workflow by hand
+  # environment gives its secret to the branch of this dispatch, rust-* only, so the
+  # job must not run the code of another one. setup refuses forks, and only somebody
+  # with write access can start this workflow by hand
   credential:
     needs: setup
     if: github.event_name == 'workflow_dispatch' && inputs.credential && needs.setup.outputs.run == 'true'
@@ -274,6 +275,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check that the PR head is the dispatched branch
+        env:
+          HEAD_SHA: ${{ needs.setup.outputs.sha }}
+        run: |
+          [[ $HEAD_SHA == "$GITHUB_SHA" ]] && exit 0
+          echo "the PR has the head $HEAD_SHA, and $GITHUB_REF_NAME is at $GITHUB_SHA; use --ref <branch of the PR>" >&2
+          exit 1
+
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

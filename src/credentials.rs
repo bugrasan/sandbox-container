@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
 use serde::Deserialize;
@@ -26,6 +27,11 @@ const PROXY_UID: u64 = 13;
 /// Without uid and gid, the proxy cannot open the volume after a stop and a start:
 /// Podman gives it to the user of the container only the first time
 const VOLUME_OPTIONS: &str = "size=1m,mode=0700,uid=13,gid=13";
+
+/// What a script in the agent gets: the agent decides what it does, so it must not hold
+/// up sbxctr or fill the memory of the host
+const SCRIPT_TIME: Duration = Duration::from_secs(60);
+const SCRIPT_OUTPUT: u64 = 64 * 1024;
 
 /// The variable of the agent with the names of those that credentials set, so that
 /// they go when the credential is disabled
@@ -505,26 +511,30 @@ impl App {
 
     /// Runs the script of a credential in the agent, as its user. One command copies
     /// it through a pipe, runs it, and removes it, so nothing of it runs on the host or
-    /// stays behind. Only warns
+    /// stays behind. Only warns, also when it does not end
     fn run_script(&mut self, agent: &str, d: &Definition) -> Result<()> {
         const RUN: &str = r#"f=$(mktemp) && cat >"$f" && chmod 700 "$f" || exit; "$f" </dev/null; s=$?; rm -f "$f"; exit $s"#;
         let Some(script) = &d.script else {
             return Ok(());
         };
-        let o = sys::feed(
-            podman(["exec", "-i", agent, "sh", "-c", RUN]),
-            script.clone(),
-        )?;
-        if o.code == 0 {
-            self.ui.ok(&d.name, "Provisioned", "");
-            return Ok(());
+        let mut limit = SCRIPT_TIME;
+        if cfg!(feature = "test-hooks") && sys::env("SBXCTR_TEST_SCRIPT_TIME").is_some() {
+            limit = Duration::from_secs(1);
         }
-        let last = o.err.trim_end().lines().last().unwrap_or("no message");
+        let run = podman(["exec", "-i", agent, "sh", "-c", RUN]);
+        let why = match sys::feed_limited(run, script.clone(), limit, SCRIPT_OUTPUT)? {
+            Some(o) if o.code == 0 => {
+                self.ui.ok(&d.name, "Provisioned", "");
+                return Ok(());
+            }
+            Some(o) => {
+                let last = o.err.trim_end().lines().last().unwrap_or("no message");
+                format!("failed in the agent: {last}")
+            }
+            None => format!("did not end in the agent within {}s", limit.as_secs()),
+        };
         self.ui.warn(
-            format!(
-                "the script of the credential {} failed in the agent: {last}",
-                d.name
-            ),
+            format!("the script of the credential {} {why}", d.name),
             format!(
                 "programs that use it there can ask for a login; run '{} cred provision {}' again",
                 prog(),

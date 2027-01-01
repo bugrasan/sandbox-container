@@ -1,14 +1,15 @@
 //! The host: processes, signals, clock, paths, and files
 
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, LazyLock, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -262,6 +263,81 @@ pub fn capture(cmd: Command) -> Result<Output> {
 /// The same for a command that reads `input` from a pipe
 pub fn feed(cmd: Command, input: Vec<u8>) -> Result<Output> {
     output(cmd, Some(input))
+}
+
+/// The same for a command whose output and end the agent decides about: it ends after
+/// `limit`, and no more than `max` bytes of each output are kept. None: it took too
+/// long
+pub fn feed_limited(
+    mut cmd: Command,
+    input: Vec<u8>,
+    limit: Duration,
+    max: u64,
+) -> Result<Option<Output>> {
+    let _ = io::stdout().flush();
+    let child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            let (code, err) = not_started(&cmd, &e);
+            let out = String::new();
+            return Ok(Some(Output { code, out, err }));
+        }
+    };
+    // nothing here waits for these threads without a limit, as a process that the
+    // command left behind can keep the pipes open
+    if let Some(mut pipe) = child.stdin.take() {
+        std::thread::spawn(move || pipe.write_all(&input));
+    }
+    let (out, err) = (
+        keep(child.stdout.take(), max),
+        keep(child.stderr.take(), max),
+    );
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if start.elapsed() < limit && interrupted().is_ok() => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    interrupted()?;
+    let text = |r: Receiver<Vec<u8>>| {
+        let bytes = r.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Ok(status.map(|s| Output {
+        code: code(s),
+        out: text(out),
+        err: text(err),
+    }))
+}
+
+/// Reads a pipe to its end and sends the last `max` bytes, or a few more
+fn keep(pipe: Option<impl Read + Send + 'static>, max: u64) -> Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+        if let Some(mut pipe) = pipe {
+            while let Ok(n @ 1..) = pipe.read(&mut buf) {
+                all.extend_from_slice(&buf[..n]);
+                let more = all.len().saturating_sub(max as usize);
+                all.drain(..more);
+            }
+        }
+        send.send(all)
+    });
+    receive
 }
 
 fn output(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Output> {
@@ -606,7 +682,7 @@ pub fn sha256(p: &str) -> Result<String> {
     let mut h = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = io::Read::read(&mut f, &mut buf).or_fail(format!("cannot hash {p}"))?;
+        let n = f.read(&mut buf).or_fail(format!("cannot hash {p}"))?;
         if n == 0 {
             break;
         }
@@ -720,6 +796,33 @@ pub fn install_fix(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_of_the_agent_has_limits() {
+        let run = |script: &str, limit: u64| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            feed_limited(c, b"in".to_vec(), Duration::from_millis(limit), 100).unwrap()
+        };
+        let o = run("cat; echo last >&2; exit 3", 20_000).unwrap();
+        assert_eq!(
+            (o.code, o.out.as_str(), o.err.as_str()),
+            (3, "in", "last\n")
+        );
+        // much output: only its end stays
+        let o = run(
+            "i=0; while [ $i -lt 5000 ]; do echo $i; i=$((i+1)); done",
+            20_000,
+        )
+        .unwrap();
+        assert!(o.out.len() == 100 && o.out.ends_with("4999\n"));
+        // no end, silent or not, also when a process is left behind
+        let start = Instant::now();
+        assert!(run("sleep 30", 200).is_none());
+        assert!(run("while :; do echo x; done", 200).is_none());
+        assert_eq!(run("sleep 30 & echo x", 20_000).unwrap().code, 0);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn versions_compare_number_by_number() {
