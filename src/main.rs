@@ -2,7 +2,6 @@
 
 mod age;
 mod app;
-mod base;
 mod ca;
 mod checks;
 mod cli;
@@ -14,6 +13,7 @@ mod credentials;
 mod definitions;
 mod doctor;
 mod error;
+mod fetch;
 mod hosts;
 mod images;
 mod init;

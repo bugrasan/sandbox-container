@@ -32,13 +32,11 @@ setup_file() {
   # of the sandbox, which the tests do not use, so only that part may fail
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
-  "$SBXCTR" init --here --name keeplive --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  "$SBXCTR" init --here --name keeplive </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
-  [ -f sbx-base/MANIFEST ]
 }
 
-# sbx-base/ is read-only, which would keep bats from removing it
+# a failed test can leave folders that bats cannot remove
 teardown_file() { chmod -R u+rwx "$BATS_FILE_TMPDIR" || true; }
 
 # One project per test; the tests start the containers that they need
@@ -351,15 +349,6 @@ runtime = "docker"/' sbxctr.toml
 @test "KP-02 an unknown service is refused, as in exec" {
   keep --service squid /tmp/squid
   usage "unknown service 'squid'"
-}
-
-@test "KP-03 keep needs no sbx-base/" {
-  start_agent
-  in_agent 'mkdir ~/d'
-  chmod -R u+w sbx-base
-  rm -rf sbx-base
-  keep d
-  kept
 }
 
 # --- paths (KP-04, KP-05) ---

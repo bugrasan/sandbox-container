@@ -107,8 +107,9 @@ ps_name() {
   mkdir "$DEMO/sub"
   with_name sub </dev/null >"$DEMO/sub/sbxctr.toml"
   cd "$DEMO/sub"
-  run --separate-stderr "$SCRIPT" pm ps
-  assert_error_hint "$DEMO/sub/sbx-base missing" "run 'sbxctr.sh update --base'"
+  run "$SCRIPT" pm ps
+  [ "$status" -eq 0 ]
+  [ "$(ps_name)" = sub ]
 }
 
 @test "CM-01 context: a project that the agent of another project can write is refused" {
@@ -580,7 +581,7 @@ calls() {
   : >"$STUB_LOG"
   STUB_PARSE_RC=1 run --separate-stderr "$SCRIPT" pm proxy-restart
   assert_error_hint 'Squid cannot use the files of the proxy image; the proxy is not changed' \
-    "run '$RUN_HINT update --images' to get a newer image"
+    "run '$RUN_HINT update' to get a newer image"
   no_change
 }
 
@@ -593,7 +594,7 @@ calls() {
   write_proj
   echo broken >sbx-local/IMAGES.lock
   run --separate-stderr "$SCRIPT" proxy-restart
-  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update --images'"
+  assert_error_hint 'sbx-local/IMAGES.lock:1: malformed record' "run 'sbxctr.sh update'"
   no_change
 }
 
@@ -921,8 +922,8 @@ tag_version() {
 @test "S4 config: a file that is not valid TOML stops the command, with its line" {
   local line
   for line in 'runtime = docker' 'runtime = "docker' "runtime = 'docker" 'runtime "docker"' \
-    'runtime =' 'runtime = "a\q"' 'runtime = "a" b' 'base_ref = "again"' '[agent]'; do
-    printf '%s\n' '[agent]' '[project]' 'base_ref = "x"' "$line" >"$PROJFILE"
+    'runtime =' 'runtime = "a\q"' 'runtime = "a" b' 'down_now_timeout = "again"' '[agent]'; do
+    printf '%s\n' '[agent]' '[project]' 'down_now_timeout = "x"' "$line" >"$PROJFILE"
     run --separate-stderr "$SCRIPT" config show
     [[ "$status" -eq 1 && -z "$output" &&
       "$stderr" == "sbxctr.sh: error: $PROJFILE:4: invalid TOML: "*$'\nhint: correct this line; '* ]] ||
@@ -933,7 +934,7 @@ tag_version() {
 @test "S4 config: a value of a wrong type warns and is skipped" {
   local line
   for line in 'runtime = ["docker"]' 'runtime = { a = 1 }' 'runtime = 1.5' 'runtime = 2026-12-31'; do
-    write_proj '[project]' "$line" 'base_ref = "x"'
+    write_proj '[project]' "$line" 'down_now_timeout = "x"'
     run_load
     [ "$status" -eq 0 ]
     [[ "$stderr" == *"$PROJFILE:2: value must "* ]] || { echo "$line: $stderr" >&2; return 1; }

@@ -208,7 +208,7 @@ refused() {
 @test "TK-10 an image or a squid_file without the credential rules is refused before any change" {
   STUB_OLD_IMAGE=1 run --separate-stderr "$SCRIPT" up
   [ "$status" -eq 1 ]
-  [[ $stderr == *'error: the proxy image has no rules for credentials; the proxy is not changed'*"update --images"* ]]
+  [[ $stderr == *'error: the proxy image has no rules for credentials; the proxy is not changed'*"update"* ]]
   no_change
   printf 'http_access deny all\n' >my.conf
   write_proj '[proxy]' 'squid_file = "my.conf"'

@@ -1,14 +1,11 @@
-//! update: new versions of sbx-base/ and IMAGES.lock (CM-05, UP, UQ of
+//! update: newer images, in IMAGES.lock or for the shared proxy (CM-05, UP, UQ of
 //! docs/spec-layout-v2.md)
 
 use crate::app::{App, prog};
-use crate::base::{Manifest, Snapshot, fetch};
 use crate::cli::UpdateArgs;
 use crate::container::PROXY;
 use crate::error::{Result, fail_hint};
-use crate::images::{
-    ImageCheck, ImageLock, SERVICES, SharedImage, State, image_repo, image_var, short_digest,
-};
+use crate::images::{ImageCheck, SharedImage, State, image_repo, image_var, short_digest};
 use crate::shared::newer_text;
 use crate::sys;
 use crate::ui::{Kind, outln, wrap};
@@ -16,158 +13,16 @@ use crate::ui::{Kind, outln, wrap};
 /// What an update found
 #[derive(Default)]
 struct Report {
-    old: Option<Manifest>,
-    /// Base files that differ from the installed MANIFEST
-    edited: Vec<String>,
-    /// Changed base files with "added", "removed", or nothing, in name order
-    changed: Vec<(String, &'static str)>,
     /// The services that the next up recreates
     recreate: Vec<&'static str>,
-    new_base: bool,
     new_lock: bool,
     /// The newer image of the shared proxy
     pull: Option<String>,
 }
 
-impl Report {
-    /// Compares the fetched snapshot with the installed one. A changed file below
-    /// images/ is not listed, but the base is not up to date
-    fn compare(&mut self, new: &Manifest) {
-        let none = Manifest::default();
-        let old = self.old.as_ref().unwrap_or(&none);
-        let mut changed = Vec::new();
-        for (f, hash) in &new.files {
-            match old.files.get(f) {
-                None => changed.push((f.clone(), "added")),
-                Some(h) if h != hash => changed.push((f.clone(), "")),
-                _ => {}
-            }
-        }
-        let gone = old.files.keys().filter(|f| !new.files.contains_key(*f));
-        changed.extend(gone.map(|f| (f.clone(), "removed")));
-        changed.retain(|(f, _)| !f.starts_with("images/"));
-        changed.sort();
-        self.changed = changed;
-    }
-}
-
 impl App {
-    /// Reads the installed sbx-base/ to compare with; a missing or unreadable one
-    /// counts as none. UQ-06: warns about edited, missing, or extra files, which
-    /// the swap drops
-    fn update_old_base(&mut self, r: &mut Report) {
-        let Ok(old) = self.read_manifest() else {
-            return;
-        };
-        let (run, base) = (prog(), self.base_dir());
-        let mut files: Vec<String> = sys::files_below(&base);
-        files.retain(|f| f != "MANIFEST");
-        files.extend(old.files.keys().cloned());
-        files.sort();
-        files.dedup();
-        self.ui.warn_hold();
-        for f in files {
-            let p = format!("{base}/{f}");
-            let (msg, hint) = match old.files.get(&f) {
-                None => (
-                    format!("sbx-base/{f} is not in MANIFEST; update removes it"),
-                    format!(
-                        "to keep such files, copy them away before the update; '{run} update --dry-run' lists them"
-                    ),
-                ),
-                Some(_) if !sys::is_file(&p) => (
-                    format!("sbx-base/{f} is missing; update restores it"),
-                    "no command needs it back before".into(),
-                ),
-                // a file that cannot be read counts as edited
-                Some(h) if sys::sha256(&p).ok().as_ref() != Some(h) => (
-                    format!("sbx-base/{f} was edited; update replaces it"),
-                    "copy the file away before the update".into(),
-                ),
-                Some(_) => continue,
-            };
-            self.ui.warn(msg, hint);
-            r.edited.push(f);
-        }
-        self.ui.warn_flush();
-        r.old = Some(old);
-    }
-
-    /// OUT-10 CM-05: the report of the base: its state, then a line per changed
-    /// base file. The hint of the ! lines is the question
-    /// below the report
-    fn report_base(&mut self, r: &mut Report, new: &Manifest) {
-        let object = "sbx-base/";
-        let v = &new.version;
-        r.new_base = true;
-        match &r.old {
-            None => {
-                let word = if sys::is_file(format!("{}/MANIFEST", self.base_dir())) {
-                    "Unreadable"
-                } else {
-                    "Missing"
-                };
-                self.ui
-                    .line(Kind::Warn, object, word, &format!("-> {v}"), "");
-            }
-            // MANIFEST records the source and the ref too, so a new base_ref with the
-            // same commit is a change
-            Some(old) if old != new => {
-                let text = match old.version == *v {
-                    true => format!("{v} with another commit, base_repo, or base_ref"),
-                    false => format!("{} -> {v}", old.version),
-                };
-                self.ui.line(Kind::Warn, object, "Outdated", &text, "");
-                for (f, how) in &r.changed {
-                    self.ui.line(Kind::Warn, f, "Changed", how, "");
-                }
-            }
-            Some(_) if !r.edited.is_empty() => self.ui.line(Kind::Warn, object, "Edited", v, ""),
-            Some(_) => {
-                r.new_base = false;
-                self.ui.ok(object, "Up to date", v);
-            }
-        }
-    }
-
-    /// UQ-09: a line per default image that has no lock, or whose lock has another
-    /// version than the fetched base; update --base leaves it so
-    fn report_behind(&mut self, new: &str) -> Result<()> {
-        let lock = ImageLock::read(&self.root)?;
-        for name in SERVICES {
-            if name == PROXY && self.is_shared() {
-                continue;
-            }
-            if self.get(name, "image").is_some() || self.unlocked_reason(name).is_some() {
-                continue;
-            }
-            let Ok(want) = self.default_reference(name, new) else {
-                continue;
-            };
-            let version = |r: &str| r.rsplit(':').next().unwrap_or_default().to_string();
-            let (word, text) = match lock.records.get(&image_var(name)) {
-                None => ("Not locked", format!("the base has {}", version(&want))),
-                Some((r, _)) if *r == want => continue,
-                Some((r, _)) if image_repo(r) == image_repo(&want) => (
-                    "Outdated",
-                    format!("locked at {}, the base has {}", version(r), version(&want)),
-                ),
-                // versions of different images say nothing without their names
-                Some((r, _)) => ("Outdated", format!("locked at {r}, the base has {want}")),
-            };
-            self.ui.line(
-                Kind::Warn,
-                name,
-                word,
-                &text,
-                &format!("run '{} update --images'", prog()),
-            );
-        }
-        Ok(())
-    }
-
-    /// UQ-11, IL-02: an image as "<version> (<date or digest>)" for the default
-    /// image, else, as the base has no version for it, "<digest> (<date>)"
+    /// UQ-11, IL-02: an image as "<tag> (<date or digest>)" for the default image,
+    /// else "<digest> (<date>)"
     fn image_label(&self, name: &str, reference: &str, pin: &str, date: &str) -> String {
         let default = crate::app::default_image(name);
         let repo = image_repo(&default);
@@ -189,35 +44,16 @@ impl App {
         }
     }
 
-    /// UQ-08: checks the images against base folder `folder` and prints a line per
-    /// image; a failed lookup ends the update before any change
-    fn report_images(&mut self, r: &mut Report, folder: &str, base: bool) -> Result<ImageCheck> {
-        let run = prog();
-        self.ui.working(
-            "images",
-            "Checking",
-            "the registry for new versions and rebuilds",
-        );
-        let (alt, fix) = if base {
-            (
-                format!(", or run '{run} update --base', which checks no images"),
-                format!(
-                    "to update only sbx-base/, run '{run} update --base', which needs no registry"
-                ),
-            )
-        } else {
-            (
-                String::new(),
-                format!(
-                    "check the network and the login of the registry, then run '{run} update --images' again"
-                ),
-            )
-        };
+    /// UQ-08: checks the images and prints a line per image; a failed lookup ends the
+    /// update before any change
+    fn report_images(&mut self, r: &mut Report) -> Result<ImageCheck> {
+        self.ui
+            .working("images", "Checking", "the registry for newer images");
         self.check_mode()?;
-        let mut check = self.check_images(folder, &alt)?;
+        let mut check = self.check_images()?;
         let mut shared = None;
         if self.is_shared() && check.error.is_none() {
-            shared = Some(self.check_shared_image(&alt, None)?);
+            shared = Some(self.check_shared_image(None)?);
         }
         if let Some(SharedImage::Failed(e)) = &shared {
             check.error = Some(e.clone());
@@ -225,7 +61,10 @@ impl App {
         if let Some(e) = &check.error {
             return Err(fail_hint(
                 format!("cannot check the images: {e}; nothing was changed"),
-                fix,
+                format!(
+                    "check the network and the login of the registry, then run '{} update' again",
+                    prog()
+                ),
             ));
         }
         check.load_dates()?;
@@ -242,7 +81,7 @@ impl App {
             } else {
                 let mut new = self.image_label(c.name, &c.reference, &c.pin, &c.new_date);
                 if c.state == State::UpToDate {
-                    // the version is enough, as the digest is the locked one
+                    // the tag is enough, as the digest is the locked one
                     let v = new.split(" (").next().unwrap_or_default().to_string();
                     self.ui.ok(c.name, "Up to date", &v);
                     continue;
@@ -295,7 +134,7 @@ impl App {
     }
 
     /// UQ-05: the text below the report: the services that the next up recreates,
-    /// and the loss of files in the agent when it can be one of them
+    /// and the loss of files in the agent when it is one of them
     fn report_effect(&mut self, r: &Report) {
         let run = prog();
         let mut text = Vec::new();
@@ -328,29 +167,47 @@ impl App {
         }
     }
 
-    /// LF-03: applies the report: the base first, then the lock, with a status line
-    /// for each, so that a failure of the second shows what was done
-    fn update_apply(
-        &mut self,
-        r: &Report,
-        new: Option<Snapshot>,
-        images: Option<ImageCheck>,
-    ) -> Result<()> {
-        let mut done = "";
-        if let Some(s) = new.filter(|_| r.new_base) {
-            let m = s.install(&self.root)?;
-            match &r.old {
-                None => self.ui.ok("sbx-base/", "Fetched", &m.version),
-                Some(o) if o.version == m.version => self.ui.ok("sbx-base/", "Updated", &m.version),
-                Some(o) => {
-                    let text = format!("{} -> {}", o.version, m.version);
-                    self.ui.ok("sbx-base/", "Updated", &text);
-                }
-            }
-            done = "sbx-base/ is updated";
+    /// CM-05, UQ: checks the images, reports all changes, asks once, and applies them.
+    /// Nothing changes before the answer
+    pub fn update(&mut self, a: &UpdateArgs) -> Result<()> {
+        if a.dry_run {
+            // OUT-10 CM-05: every line of a dry run starts with the prefix
+            self.ui.dry = "DRY-RUN MODE - ";
         }
-        if let Some(c) = images.filter(|_| r.new_lock) {
-            c.write_lock(&self.root, done)?;
+        self.load_config()?;
+        self.enter_project()?;
+        // CMD-33, UQ-07: no lifecycle command may run until the changes are done;
+        // --dry-run writes nothing
+        if !a.dry_run {
+            self.acquire_lock()?;
+        }
+        self.ui.columns_for(
+            &["images", "agent", "proxy", "IMAGES.lock"],
+            &["Checking", "Not locked", "Up to date"],
+        );
+        self.ui.hold();
+        let mut r = Report::default();
+        let check = self.report_images(&mut r)?;
+        self.ui.end();
+        if !r.new_lock && r.pull.is_none() {
+            return Ok(());
+        }
+        self.report_effect(&r);
+        if a.dry_run {
+            return Ok(());
+        }
+        if !a.yes && !sys::stdin_is_tty() {
+            return Err(fail_hint(
+                "no terminal for the question; nothing was changed",
+                format!("run '{} update --yes' to apply the changes", prog()),
+            ));
+        }
+        // UQ-01: also an empty answer and the end of input change nothing
+        if !a.yes && !self.ui.confirm("Apply? [y/N] ")? {
+            return Ok(());
+        }
+        if r.new_lock {
+            check.write_lock(&self.root)?;
             self.ui.ok("IMAGES.lock", "Written", "");
         }
         if let Some(image) = &r.pull {
@@ -358,131 +215,5 @@ impl App {
             self.ui.ok(PROXY, "Pulled", image);
         }
         Ok(())
-    }
-
-    /// CM-05, UQ: checks sbx-base/ and IMAGES.lock, reports all changes, asks once,
-    /// and applies them. Nothing in the project changes before the answer
-    pub fn update(&mut self, a: &UpdateArgs) -> Result<()> {
-        // UQ-04: both options are the same as neither
-        let (base, images) = (a.base || !a.images, a.images || !a.base);
-        if a.dry_run {
-            // OUT-10 CM-05: every line of a dry run starts with the prefix
-            self.ui.dry = "DRY-RUN MODE - ";
-        }
-        self.load_config()?;
-        self.enter_project()?;
-        let source = if base {
-            Some(self.base_source()?)
-        } else {
-            None
-        };
-        // CMD-33, UQ-07: no lifecycle command may run until the changes are done;
-        // --dry-run writes nothing
-        if !a.dry_run {
-            self.acquire_lock()?;
-        }
-        if images {
-            self.ui.columns_for(
-                &["images", "agent", "proxy", "IMAGES.lock"],
-                &["Checking", "Not locked", "Up to date"],
-            );
-        }
-        self.ui.hold();
-        let mut r = Report::default();
-        let mut new = None;
-        if let Some(src) = source {
-            self.update_old_base(&mut r);
-            // OUT-03: the fetch is a slow step; the report prints its status line
-            self.ui.working(
-                "sbx-base/",
-                "Fetching",
-                &format!("{} at {}", src.url, src.reference),
-            );
-            let s = fetch(&self.root, &src)?;
-            r.compare(&s.manifest);
-            new = Some(s);
-        }
-        let folder = new.as_ref().map_or(self.base_dir(), Snapshot::dir);
-        if let Some(s) = &new {
-            self.report_base(&mut r, &s.manifest);
-        }
-        let mut check = None;
-        if images {
-            check = Some(self.report_images(&mut r, &folder, base)?);
-        } else {
-            self.report_behind(&folder)?;
-        }
-        self.ui.end();
-        if r.new_base || r.new_lock || r.pull.is_some() {
-            self.report_effect(&r);
-            if a.dry_run {
-                return Ok(());
-            }
-            if !a.yes && !sys::stdin_is_tty() {
-                // UQ-03: the scope of this run as options
-                let mut opts = String::new();
-                for (given, opt) in [(!images, " --base"), (!base, " --images")] {
-                    opts += if given { opt } else { "" };
-                }
-                return Err(fail_hint(
-                    "no terminal for the question; nothing was changed",
-                    format!("run '{} update{opts} --yes' to apply the changes", prog()),
-                ));
-            }
-            // UQ-01: also an empty answer and the end of input change nothing
-            if !a.yes && !self.ui.confirm("Apply? [y/N] ")? {
-                return Ok(());
-            }
-        }
-        if a.dry_run {
-            return Ok(());
-        }
-        self.update_apply(&r, new, check)?;
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn manifest(files: &[(&str, &str)]) -> Manifest {
-        let files = files
-            .iter()
-            .map(|(f, h)| (f.to_string(), h.to_string()))
-            .collect();
-        Manifest {
-            version: "v1".into(),
-            files,
-            ..Manifest::default()
-        }
-    }
-
-    #[test]
-    fn a_comparison_lists_base_files_only() {
-        let old = manifest(&[
-            ("a", "1"),
-            ("b", "1"),
-            ("c", "1"),
-            ("images/x/VERSION", "1"),
-        ]);
-        let mut r = Report {
-            old: Some(old.clone()),
-            ..Report::default()
-        };
-        r.compare(&old);
-        assert!(r.changed.is_empty());
-        r.compare(&manifest(&[
-            ("a", "1"),
-            ("b", "2"),
-            ("d", "1"),
-            ("images/x/VERSION", "2"),
-        ]));
-        let list: Vec<_> = r
-            .changed
-            .iter()
-            .map(|(f, how)| (f.as_str(), *how))
-            .collect();
-        assert_eq!(list, [("b", ""), ("c", "removed"), ("d", "added")]);
     }
 }

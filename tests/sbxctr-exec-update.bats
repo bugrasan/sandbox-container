@@ -1,9 +1,7 @@
 #!/usr/bin/env bats
 # Tests of sbxctr.sh exec and update; rule IDs in the test names come from
-# docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05);
-# a fake podman on PATH, the local base repo of the fixture
-# as base_repo, no containers, no network. The fetch itself is tested in
-# tests/sbxctr-layout.bats
+# docs/spec-cli.md (EX, UP, OP, ER, H, V7) and docs/spec-layout-v2.md (CM-05, UQ);
+# a fake podman on PATH, no containers, no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -39,20 +37,17 @@ teardown() {
 
 # --- helpers ---
 
-# Creates project folder $1 with only sbxctr.toml (no sbx-base/) and the
+# Creates project folder $1 with only sbxctr.toml and the
 # project name $2 (default: proj)
 make_project() {
   mkdir -p "$1"
   printf '# test marker\n' | with_name "${2-proj}" >"$1/sbxctr.toml"
 }
 
-# The version of default image $1 in the base folder $2 (default sbx-base/)
-image_version() { head -n 1 "${2:-$BASE}/images/$1/VERSION"; }
-
-# The IMAGES.lock record (LF-01) of image $1 with version $2 (default: that of
-# sbx-base/), for the digest the stub reports with the salt $3
+# The IMAGES.lock record (LF-01) of image $1 with the tag $2 (default: 2), for the
+# digest the stub reports with the salt $3
 lock_line() {
-  local repo=ghcr.io/bugrasan/sbx-$1 ver=${2:-$(image_version "$1")}
+  local repo=ghcr.io/bugrasan/sbx-$1 ver=${2:-2}
   printf 'SBX_%s_IMAGE\t%s\t%s@%s\n' "${1^^}" "$repo:$ver" "$repo" \
     "$(stub_digest "$repo:$ver" "${3-}")"
 }
@@ -63,10 +58,8 @@ lock_images() {
   printf '%s\n' '# sbxctr image lock' "$@" >"$LOCAL/IMAGES.lock"
 }
 
-# What update can write: sbx-base/ and IMAGES.lock, and no temp folder or
-# project lock is left
+# What update can write: IMAGES.lock; no temp folder or project lock is left
 project_sum() {
-  tree_sum "$BASE"
   cat "$LOCAL/IMAGES.lock" 2>/dev/null || echo 'no lock'
   find "$DEMO" -name '.sbx-*' -o -name .lifecycle.lock
 }
@@ -216,14 +209,13 @@ opt_line() {
   assert_podman_call 'podman|exec|-i|proj.agent|ls|--service|proxy|-h'
 }
 
-@test "EX-05 exec works from any folder in the project and needs no sbx-base/" {
+@test "EX-05 exec works from any folder in the project" {
   make_project "$TMP/p/_proj"
   mkdir -p "$TMP/p/_proj/mnt-workspaces/worktrees/deep/er"
   cd "$TMP/p/_proj/mnt-workspaces/worktrees/deep/er"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
   assert_podman_call 'podman|exec|-i|proj.agent|bash'
-  [ ! -e "$TMP/p/_proj/sbx-base" ]
 }
 
 @test "EX-05 WS-07 the name is [project] name, not the folder name" {
@@ -234,7 +226,7 @@ opt_line() {
   assert_podman_call 'podman|exec|-i|plain_1.agent|bash'
 }
 
-@test "EX-05 exec works inside the fixture project (sbx-base/ present)" {
+@test "EX-05 exec works inside the fixture project" {
   cd "$WS/demo"
   run "$SCRIPT" exec </dev/null
   [ "$status" -eq 0 ]
@@ -421,7 +413,7 @@ Exit codes: 0 ok, 1 error, 2 usage"
     printf "$toml\n" >"$PROJFILE"
     run --separate-stderr "$SCRIPT" update
     [ "$status" -eq 0 ] || { echo "$toml: $stderr" >&2; return 1; }
-    output_has_status "sbx-base/ Up to date v8"
+    output_has_status "agent Up to date 2"
   done
 }
 
@@ -431,13 +423,11 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   local want
-  want="Usage: sbxctr.sh update [--base] [--images] [--dry-run] [--yes]
+  want="Usage: sbxctr.sh update [--dry-run] [--yes]
 
-Show new versions of the base snapshot and the images, then ask and apply.
+Show newer images, then ask and apply.
 
 Options:
-$(opt_line '--base' 'only the base snapshot sbx-base/; needs no registry')
-$(opt_line '--images' 'only sbx-local/IMAGES.lock, for the installed base')
 $(opt_line '--dry-run' 'update: change nothing; gen: print to stdout')
 $(opt_line '-y, --yes' 'apply the changes without the question')
 $(opt_line '--console <form>' 'output form: auto, tty, or plain')
@@ -447,36 +437,20 @@ Exit codes: 0 ok, 1 error, 2 usage"
   [ "$output" = "$want" ]
 }
 
-@test "OUT-03 OUT-10 update: the fetch is a slow step; no line shows a time, so two runs print the same" {
+@test "OUT-03 OUT-10 update: the check is a slow step; no line shows a time, so two runs print the same" {
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  [ "$output" = "sbx-base/ Fetching $BASE_REPO at v8
-sbx-base/ Up to date v8
-images Checking the registry for new versions and rebuilds
-agent Up to date $(image_version agent)
-proxy Up to date $(image_version proxy)" ] || { echo "$output" >&2; return 1; }
+  [ "$output" = "images Checking the registry for newer images
+agent Up to date 2
+proxy Up to date 2" ] || { echo "$output" >&2; return 1; }
 }
 
 @test "OUT-01 OUT-04 update --console tty: the done glyph, and the working line erased" {
   run --separate-stderr "$SCRIPT" update --console tty
   [ "$status" -eq 0 ]
-  # a long path is cut at its start (OUT-11)
-  local re=" … sbx-base/ +Fetching +($(ere "$BASE_REPO")|\\.\\.\\.[^ ]*$(ere "/${BASE_REPO##*/}")) at v8 *"$'\r\e'"\\[2K ✔ sbx-base/ +Up to date +v8"$'\n'
+  local re=" … images +Checking +the registry for newer images *"$'\r\e'"\\[2K ✔ agent +Up to date +2"$'\n'
   [[ $output =~ $re ]] || { printf '%q\n' "$output" >&2; return 1; }
   no_color_codes
-}
-
-@test "OUT-10 CM-05 update: the Outdated line, one Changed line per changed base file, then the Updated line" {
-  release_v9_base
-  run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  assert_status_order "sbx-base/ Fetching $BASE_REPO at v9" "sbx-base/ Outdated v8 -> v9" \
-    "other.conf Changed" "sbx-base/ Updated v8 -> v9"
-  # the report comes once, and only what changed is written
-  [ "$(grep -c 'other.conf Changed' <<<"$output")" -eq 1 ]
-  [[ $output != *Written* ]]
-  no_prog_prefix
-  [[ $output != *"changed:"* ]]
 }
 
 @test "OUT-04 update: an invalid --console is a usage error; an invalid env warns" {
@@ -487,7 +461,7 @@ proxy Up to date $(image_version proxy)" ] || { echo "$output" >&2; return 1; }
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
   stderr_has_line "sbxctr.sh: warning: SBXCTR_CONSOLE is 'maybe'; using auto"
-  output_has_status "sbx-base/ Up to date v8"
+  output_has_status "agent Up to date 2"
 }
 
 @test "OP-06 UP-11 update --help wins over unknown options and a missing project" {
@@ -535,106 +509,62 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
   cd "$WS/demo"
   run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ]
-  output_has_status "sbx-base/ Up to date v8"
+  output_has_status "agent Up to date 2"
   no_prog_prefix
   [ -z "$stderr" ]
 }
 
-@test "CM-05 update --dry-run of an up-to-date base says so and writes nothing" {
+@test "CM-05 update --dry-run of an up-to-date project says so and writes nothing" {
   local before
   before=$(tree_sum "$DEMO")
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ]
-  output_has_status "DRY-RUN MODE - sbx-base/ Up to date v8"
+  output_has_status "DRY-RUN MODE - agent Up to date 2"
   no_prog_prefix
   [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
-@test "CM-05 update never touches sbx-local/, mnt-home/, or mnt-workspaces/" {
+@test "CM-05 update changes only IMAGES.lock" {
   printf '# mine\n' >>"$LOCAL/other.conf"
   : >"$DEMO/mnt-home/data"
   local before
-  before=$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )
-  release_v9_base
+  lock_images "$(lock_line proxy)"
+  before=$(tree_sum "$DEMO" | grep -v IMAGES.lock)
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ]
-  output_has_status "sbx-base/ Updated v8 -> v9"
-  [ "$( (tree_sum "$LOCAL"; tree_sum "$DEMO/mnt-home"; tree_sum "$WS") )" = "$before" ]
-}
-
-@test "CM-05 update warns about edited, missing, and extra base files" {
-  edit_base other.conf '# mine'
-  remove_base acceptance.sh
-  base_unlock
-  printf 'x\n' >"$BASE/extra.txt"
-  base_lock
-  run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/other.conf was edited; update replaces it" \
-    "copy the file away before the update"
-  warned "sbx-base/acceptance.sh is missing; update restores it" \
-    "no command needs it back before"
-  warned "sbx-base/extra.txt is not in MANIFEST; update removes it" \
-    "to keep such files, copy them away before the update; '$RUN_HINT update --dry-run' lists them"
-  # one line per file, in name order
-  [ "$(grep warning <<<"$stderr" | cut -d/ -f2 | cut -d' ' -f1)" = "$(printf '%s\n' acceptance.sh extra.txt other.conf)" ]
-  output_has_status "sbx-base/ Edited v8"
-  output_has_status "sbx-base/ Updated v8"
-  # the update still replaces sbx-base/
-  [ "$(sha_of "$BASE/other.conf")" = "$(awk -F '\t' '$1 == "file" && $3 == "other.conf" { print $2 }' "$BASE/MANIFEST")" ]
-  [ -f "$BASE/acceptance.sh" ]
-  [ ! -e "$BASE/extra.txt" ]
-}
-
-@test "CM-05 a base file that cannot be read counts as edited: the warning only" {
-  base_unlock
-  chmod 0000 "$BASE/other.conf"
-  chmod 0555 "$BASE"
-  [ ! -r "$BASE/other.conf" ] || skip "running as root: every file is readable"
-  run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/other.conf was edited; update replaces it" \
-    "copy the file away before the update"
-  [[ $stderr != *error* ]]
-}
-
-@test "CM-05 MF-01 update warns about an edited file below sbx-base/images/" {
-  edit_base images/agent/Dockerfile '# mine'
-  run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -q '^sbxctr\.sh: warning: sbx-base/images/agent/Dockerfile was edited; update replaces it' <<<"$stderr"
+  output_has_status 'IMAGES.lock Written'
+  [ "$(tree_sum "$DEMO" | grep -v IMAGES.lock)" = "$before" ]
 }
 
 @test "CM-05 CMD-33 update fails while another lifecycle command holds the lock" {
   local lock pid before
-  release_v9_base
+  lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
   start_held create pm up
   lock=$(held_lock_dir)
   pid=$(<"$lock/pid")
-  before=$(tree_sum "$BASE")
+  before=$(cat "$LOCAL/IMAGES.lock")
   run --separate-stderr "$SCRIPT" update --yes
   assert_error_hint "another lifecycle command is running (PID $pid)" \
     'wait until it ends, then run the command again'
-  [ "$(tree_sum "$BASE")" = "$before" ]
+  [ "$(cat "$LOCAL/IMAGES.lock")" = "$before" ]
   [ -d "$lock" ]
   # --dry-run writes nothing and needs no lock
   run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "DRY-RUN MODE - sbx-base/ Outdated v8 -> v9"
+  [[ $output == *"DRY-RUN MODE - proxy Outdated "* ]]
   release_held
   wait_held
   [ "$HELD_STATUS" -eq 0 ]
   [ ! -e "$lock" ]
 }
 
-@test "CM-05 CMD-33 update releases its lock, also after a failed fetch" {
+@test "CM-05 CMD-33 update releases its lock, also after a failed check" {
   local lock=$LOCAL/.lifecycle.lock
-  release_v9_base
+  lock_images "$(lock_line agent)"
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [ ! -e "$lock" ]
-  export SBXCTR_BASE_REF=v99
-  run --separate-stderr "$SCRIPT" update --yes
+  STUB_RESOLVE_ERR=x run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 1 ]
   [ ! -e "$lock" ]
 }
@@ -645,32 +575,27 @@ hint: run 'sbxctr.sh init --here' in the project folder, or create a project wit
 UP_IMAGES="The next 'sbxctr.sh up' downloads missing images and recreates: "
 UP_AGENT="With the next 'sbxctr.sh up', the agent may be recreated; its files outside the mounts are lost"
 
-# An old proxy image and an older base: both have changes
-both_change() {
-  release_v9_base
+# The registry has a newer proxy image
+proxy_change() {
   lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
 }
 
-@test "UQ-01 UQ-05 update reports base and images, asks, and y applies both" {
+@test "UQ-01 UQ-05 update reports the images, asks, and y applies the changes" {
   command -v script >/dev/null || skip "script not installed"
-  both_change
+  proxy_change
   at_question '' 'echo y'
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   local t v
-  v=$(image_version proxy)
+  v=2
   t=$(tty_lines)
-  grep -Eq '^ ! sbx-base/ +Outdated +v8 -> v9$' <<<"$t" || { echo "$t" >&2; return 1; }
-  grep -Eq '^ ! other\.conf +Changed$' <<<"$t"
-  grep -Eq "^ ! proxy +Rebuilt +$v \($(short proxy "$v" old)\) -> $v \($(short proxy "$v")\)\$" <<<"$t" || { echo "$t" >&2; return 1; }
+  grep -Eq "^ ! proxy +Outdated +$v \($(short proxy "$v" old)\) -> $v \($(short proxy "$v")\)\$" <<<"$t" || { echo "$t" >&2; return 1; }
   grep -Eq '^ ✔ agent +Up to date +[0-9.]+$' <<<"$t"
   # nothing in the change touches the agent
   grep -qxF "${UP_IMAGES}proxy" <<<"$t"
   [[ $t != *"may be recreated"* ]]
   # the report once, then a line per written thing
   [ "$(grep -c Outdated <<<"$t")" -eq 1 ]
-  sed '1,/^Apply/d' <<<"$t" | grep -Eq '^ ✔ sbx-base/ +Updated +v8 -> v9$' || { echo "$t" >&2; return 1; }
   sed '1,/^Apply/d' <<<"$t" | grep -Eq '^ ✔ IMAGES\.lock +Written$'
-  [ "$(manifest_value version)" = v9 ]
   grep -qxF "$(lock_line proxy)" "$LOCAL/IMAGES.lock"
   no_change
 }
@@ -678,20 +603,20 @@ both_change() {
 @test "UQ-01 n, an empty answer, and the end of input change nothing and exit 0" {
   command -v script >/dev/null || skip "script not installed"
   local answer before
-  both_change
+  proxy_change
   before=$(project_sum)
   for answer in 'echo n' echo 'echo yo' :; do
     at_question '' "$answer"
     [ "$status" -eq 0 ] || { echo "$answer: $status $output" >&2; return 1; }
     diff <(echo "$before") <(project_sum) >&2
-    [[ $output != *Updated* && $output != *Written* ]]
+    [[ $output != *Written* ]]
   done
 }
 
 @test "UQ-01 Ctrl+C at the question changes nothing, cleans up, and exits 130" {
   command -v script >/dev/null || skip "script not installed"
   local before
-  both_change
+  proxy_change
   before=$(project_sum)
   at_question '' 'printf "\003"; command -p sleep 0.5'
   [ "$status" -eq 130 ] || { echo "$status $output" >&2; return 1; }
@@ -700,7 +625,7 @@ both_change() {
 
 @test "UQ-07 the project lock is held during the question" {
   command -v script >/dev/null || skip "script not installed"
-  both_change
+  proxy_change
   at_question '' '"$SCRIPT" up >"$TMP/up.out" 2>&1; echo n'
   [ "$status" -eq 0 ]
   grep -q 'another lifecycle command is running' "$TMP/up.out" || { cat "$TMP/up.out" >&2; return 1; }
@@ -708,7 +633,7 @@ both_change() {
 
 @test "UQ-01 OUT-04 the question comes with --console plain on a terminal and goes to stderr" {
   command -v script >/dev/null || skip "script not installed"
-  both_change
+  proxy_change
   at_question "--console plain >'$TMP/stdout'" 'echo YES'
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   file_lacks "$TMP/stdout" 'Apply?'
@@ -726,18 +651,14 @@ both_change() {
 }
 
 @test "UQ-03 with changes and without a terminal update reports, changes nothing, and names --yes" {
-  local before o
-  both_change
+  local before
+  proxy_change
   before=$(project_sum)
-  for o in '' --base --images; do
-    # shellcheck disable=SC2086
-    run --separate-stderr "$SCRIPT" update $o </dev/null
-    assert_error_hint 'no terminal for the question; nothing was changed' \
-      "run '$RUN_HINT update${o:+ $o} --yes' to apply the changes" || return 1
-    [ "$o" = --images ] || output_has_status "sbx-base/ Outdated v8 -> v9"
-    [ "$o" = --base ] || output_has_status "proxy Rebuilt $(image_version proxy) ($(short proxy "$(image_version proxy)" old)) -> $(image_version proxy) ($(short proxy "$(image_version proxy)"))"
-    diff <(echo "$before") <(project_sum) >&2
-  done
+  run --separate-stderr "$SCRIPT" update </dev/null
+  assert_error_hint 'no terminal for the question; nothing was changed' \
+    "run '$RUN_HINT update --yes' to apply the changes"
+  output_has_status "proxy Outdated 2 ($(short proxy 2 old)) -> 2 ($(short proxy 2))"
+  diff <(echo "$before") <(project_sum) >&2
 }
 
 @test "UQ-04 --yes and --dry-run exclude each other; -y is --yes" {
@@ -753,21 +674,14 @@ both_change() {
   run "$SCRIPT" update -yy
   [ "$status" -eq 2 ]
   assert_usage_output "update: unknown option '-yy'" update
-  both_change
+  proxy_change
   run --separate-stderr "$SCRIPT" update -y
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'IMAGES.lock Written'
 }
 
-@test "UQ-04 --base --images equals neither" {
-  both_change
-  run --separate-stderr "$SCRIPT" update --base --images --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  assert_status_order 'sbx-base/ Updated v8 -> v9' 'IMAGES.lock Written'
-}
-
-@test "UQ-05 a new agent image adds the loss of files in the agent, a changed other.conf does not" {
-  release_v9_base
+@test "UQ-05 a new agent image adds the loss of files in the agent, a new proxy image does not" {
+  proxy_change
   run --separate-stderr "$SCRIPT" update --dry-run
   [[ $output == *Outdated* && $output != *"may be recreated"* ]] || { echo "$output" >&2; return 1; }
   lock_images "$(lock_line agent '' old)" "$(lock_line proxy)"
@@ -776,139 +690,56 @@ both_change() {
   output_has_line "DRY-RUN MODE - $UP_AGENT"
 }
 
-@test "UQ-06 the warning about an edited file comes before the question, which restores it" {
-  command -v script >/dev/null || skip "script not installed"
-  edit_base other.conf '# mine'
-  at_question '' 'echo y'
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  local t
-  t=$(sed '/^Apply/,$d' <<<"$(tty_lines)" | tr '\n' ' ')
-  [[ $t == *'sbx-base/other.conf was edited; update replaces it'*' ! sbx-base/ '*Edited*v8* ]] || { echo "$t" >&2; return 1; }
-  file_lacks "$BASE/other.conf" '# mine'
-}
-
-@test "UQ-08 a failed image check changes nothing, exits 1, and names update --base" {
+@test "UQ-08 a failed image check changes nothing and exits 1" {
   local before
-  both_change
+  proxy_change
   before=$(project_sum)
   export STUB_RESOLVE_ERR='failed to resolve digest: manifest unknown'
   run --separate-stderr "$SCRIPT" update --yes
   assert_error_hint "cannot check the images: failed to resolve digest: manifest unknown; nothing was changed" \
-    "to update only sbx-base/, run '$RUN_HINT update --base', which needs no registry"
+    "check the network and the login of the registry, then run '$RUN_HINT update' again"
   diff <(echo "$before") <(project_sum) >&2
-  run --separate-stderr "$SCRIPT" update --images --yes
-  assert_error_hint "cannot check the images: failed to resolve digest: manifest unknown; nothing was changed" \
-    "check the network and the login of the registry, then run '$RUN_HINT update --images' again"
 }
 
-@test "PV-02 UQ-08 an old Podman changes nothing; the hint names the version and update --base" {
+@test "PV-02 UQ-08 an old Podman changes nothing; the hint names the version" {
   local before
-  both_change
+  proxy_change
   before=$(project_sum)
   STUB_PODMAN_SERVER=5.7.0 run --separate-stderr "$SCRIPT" update --yes
   assert_error_hint "podman 5.7.0 cannot look up image digests; 6.2 or later is needed" \
-    "install podman 6.2 or later with the package manager of your system, or run '$RUN_HINT update --base', which checks no images"
+    "install podman 6.2 or later with the package manager of your system"
   diff <(echo "$before") <(project_sum) >&2
-}
-
-@test "UQ-09 PV-03 update --base needs no Podman, and names the images left behind" {
-  local c
-  lock_images "$(lock_line agent)" "$(lock_line proxy 0.0.9)"
-  cp "$LOCAL/IMAGES.lock" "$TMP/lock"
-  release_v9_base
-  hide_command podman
-  run --separate-stderr "$SCRIPT" update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "proxy Outdated locked at 0.0.9, the base has $(image_version proxy)" \
-    "run '$RUN_HINT update --images'"
-  lacks_line_re '^(agent|images) '
-  output_has_status 'sbx-base/ Updated v8 -> v9'
-  cmp "$TMP/lock" "$LOCAL/IMAGES.lock"
-}
-
-@test "UQ-09 update --base names the default images without a record, needs no registry, and exits 0" {
-  local c hint="run '$RUN_HINT update --images'"
-  hide_command podman
-  rm "$LOCAL/IMAGES.lock"
-  run --separate-stderr "$SCRIPT" update --base
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "agent Not locked the base has $(image_version agent)" "$hint"
-  output_has_status "proxy Not locked the base has $(image_version proxy)" "$hint"
-  # one hint for the lines in a row
-  [ "$(grep -cxF "hint: $hint" <<<"$output")" -eq 1 ] || { echo "$output" >&2; return 1; }
-  # Skipped images and an own image have no line
-  set_key proxy pull_policy always
-  run --separate-stderr "$SCRIPT" update --base
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "agent Not locked the base has $(image_version agent)" "$hint"
-  lacks_line_re '^proxy '
-  [ ! -e "$LOCAL/IMAGES.lock" ]
-}
-
-@test "UQ-09 update --base shows full references when the lock names another repository" {
-  local ref=docker.io/library/debian:trixie
-  lock_images "$(printf 'SBX_AGENT_IMAGE\t%s\t%s@%s' "$ref" "${ref%:*}" "$(stub_digest "$ref")")" \
-    "$(lock_line proxy)"
-  run --separate-stderr "$SCRIPT" update --base
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "agent Outdated locked at $ref, the base has ghcr.io/bugrasan/sbx-agent:$(image_version agent)" \
-    "run '$RUN_HINT update --images'"
-}
-
-@test "UQ-04 update --images fetches nothing and compares with the installed base" {
-  local before
-  both_change
-  export SBXCTR_BASE_REPO=/nonexistent
-  before=$(tree_sum "$BASE")
-  run --separate-stderr "$SCRIPT" update --images --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $output != *sbx-base/* ]] || { echo "$output" >&2; return 1; }
-  output_has_line "${UP_IMAGES}proxy"
-  output_has_status 'IMAGES.lock Written'
-  [ "$(tree_sum "$BASE")" = "$before" ]
-}
-
-@test "IL-01 update takes the image versions of the fetched base" {
-  base_change main 'echo 7.8.9 >images/proxy/VERSION'
-  base_tag v9
-  export SBXCTR_BASE_REF=v9
-  local old
-  old=$(image_version proxy)
-  run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "proxy Outdated $old ($(short proxy "$old")) -> 7.8.9 ($(short proxy 7.8.9))"
-  grep -qxF "$(lock_line proxy 7.8.9)" "$LOCAL/IMAGES.lock"
 }
 
 @test "UQ-11 RD-02 the report shows build dates, a digest without a date, and digests for equal dates" {
   local v o n
-  v=$(image_version proxy)
+  v=2
   o=$(lock_line proxy '' old | cut -f3) n=$(lock_line proxy | cut -f3)
   lock_images "$(lock_line agent)" "$(lock_line proxy '' old)"
   STUB_CREATED="${o#*@}=2026-12-23T01:02:03Z ${n#*@}=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --dry-run
-  output_has_status "DRY-RUN MODE - proxy Rebuilt $v (2026-12-23) -> $v (2026-12-25)"
+  output_has_status "DRY-RUN MODE - proxy Outdated $v (2026-12-23) -> $v (2026-12-25)"
   STUB_CREATED="${n#*@}=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --dry-run
-  output_has_status "DRY-RUN MODE - proxy Rebuilt $v ($(short proxy "$v" old)) -> $v (2026-12-25)"
+  output_has_status "DRY-RUN MODE - proxy Outdated $v ($(short proxy "$v" old)) -> $v (2026-12-25)"
   STUB_CREATED="${o#*@}=2026-12-25T01:02:03Z ${n#*@}=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --dry-run
-  output_has_status "DRY-RUN MODE - proxy Rebuilt $v ($(short proxy "$v" old)) -> $v ($(short proxy "$v"))"
+  output_has_status "DRY-RUN MODE - proxy Outdated $v ($(short proxy "$v" old)) -> $v ($(short proxy "$v"))"
 }
 
 @test "IL-02 an own image shows its digest and date, without a version" {
   local ref=docker.io/library/debian:trixie d v
   d=$(stub_digest "$ref")
-  v=$(image_version agent)
+  v=2
   set_key agent image "$ref"
-  STUB_CREATED="$d=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --images --yes
+  STUB_CREATED="$d=2026-12-25T00:00:00Z" run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   d=${d#sha256:}
   output_has_status "agent Outdated $(short agent "$v") -> ${d:0:7} (2026-12-25)"
-  run --separate-stderr "$SCRIPT" update --images
+  run --separate-stderr "$SCRIPT" update
   output_has_status "agent Up to date ${d:0:7}"
 }
 
 @test "EP-01 EP-02 a project without a lock shows Not locked, asks, and --yes locks all images" {
   local v
-  v=$(image_version agent)
+  v=2
   rm "$LOCAL/IMAGES.lock"
   run --separate-stderr "$SCRIPT" update </dev/null
   [ "$status" -eq 1 ]
@@ -919,8 +750,6 @@ both_change() {
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'IMAGES.lock Written'
-  # the base did not change, so it is not written
-  lacks_line_re '^sbx-base/ (Updated|Fetched)'
   { echo '# sbxctr image lock'; lock_line agent; lock_line proxy; } >"$TMP/want"
   assert_file_is "$TMP/want" <"$LOCAL/IMAGES.lock"
 }
@@ -936,7 +765,7 @@ both_change() {
   [ ! -e "$LOCAL/IMAGES.lock" ]
   # up warns about the record of proxy and names this command
   lock_images "$(lock_line agent)" "$(lock_line proxy)"
-  SBX_AGENT_IMAGE=localhost/a:1 run --separate-stderr "$SCRIPT" update --images --yes
+  SBX_AGENT_IMAGE=localhost/a:1 run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'agent Skipped set by SBX_AGENT_IMAGE'
   output_has_status 'proxy Skipped local image; its lock is removed'
@@ -945,7 +774,7 @@ both_change() {
 
 @test "UQ-05 removing the lock of the agent warns about its files" {
   set_key agent pull_policy daily
-  run --separate-stderr "$SCRIPT" update --images --dry-run
+  run --separate-stderr "$SCRIPT" update --dry-run
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   [[ $output == *"recreates: agent"$'\n'* ]]
   [[ $output == *'its files outside the mounts are lost'* ]]
@@ -953,50 +782,38 @@ both_change() {
 
 @test "IL-03 update removes the record of an image whose pull_policy asks for a moving tag" {
   set_key proxy pull_policy daily
-  run --separate-stderr "$SCRIPT" update --images --yes
+  run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'proxy Skipped pull_policy is daily; its lock is removed'
   # another image name recreates the service
   [[ $output == *"recreates: proxy"* ]]
   [ "$(grep -v '^#' "$LOCAL/IMAGES.lock")" = "$(lock_line agent)" ]
-  run --separate-stderr "$SCRIPT" update --images
+  run --separate-stderr "$SCRIPT" update
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'proxy Skipped pull_policy is daily'
 }
 
-@test "IM-05 a malformed lock record is a change that update --images repairs" {
+@test "IM-05 a malformed lock record is a change that update repairs" {
   lock_images "$(lock_line agent)" "$(lock_line proxy)" 'SBX_PROXY_IMAGE x'
-  run --separate-stderr "$SCRIPT" update --images --yes
+  run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   output_has_status 'IMAGES.lock Malformed its unusable lines are dropped'
   file_lacks "$LOCAL/IMAGES.lock" 'SBX_PROXY_IMAGE x'
 }
 
-@test "LF-03 a failed write of the lock says that sbx-base/ is updated" {
-  both_change
+@test "LF-03 a failed write leaves the old lock" {
+  proxy_change
   cp "$LOCAL/IMAGES.lock" "$TMP/lock"
   mkdir "$LOCAL/IMAGES.lock.new"
   run --separate-stderr "$SCRIPT" update --yes
   [ "$status" -eq 1 ]
-  output_has_status 'sbx-base/ Updated v8 -> v9'
-  hint_after 'cannot write sbx-local/IMAGES.lock; sbx-base/ is updated' \
-    "check that you can write to sbx-local/, then run '$RUN_HINT update --images'"
+  hint_after 'cannot write sbx-local/IMAGES.lock' 'check that you can write to sbx-local/'
   cmp "$TMP/lock" "$LOCAL/IMAGES.lock"
-  [ "$(manifest_value version)" = v9 ]
   [ ! -e "$LOCAL/.lifecycle.lock" ]
 }
 
-@test "CM-05 MF-01 another base_ref with the same commit is a change of MANIFEST" {
-  private_base_repo
-  base_tag v9 "$FIX_COMMIT"
-  SBXCTR_BASE_REF=v9 run --separate-stderr "$SCRIPT" update --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status 'sbx-base/ Outdated v8 -> v9'
-  [ "$(manifest_value version)" = v9 ]
-}
-
-@test "OUT-01 UQ-05 the tty form lines up base and images" {
-  both_change
+@test "OUT-01 UQ-05 the tty form lines up the images" {
+  proxy_change
   run --separate-stderr "$SCRIPT" update --yes --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_tty_columns

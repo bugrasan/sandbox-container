@@ -5,13 +5,13 @@
 use similar::TextDiff;
 
 use crate::app::{App, prog};
-use crate::base::{self, Files};
 use crate::cli::{CredInstallArgs, CredNamesArgs};
 use crate::config::user_config_path;
 use crate::cred::{document, effect, unknown, write_private};
 use crate::credentials::{Place, lines, parse, reserved};
 use crate::definitions::{self, Definition, File, is_name};
 use crate::error::{IoContext, Result, fail_hint, usage, usage_hint};
+use crate::fetch::{self, Files};
 use crate::proxy::agent_can_write;
 use crate::sys;
 use crate::ui::{Kind, errln, wrap};
@@ -184,9 +184,9 @@ impl App {
         let branch = self.setting("proxy.credentials", "branch");
         let config = user_config_path();
         let hint = format!("check repo and branch in [proxy.credentials] of {config}");
-        let src = base::check_source(&self.root, &repo, &branch, ["repo", "branch"])?;
+        let src = fetch::check_source(&self.root, &repo, &branch, ["repo", "branch"])?;
         self.ui.working(&src.url, "Fetching", &branch);
-        let mut all = base::read_folders(&src, hint, &[MAIN, CONTRIB])?;
+        let mut all = fetch::read_folders(&src, hint, &[MAIN, CONTRIB])?;
         let (contrib, main) = (all.pop().unwrap_or_default(), all.pop().unwrap_or_default());
         if names(&main).is_empty() && names(&contrib).is_empty() {
             return Err(fail_hint(

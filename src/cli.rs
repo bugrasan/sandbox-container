@@ -8,7 +8,6 @@ use clap::{ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Sub
 use crate::app::prog;
 use crate::config;
 use crate::error::{Result, usage};
-use crate::sys::VERSION;
 use crate::ui::{Ui, out, outln};
 
 #[derive(Parser)]
@@ -25,13 +24,13 @@ struct Cli {
 #[derive(Subcommand)]
 pub enum Cmd {
     #[command(
-        about = "Create a project folder with the base snapshot and the repo.",
+        about = "Create a project folder with the repo.",
         override_usage = "[--here|--dir <p>] [--name <n>] [--repo <url>] [options]"
     )]
     Init(InitArgs),
     #[command(
-        about = "Show new versions of the base snapshot and the images, then ask and apply.",
-        override_usage = "[--base] [--images] [--dry-run] [--yes]"
+        about = "Show newer images, then ask and apply.",
+        override_usage = "[--dry-run] [--yes]"
     )]
     Update(UpdateArgs),
     #[command(
@@ -120,7 +119,7 @@ pub enum ConfigCmd {
     )]
     Keys(Common),
     #[command(
-        about = "Check the config files; in a project also the base and mounts.",
+        about = "Check the config files; in a project also the mounts.",
         override_usage = "[--user|--project]"
     )]
     Validate(ScopeArgs),
@@ -263,15 +262,6 @@ pub struct InitArgs {
         allow_hyphen_values = true
     )]
     pub code_dir: Option<String>,
-    #[arg(
-        long,
-        value_name = "repo",
-        help = "base repo: <owner>/<name>, Git URL, or path",
-        allow_hyphen_values = true
-    )]
-    pub base_repo: Option<String>,
-    #[arg(long, value_name = "ref", help = format!("base branch, tag, or commit (default {})", crate::sys::release_tag(&VERSION)), allow_hyphen_values = true)]
-    pub base_ref: Option<String>,
     #[arg(long, help = "skip git worktree.useRelativePaths")]
     pub no_relative_worktrees: bool,
     #[arg(long, help = "ask for missing values and confirm the inputs")]
@@ -282,10 +272,6 @@ pub struct InitArgs {
 
 #[derive(Args)]
 pub struct UpdateArgs {
-    #[arg(long, help = "only the base snapshot sbx-base/; needs no registry")]
-    pub base: bool,
-    #[arg(long, help = "only sbx-local/IMAGES.lock, for the installed base")]
-    pub images: bool,
     #[arg(long, help = "update: change nothing; gen: print to stdout")]
     pub dry_run: bool,
     #[arg(long, short = 'y', help = "apply the changes without the question")]

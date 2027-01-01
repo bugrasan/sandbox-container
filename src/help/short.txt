@@ -2,7 +2,7 @@ Usage: {prog} <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         update the base snapshot and the image lock, after a question
+  update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host

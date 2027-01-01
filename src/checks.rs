@@ -3,7 +3,6 @@
 use std::process::Command;
 
 use crate::app::{App, Report, prog};
-use crate::base::{Manifest, base_url, ref_problem, repo_problem, writable_problem};
 use crate::cli::ScopeArgs;
 use crate::config::{self, Scope};
 use crate::error::{Error, Result};
@@ -77,16 +76,6 @@ impl App {
                 // a valid stand-in keeps the later checks free of follow-up errors
                 self.name = "unnamed".into();
             }
-        }
-        // SY-01, SY-02, AD-75: values the next update would refuse
-        let repo = self.setting("project", "base_repo");
-        let problems = [
-            repo_problem(&repo, "base_repo")
-                .or_else(|| writable_problem(&base_url(&repo), &self.root, "base_repo")),
-            ref_problem(&self.setting("project", "base_ref"), "base_ref"),
-        ];
-        for (msg, hint) in problems.into_iter().flatten() {
-            self.ui.problem(msg, hint)?;
         }
         if self.check_working_dir()? {
             self.check_working_dir_host()?;
@@ -168,53 +157,10 @@ impl App {
         Ok(())
     }
 
-    /// Step 1 of CM-09: MANIFEST against sbx-base/
-    fn check_base(&mut self) -> Result<()> {
-        let m = match self.read_manifest() {
-            Ok(m) => m,
-            Err((msg, hint)) => return self.ui.problem(msg, hint),
-        };
-        let base = self.base_dir();
-        for (f, hash) in &m.files {
-            let p = format!("{base}/{f}");
-            if !sys::is_file(&p) {
-                self.ui
-                    .problem(format!("sbx-base/{f} missing"), self.update_base())?;
-            } else if sys::sha256(&p).ok().as_ref() != Some(hash) {
-                self.ui.problem(
-                    format!("sbx-base/{f} was edited (hash differs from MANIFEST)"),
-                    format!("copy the file away, and run '{} update --base'", prog()),
-                )?;
-            }
-        }
-        for f in self.extra_base_files(&m) {
-            self.ui.problem(
-                format!("sbx-base/{f} is not in MANIFEST"),
-                format!("move it away; '{} update' would remove it", prog()),
-            )?;
-        }
-        if let Some((text, hint)) = self.base_version_problem(&m) {
-            self.ui
-                .line(Kind::Warn, "sbx-base/", "Outdated", &text, &hint);
-        }
-        Ok(())
-    }
-
-    /// The base files and the files below images/ that MANIFEST does not list
-    fn extra_base_files(&self, m: &Manifest) -> Vec<String> {
-        let mut files = self.base_files();
-        let images = sys::files_below(&format!("{}/images", self.base_dir()));
-        files.extend(images.into_iter().map(|f| format!("images/{f}")));
-        files.retain(|f| !m.files.contains_key(f));
-        files
-    }
-
     /// The project part of config validate, steps 1 to 6 of CM-09
     fn validate_project(&mut self) -> Result<()> {
         // the summary of the local files is about them alone
         let file_failed = std::mem::take(&mut self.ui.failed);
-        self.ui.subject = "sbx-base/".into();
-        self.check_base()?;
         self.ui.subject = "settings".into();
         self.check_keys()?;
         self.ui.subject = "mounts".into();
@@ -280,7 +226,6 @@ impl App {
                 || config::syntax_error(&config::user_config_path(), Scope::User).is_none());
         if !a.user && !self.root.is_empty() && usable {
             self.enter_project()?;
-            self.need_base()?;
             self.validate_project()?;
         }
         self.ui.end();

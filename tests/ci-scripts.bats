@@ -1,23 +1,20 @@
 #!/usr/bin/env bats
 # Tests of the CI helper scripts of layout v2: .github/scripts/image-checks.sh
-# (RL-02 reserved names, RL-05, RL-07, RL-09, AC8) in a temp git repo built
-# from this repo's images/ and src/config.rs; base-manifest.sh is
-# gone (RL-02); rule IDs come from docs/spec-layout-v2.md; no network
+# (RL-05, RL-07, RL-09, AC8) in a temp git repo built from this repo's images/ and
+# src/config.rs; rule IDs come from docs/spec-layout-v2.md; no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
 
 bats_require_minimum_version 1.5.0
 
 REPO_ROOT=$BATS_TEST_DIRNAME/..
 CHECKS=$REPO_ROOT/.github/scripts/image-checks.sh
-BASE_FILES="acceptance.sh"
 
-# The template repo: images/, sbx-base/, src/config.rs, and a README, in one
+# The template repo: images/, src/config.rs, and a README, in one
 # commit; built once per file
 setup_file() {
   local t=$BATS_FILE_TMPDIR/repo
   mkdir -p "$t/src"
   cp -a "$REPO_ROOT/images" "$t/images"
-  cp -a "$REPO_ROOT/sbx-base" "$t/sbx-base"
   sed 's#/sbx-\(agent\|proxy\):[0-9]*"#/sbx-\1:1"#' "$REPO_ROOT/src/config.rs" >"$t/src/config.rs"
   # fixed start versions, so a release of an image never changes these tests
   printf '1.0.0\n' | tee "$t"/images/{agent,proxy}/VERSION >/dev/null
@@ -200,50 +197,4 @@ assert_errors() {
   checks
   [ "$status" -eq 1 ]
   assert_errors 2
-}
-
-# --- reserved names in the repo folder sbx-base/ (RL-02, LY-04) ---
-# Interface chosen for RL-02: image-checks.sh <base> <head> also checks the
-# tree of sbx-base/ at <head>; each reserved name or folder is one 'error:'
-# line that names sbx-base/<name>, and the run exits 1
-
-@test "RL-02 LY-04 a reserved name in the repo folder sbx-base/ fails the checks" {
-  local f
-  for f in MANIFEST SHADOWS IMAGES.lock .ancestor images; do
-    git reset -q --hard "$BASE_SHA"
-    printf 'x\n' >"sbx-base/$f"
-    commit_all "add $f"
-    checks
-    [ "$status" -eq 1 ] || { echo "name: $f, status $status: $output" >&2; return 1; }
-    assert_errors 1 || { echo "name: $f" >&2; return 1; }
-    grep -q "^error: .*sbx-base/$f" <<<"$output" || { echo "name: $f: $output" >&2; return 1; }
-  done
-}
-
-@test "RL-02 a folder in the repo folder sbx-base/ fails the checks" {
-  mkdir -p sbx-base/sub
-  printf 'x\n' >sbx-base/sub/file.conf
-  commit_all "add a folder"
-  checks
-  [ "$status" -eq 1 ]
-  assert_errors 1
-  grep -q '^error: .*sbx-base/sub' <<<"$output"
-}
-
-@test "RL-02 the checks pass for plain base files" {
-  printf 'x\n' >sbx-base/extra.conf
-  commit_all "add a base file"
-  checks
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  assert_errors 0
-}
-
-@test "RL-02 base-manifest.sh is gone" {
-  [ ! -e "$REPO_ROOT/.github/scripts/base-manifest.sh" ]
-}
-
-@test "LY-02 the repo folder sbx-base/ holds the base files and never MANIFEST" {
-  [ ! -e "$REPO_ROOT/sbx-base/MANIFEST" ]
-  [ "$(cd "$REPO_ROOT/sbx-base" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' |
-    LC_ALL=C sort | tr '\n' ' ')" = "$BASE_FILES " ]
 }

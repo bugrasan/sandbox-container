@@ -34,15 +34,12 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  "$SBXCTR" init --here --name "$NAME" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  "$SBXCTR" init --here --name "$NAME" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
 }
 
 teardown_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
-  # sbx-base/ is read-only, which would keep bats from removing it
-  chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
 setup() {
@@ -63,7 +60,6 @@ teardown() {
   podman ps -a --filter "label=sbxctr.project=$P" || true
   podman logs "$P.proxy" 2>&1 | tail -n 20 || true
   "$SBXCTR" down --now >/dev/null 2>&1 || podman rm -f -t 0 "$P.agent" "$P.proxy" >/dev/null || true
-  chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
 # The state of container $1: running, exited, or nothing

@@ -202,7 +202,7 @@ impl App {
             return Ok(());
         }
         let limit = Some(Duration::from_secs(10));
-        let (image, date) = match self.check_shared_image("", limit) {
+        let (image, date) = match self.check_shared_image(limit) {
             Ok(SharedImage::Newer(image, date)) => (image, date),
             Ok(_) | Err(Error::Fail { .. }) => return Ok(()),
             Err(e) => return Err(e),
@@ -212,7 +212,7 @@ impl App {
             return self.pull_image(&image);
         }
         if !sys::stdin_is_tty() {
-            let hint = format!("run '{} update --images'", prog());
+            let hint = format!("run '{} update'", prog());
             self.ui.line(Kind::Warn, PROXY, "Outdated", &text, &hint);
             return Ok(());
         }

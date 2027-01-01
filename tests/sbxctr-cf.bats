@@ -16,8 +16,6 @@ setup_file() {
 
 setup() {
   setup_fixture
-  # config show lists the env value; no test of this file fetches
-  unset SBXCTR_BASE_REPO
   USER_CFG=$XDG_CONFIG_HOME/sbxctr/config.toml
   PROJ_CFG=$DEMO/sbxctr.toml
 }
@@ -70,8 +68,6 @@ KEY_TABLE=(
   'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
-  'base_repo|SBXCTR_BASE_REPO|user,project|project|bugrasan/sandbox-container|Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path'
-  'base_ref|SBXCTR_BASE_REF|user,project|project|v8|branch, tag, or full commit hash of base_repo'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
   'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
@@ -93,7 +89,7 @@ KEY_TABLE=(
   "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
   "age_file|SBXCTR_CREDENTIALS_AGE_FILE|user,project|proxy.credentials|~/.config/sbxctr/credentials.age|age file with the credentials; 'cred set' writes it"
   'age_identity|SBXCTR_CREDENTIALS_AGE_IDENTITY|user,project|proxy.credentials||file with your age key for age_file (empty: a passphrase)'
-  "repo|SBXCTR_CREDENTIALS_REPO|user|proxy.credentials|bugrasan/sandbox-container|Git repo with the files of 'cred install', in the forms of base_repo"
+  "repo|SBXCTR_CREDENTIALS_REPO|user|proxy.credentials|bugrasan/sandbox-container|Git repo with the files of 'cred install': <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path"
   'branch|SBXCTR_CREDENTIALS_BRANCH|user|proxy.credentials|main|branch, tag, or full commit hash of repo'
 )
 
@@ -157,16 +153,6 @@ gen_body() {
     fi
     printf '# %s\n#%s = "%s"\n' "$help" "$name" "$def"
   done
-}
-
-# The CM-08 lines of config show for the fixture's base: one per base file,
-# then the base version
-base_lines() {
-  local f
-  for f in acceptance.sh other.conf; do
-    printf '%-15s%s\n' "$f:" "sbx-base/$f"
-  done
-  printf '%-15s%s\n' base: "v8 ($(manifest_value source), ${FIX_COMMIT:0:7})"
 }
 
 # Option line of a command help (H-08): two spaces, spec padded to 26,
@@ -332,7 +318,7 @@ expected_gen() {
     'path|config path [--user|--project]|Print the config file paths.'
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
-    'validate|config validate [--user|--project]|Check the config files; in a project also the base and mounts.'
+    'validate|config validate [--user|--project]|Check the config files; in a project also the mounts.'
     'mounts|config mounts [--update|--force] [--diff]|Merge the folders of mnt-home/ into mounts of sbxctr.toml.'
     'ca|config ca [--replace]|Show the CA of the proxy, and create a missing one.'
   )
@@ -495,7 +481,7 @@ multiline_detail() {
   output_has_line "  user     $USER_CFG"
   output_has_line '  project  <project>/sbxctr.toml (also marks the project root)'
   [[ "$output" == *"Precedence: option > env SBXCTR_<KEY> > project file > user file > default"* ]]
-  output_has_line "$(printf '  %-10s%s' validate 'check the config, base, and mounts')"
+  output_has_line "$(printf '  %-10s%s' validate 'check the config and the mounts')"
   [[ "$output" != *"[project]"* && "$output" != *sbxctr.conf* ]]
 }
 
@@ -513,7 +499,6 @@ multiline_detail() {
   [ -z "$stderr" ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG" 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
@@ -537,7 +522,6 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'user:' "$USER_CFG   [missing]" 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table "${ROWS[@]}"
   } | assert_file_is <(printf '%s\n' "$output")
@@ -562,18 +546,6 @@ multiline_detail() {
   run "$SCRIPT" config show
   [ "$status" -eq 0 ]
   output_has_line "$(printf '%-13s%s' 'project:' '(none)')"
-  [[ "$output" != *"other.conf:"* ]]
-}
-
-@test "CM-08 show without sbx-base/ omits the base lines and creates nothing" {
-  base_unlock
-  rm -r "$BASE"
-  local before
-  before=$(tree_sum "$DEMO")
-  run "$SCRIPT" config show
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"other.conf:"* && "$output" != *"base:"* ]]
-  [ "$(tree_sum "$DEMO")" = "$before" ]
 }
 
 @test "CF-12 show: origin is env, project, user, or default, in that order" {
@@ -636,7 +608,6 @@ multiline_detail() {
   [ "$status" -eq 0 ]
   {
     printf '%-13s%s\n' 'project:' "$PROJ_CFG"
-    base_lines
     echo
     fmt_table 'project.name|demo|project' 'project.runtime|podman|project' 'agent.working_dir|/workspaces/demo|project'
   } | assert_file_is <(printf '%s\n' "$output")
@@ -869,7 +840,7 @@ hint: put the value in double quotes" ]
 @test "CF-43 keys no longer prints section.key lines" {
   run "$SCRIPT" config keys
   [ "$status" -eq 0 ]
-  [[ "$output" != *user.code_dir* && "$output" != *project.base_ref* ]]
+  [[ "$output" != *user.code_dir* && "$output" != *project.runtime* ]]
 }
 
 @test "CF-40 keys works outside a project and writes nothing" {
@@ -920,7 +891,6 @@ hint: put the value in double quotes" ]
   expected_gen user | assert_file_is "$USER_CFG"
   [[ "$(sed -n 1p "$USER_CFG")" == '# sbxctr config file (user); parsed, never sourced;'* ]]
   file_has_line "$USER_CFG" '#code_dir = "~/code"'
-  file_has_line "$USER_CFG" '#base_repo = "bugrasan/sandbox-container"'
   file_has_line "$USER_CFG" '#aliases = ""'
   file_has_line "$USER_CFG" '#install_dir = "~/.local/bin"'
   file_has_line "$USER_CFG" '#runtime = "podman"'
@@ -1228,13 +1198,12 @@ hint: use --force to replace it (a backup is kept)" ]
   [ "$output" = "$USER_CFG OK" ]
 }
 
-@test "CF-54 validate --user needs no project and ignores the base and local files" {
+@test "CF-54 validate --user needs no project and ignores the local files" {
   cd "$TMP"
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
   [ "$output" = "$USER_CFG Skipped not found" ]
   cd "$DEMO"
-  remove_base other.conf
   set_mounts .nope
   run "$SCRIPT" config validate --user
   [ "$status" -eq 0 ]
@@ -1370,7 +1339,7 @@ proj_line_error() {
   proj_line_error "unknown section [nope]; skipping its keys" \
     "move the keys you need to a section listed by '$RUN_HINT config keys', then remove the unknown section" \
     '[project]' 'name = "demo"' '[nope]'
-  proj_line_error 'invalid TOML: duplicate key' "$once" '[project]' 'base_ref = "v8"' 'base_ref = "v8"'
+  proj_line_error 'invalid TOML: duplicate key' "$once" '[project]' 'runtime = "podman"' 'runtime = "podman"'
   proj_line_error 'invalid TOML: duplicate key' "$once" '[agent]' '# x' '[agent]'
 }
 
@@ -1426,17 +1395,6 @@ proj_line_error() {
   run "$SCRIPT" config validate
   [ "$status" -eq 0 ]
   output_has_status "local files OK 2 mounts"
-}
-
-@test "CF-53 CM-02 validate: a project without sbx-base/ dies after the TOML checks" {
-  base_unlock
-  rm -r "$BASE"
-  run --separate-stderr "$SCRIPT" config validate
-  [ "$status" -eq 1 ]
-  output_has_status "$PROJ_CFG OK"
-  [[ "$output" != *"local files OK"* ]]
-  [ "$(tail -n 2 <<<"$stderr")" = "sbxctr.sh: error: $BASE missing
-hint: run 'sbxctr.sh update --base'" ]
 }
 
 @test "CF-02 CF-53 cf check is gone" {
@@ -1866,7 +1824,7 @@ long_config_home() {
   command -v script >/dev/null || skip "script missing"
   run run_in_cols 80 "'$SCRIPT' config keys"
   max_columns 80
-  tty_lines | grep -A1 '^  Git repo of sbx-base/' | tail -n 1 | grep -Eq '^  [^ ]'
+  tty_lines | grep -A1 '^  Git repo with the files of' | tail -n 1 | grep -Eq '^  [^ ]'
   [ "$(tty_lines | tr -s ' \n' ' ' | grep -c 'https:// or ssh:// URL, git@host:path, or path')" -eq 1 ]
 }
 
@@ -1896,18 +1854,6 @@ long_config_home() {
   pre=${first%%source missing*} pre=${pre/✘/x}
   [[ $next =~ ^(\ +)[^\ ] ]]
   [ "${#BASH_REMATCH[1]}" -eq "${#pre}" ] || { echo "$output" >&2; return 1; }
-}
-
-@test "OUT-13 the cut hint comes before the error of a command that fails later" {
-  long_config_home
-  printf '[user]\n' >"$USER_CFG"
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  run "$SCRIPT" config validate --console tty
-  [ "$status" -eq 1 ]
-  [ "$(grep -Fc "$CUT_HINT" <<<"$output")" -eq 1 ]
-  [ "$(grep -Fn "$CUT_HINT" <<<"$output" | cut -d: -f1)" -lt \
-    "$(grep -n 'error: ' <<<"$output" | cut -d: -f1)" ]
 }
 
 @test "OUT-14 an error and its hint wrap on a terminal, inside one color" {

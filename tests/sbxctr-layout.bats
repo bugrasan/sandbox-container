@@ -1,9 +1,7 @@
 #!/usr/bin/env bats
-# Tests of sbxctr.sh version 8, layout v2: init, sources, MANIFEST, update,
-# resolution, workspaces, mounts, config show, test, doctor, help, and
-# completion. Rule IDs come from docs/spec-layout-v2.md (LY, RS, WS, MF, SY,
-# CM, HN), docs/spec-cli.md (V7), and docs/spec-toml-config.md (S13);
-# fetches use the local base repo of the fixture, no network
+# Tests of sbxctr.sh: init, workspaces, mounts, config validate, doctor, help,
+# completion, and hints. Rule IDs come from docs/spec-layout-v2.md (LY, WS,
+# CM, HN), docs/spec-cli.md (V7), and docs/spec-toml-config.md (S13); no network
 # shellcheck disable=SC2030,SC2031,SC2016,SC2153,SC2154
 
 bats_require_minimum_version 1.5.0
@@ -21,44 +19,17 @@ teardown() {
   teardown_fixture
 }
 
-BASE_FILES="acceptance.sh other.conf"
-# Top-level entries of a fetched sbx-base/ in LC_ALL=C order (entries output)
-BASE_ENTRIES="MANIFEST acceptance.sh images other.conf "
-
 # Fails unless folder $1 holds the LY-01 layout of a fresh project; $2 is
 # the name of a repo folder that must exist in mnt-workspaces/ (optional)
 assert_layout() {
   local d=$1
-  [ "$(entries "$d")" = ".hidden mnt-home mnt-workspaces sbx-base sbx-local sbxctr.toml " ] ||
+  [ "$(entries "$d")" = ".hidden mnt-home mnt-workspaces sbx-local sbxctr.toml " ] ||
     { echo "entries: $(entries "$d")" >&2; return 1; }
-  [ "$(cat "$d/.hidden")" = $'mnt-home\nsbx-base\nsbx-keep\nsbx-local' ]
+  [ "$(cat "$d/.hidden")" = $'mnt-home\nsbx-keep\nsbx-local' ]
   [ -d "$d/mnt-home" ]
   [ -d "$d/mnt-workspaces/worktrees" ]
   [ -z "${2-}" ] || [ -d "$d/mnt-workspaces/$2/.git" ]
   [ -d "$d/sbx-local" ]
-  [ "$(entries "$d/sbx-base")" = "$BASE_ENTRIES" ] ||
-    { echo "sbx-base: $(entries "$d/sbx-base")" >&2; return 1; }
-}
-
-# The four lines of the fetch hint block of HN-05 for project root $1
-fetch_hint() {
-  printf '%s\n' \
-    "hint: check base_repo and base_ref in $1/sbxctr.toml (or --base-repo and --base-ref of init), then run '$RUN_HINT update'" \
-    '  # a local checkout works as well:' \
-    '  # base_repo = "/path/to/sandbox-container"' \
-    '  # base_ref = "<branch>"'
-}
-
-# Fails unless stderr is the fetch error $1 (without PROG) followed by the
-# HN-05 hint block for root $2 (default $DEMO), exit 1
-assert_fetch_error() {
-  local want
-  want="sbxctr.sh: error: $1"$'\n'"$(fetch_hint "${2:-$DEMO}")"
-  [ "$status" -eq 1 ] || { echo "status $status: $stderr" >&2; return 1; }
-  [ "$stderr" = "$want" ] || {
-    printf 'stderr differs\nwant:\n%s\ngot:\n%s\n' "$want" "$stderr" >&2
-    return 1
-  }
 }
 
 # Stub $1 that prints $2 for --version and logs any other call
@@ -111,55 +82,15 @@ git_at_least() {
   [ "$(printf '%s\n%s\n' "$1" "$v" | sort -V | head -n 1)" = "$1" ]
 }
 
-# Sets [project] base_repo to $1 in the project file; the fixture's env
-# SBXCTR_BASE_REPO would beat it (S13.4), so it is unset
-set_base_repo() {
-  unset SBXCTR_BASE_REPO
-  set_key project base_repo "$1"
-}
-
-# Puts a git first on PATH that logs its arguments to $TMP/git.log, one
-# call per line, and runs $REAL_GIT
-log_git() {
-  mkdir -p "$TMP/loggit"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>%q\nexec %q "$@"\n' \
-    "$TMP/git.log" "$REAL_GIT" >"$TMP/loggit/git"
-  chmod +x "$TMP/loggit/git"
-  export PATH=$TMP/loggit:$PATH
-}
-
 # --- init (V7-14, AC1) ---
 
-@test "V7-14 AC1 LY-01 init --here with a local base_repo creates the layout" {
+@test "V7-14 AC1 LY-01 init --here creates the layout" {
   init_fixture
   mkdir -p "$TMP/w/proj"
   cd "$TMP/w/proj"
-  run --separate-stderr "$SCRIPT" init --here --repo "$REPO" --base-repo "$BASE_REPO" </dev/null
+  run --separate-stderr "$SCRIPT" init --here --repo "$REPO" </dev/null
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_layout "$TMP/w/proj" project
-  [ "$(manifest_value source "$TMP/w/proj/sbx-base")" = "$BASE_REPO" ]
-}
-
-@test "V7-14 AC1 SY-01 init with the default base_ref fetches tag v8" {
-  init_fixture
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  assert_layout "$PROJ" project
-  [ "$(manifest_value version "$PROJ/sbx-base")" = v8 ]
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
-  [ "$(manifest_value source "$PROJ/sbx-base")" = "$BASE_REPO" ]
-  [ "$(manifest_value commit "$PROJ/sbx-base")" = "$FIX_COMMIT" ]
-  local f
-  for f in $BASE_FILES; do
-    cmp "$PROJ/sbx-base/$f" "$FIXTURE/checkout/sbx-base/$f"
-  done
-}
-
-@test "LY-01 LY-02 SY-03 init fetches the repo folder images/ into sbx-base/images/" {
-  init_fixture
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  diff -r "$FIXTURE/checkout/images" "$PROJ/sbx-base/images"
 }
 
 @test "AC1 IM-02 IN-A1 a new project starts with the locked published images" {
@@ -172,8 +103,7 @@ log_git() {
   local img repo
   for img in agent proxy; do
     repo=ghcr.io/bugrasan/sbx-$img
-    [ "$(created_image $img)" = \
-      "$repo@$(stub_digest "$repo:$(head -n 1 "$PROJ/sbx-base/images/$img/VERSION")")" ] ||
+    [ "$(created_image $img)" = "$repo@$(stub_digest "$repo:2")" ] ||
       { echo "$img: $(created_image $img)" >&2; return 1; }
   done
 }
@@ -199,26 +129,6 @@ log_git() {
   [ -z "$output" ]
 }
 
-@test "V7-14 init --base-repo and --base-ref write both keys uncommented under [project]" {
-  init_fixture
-  run_init --name demo --repo "$REPO" --base-repo "$BASE_REPO" --base-ref dev
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  sed -n '/^\[project\]$/,/^\[agent\]$/p' "$PROJ/sbxctr.toml" >"$TMP/project"
-  file_has_line "$TMP/project" "base_repo = \"$BASE_REPO\""
-  file_has_line "$TMP/project" 'base_ref = "dev"'
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = dev ]
-}
-
-@test "V7-14 S13 init without --base-ref writes base_ref commented; O72 working_dir is the cloned repo" {
-  init_fixture
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ]
-  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
-  file_has_line "$PROJ/sbxctr.toml" 'working_dir = "/workspaces/project"'
-  run grep -E '^base_ref' "$PROJ/sbxctr.toml"
-  [ "$status" -eq 1 ]
-}
-
 @test "V7-14 AD-77 init --here: label lines, status lines, and one block of next steps" {
   local d=$TMP/w/proj n
   mkdir -p "$d"
@@ -237,8 +147,8 @@ log_git() {
   # one status line per step, in step order (V7-14)
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
     "sbx-local/ Created" ".hidden Created" \
-    "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" "sbx-base/ Fetching $BASE_REPO at v8"
-  output_has_status "sbx-base/ Fetched v8"
+    "mnt-workspaces/ Skipped no --repo" "sbxctr.toml Created" \
+    "sbx-local/IMAGES.lock Created"
   [ "${lines[2]}" = "mnt-home/ Created" ]
   file_has_line "$d/sbxctr.toml" '#working_dir = "/workspaces/<repo>"'
   output_has_line "Next steps:"
@@ -259,8 +169,7 @@ log_git() {
   assert_status_order "mnt-home/ Created" "mnt-workspaces/worktrees/ Created" \
     "sbx-local/ Created" ".hidden Created" \
     "mnt-workspaces/project/ Cloning $REPO" "mnt-workspaces/project/ Cloned $REPO" \
-    "sbxctr.toml Created" \
-    "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Fetched v8"
+    "sbxctr.toml Created" "sbx-local/IMAGES.lock Created"
   lacks_line_re '^ ?(✔|✘|!|-|…) '
 }
 
@@ -268,7 +177,7 @@ log_git() {
   command -v script >/dev/null || skip "script not installed"
   init_fixture
   local cmd
-  printf -v cmd 'cd %q && env -u NO_COLOR SBXCTR_BASE_REF=nope %q init --name demo --repo %q </dev/null 2>/dev/null' \
+  printf -v cmd 'cd %q && env -u NO_COLOR STUB_RESOLVE_ERR=nope %q init --name demo --repo %q </dev/null 2>/dev/null' \
     "$TMP" "$SCRIPT" "$REPO"
   run run_in_tty "$cmd"
   [ "$status" -eq 1 ]
@@ -277,39 +186,16 @@ log_git() {
   [[ $output != *"[ok]"* && $output != *"[fail]"* ]]
 }
 
-@test "V7-14 init without --here names the clone, the repo, and the ref in its working lines" {
+@test "V7-14 init without --here names the repo in its working lines" {
   init_fixture
   fake_git_version 2.56.1
-  run_init --name demo --repo "$REPO" --base-ref dev
+  run_init --name demo --repo "$REPO"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "Project folder: $PROJ" ]
   [ "${lines[1]}" = "Project name:   demo" ]
   [ "${lines[2]}" = "mnt-home/ Created" ]
   output_has_line "mnt-workspaces/project/ Cloning $REPO"
   output_has_status "mnt-workspaces/project/ Cloned $REPO"
-  output_has_line "sbx-base/ Fetching $BASE_REPO at dev"
-  output_has_status "sbx-base/ Fetched dev+${FIX_COMMIT:0:7}"
-}
-
-@test "V7-14 O58 init --here reports existing items and an sbx-base/ with MANIFEST as Exists" {
-  local d=$TMP/w/keep
-  mkdir -p "$d/mnt-home" "$d/mnt-workspaces/worktrees" "$d/sbx-local"
-  cp -a "$BASE" "$d/sbx-base"
-  chmod u+w "$d/sbx-base" "$d/sbx-base/MANIFEST"
-  printf '# kept\n' >>"$d/sbx-base/MANIFEST"
-  cd "$d"
-  log_git
-  run --separate-stderr "$SCRIPT" init --here </dev/null
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "mnt-home/ Exists"
-  output_has_status "mnt-workspaces/worktrees/ Exists"
-  output_has_status "sbx-local/ Exists"
-  output_has_status "sbx-base/ Exists v8"
-  output_has_status ".hidden Created"
-  [[ $output != *Fetching* ]]
-  file_has_line "$d/sbx-base/MANIFEST" '# kept'
-  run grep -E '(^| )(ls-remote|fetch)( |$)' "$TMP/git.log"
-  [ -z "$output" ]
 }
 
 @test "V7-14 init --here: an item that is not a folder dies before any change" {
@@ -324,635 +210,6 @@ log_git() {
       { echo "item: $item" >&2; return 1; }
     [ ! -e "$d/sbxctr.toml" ]
     [ ! -e "$d/.hidden" ]
-  done
-}
-
-@test "V7-14 SY-02 init --base-repo with an invalid value is a usage error" {
-  local d=$TMP/w/proj v
-  mkdir -p "$d"
-  cd "$d"
-  for v in http://example.com/x.git git://example.com/x.git file:///srv/x.git \
-    relative/path/x ./x sbx 'a b/c'; do
-    run --separate-stderr "$SCRIPT" init --here --base-repo "$v" </dev/null
-    assert_usage_error "init: --base-repo '$v' is invalid" init '' \
-      'use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path' ||
-      { echo "value: $v" >&2; return 1; }
-    [ "$(entries "$d")" = "" ]
-  done
-}
-
-@test "V7-14 SY-01 init --base-ref with a partial hash is a usage error" {
-  local d=$TMP/w/proj
-  mkdir -p "$d"
-  cd "$d"
-  run --separate-stderr "$SCRIPT" init --here --base-ref 8539a63 </dev/null
-  assert_usage_error "init: --base-ref '8539a63' looks like a partial commit hash" init '' \
-    'use the full 40-character hash'
-  [ "$(entries "$d")" = "" ]
-}
-
-@test "V7-14 SY-05 HN-05 init: a failing fetch prints its Error line, creates the rest, exits 1" {
-  init_fixture
-  run_init --name demo --repo "$REPO" --base-ref v99
-  [ "$status" -eq 1 ]
-  output_has_status "sbx-base/ Error ref 'v99' not found in $BASE_REPO"
-  lacks_line_re 'error: ' "$stderr"
-  fetch_hint "$PROJ" >"$TMP/hint"
-  grep -Fxq -f "$TMP/hint" <<<"$stderr"
-  [ "$(entries "$PROJ")" = ".hidden mnt-home mnt-workspaces sbx-local sbxctr.toml " ]
-  [ -d "$PROJ/mnt-workspaces/project/.git" ]
-}
-
-@test "V7-14 HN-03 after a failed fetch the next steps start with the fetch hint as comment and command" {
-  init_fixture
-  run_init --name demo --repo "$REPO" --base-ref v99
-  [ "$status" -eq 1 ]
-  local n
-  n=$(grep -nx 'Next steps:' <<<"$output" | cut -d: -f1)
-  [ -n "$n" ] || { echo "$output" >&2; return 1; }
-  # bats leaves the blank line before the title out of the lines array
-  [ "$(sed -n "$((n + 1)),$((n + 3))p" <<<"$output")" = "  cd $PROJ
-  # fix base_repo or base_ref in sbxctr.toml, then:
-  $RUN_HINT update" ] || { echo "$output" >&2; return 1; }
-}
-
-@test "V7-14 init --here: an sbx-base/ without MANIFEST dies before any change" {
-  local d=$TMP/w/proj
-  mkdir -p "$d/sbx-base"
-  printf 'mine\n' >"$d/sbx-base/notes.txt"
-  cd "$d"
-  run --separate-stderr "$SCRIPT" init --here </dev/null
-  assert_runtime_error "$d/sbx-base exists without MANIFEST" '' "move it away first"
-  [ "$(entries "$d")" = "sbx-base " ]
-  [ "$(cat "$d/sbx-base/notes.txt")" = mine ]
-}
-
-@test "V7-14 init inside another project ignores its base_repo and base_ref" {
-  init_fixture
-  unset SBXCTR_BASE_REPO
-  set_user_key project base_repo "$BASE_REPO"
-  set_key project base_repo /nonexistent/base.git
-  set_key project base_ref v99
-  cd "$WS/demo"
-  run --separate-stderr "$SCRIPT" init --name demo --repo "$REPO" </dev/null
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_line "sbx-base/ Fetching $BASE_REPO at v8"
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = v8 ]
-  file_has_line "$PROJ/sbxctr.toml" '#base_ref = "v8"'
-}
-
-@test "V7-14 S13 init reads base_repo and base_ref from [project] of the user file" {
-  init_fixture
-  unset SBXCTR_BASE_REPO
-  set_user_key project base_repo "$BASE_REPO"
-  set_user_key project base_ref dev
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value ref "$PROJ/sbx-base")" = dev ]
-  [ "$(manifest_value source "$PROJ/sbx-base")" = "$BASE_REPO" ]
-}
-
-# --- MANIFEST and sources (MF, SY) ---
-
-@test "MF-01 MF-04 the MANIFEST of a fetched base has all records in order" {
-  init_fixture
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ]
-  local f m=$PROJ/sbx-base/MANIFEST
-  {
-    printf 'format\t1\nversion\tv8\nsource\t%s\nref\tv8\ncommit\t%s\n' \
-      "$BASE_REPO" "$FIX_COMMIT"
-    while IFS= read -r f; do
-      printf 'file\t%s\t%s\n' "$(sha_of "$PROJ/sbx-base/$f")" "$f"
-    done < <( (cd "$PROJ/sbx-base" && find . -type f ! -name MANIFEST -printf '%P\n') |
-      LC_ALL=C sort)
-  } >"$TMP/want"
-  grep -v -e '^#' -e '^$' "$m" | assert_file_is "$TMP/want"
-  grep -q $'^file\t[0-9a-f]\\{64\\}\timages/agent/Dockerfile$' "$m"
-}
-
-@test "LY-06 a fetched base has files 0444 and the folder 0555" {
-  init_fixture
-  run_init --name demo --repo "$REPO"
-  [ "$status" -eq 0 ]
-  [ "$(stat -c %a "$PROJ/sbx-base")" = 555 ]
-  run find "$PROJ/sbx-base" -type f ! -perm 0444
-  [ -z "$output" ]
-}
-
-@test "SY-03 MF-03 a tag ref fetches the tag and records version, ref, and commit" {
-  release_v9_base
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = v9 ]
-  [ "$(manifest_value ref)" = v9 ]
-  [ "$(manifest_value source)" = "$BASE_REPO" ]
-  [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(tail -n 1 "$BASE/other.conf")" = '# v9' ]
-}
-
-@test "SY-03 an annotated tag is peeled to its commit" {
-  set_key project base_ref v8
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value commit)" = "$FIX_COMMIT" ]
-}
-
-@test "SY-03 MF-03 a branch ref gives <branch>+<short> and keeps the branch as ref" {
-  base_change dev 'printf "# dev\n" >>sbx-base/other.conf'
-  set_key project base_ref dev
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = "dev+${NEW_SHA:0:7}" ]
-  [ "$(manifest_value ref)" = dev ]
-  [ "$(manifest_value commit)" = "$NEW_SHA" ]
-}
-
-@test "SY-03 CM-05 update follows a branch to its new head" {
-  base_change dev 'printf "# one\n" >>sbx-base/other.conf'
-  set_key project base_ref dev
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  local first=$NEW_SHA
-  base_change dev 'printf "# two\n" >>sbx-base/other.conf'
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Updated dev+${first:0:7} -> dev+${NEW_SHA:0:7}"
-  [ "$(manifest_value commit)" = "$NEW_SHA" ]
-}
-
-@test "SY-03 a branch wins over a tag of the same name" {
-  base_change main 'printf "# tag\n" >>sbx-base/other.conf'
-  base_tag both
-  base_change both 'printf "# branch\n" >>sbx-base/other.conf'
-  set_key project base_ref both
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(tail -n 1 "$BASE/other.conf")" = '# branch' ]
-}
-
-@test "SY-03 MF-03 a full commit hash gives <short> and keeps the hash as ref" {
-  base_change main 'printf "# one\n" >>sbx-base/other.conf'
-  local first=$NEW_SHA
-  base_change main 'printf "# two\n" >>sbx-base/other.conf'
-  # first is no longer the tip of any ref: SY-03 step 2 fetches it anyway
-  set_key project base_ref "$first"
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = "${first:0:7}" ]
-  [ "$(manifest_value ref)" = "$first" ]
-  [ "$(manifest_value commit)" = "$first" ]
-  [ "$(tail -n 1 "$BASE/other.conf")" = '# one' ]
-}
-
-@test "SY-01 SY-03 a full ref such as refs/heads/dev fetches that ref" {
-  base_change dev 'printf "# dev\n" >>sbx-base/other.conf'
-  set_key project base_ref refs/heads/dev
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value commit)" = "$NEW_SHA" ]
-  [ "$(manifest_value ref)" = refs/heads/dev ]
-}
-
-@test "SY-03 a server that refuses the commit gets a fetch of the full ref by name" {
-  local w=$TMP/base-work pr next real
-  real=$(command -v git)
-  # the commit of refs/pull/1/head is on no branch or tag
-  base_change pr 'printf "# pr\n" >>sbx-base/other.conf'
-  pr=$NEW_SHA
-  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m next
-  next=$(git -C "$w" rev-parse HEAD)
-  git -C "$w" push -q origin HEAD:refs/tmp/next
-  git -C "$BASE_REPO" update-ref refs/pull/1/head "$pr"
-  git -C "$BASE_REPO" update-ref -d refs/heads/pr
-  git -C "$BASE_REPO" update-ref -d refs/tmp/next
-  git -C "$BASE_REPO" config uploadpack.allowReachableSHA1InWant false
-  git -C "$BASE_REPO" config uploadpack.allowAnySHA1InWant false
-  # A push to the pull request between ls-remote and the fetch: the listed
-  # commit is no tip any more, which protocol v0 refuses to send by hash
-  mkdir -p "$TMP/racegit"
-  printf '#!/usr/bin/env bash\ncase " $* " in\n*" ls-remote "*) %q "$@"; rc=$?; [ -e %q ] || { %q -C %q update-ref refs/pull/1/head %q; : >%q; }; exit $rc ;;\n*" fetch "*) %q "$@"; rc=$?; echo "fetch $rc" >>%q; exit $rc ;;\nesac\nexec %q "$@"\n' \
-    "$real" "$TMP/moved" "$real" "$BASE_REPO" "$next" "$TMP/moved" \
-    "$real" "$TMP/fetches" "$real" >"$TMP/racegit/git"
-  chmod +x "$TMP/racegit/git"
-  set_key project base_ref refs/pull/1/head
-  PATH=$TMP/racegit:$PATH GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version \
-    GIT_CONFIG_VALUE_0=0 sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; cat "$TMP/fetches" >&2; return 1; }
-  [ -e "$TMP/moved" ]
-  # the fetch by hash was refused; the fallback fetch found the commit
-  [ "$(head -n 1 "$TMP/fetches")" != "fetch 0" ] || { cat "$TMP/fetches" >&2; return 1; }
-  [ "$(manifest_value commit)" = "$pr" ]
-  [ "$(manifest_value ref)" = refs/pull/1/head ]
-  [ "$(tail -n 1 "$BASE/other.conf")" = '# pr' ]
-}
-
-@test "SY-01 a partial commit hash is refused" {
-  set_key project base_ref 8539a63
-  tree_sum "$DEMO" >"$TMP/before"
-  sbx update --base --yes
-  assert_error_hint "base_ref '8539a63' looks like a partial commit hash" \
-    "use the full 40-character hash"
-  tree_sum "$DEMO" | diff "$TMP/before" -
-}
-
-@test "SY-03 HN-05 a ref that ls-remote does not list dies with the fetch hint" {
-  set_key project base_ref nope
-  tree_sum "$DEMO" >"$TMP/before"
-  sbx update --base --yes
-  assert_fetch_error "ref 'nope' not found in $BASE_REPO"
-  tree_sum "$DEMO" | diff "$TMP/before" -
-}
-
-@test "SY-05 a full hash that the repo lacks dies with cannot fetch" {
-  local sha
-  sha=$(fake_sha missing)
-  set_key project base_ref "$sha"
-  sbx update --base --yes
-  [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ error:\ cannot\ fetch\ $sha\ from\ $(re_escape "$BASE_REPO"):\ .+$ ]] ||
-    { echo "$stderr" >&2; return 1; }
-}
-
-@test "SY-05 HN-05 a failed ls-remote dies with cannot fetch, the first Git error line, and the hint" {
-  set_base_repo "$TMP/nothing.git"
-  sbx update --base --yes
-  [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} =~ ^sbxctr\.sh:\ error:\ cannot\ fetch\ v8\ from\ $(re_escape "$TMP/nothing.git"):\ [^$'\n']+$ ]] ||
-    { echo "$stderr" >&2; return 1; }
-  fetch_hint "$DEMO" | diff - <(tail -n +2 <<<"$stderr")
-}
-
-@test "SY-05 the default base_ref of a version without a tag is not found" {
-  private_base_repo
-  git -C "$BASE_REPO" tag -d v8 >/dev/null
-  sbx update --base --yes
-  assert_fetch_error "ref 'v8' not found in $BASE_REPO"
-}
-
-@test "SY-02 a shorthand <owner>/<name> expands to a GitHub https URL" {
-  set_base_repo acme/sbx
-  sbx update --base --yes
-  [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v8 from https://github.com/acme/sbx.git: "* ]] ||
-    { echo "$stderr" >&2; return 1; }
-}
-
-@test "SY-02 an https:// URL, an ssh:// URL, and git@host:path are used as they are" {
-  local v
-  for v in https://example.com/a/b.git ssh://git@example.com/a/b.git git@example.com:a/b.git; do
-    set_base_repo "$v"
-    sbx update --base --yes
-    [ "$status" -eq 1 ]
-    [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: cannot fetch v8 from $v: "* ]] ||
-      { echo "$v: $stderr" >&2; return 1; }
-  done
-}
-
-@test "SY-02 a path that starts with ~/ is expanded" {
-  cp -a "$BASE_REPO" "$HOME/base.git"
-  set_base_repo '~/base.git'
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value source)" = "$HOME/base.git" ]
-}
-
-@test "SY-02 an invalid base_repo dies with the list of forms" {
-  local v
-  for v in http://example.com/x.git git://example.com/x.git "file://$BASE_REPO" \
-    relative/path/x sbx; do
-    set_base_repo "$v"
-    sbx update --base --yes
-    assert_error_hint "base_repo '$v' is invalid" \
-      "use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path" ||
-      { echo "value: $v" >&2; return 1; }
-  done
-}
-
-@test "SY-02 AD-75 a local base_repo the agent can write is refused" {
-  local p
-  mkdir -p "$DEMO/mnt-home/sub"
-  cp -a "$BASE_REPO" "$WS/sbx.git"
-  cp -a "$BASE_REPO" "$DEMO/mnt-home/sub/sbx.git"
-  for p in "$WS/sbx.git" "$DEMO/mnt-home/sub/sbx.git" "$WS" "$DEMO"; do
-    set_base_repo "$p"
-    tree_sum "$BASE" >"$TMP/before"
-    sbx update --base --yes
-    assert_error_hint "base_repo $p is writable by the agent" \
-      "use a checkout outside mnt-workspaces/ and mnt-home/" ||
-      { echo "path: $p" >&2; return 1; }
-    tree_sum "$BASE" | diff "$TMP/before" -
-  done
-}
-
-@test "SY-02 AD-75 a base_repo that the agent of another project can write is refused" {
-  local other=$TMP/other dir
-  for dir in mnt-workspaces mnt-home; do
-    mkdir -p "$other/$dir"
-    touch "$other/sbxctr.toml"
-    git clone -q "$BASE_REPO" "$other/$dir/sbx"
-    export SBXCTR_BASE_REPO=$other/$dir/sbx
-    sbx update --base --yes
-    assert_error_hint "base_repo $SBXCTR_BASE_REPO is writable by the agent" \
-      'use a checkout outside mnt-workspaces/ and mnt-home/'
-  done
-  # a link of the agent, which leads outside now
-  ln -s "$BASE_REPO" "$other/mnt-home/link"
-  export SBXCTR_BASE_REPO=$other/mnt-home/link
-  sbx update --base --yes
-  assert_error_hint "base_repo $SBXCTR_BASE_REPO is writable by the agent" \
-    'use a checkout outside mnt-workspaces/ and mnt-home/'
-  # a worktree outside, whose Git folder is in there
-  git -C "$other/mnt-home/sbx" worktree add -q "$TMP/tree" HEAD
-  export SBXCTR_BASE_REPO=$TMP/tree
-  sbx update --base --yes
-  assert_error_hint "base_repo $TMP/tree is writable by the agent" \
-    'use a checkout outside mnt-workspaces/ and mnt-home/'
-}
-
-@test "SY-02 AD-75 the agent-writable check compares after realpath" {
-  cp -a "$BASE_REPO" "$WS/sbx.git"
-  ln -s "$WS" "$TMP/ws-link"
-  set_base_repo "$TMP/ws-link/sbx.git"
-  sbx update --base --yes
-  [ "$status" -eq 1 ]
-  [[ ${stderr%%$'\n'*} == "sbxctr.sh: error: base_repo "*" is writable by the agent" ]] ||
-    { echo "$stderr" >&2; return 1; }
-}
-
-# A work tree clone of the base repo in $WS/main with branch mybr; the
-# agent can move its refs
-agent_main_repo() {
-  git clone -q "$BASE_REPO" "$WS/main"
-  git -C "$WS/main" branch -q mybr
-}
-
-# Fails unless update refused base_repo $1 as agent-writable (SY-02) and
-# left sbx-base/ as it was (tree sum in $TMP/before)
-refused_writable() {
-  assert_error_hint "base_repo $1 is writable by the agent" \
-    "use a checkout outside mnt-workspaces/ and mnt-home/" || return 1
-  tree_sum "$BASE" | diff "$TMP/before" -
-}
-
-@test "SY-02 AD-75 a worktree whose Git folders are in mnt-workspaces/ is refused" {
-  agent_main_repo
-  git -C "$WS/main" worktree add -q "$TMP/sbx-wt" mybr
-  set_base_repo "$TMP/sbx-wt"
-  set_key project base_ref mybr
-  tree_sum "$BASE" >"$TMP/before"
-  sbx update --base --yes
-  refused_writable "$TMP/sbx-wt"
-}
-
-@test "SY-02 AD-75 a gitdir outside whose commondir is in mnt-workspaces/ is refused" {
-  agent_main_repo
-  mkdir -p "$TMP/gd" "$TMP/wt2"
-  printf 'ref: refs/heads/mybr\n' >"$TMP/gd/HEAD"
-  printf '%s\n' "$WS/main/.git" >"$TMP/gd/commondir"
-  printf 'gitdir: %s\n' "$TMP/gd" >"$TMP/wt2/.git"
-  set_base_repo "$TMP/wt2"
-  tree_sum "$BASE" >"$TMP/before"
-  sbx update --base --yes
-  refused_writable "$TMP/wt2"
-}
-
-@test "SY-02 AD-75 a .git symlink into mnt-workspaces/ is refused" {
-  agent_main_repo
-  mkdir -p "$TMP/sym-repo"
-  ln -s "$WS/main/.git" "$TMP/sym-repo/.git"
-  set_base_repo "$TMP/sym-repo"
-  tree_sum "$BASE" >"$TMP/before"
-  sbx update --base --yes
-  refused_writable "$TMP/sym-repo"
-}
-
-@test "SY-02 AD-75 a relative gitdir resolves against the repo folder" {
-  agent_main_repo
-  git -C "$WS/main" worktree add -q "$TMP/a/b/rel-wt" mybr
-  # from the folder the command runs in ($DEMO), the path leads elsewhere
-  printf 'gitdir: %s\n' "$(realpath --relative-to="$TMP/a/b/rel-wt" \
-    "$WS/main/.git/worktrees/rel-wt")" >"$TMP/a/b/rel-wt/.git"
-  set_base_repo "$TMP/a/b/rel-wt"
-  set_key project base_ref mybr
-  tree_sum "$BASE" >"$TMP/before"
-  sbx update --base --yes
-  refused_writable "$TMP/a/b/rel-wt"
-}
-
-@test "SY-02 a worktree of a repo outside the project is accepted" {
-  git clone -q "$BASE_REPO" "$TMP/outside"
-  git -C "$TMP/outside" worktree add -q -b mybr "$TMP/outside-wt"
-  set_base_repo "$TMP/outside-wt"
-  set_key project base_ref mybr
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value ref)" = mybr ]
-  [ "$(manifest_value commit)" = "$FIX_COMMIT" ]
-}
-
-@test "S13 SY-01 env SBXCTR_BASE_REF beats the project file" {
-  set_key project base_ref nope
-  SBXCTR_BASE_REF=v8 sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Up to date v8"
-}
-
-@test "S13 SY-01 env SBXCTR_BASE_REPO beats the project file" {
-  set_key project base_repo /nonexistent/base.git
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-}
-
-@test "SY-03 the fetch takes only regular files directly in the repo folder sbx-base/" {
-  base_change main 'mkdir -p sbx-base/sub && printf "x\n" >sbx-base/sub/deep.conf && printf "x\n" >top.txt'
-  base_tag v9
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
-  run manifest_files
-  [[ $output != *deep.conf* && $output != *top.txt* ]]
-}
-
-@test "SY-03 every host Git call of a fetch disables core.fsmonitor" {
-  release_v9_base
-  set_key project base_ref v9
-  log_git
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  grep -E '(^| )(ls-remote|fetch)( |$)' "$TMP/git.log" >"$TMP/fetch.log"
-  [ -s "$TMP/fetch.log" ] || { cat "$TMP/git.log" >&2; return 1; }
-  run grep -v -e '-c core.fsmonitor=false' "$TMP/fetch.log"
-  [ -z "$output" ]
-}
-
-@test "SY-03 AD-75 the fetch runs no command configured in a source work tree" {
-  local ck=$TMP/ck
-  git clone -q "$BASE_REPO" "$ck"
-  git -C "$ck" tag v9 "$FIX_COMMIT"
-  printf '#!/bin/sh\ntouch %q\n' "$TMP/fsmonitor-ran" >"$TMP/fsmon"
-  chmod +x "$TMP/fsmon"
-  git -C "$ck" config core.fsmonitor "$TMP/fsmon"
-  set_base_repo "$ck"
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ ! -e "$TMP/fsmonitor-ran" ]
-  [ "$(manifest_value source)" = "$ck" ]
-}
-
-@test "MF-05 AD-73 a commit without base files fails the fetch and keeps sbx-base/" {
-  base_change empty 'git rm -q -r sbx-base'
-  set_key project base_ref empty
-  tree_sum "$DEMO" >"$TMP/before"
-  sbx update --base --yes
-  assert_runtime_error "base snapshot check failed: no base files in $BASE_REPO at empty"
-  tree_sum "$DEMO" | diff "$TMP/before" -
-}
-
-@test "MF-02 the project MANIFEST with a higher format is refused" {
-  base_unlock
-  sed -i 's/^format\t1$/format\t2/' "$BASE/MANIFEST"
-  base_lock
-  sbx up
-  assert_error_hint "sbx-base/MANIFEST has format 2; this sbxctr.sh supports 1" \
-    "install a newer sbxctr.sh"
-}
-
-@test "MF-01 unknown record names in MANIFEST are ignored" {
-  base_unlock
-  printf 'future\tvalue\n' >>"$BASE/MANIFEST"
-  base_lock
-  sbx config validate
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [[ $stderr != *MANIFEST* ]]
-}
-
-@test "MF-01 a record other than file that appears twice is an error" {
-  base_unlock
-  printf 'ref\tother\n' >>"$BASE/MANIFEST"
-  base_lock
-  sbx config validate
-  [ "$status" -eq 1 ]
-  # OUT-08: the MANIFEST problem is a status line on stdout
-  [[ $output == *MANIFEST* ]]
-}
-
-@test "CM-02 HN-03 a project command needs sbx-base/" {
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  sbx ps
-  assert_error_hint "$DEMO/sbx-base missing" "run '$RUN_HINT update --base'"
-  no_change
-}
-
-@test "CM-02 HN-03 a project command needs sbx-base/MANIFEST" {
-  remove_base MANIFEST
-  sbx ps
-  assert_error_hint "$DEMO/sbx-base/MANIFEST missing" "run '$RUN_HINT update --base'"
-  no_change
-}
-
-# --- version check (MF-06, AD-81) ---
-
-# The source record of the default base repo (SY-02)
-readonly DEFAULT_SOURCE=https://github.com/bugrasan/sandbox-container.git
-
-@test "MF-06 up warns about an older and a newer release tag before any change" {
-  rewrite_manifest v6 "$DEFAULT_SOURCE"
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update --base'"
-  rewrite_manifest v10 "$DEFAULT_SOURCE"
-  : >"$STUB_LOG"
-  sbx down
-  STUB_FAIL=create sbx up
-  [ "$status" -eq 1 ]
-  [ "$(head -n 2 <<<"$stderr")" = "sbxctr.sh: warning: sbx-base/ v10 is newer than sbxctr 8
-hint: install a newer sbxctr" ] ||
-    { echo "$stderr" >&2; return 1; }
-}
-
-@test "MF-06 with another base_ref the text names the ref to set" {
-  rewrite_manifest v6 "$DEFAULT_SOURCE"
-  set_key project base_ref v6
-  sbx up
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  warned "sbx-base/ v6 is older than sbxctr 8" \
-    "set base_ref = \"v8\" or remove it, then run '$RUN_HINT update --base'"
-  set_key project base_ref v8
-  sbx up
-  warned "sbx-base/ v6 is older than sbxctr 8" "run '$RUN_HINT update --base'"
-}
-
-@test "MF-06 AD-94 semantic versions compare part by part, also with the tags until v8" {
-  set_version 10.2.0
-  local v
-  for v in v8 10.1.9; do
-    rewrite_manifest "$v" "$DEFAULT_SOURCE"
-    set_key project base_ref "$v"
-    sbx up
-    [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-    warned "sbx-base/ $v is older than sbxctr 10.2.0" \
-      "set base_ref = \"10.2.0\" or remove it, then run '$RUN_HINT update --base'"
-  done
-  rewrite_manifest 10.10.0 "$DEFAULT_SOURCE"
-  sbx up
-  warned "sbx-base/ 10.10.0 is newer than sbxctr 10.2.0" 'install a newer sbxctr'
-  for v in 10.2.0 v10.1.0 10.1.0-rc1; do
-    rewrite_manifest "$v" "$DEFAULT_SOURCE"
-    sbx up
-    lacks_line_re 'than sbxctr' "$stderr" || return 1
-  done
-}
-
-@test "MF-06 config validate prints an Outdated warning line and exits 0" {
-  rewrite_manifest v6 "$DEFAULT_SOURCE"
-  sbx config validate
-  [ "$status" -eq 0 ] || { echo "$output$stderr" >&2; return 1; }
-  output_has_status "sbx-base/ Outdated v6 is older than sbxctr 8" \
-    "run '$RUN_HINT update --base'"
-  output_has_status "local files OK 0 mounts"
-  [ -z "$stderr" ]
-  sbx config validate --console tty
-  grep -Eq '^ ! sbx-base/ +Outdated +v6 is older' <<<"$output" || { echo "$output" >&2; return 1; }
-}
-
-@test "MF-06 no warning for the same version, a branch, a commit, or another repo" {
-  local v
-  for v in v8 main+1234abc 1234abc v6-rc1; do
-    rewrite_manifest "$v" "$DEFAULT_SOURCE"
-    sbx config validate
-    lacks_line_re Outdated || return 1
-    sbx up
-    lacks_line_re 'than sbxctr' "$stderr" || return 1
-  done
-  rewrite_manifest v6 https://github.com/me/fork.git
-  sbx config validate
-  lacks_line_re Outdated
-  sbx up
-  lacks_line_re 'than sbxctr' "$stderr"
-}
-
-@test "MF-06 BUG-18 a tagged build of sbxctr compares no version in up and config validate" {
-  local v
-  for v in 9-my_tag 8-rc1; do
-    set_version "$v"
-    rewrite_manifest v6 "$DEFAULT_SOURCE"
-    sbx up
-    [ "$status" -eq 0 ] || { echo "$v: $stderr" >&2; return 1; }
-    [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
-    sbx config validate
-    [ "$status" -eq 0 ] || { echo "$v: $output$stderr" >&2; return 1; }
-    [ -z "$stderr" ] || { echo "$v: $stderr" >&2; return 1; }
-    lacks_line_re Outdated || return 1
   done
 }
 
@@ -1042,93 +299,6 @@ no_container_action() {
 }
 
 # --- update (CM-05) ---
-
-@test "CM-05 update with the same commit and files is up to date" {
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # OUT-03: the fetch is a slow step; OUT-10 CM-05: the up-to-date line
-  assert_status_order "sbx-base/ Fetching $BASE_REPO at v8" "sbx-base/ Up to date v8"
-  [[ $output != *"is up to date"* ]]
-  no_prog_prefix
-  [ "$(manifest_value version)" = v8 ]
-}
-
-@test "CM-05 update lists changed, added, and removed base files" {
-  base_change main 'printf "# v9\n" >>sbx-base/other.conf; git rm -q sbx-base/acceptance.sh; printf "x\n" >sbx-base/extra.conf'
-  base_tag v9
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  # OUT-10 CM-05: the Outdated line, then one Changed line per changed file;
-  # the Updated line comes after the swap
-  assert_status_order "sbx-base/ Outdated v8 -> v9" "other.conf Changed" "sbx-base/ Updated v8 -> v9"
-  [[ $output != *"updated sbx-base"* ]]
-  grep -Eq '^acceptance\.sh Changed( |$)' <<<"$output" || { echo "$output" >&2; return 1; }
-  grep -Eq '^extra\.conf Changed( |$)' <<<"$output"
-  output_has_line "other.conf Changed"
-  [[ $output != *"changed:"* ]]
-  lacks_line_re '^  (acceptance\.sh|extra\.conf|other\.conf)'
-  [ "$(manifest_value version)" = v9 ]
-  [ -f "$BASE/extra.conf" ]
-  [ ! -e "$BASE/acceptance.sh" ]
-}
-
-@test "CM-05 MF-01 a change below images/ updates the MANIFEST record" {
-  base_change main 'printf "# v9\n" >>images/agent/Dockerfile'
-  base_tag v9
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(tail -n 1 "$BASE/images/agent/Dockerfile")" = '# v9' ]
-  grep -q $'^file\t'"$(sha_of "$BASE/images/agent/Dockerfile")"$'\timages/agent/Dockerfile$' "$BASE/MANIFEST"
-}
-
-@test "CM-05 OUT-10 update --dry-run prefixes every status line with DRY-RUN MODE and writes nothing" {
-  release_v9_base
-  set_key project base_ref v9
-  tree_sum "$DEMO" >"$TMP/before"
-  sbx update --dry-run
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "DRY-RUN MODE - sbx-base/ Outdated v8 -> v9"
-  output_has_line "DRY-RUN MODE - other.conf Changed"
-  # no status line without the prefix, and no old words
-  lacks_line_re '^(DRY-RUN MODE - )?sbx-base/ (Updated|Fetched|Up to date)|^(sbx-base/ Outdated|other\.conf Changed)'
-  [[ $output != *"would update"* && $output != *"changed:"* ]]
-  tree_sum "$DEMO" | diff "$TMP/before" -
-}
-
-@test "CM-05 OUT-10 update --dry-run of a missing sbx-base/ prints a DRY-RUN MODE Missing line" {
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  sbx update --dry-run
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  output_has_status "DRY-RUN MODE - sbx-base/ Missing -> v8"
-  [[ $output != *"would fetch"* ]]
-  [ ! -e "$BASE" ]
-}
-
-@test "CM-05 CM-02 update fetches sbx-base/ when it is missing" {
-  chmod -R u+w "$BASE"
-  rm -rf "$BASE"
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(manifest_value version)" = v8 ]
-  [ "$(entries "$BASE")" = "$BASE_ENTRIES" ]
-  # OUT-10 CM-05: without an old base the status line is Fetched
-  output_has_status "sbx-base/ Fetched v8"
-  [[ $output != *"fetched sbx-base"* ]]
-}
-
-@test "LY-06 SY-06 update leaves the new base read-only and no temp folder" {
-  release_v9_base
-  set_key project base_ref v9
-  sbx update --base --yes
-  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
-  [ "$(stat -c %a "$BASE")" = 555 ]
-  run find "$BASE" -type f ! -perm 0444
-  [ -z "$output" ]
-  [ "$(entries "$DEMO")" = ".hidden mnt-home mnt-workspaces sbx-base sbx-local sbxctr.toml " ]
-}
 
 # --- resolution (RS) ---
 
@@ -1650,121 +820,27 @@ podman exec demo.agent git -C /workspaces/.github config worktree.useRelativePat
   output_has_status "local files OK 0 mounts"
 }
 
-@test "CM-09 BUG-17 an edited base file is an error whose fix keeps the edits" {
-  edit_base other.conf '# edited'
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/other.conf was edited (hash differs from MANIFEST)" \
-    "copy the file away, and run '$RUN_HINT update --base'"
-}
-
-@test "CM-09 a missing base file is an error" {
-  remove_base acceptance.sh
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/acceptance.sh missing" "run '$RUN_HINT update --base'"
-}
-
-@test "CM-09 BUG-17 a base file without a record in MANIFEST is an error whose fix keeps it" {
-  base_unlock
-  printf 'x\n' >"$BASE/extra.conf"
-  base_lock
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/extra.conf is not in MANIFEST" \
-    "move it away; '$RUN_HINT update' would remove it"
-}
-
-@test "CM-09 MF-02 a MANIFEST with a higher format is an error" {
-  base_unlock
-  sed -i 's/^format\t1$/format\t3/' "$BASE/MANIFEST"
-  base_lock
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/MANIFEST has format 3; this sbxctr.sh supports 1" \
-    "install a newer sbxctr.sh"
-}
-
-@test "CM-09 O99 a MANIFEST that is not valid names update as the fix, also as the hint" {
-  base_unlock
-  printf 'file\tnohash\tx.conf\n' >>"$BASE/MANIFEST"
-  base_lock
-  local e="sbx-base/MANIFEST has an invalid file record: file"$'\t'"nohash"$'\t'"x.conf"
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "$e" "run '$RUN_HINT update --base'"
-  sbx up
-  assert_error_hint "$e" "run '$RUN_HINT update --base'"
-}
-
-@test "CM-09 MF-01 BUG-17 an edited file below sbx-base/images/ is an error whose fix keeps the edits" {
-  edit_base images/agent/Dockerfile '# edited'
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/Dockerfile was edited (hash differs from MANIFEST)" \
-    "copy the file away, and run '$RUN_HINT update --base'"
-}
-
-@test "CM-09 MF-01 BUG-17 a file below sbx-base/images/ without a record is an error whose fix keeps it" {
-  base_unlock
-  printf 'x\n' >"$BASE/images/agent/extra.sh"
-  base_lock
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error "sbx-base/images/agent/extra.sh is not in MANIFEST" \
-    "move it away; '$RUN_HINT update' would remove it"
-}
-
-@test "CM-09 SY-01 SY-02 WS-02 IM-03 invalid keys are errors" {
-  unset SBXCTR_BASE_REPO
-  set_key project base_repo http://example.com/x.git
-  set_key project base_ref abc1234
+@test "CM-09 WS-02 IM-03 invalid keys are errors" {
   set_key agent working_dir Bad
   set_key proxy pull_policy sometimes
   sbx config validate
   [ "$status" -eq 1 ]
-  local l
-  for l in "base_repo 'http://example.com/x.git' is invalid" \
-    "base_ref 'abc1234' looks like a partial commit hash" \
-    "[agent] working_dir 'Bad' is invalid" \
-    "[proxy] pull_policy 'sometimes' is invalid"; do
-    output_has_error_start "$l" || return 1
-  done
-}
-
-@test "CM-09 AD-75 a local base_repo inside mnt-workspaces/ is an error" {
-  unset SBXCTR_BASE_REPO
-  cp -a "$BASE_REPO" "$WS/sbx.git"
-  set_key project base_repo "$WS/sbx.git"
-  sbx config validate
-  [ "$status" -eq 1 ]
-  output_has_error_start "base_repo $WS/sbx.git is writable by the agent"
+  output_has_error_start "[agent] working_dir 'Bad' is invalid"
+  output_has_error_start "[proxy] pull_policy 'sometimes' is invalid"
 }
 
 @test "CM-09 errors of several steps are all reported" {
-  edit_base acceptance.sh '# edited'
+  set_key agent working_dir Bad
   set_mounts .gone
-  set_key proxy pull_policy sometimes
+  set_key proxy proxy_timeout 1
   sbx config validate
   [ "$status" -eq 1 ]
-  [ "$(error_count)" -ge 3 ]
+  [ "$(error_count)" -eq 3 ]
   lacks_line_re '^sbxctr\.sh: error: ' "$stderr"
   [[ $output != *"local files OK"* ]]
 }
 
-# --- config show, doctor (CM-08, CM-10) ---
-
-@test "CM-08 config show puts the base lines after the project line, before the table" {
-  sbx config show
-  [ "$status" -eq 0 ]
-  local proj base sq blank
-  # line numbers in stdout (bats drops empty lines from $lines)
-  proj=$(grep -n '^project:' <<<"$output" | cut -d: -f1)
-  base=$(grep -n '^base:' <<<"$output" | cut -d: -f1)
-  sq=$(grep -n '^other\.conf:' <<<"$output" | cut -d: -f1)
-  blank=$(grep -n '^$' <<<"$output" | head -n 1 | cut -d: -f1)
-  ((proj > 0 && sq > proj && base > proj && sq < blank && base < blank))
-}
+# --- doctor (CM-10) ---
 
 @test "CM-10 doctor warns about Git older than 2.48 without failing" {
   stub_tool git 'git version 2.47.3'
@@ -1784,7 +860,7 @@ Usage: sbxctr <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         update the base snapshot and the image lock, after a question
+  update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
@@ -1833,7 +909,7 @@ EOF
   run "$SBXCTR" help config
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
-  output_has_line "  validate  check the config, base, and mounts"
+  output_has_line "  validate  check the config and the mounts"
   output_has_line "  mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml"
   output_has_line "  --diff       gen, mounts: print a diff; write nothing"
   output_has_line "  --force      gen, mounts: overwrite; keep a backup"
@@ -1850,9 +926,9 @@ EOF
     [ "${lines[0]}" = "Usage: sbxctr $usage" ] || { echo "$words: ${lines[0]}" >&2; return 1; }
     [ "${lines[1]}" = "$desc" ] || { echo "$words: ${lines[1]}" >&2; return 1; }
   done <<'EOF'
-init^init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]^Create a project folder with the base snapshot and the repo.
-update^update [--base] [--images] [--dry-run] [--yes]^Show new versions of the base snapshot and the images, then ask and apply.
-config validate^config validate [--user|--project]^Check the config files; in a project also the base and mounts.
+init^init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]^Create a project folder with the repo.
+update^update [--dry-run] [--yes]^Show newer images, then ask and apply.
+config validate^config validate [--user|--project]^Check the config files; in a project also the mounts.
 config mounts^config mounts [--update|--force] [--diff]^Merge the folders of mnt-home/ into mounts of sbxctr.toml.
 pm up^pm up [--allow-proxy-restart] [--allow-proxy-pull]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
@@ -1862,37 +938,12 @@ EOF
 @test "V7-07 option lines of init" {
   script_as_sbxctr
   run "$SBXCTR" help init
-  output_has_line "$(opt_line '--base-repo <repo>' 'base repo: <owner>/<name>, Git URL, or path')"
-  # v<VERSION> of V7-07 read as the version of this script, or literally
-  output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v8)')" ||
-    output_has_line "$(opt_line '--base-ref <ref>' 'base branch, tag, or commit (default v<VERSION>)')"
   output_has_line "$(opt_line '--repo <url>' 'repo to clone into mnt-workspaces/<repo>')"
-  [[ $output != *--sandbox-url* && $output != *--base-source* ]]
 }
 
 @test "V7-09 config policy is an unknown command" {
   sbx config policy
   assert_usage_error "config: unknown command 'policy'" config
-}
-
-@test "V7-01 images is an unknown command and an unknown help topic" {
-  local c
-  for c in images "images lock" "images update" "images -h"; do
-    # shellcheck disable=SC2086
-    sbx $c
-    assert_usage_error "unknown command 'images'" "" || return 1
-  done
-  sbx help images
-  assert_usage_error "help: unknown topic 'images'" ""
-}
-
-@test "V7-15 completion: init offers --base-repo and --base-ref" {
-  gen_completion
-  local got
-  got=$(bash_complete sbxctr init '')
-  [[ " $got" == *" --base-repo "* && " $got" == *" --base-ref "* &&
-    " $got" != *" --base-source "* && " $got" != *" --sandbox-url "* ]] ||
-    { echo "$got" >&2; return 1; }
 }
 
 @test "V7-15 completion: config verbs have no policy" {
@@ -1908,15 +959,6 @@ EOF
   [[ $output =~ ^"sbxctr.sh version $REPO_VERSION"(, build [0-9a-f]{10,})?$ ]]
 }
 
-@test "AD-94 the default base_ref of a semantic version is the version without a v" {
-  set_version 10.0.0
-  sbx config keys
-  [ "$status" -eq 0 ]
-  [[ $output == *$'base_ref\n'*$'  default:   10.0.0\n'* ]]
-  sbx init --help
-  [[ $output == *"(default 10.0.0)"* ]]
-}
-
 # --- keys and sections (S13, V7-21) ---
 
 @test "S13 V7-21 config keys prints the section of each key" {
@@ -1924,8 +966,6 @@ EOF
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local want
   for want in \
-    $'base_repo\n  env:       SBXCTR_BASE_REPO\n  files:     user, project\n  section:   project\n  default:   bugrasan/sandbox-container\n  Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path' \
-    $'base_ref\n  env:       SBXCTR_BASE_REF\n  files:     user, project\n  section:   project\n' \
     $'relative_worktrees\n  env:       SBXCTR_RELATIVE_WORKTREES\n  files:     user, project\n  section:   project\n  default:   on\n' \
     $'hints\n  env:       SBXCTR_HINTS\n  files:     user\n  section:   user\n  default:   on\n  print a hint line after each error and warning: on or off' \
     $'working_dir\n  env:       SBXCTR_AGENT_WORKING_DIR\n  files:     project\n  section:   agent\n  default:   ""\n' \
@@ -1933,30 +973,15 @@ EOF
     [[ $output == *"$want"* ]] || { echo "missing block: ${want%%$'\n'*}" >&2; return 1; }
   done
   [[ $output != *$'\n  sections:'* ]]
-  local k
-  for k in primary images base_source sandbox_url; do
-    ! grep -qx "$k" <<<"$output" || { echo "old key listed: $k" >&2; return 1; }
-  done
 }
 
 @test "S13 V7-21 config show names each key <section>.<key>" {
   sbx config show
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local k
-  for k in user.code_dir project.base_repo project.base_ref \
-    agent.working_dir agent.git_author proxy.proxy_timeout; do
+  for k in user.code_dir project.runtime agent.working_dir \
+    agent.git_author proxy.proxy_timeout; do
     grep -Eq "^$(re_escape "$k")( |$)" <<<"$output" || { echo "no row $k: $output" >&2; return 1; }
-  done
-  ! grep -Eq '^(primary|images|base_source)( |$)' <<<"$output"
-}
-
-@test "S13 removed keys are unknown keys: warning, skipped" {
-  local k
-  for k in primary images base_source sandbox_url; do
-    write_proj '[project]' "$k = \"x\""
-    sbx config show
-    [ "$status" -eq 0 ] || { echo "$k: $stderr" >&2; return 1; }
-    [[ $stderr == *"$PROJFILE:2: unknown key '$k'"* ]] || { echo "$k: $stderr" >&2; return 1; }
   done
 }
 
@@ -2017,8 +1042,7 @@ EOF
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   sed -n '/^\[proxy\]$/,$p' <<<"$output" >"$TMP/proxy"
   local l
-  for l in '#base_repo = "bugrasan/sandbox-container"' '#base_ref = "v8"' \
-    '#relative_worktrees = "on"' '#runtime = "podman"' \
+  for l in '#relative_worktrees = "on"' '#runtime = "podman"' \
     '#down_now_timeout = "3"'; do
     file_has_line "$TMP/project" "$l" || { echo "[project] lacks: $l" >&2; return 1; }
   done
@@ -2052,8 +1076,7 @@ EOF2
   sed -n '/^\[agent\]$/,/^\[proxy\]$/p' <<<"$output" >"$TMP/agent"
   file_lacks "$TMP/agent" working_dir
   sed -n '/^\[project\]$/,/^\[agent\]$/p' <<<"$output" >"$TMP/project"
-  file_has_line "$TMP/project" '#base_repo = "bugrasan/sandbox-container"'
-  [[ $output != *sandbox_url* ]]
+  file_has_line "$TMP/project" '#runtime = "podman"'
 }
 
 # --- hint lines (HN) ---
@@ -2211,7 +1234,7 @@ sbxctr.sh: warning: $CONF:3: value must be text, a whole number, true, or false"
 }
 
 @test "HN-07 collected messages in a row share an equal hint, others keep their own" {
-  write_proj '[project]' 'runtime = 1.5' 'base_ref = 2.5' '[agent]' 'code_dir = "x"' \
+  write_proj '[project]' 'runtime = 1.5' 'relative_worktrees = 2.5' '[agent]' 'code_dir = "x"' \
     'working_dir = [1]'
   sbx config show
   [ "$stderr" = "sbxctr.sh: warning: $PROJFILE:2: value must be text, a whole number, true, or false
@@ -2257,23 +1280,6 @@ hint: write one value in double quotes" ] || { echo "$output" >&2; return 1; }
       fi
     done
   done
-}
-
-@test "OUT-12 update --dry-run at 80 columns shows the changed file names in full" {
-  command -v script >/dev/null || skip "script not installed"
-  local cmd f files=(a-new-file.yaml another-file.conf)
-  base_change main "printf '# v9\n' >>sbx-base/acceptance.sh"
-  for f in "${files[@]}"; do base_change main "printf '# v9\n' >>sbx-base/$f"; done
-  release_v9_base
-  set_key project base_ref v9
-  printf -v cmd 'cd %q && NO_COLOR=1 %q update --dry-run' "$DEMO" "$SCRIPT"
-  run run_in_cols 80 "$cmd"
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  max_columns 80
-  for f in "${files[@]}"; do
-    tty_lines | grep -Eq "^ ! DRY-RUN MODE - ${f//./\\.} +Changed( |\$)" || { echo "$output" >&2; return 1; }
-  done
-  [[ $output != *"--console plain"* ]]
 }
 
 @test "OUT-08 a hint wraps under the details column" {

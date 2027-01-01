@@ -121,7 +121,7 @@ ws_src=$(podman inspect --format '{{range .Mounts}}{{if eq .Destination "/worksp
 check AT-L2-source "$(cd "$project/mnt-workspaces" && pwd -P)" "$ws_src"
 # Seeing the base, the shadows, or the config, the agent could rewrite its
 # own policy
-check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-base|sbx-local|sbxctr\.toml)(/|$)')"
+check AT-L2-hidden "" "$(awk '{ print $4 }' <<< "$mounts" | grep -E '/(sbx-local|sbxctr\.toml)(/|$)')"
 
 # AT-L3: worktree .git files hold host paths unless they are relative (Git 2.48)
 mapfile -t gitfiles < <(agent find /workspaces/worktrees -maxdepth 4 -name .git -type f)

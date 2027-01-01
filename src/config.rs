@@ -7,9 +7,9 @@ use std::ops::Range;
 use toml_edit::{Document, Item, TableLike, Value};
 use toml_writer::{ToTomlValue, TomlStringBuilder};
 
-use crate::sys::{self, VERSION, env, home};
+use crate::sys::{self, env, home};
 
-pub const DEFAULT_BASE_REPO: &str = "bugrasan/sandbox-container";
+pub const DEFAULT_REPO: &str = "bugrasan/sandbox-container";
 /// S13.1: [user] only in the user file, the others in both files
 pub const SECTIONS: [&str; 5] = ["user", "project", "agent", "proxy", "proxy.credentials"];
 
@@ -123,20 +123,6 @@ pub const KEYS: &[Key] = {
             "project",
             "podman",
             "container runtime for top-level commands: podman or docker",
-        ),
-        key(
-            "base_repo",
-            Both,
-            "project",
-            DEFAULT_BASE_REPO,
-            "Git repo of sbx-base/: <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path",
-        ),
-        key(
-            "base_ref",
-            Both,
-            "project",
-            "",
-            "branch, tag, or full commit hash of base_repo",
         ),
         key(
             "relative_worktrees",
@@ -265,8 +251,8 @@ pub const KEYS: &[Key] = {
             "repo",
             User,
             "proxy.credentials",
-            DEFAULT_BASE_REPO,
-            "Git repo with the files of 'cred install', in the forms of base_repo",
+            DEFAULT_REPO,
+            "Git repo with the files of 'cred install': <owner>/<name> (GitHub), https:// or ssh:// URL, git@host:path, or path",
         ),
         key(
             "branch",
@@ -281,11 +267,7 @@ pub const KEYS: &[Key] = {
 impl Key {
     /// The default as `config keys` shows it
     pub fn default_text(&self) -> String {
-        if self.name == "base_ref" {
-            sys::release_tag(&VERSION)
-        } else {
-            self.default.into()
-        }
+        self.default.into()
     }
 
     /// The default as a value: empty when it is only described, a path without ~
@@ -834,7 +816,7 @@ mod tests {
 [project]
 bogus = 1
 runtime = 1.5
-"base_ref" = ["x"]
+"runtime" = ["x"]
 image = "i"
 [nope]
 a = 1

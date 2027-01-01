@@ -309,3 +309,172 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   [ -e "$AVAILABLE/claude.toml" ]
   [ ! -s "$VOLUME/files/credentials" ]
 }
+
+# --- the repository (SY of docs/spec-layout-v2.md) ---
+
+# from <repo> [<branch>]: cred install with this repository
+from() {
+  SBXCTR_CREDENTIALS_REPO=$1 SBXCTR_CREDENTIALS_BRANCH=${2:-main} \
+    run --separate-stderr "$SCRIPT" cred install
+}
+
+# commit <host>: a commit in $FILES whose file x-no-cred opens this host
+commit() {
+  printf 'format = 1\n[allow]\nhosts = ["%s.example.org"]\n' "$1" >"$FILES/credentials/x-no-cred.toml"
+  publish
+}
+
+# Fails unless the last list is that of the commit with host $1
+got() {
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line "x-no-cred Available opens $1.example.org; no login"
+}
+
+@test "SY-01 SY-03 a branch, a tag, a full ref, and a full commit hash name the files" {
+  local first
+  commit one
+  first=$(git -C "$FILES" rev-parse HEAD)
+  # an annotated tag has an object of its own
+  git -C "$FILES" -c user.name=t -c user.email=t@t tag -a -m v1 v1
+  git -C "$FILES" tag both
+  git -C "$FILES" switch -q -c both
+  commit two
+  from "$FILES" v1
+  got one
+  from "$FILES" both
+  got two
+  from "$FILES" refs/tags/both
+  got one
+  from "$FILES" refs/heads/both
+  got two
+  # a commit that no branch and no tag names any more
+  commit three
+  git -C "$FILES" tag -d v1 both >/dev/null
+  from "$FILES" "$first"
+  got one
+}
+
+@test "SY-03 a server that refuses the commit gets a fetch of the full ref by name" {
+  local pr next real
+  real=$(command -v git)
+  # the commit of refs/pull/1/head is on no branch or tag
+  git -C "$FILES" switch -q --detach
+  commit pr
+  pr=$(git -C "$FILES" rev-parse HEAD)
+  git -C "$FILES" -c user.name=t -c user.email=t@t commit -q --allow-empty -m next
+  next=$(git -C "$FILES" rev-parse HEAD)
+  git -C "$FILES" switch -q main
+  git -C "$FILES" update-ref refs/pull/1/head "$pr"
+  git -C "$FILES" config uploadpack.allowReachableSHA1InWant false
+  git -C "$FILES" config uploadpack.allowAnySHA1InWant false
+  # A push to the pull request between ls-remote and the fetch: the listed commit
+  # is no tip any more, which protocol v0 refuses to send by hash
+  mkdir -p "$TMP/racegit"
+  printf '#!/usr/bin/env bash\ncase " $* " in\n*" ls-remote "*) %q "$@"; rc=$?; %q -C %q update-ref refs/pull/1/head %q; exit $rc ;;\n*" fetch "*) %q "$@"; rc=$?; echo "fetch $rc" >>%q; exit $rc ;;\nesac\nexec %q "$@"\n' \
+    "$real" "$real" "$FILES" "$next" "$real" "$TMP/fetches" "$real" >"$TMP/racegit/git"
+  chmod +x "$TMP/racegit/git"
+  PATH=$TMP/racegit:$PATH GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version \
+    GIT_CONFIG_VALUE_0=0 from "$FILES" refs/pull/1/head
+  got pr
+  # the fetch by hash was refused; the fetch of the ref found the commit
+  [ "$(wc -l <"$TMP/fetches")" -eq 2 ]
+  [ "$(head -n 1 "$TMP/fetches")" != "fetch 0" ]
+}
+
+@test "SY-01 SY-05 a wrong ref, and a repository that Git cannot read, are errors with the hint" {
+  local sha hint="check repo and branch in [proxy.credentials] of $CONF"
+  from "$FILES" 8539a63
+  assert_error_hint "branch '8539a63' looks like a partial commit hash" 'use the full 40-character hash'
+  sha=$(fake_sha missing)
+  from "$FILES" "$sha"
+  [ "$status" -eq 1 ]
+  [[ $stderr == "sbxctr.sh: error: cannot fetch $sha from $FILES: "*"hint: $hint"* ]] || { echo "$stderr" >&2; return 1; }
+  from "$TMP/nothing.git"
+  [ "$status" -eq 1 ]
+  [[ $stderr == "sbxctr.sh: error: cannot fetch main from $TMP/nothing.git: "*"hint: $hint"* ]] ||
+    { echo "$stderr" >&2; return 1; }
+}
+
+@test "SY-02 the forms of a repository" {
+  local v url
+  # GIT_ALLOW_PROTOCOL of the tests lets Git reach none of them
+  for v in acme/sbx https://example.com/a/b.git ssh://git@example.com/a/b.git git@example.com:a/b.git; do
+    url=$v
+    [ "$v" != acme/sbx ] || url=https://github.com/acme/sbx.git
+    from "$v"
+    [ "$status" -eq 1 ]
+    [[ $stderr == "sbxctr.sh: error: cannot fetch main from $url: "* ]] || { echo "$v: $stderr" >&2; return 1; }
+  done
+  commit home
+  cp -a "$FILES" "$HOME/files"
+  from '~/files'
+  got home
+  for v in http://example.com/x.git git://example.com/x.git "file://$FILES" relative/path/x sbx; do
+    from "$v"
+    assert_error_hint "repo '$v' is invalid" \
+      "use <owner>/<name>, an https:// or ssh:// URL, git@<host>:<path>, or an absolute path" ||
+      { echo "value: $v" >&2; return 1; }
+  done
+}
+
+# refused <repo> [<branch>]: as the agent can write it
+refused() {
+  from "$@"
+  assert_error_hint "repo $1 is writable by the agent" \
+    'use a checkout outside mnt-workspaces/ and mnt-home/' || { echo "repo: $1" >&2; return 1; }
+}
+
+@test "SY-02 AD-75 a local repository that the agent can write is refused" {
+  local p other=$TMP/other
+  mkdir -p "$DEMO/mnt-home/sub" "$other"/mnt-{home,workspaces}
+  cp -a "$FILES" "$WS/files"
+  cp -a "$FILES" "$DEMO/mnt-home/sub/files"
+  for p in "$WS/files" "$DEMO/mnt-home/sub/files" "$WS" "$DEMO"; do refused "$p"; done
+  ln -s "$WS" "$TMP/ws-link"
+  refused "$TMP/ws-link/files"
+  # the agent of another project, also with a link that leads outside now
+  touch "$other/sbxctr.toml"
+  cp -a "$FILES" "$other/mnt-workspaces/files"
+  refused "$other/mnt-workspaces/files"
+  ln -s "$FILES" "$other/mnt-home/link"
+  refused "$other/mnt-home/link"
+}
+
+@test "SY-02 AD-75 a repository whose Git folders the agent can write is refused" {
+  git clone -q "$FILES" "$WS/main"
+  git -C "$WS/main" branch -q mybr
+  # a worktree outside
+  git -C "$WS/main" worktree add -q "$TMP/a/b/tree" mybr
+  refused "$TMP/a/b/tree" mybr
+  # a relative gitdir starts at the repository, not at the current folder
+  printf 'gitdir: %s\n' "$(realpath --relative-to="$TMP/a/b/tree" "$WS/main/.git/worktrees/tree")" \
+    >"$TMP/a/b/tree/.git"
+  refused "$TMP/a/b/tree" mybr
+  # a gitdir outside with the commondir of the agent
+  mkdir -p "$TMP/gd" "$TMP/wt2" "$TMP/sym"
+  printf 'ref: refs/heads/mybr\n' >"$TMP/gd/HEAD"
+  printf '%s\n' "$WS/main/.git" >"$TMP/gd/commondir"
+  printf 'gitdir: %s\n' "$TMP/gd" >"$TMP/wt2/.git"
+  refused "$TMP/wt2"
+  ln -s "$WS/main/.git" "$TMP/sym/.git"
+  refused "$TMP/sym"
+  # a worktree of a repository that only you can write is fine
+  commit tree
+  git -C "$FILES" worktree add -q -b other "$TMP/outside"
+  from "$TMP/outside" other
+  got tree
+}
+
+@test "SY-03 AD-75 a fetch runs no command that the repository configures" {
+  commit mon
+  printf '#!/bin/sh\ntouch %q\n' "$TMP/fsmonitor-ran" >"$TMP/fsmon"
+  chmod +x "$TMP/fsmon"
+  git -C "$FILES" config core.fsmonitor "$TMP/fsmon"
+  log_git
+  from "$FILES"
+  got mon
+  [ ! -e "$TMP/fsmonitor-ran" ]
+  grep -E '(^| )(ls-remote|fetch)( |$)' "$TMP/git.log" >"$TMP/fetch.log"
+  [ "$(wc -l <"$TMP/fetch.log")" -eq 2 ]
+  run ! grep -v -e '-c core.fsmonitor=false' "$TMP/fetch.log"
+}

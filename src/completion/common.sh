@@ -48,18 +48,18 @@ _sbxctr_pick() {
     init)
       case $prev in
         --dir|--code-dir) _sbxctr_K=dirs; return 0 ;;
-        --name|--repo|--base-repo|--base-ref) return 0 ;;
+        --name|--repo) return 0 ;;
       esac
       _sbxctr_K=words
       _sbxctr_opt --here --dir --code-dir
       _sbxctr_opt --name
       _sbxctr_opt --dir --here --code-dir
       _sbxctr_opt --code-dir --here --dir
-      for f in --repo --base-repo --base-ref --no-relative-worktrees --interactive --console --help; do
+      for f in --repo --no-relative-worktrees --interactive --console --help; do
         _sbxctr_opt $f
       done ;;
     update)
-      _sbxctr_K=words; _sbxctr_opt --base; _sbxctr_opt --images
+      _sbxctr_K=words
       _sbxctr_opt --dry-run --yes -y; _sbxctr_opt --yes -y --dry-run
       _sbxctr_opt --console; _sbxctr_opt --help ;;
     exec)

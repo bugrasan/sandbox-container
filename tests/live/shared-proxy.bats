@@ -36,16 +36,13 @@ setup_file() {
   mkdir "$BATS_FILE_TMPDIR/project"
   cd "$BATS_FILE_TMPDIR/project" || return
   # init also locks the images, which these tests do not use: only that may fail
-  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >../init.log 2>&1 ||
+  XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/none "$SBXCTR" init --here --name "$ID" </dev/null >../init.log 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' ../init.log || { cat ../init.log >&2; return 1; }
 }
 
 teardown_file() {
   [ -n "${SBX_LIVE_PROXY:-}" ] || podman rmi "$PROXY_IMAGE" >/dev/null || true
   podman rmi "$AGENT_IMAGE" >/dev/null || true
-  # sbx-base/ is read-only, which would keep bats from removing it
-  chmod -R u+rwx "$BATS_FILE_TMPDIR" || true
 }
 
 setup() {
@@ -68,7 +65,6 @@ teardown() {
   podman logs "$SHARED" 2>&1 | tail -n 20 || true
   podman rm -f -t 0 "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
   podman network rm "$A.agent" "$B.agent" "$A.proxy" "$B.proxy" "$SHARED" >/dev/null 2>&1 || true
-  chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
 # Writes the user file with more lines for [proxy]; the hosts of HOSTS are open

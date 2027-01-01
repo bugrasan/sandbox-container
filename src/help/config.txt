@@ -13,7 +13,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, and mounts
+  validate  check the config and the mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
 

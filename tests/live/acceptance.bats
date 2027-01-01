@@ -39,15 +39,13 @@ teardown() {
   podman logs "$ID.proxy" 2>&1 | tail -n 20 || true
   podman rm -f -t 0 "$ID.agent" "$ID.proxy" >/dev/null 2>&1 || true
   podman network rm "$ID.agent" "$ID.proxy" >/dev/null 2>&1 || true
-  chmod -R u+rwx "$T" || true
 }
 
 @test "a new project with a repo starts, passes the acceptance tests, and ends" {
   git init -q "$T/repo"
   git -C "$T/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   # init also locks the images, which this test does not use: only that may fail
-  "$SBXCTR" init --name "$ID" --repo "$T/repo" --code-dir "$T/code" --base-repo "$SRC" \
-    --base-ref "$(git -C "$SRC" rev-parse HEAD)" </dev/null >"$T/init.log" 2>&1 ||
+  "$SBXCTR" init --name "$ID" --repo "$T/repo" --code-dir "$T/code" </dev/null >"$T/init.log" 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' "$T/init.log" || { cat "$T/init.log" >&2; return 1; }
   cd "$T/code/$ID"
   # no host is open by default (AD-104), and AT-01 needs this one

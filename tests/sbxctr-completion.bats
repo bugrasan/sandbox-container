@@ -493,44 +493,40 @@ bash_names() {
 
 @test "CO-07 V7-15 init options" {
   gen_completion
-  check_line "init " --here --name --dir --code-dir --repo --base-repo --base-ref \
+  check_line "init " --here --name --dir --code-dir --repo \
     --no-relative-worktrees --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --here hides --dir and --code-dir, not --name" {
   gen_completion
-  check_line "init --here " --name --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --here " --name --repo --no-relative-worktrees \
     --interactive --console --help
-  check_line "init --repo r --here " --name --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --repo r --here " --name --no-relative-worktrees \
     --interactive --console --help
 }
 
 @test "CO-07 V7-15 init --dir and --code-dir hide the other folder options; --name hides none" {
   gen_completion
-  check_line "init --name x " --here --dir --code-dir --repo --base-repo --base-ref \
+  check_line "init --name x " --here --dir --code-dir --repo \
     --no-relative-worktrees --interactive --console --help
-  check_line "init --code-dir d " --name --repo --base-repo --base-ref \
+  check_line "init --code-dir d " --name --repo \
     --no-relative-worktrees --interactive --console --help
-  check_line "init --dir d " --name --repo --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d " --name --repo --no-relative-worktrees \
     --interactive --console --help
-  check_line "init --dir d --repo r " --name --base-repo --base-ref --no-relative-worktrees \
+  check_line "init --dir d --repo r " --name --no-relative-worktrees \
     --interactive --console --help
 }
 
 @test "CO-07 V7-15 init hides used flags" {
   gen_completion
   check_line "init --interactive --no-relative-worktrees " --here --name \
-    --dir --code-dir --repo --base-repo --base-ref --console --help
-  check_line "init --base-ref v8 " --here --name --dir --code-dir \
-    --repo --base-repo --no-relative-worktrees --interactive --console --help
+    --dir --code-dir --repo --console --help
 }
 
-@test "CO-07 V7-15 init offers nothing after --name, --repo, --base-repo, --base-ref" {
+@test "CO-07 V7-15 init offers nothing after --name or --repo" {
   gen_completion
   check_line "init --name "
   check_line "init --repo "
-  check_line "init --name x --base-repo "
-  check_line "init --name x --base-ref "
   check_line "init --here --repo "
 }
 
@@ -538,8 +534,8 @@ bash_names() {
   gen_completion
   check_line "init --console " auto tty plain
   check_line "init --console p" plain
-  check_line "init --console tty " --here --name --dir --code-dir --repo --base-repo \
-    --base-ref --no-relative-worktrees --interactive --help
+  check_line "init --console tty " --here --name --dir --code-dir --repo \
+    --no-relative-worktrees --interactive --help
 }
 
 @test "CO-07 init --code-dir completes directories" {
@@ -568,16 +564,14 @@ bash_names() {
 
 @test "CO-07 OUT-04 UQ-04 update offers its options; --yes and --dry-run hide each other" {
   gen_completion
-  check_line "update " --base --images --dry-run --yes --console --help
-  check_line "update --dry-run " --base --images --console --help
-  check_line "update --yes " --base --images --console --help
-  check_line "update -y " --base --images --console --help
-  check_line "update --base " --images --dry-run --yes --console --help
-  check_line "update --images " --base --dry-run --yes --console --help
-  check_line "update --" --base --images --dry-run --yes --console --help
-  check_line "update -" --base --images --dry-run --yes --console --help
+  check_line "update " --dry-run --yes --console --help
+  check_line "update --dry-run " --console --help
+  check_line "update --yes " --console --help
+  check_line "update -y " --console --help
+  check_line "update --" --dry-run --yes --console --help
+  check_line "update -" --dry-run --yes --console --help
   check_line "update --console " auto tty plain
-  check_line "update --console plain " --base --images --dry-run --yes --help
+  check_line "update --console plain " --dry-run --yes --help
 }
 
 @test "OUT-04 CO-07 doctor offers --console and --help" {

@@ -47,7 +47,7 @@ impl App {
 
     pub fn podman(&mut self, cmd: &RunCmd) -> Result<()> {
         self.load_config()?;
-        let manifest = self.load_context()?;
+        self.load_context()?;
         // the project is known: the lock comes before any check
         if matches!(
             cmd,
@@ -100,9 +100,6 @@ impl App {
             RunCmd::Up(a) => {
                 self.rt.allow_proxy_restart = a.allow_proxy_restart;
                 self.rt.allow_proxy_pull = a.allow_proxy_pull;
-                if let Some((msg, hint)) = self.base_version_problem(&manifest) {
-                    self.ui.warn(format!("sbx-base/ {msg}"), hint);
-                }
                 self.check_working_dir()?;
                 self.check_working_dir_host()?;
                 self.check_choices()?;
@@ -124,12 +121,11 @@ impl App {
         }
     }
 
-    /// LY-05: the agent never sees sbx-base/, sbx-local/, sbxctr.toml, or the user
+    /// LY-05: the agent never sees sbx-local/, sbxctr.toml, or the user
     /// config, also not through a symlink in the place of a mount folder
     pub fn check_protected(&mut self) -> Result<()> {
         let user = crate::config::user_config_path();
         let protected = [
-            self.base_dir(),
             self.local_dir(),
             self.project_file(),
             // it holds the same keys as sbxctr.toml; it may not exist

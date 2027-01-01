@@ -12,10 +12,8 @@ SBXCTR_BIN=${SBXCTR_BIN:-$BATS_TEST_DIRNAME/../target/bats/sbxctr}
 FOLDER_FIX='remove or rename the folder, then run the command again'
 
 # Builds the per-file template $BATS_FILE_TMPDIR/fixture once (AD-52; call
-# it from setup_file; no test may change it): checkout/ (this repo as one
-# commit; commit holds its sha), base.git (the base repo, see
-# build_template), project/ (copied by setup_fixture), repos/project.git
-# (for init --repo), and stubs/ (see write_stubs)
+# it from setup_file; no test may change it): project/ (copied by setup_fixture),
+# repos/project.git (for init --repo), and stubs/ (see write_stubs)
 fixture_template() {
   local tpl=$BATS_FILE_TMPDIR/fixture wip=$BATS_FILE_TMPDIR/fixture.wip
   [ -x "$SBXCTR_BIN" ] || {
@@ -25,52 +23,21 @@ fixture_template() {
   mkdir -p "$wip/stubs" "$wip/repos"
   write_stubs "$wip/stubs"
   # HOME and XDG_CONFIG_HOME hide the user's git config, as in the tests
-  HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg \
-    build_template "$wip" "$tpl"
+  HOME=$BATS_FILE_TMPDIR XDG_CONFIG_HOME=$BATS_FILE_TMPDIR/xdg build_template "$wip"
   mv "$wip" "$tpl"
 }
 
-# The git and file part of fixture_template, in folder $1; $2 is the final
-# template folder. base.git is a bare clone of the checkout commit with the
-# annotated tag v8 (the default base_ref of the pinned VERSION, SY-01) and the branch
-# dev, both at that commit; it is base_repo in SY-02 form 3 (absolute path)
+# The git and file part of fixture_template, in folder $1
 build_template() {
-  local wip=$1 tpl=$2 sha p demo
-  local -a who=(-c user.name=t -c user.email=t@t)
-  rsync -a --exclude=/.git --exclude=/target "$BATS_TEST_DIRNAME/../" "$wip/checkout/"
-  # base files that no command uses, as examples to change
-  mkdir -p "$wip/checkout/sbx-base"
-  printf '# example\n' >"$wip/checkout/sbx-base/acceptance.sh"
-  printf '# base file %s\n' 1 2 3 4 5 6 7 8 9 >"$wip/checkout/sbx-base/other.conf"
-  git init -q -b main "$wip/checkout"
-  git -C "$wip/checkout" add -A
-  GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' \
-    git -C "$wip/checkout" "${who[@]}" commit -q -m fixture
-  sha=$(git -C "$wip/checkout" rev-parse HEAD)
-  echo "$sha" >"$wip/commit"
+  local wip=$1 p
   make_repo "$wip/repos/project.git"
-  git clone -q --bare "$wip/checkout" "$wip/base.git"
-  git -C "$wip/base.git" "${who[@]}" tag -a -m v8 v8 "$sha"
-  git -C "$wip/base.git" branch dev "$sha"
-
-  # The LY-01 project; base modes (LY-06) are set per test in setup_fixture
+  # The LY-01 project
   p=$wip/project
   mkdir -p "$p/mnt-home" "$p/mnt-workspaces/worktrees" "$p/sbx-local"
   printf '# test marker\n' | with_name demo >"$p/sbxctr.toml"
-  printf 'mnt-home\nsbx-base\nsbx-local\n' >"$p/.hidden"
-  copy_base "$wip/checkout" "$p/sbx-base"
-  write_manifest "$p/sbx-base" v8 "$tpl/base.git" v8 "$sha"
-  demo=$p/mnt-workspaces/demo
-  make_workspace_repo "$demo" https://github.com/acme/widgets.git \
+  printf 'mnt-home\nsbx-local\n' >"$p/.hidden"
+  make_workspace_repo "$p/mnt-workspaces/demo" https://github.com/acme/widgets.git \
     'Test User' test@example.com
-}
-
-# Copies what a fetch takes from the repo folder $1 into the new folder $2
-# (SY-03 step 3, LY-02): the regular files directly in sbx-base/, and images/
-copy_base() {
-  mkdir -p "$2"
-  find "$1/sbx-base" -maxdepth 1 -type f -exec cp {} "$2/" \;
-  cp -a "$1/images" "$2/images"
 }
 
 # Git repo $1 with origin $2, identity $3 <$4>, relative worktrees on, and
@@ -88,9 +55,8 @@ make_workspace_repo() {
 
 # Copies the template project to $TMP/_demo (LY-01) and starts the test
 # there, with the stubs first on PATH and HOME and XDG_* in the test's temp
-# dir; exports SCRIPT (SBXCTR_BIN as sbxctr.sh in $TMP/bin), DEMO, BASE
-# (sbx-base), LOCAL (sbx-local), WS (mnt-workspaces), and SBXCTR_BASE_REPO
-# (the template's base.git; private_base_repo makes a writable copy)
+# dir; exports SCRIPT (SBXCTR_BIN as sbxctr.sh in $TMP/bin), DEMO, LOCAL
+# (sbx-local), and WS (mnt-workspaces)
 setup_fixture() {
   FIXTURE=$BATS_FILE_TMPDIR/fixture
   [ -d "$FIXTURE" ] || {
@@ -118,26 +84,20 @@ setup_fixture() {
   done
   unset BASH_COMPLETION_USER_DIR
 
-  FIX_COMMIT=$(<"$FIXTURE/commit")
-  BASE_REPO=$FIXTURE/base.git
-  export SBXCTR_BASE_REPO=$BASE_REPO
   # most tests look at the proxy of one project; those of sbxctr-shared.bats
   # unset this for the default, the shared proxy (AD-103)
   export SBXCTR_PROXY_MODE=dedicated
   mkdir -p "$TMP/bin"
   cp "$SBXCTR_BIN" "$TMP/bin/sbxctr.sh"
   SCRIPT=$TMP/bin/sbxctr.sh
-  # The base snapshot of the fixture is release v8, so the program is too: the
-  # tests do not depend on the repository version, which can be a dev build
+  # so the tests do not depend on the repository version, which can be a dev build
   set_version 8
   DEMO=$TMP/_demo
-  BASE=$DEMO/sbx-base
   LOCAL=$DEMO/sbx-local
   WS=$DEMO/mnt-workspaces
   PROJFILE=$DEMO/sbxctr.toml
   cp -a "$FIXTURE/project" "$DEMO"
-  base_lock
-  export SCRIPT DEMO BASE LOCAL WS
+  export SCRIPT DEMO LOCAL WS
 
   # short, as macOS allows only 104 bytes for the path of a socket
   export STUB_LOG=$TMP/stub.log XDG_RUNTIME_DIR=$BATS_RUN_TMPDIR/$BATS_SUITE_TEST_NUMBER.r
@@ -148,85 +108,22 @@ setup_fixture() {
   cd "$DEMO" || return 1
 }
 
-# For teardown: sbx-base/ is read-only (LY-06); without write permission a
-# non-root bats run could not remove the temp dir
+# For teardown: without write permission, a non-root bats run could not remove
+# what a test made read-only
 teardown_fixture() {
   [ -z "${TMP-}" ] || chmod -R u+w "$TMP" 2>/dev/null || true
 }
 
-# --- base snapshot and keys ---
+# --- keys ---
 
-# Writes <dir>/MANIFEST (MF-01) for folder $1: version $2, source $3, ref
-# $4, and commit $5; one file record per regular file below the folder
-# (base files and images/...), sorted by path in the C locale
-# shellcheck disable=SC2094 # find skips MANIFEST, the file it writes
-write_manifest() {
-  local dir=$1 f
-  {
-    printf '# sbxctr base manifest\nformat\t1\nversion\t%s\nsource\t%s\n' "$2" "$3"
-    printf 'ref\t%s\ncommit\t%s\n' "$4" "$5"
-    while IFS= read -r f; do
-      printf 'file\t%s\t%s\n' "$(sha_of "$dir/$f")" "$f"
-    done < <(find "$dir" -type f ! -path "$dir/MANIFEST" -printf '%P\n' |
-      LC_ALL=C sort)
-  } >"$dir/MANIFEST"
-}
-
-# The lowercase hex sha256 of file $1
-sha_of() {
-  local s
-  s=$(sha256sum <"$1")
-  echo "${s%% *}"
-}
-
-# The value of the first record $1 of the MANIFEST in folder $2 (default
-# sbx-base/)
-manifest_value() {
-  awk -F '\t' -v r="$1" '$1 == r { print $2; exit }' "${2:-$BASE}/MANIFEST"
-}
-
-# The paths of the file records of the MANIFEST in folder $1 (default
-# sbx-base/), one per line
-manifest_files() {
-  awk -F '\t' '$1 == "file" { print $3 }' "${1:-$BASE}/MANIFEST"
-}
-
-# Makes sbx-base/ writable, for tests that edit the base on purpose
-base_unlock() {
-  chmod u+w "$BASE"
-  find "$BASE" -type f -exec chmod u+w {} +
-}
-
-# Modes of LY-06: files 0444, the folder 0555
-base_lock() {
-  find "$BASE" -type f -exec chmod 0444 {} +
-  chmod 0555 "$BASE"
-}
-
-# Appends line $2 to the base file $1, so its hash no longer matches
-edit_base() {
-  base_unlock
-  printf '%s\n' "$2" >>"$BASE/$1"
-  base_lock
-}
-
-# Removes the base file $1 (as if it were gone upstream; MANIFEST unchanged)
-remove_base() {
-  base_unlock
-  rm -f "$BASE/$1"
-  base_lock
-}
-
-# Rewrites sbx-base/MANIFEST for the current files; the arguments are those
-# of write_manifest after the folder (version, source, ref, commit); missing
-# ones keep the current values
-# shellcheck disable=SC2120 # the .bats files pass arguments
-rewrite_manifest() {
-  local ver=${1:-$(manifest_value version)} src=${2:-$(manifest_value source)}
-  local ref=${3:-$(manifest_value ref)} commit=${4:-$(manifest_value commit)}
-  base_unlock
-  write_manifest "$BASE" "$ver" "$src" "$ref" "$commit"
-  base_lock
+# Puts a git first on PATH that logs its arguments to $TMP/git.log, one
+# call per line, and runs $REAL_GIT
+log_git() {
+  mkdir -p "$TMP/loggit"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>%q\nexec %q "$@"\n' \
+    "$TMP/git.log" "$REAL_GIT" >"$TMP/loggit/git"
+  chmod +x "$TMP/loggit/git"
+  export PATH=$TMP/loggit:$PATH
 }
 
 # Sets key $3 to the string $4 in section [$2] of TOML file $1: replaces the
@@ -267,53 +164,6 @@ set_key() {
 # set_user_key <section> <key> <value>: in the user file config.toml
 set_user_key() {
   set_key_in "$CONF" "$@"
-}
-
-# --- the base repo (SY-02 form 3: a local bare repo) ---
-
-# Switches base_repo to a writable copy of the template's base.git in
-# $TMP/base.git; BASE_REPO and SBXCTR_BASE_REPO follow
-private_base_repo() {
-  [ "$BASE_REPO" != "$TMP/base.git" ] || return 0
-  cp -a "$FIXTURE/base.git" "$TMP/base.git"
-  BASE_REPO=$TMP/base.git
-  export SBXCTR_BASE_REPO=$BASE_REPO
-}
-
-# base_change <branch> <shell code>: runs the code in a work tree of the
-# private base repo at the head of <branch> (a new branch starts at main),
-# commits the result, and pushes it; NEW_SHA is the new commit
-base_change() {
-  local b=$1 w=$TMP/base-work
-  private_base_repo
-  [ -d "$w" ] || git clone -q "$BASE_REPO" "$w"
-  git -C "$w" fetch -q origin
-  if git -C "$w" rev-parse -q --verify "origin/$b" >/dev/null; then
-    git -C "$w" checkout -q -B "$b" "origin/$b"
-  else
-    git -C "$w" checkout -q -B "$b" origin/main
-  fi
-  (cd "$w" && eval "$2")
-  git -C "$w" add -A
-  git -C "$w" -c user.name=t -c user.email=t@t commit -q -m "change on $b"
-  git -C "$w" push -q origin "HEAD:refs/heads/$b"
-  NEW_SHA=$(git -C "$w" rev-parse HEAD)
-}
-
-# base_tag <tag> [<commit>]: adds the lightweight tag <tag> at <commit>
-# (default NEW_SHA) to the private base repo
-base_tag() {
-  private_base_repo
-  git -C "$BASE_REPO" tag "$1" "${2:-$NEW_SHA}"
-}
-
-# Tag v9 of the base repo: main plus a line '# v9' in sbx-base/other.conf,
-# selected with env SBXCTR_BASE_REF=v9 (the default ref is v8); NEW_SHA is
-# its commit
-release_v9_base() {
-  base_change main 'printf "# v9\n" >>sbx-base/other.conf'
-  base_tag v9
-  export SBXCTR_BASE_REF=v9
 }
 
 # A 40-hex fake commit sha derived from $1

@@ -222,10 +222,6 @@ impl App {
         format!("{}/sbxctr.toml", self.root)
     }
 
-    pub fn base_dir(&self) -> String {
-        format!("{}/sbx-base", self.root)
-    }
-
     pub fn local_dir(&self) -> String {
         format!("{}/sbx-local", self.root)
     }
@@ -319,8 +315,8 @@ impl App {
         Ok(())
     }
 
-    /// Loads the project and runs from its root (CM-01); needs no sbx-base/, so
-    /// update can fetch a missing one, and no valid name
+    /// Loads the project and runs from its root (CM-01); needs no
+    /// valid name
     pub fn enter_project(&mut self) -> Result<()> {
         self.load_project_config()?;
         std::env::set_current_dir(&self.root).map_err(|e| {
@@ -332,35 +328,10 @@ impl App {
         })
     }
 
-    /// The base snapshot must exist (CM-02)
-    pub fn need_base(&self) -> Result<()> {
-        let base = self.base_dir();
-        for (p, ok) in [
-            (base.clone(), sys::is_dir(&base)),
-            (
-                format!("{base}/MANIFEST"),
-                sys::is_file(format!("{base}/MANIFEST")),
-            ),
-        ] {
-            if !ok {
-                return Err(fail_hint(format!("{p} missing"), self.update_base()));
-            }
-        }
-        Ok(())
-    }
-
-    /// What every project command needs: the name (WS-07) and a base snapshot
-    /// with a MANIFEST it can read (CM-02)
-    pub fn load_context(&mut self) -> Result<crate::base::Manifest> {
+    /// What every project command needs: the project with a valid name (WS-07)
+    pub fn load_context(&mut self) -> Result<()> {
         self.enter_project()?;
-        self.project_name()?;
-        self.need_base()?;
-        self.manifest()
-    }
-
-    /// The hint of a missing or old base file
-    pub fn update_base(&self) -> String {
-        format!("run '{} update --base'", prog())
+        self.project_name()
     }
 
     /// O99: the fix of a required tool that is missing

@@ -122,40 +122,12 @@ fn bad_image_key(section: &str, value: &str) -> Message {
 }
 
 impl App {
-    /// IL-01: the reference that the lock holds for a default image: its
-    /// repository with the version of base folder `base` (sbx-base/ or a fetched
-    /// snapshot)
-    pub fn default_reference(&self, service: &str, base: &str) -> Result<String, Message> {
-        let f = format!("images/{service}/VERSION");
-        let text = sys::read(&format!("{base}/{f}"));
-        // a CRLF file: CI drops the CR as well, so the tag has none
-        let ver = text
-            .as_deref()
-            .ok()
-            .and_then(|t| t.lines().next())
-            .unwrap_or_default();
-        if re!(r"^[0-9]+\.[0-9]+\.[0-9]+$").is_match(ver) {
-            return Ok(format!("{}:{ver}", image_repo(&default_image(service))));
-        }
-        let (place, fix) = if base == self.base_dir() {
-            (format!("sbx-base/{f}"), self.update_base())
-        } else {
-            let fix = "correct it in the base repo, or change base_ref".to_string();
-            (format!("{f} of the fetched base"), fix)
-        };
-        let msg = match text {
-            Ok(_) => format!("{place} holds '{ver}', not a version X.Y.Z"),
-            Err(_) => format!("{place} is missing"),
-        };
-        Err((msg, fix))
-    }
-
     /// IM-03, IM-04: finds the image of every service
     pub fn resolve_images(&mut self) -> Result<()> {
         self.check_mode()?;
         let lock = ImageLock::read(&self.root)?;
         for n in &lock.bad {
-            let hint = format!("run '{} update --images'", prog());
+            let hint = format!("run '{} update'", prog());
             self.ui
                 .problem(format!("{LOCK_FILE}:{n}: malformed record"), hint)?;
         }
@@ -214,7 +186,7 @@ impl App {
         let Some((locked, pin)) = lock.records.get(&var) else {
             return Ok(i);
         };
-        let fix = format!("run '{} update --images'", prog());
+        let fix = format!("run '{} update'", prog());
         let mut problem = None;
         if moving_policy(&i.pull) {
             // IL-03: not locked; a record is left from before the key was set
@@ -228,18 +200,13 @@ impl App {
         } else if key.is_some() && *locked == reference {
             i.image = pin.clone();
         } else if key.is_none() && image_repo(locked) == image_repo(&reference) {
-            // UP-A2: the default image stays locked when the base has another
-            // version, so an update of the base alone recreates no container
+            // UP-A2: a new sbxctr can name another tag; only update recreates the
+            // container
             i.image = pin.clone();
-            match self.default_reference(name, &self.base_dir()) {
-                Err(e) => problem = Some(e),
-                Ok(r) if r != *locked => {
-                    let msg = format!(
-                        "IMAGES.lock pins {locked}, not {r} of sbx-base/; using the locked image"
-                    );
-                    problem = Some((msg, fix));
-                }
-                Ok(_) => {}
+            if *locked != reference {
+                let msg =
+                    format!("IMAGES.lock pins {locked}, not {reference}; using the locked image");
+                problem = Some((msg, fix));
             }
         } else {
             problem = Some((format!("IMAGES.lock pins {locked}, not {reference}"), fix));
@@ -270,9 +237,7 @@ pub enum State {
     Skipped,
     Unlocked,
     UpToDate,
-    /// The same reference with another digest
-    Rebuilt,
-    /// Another reference
+    /// Another digest or reference
     Outdated,
 }
 
@@ -282,7 +247,6 @@ impl State {
             State::Skipped => "Skipped",
             State::Unlocked => "Unlocked",
             State::UpToDate => "Up to date",
-            State::Rebuilt => "Rebuilt",
             State::Outdated => "Outdated",
         }
     }
@@ -460,9 +424,8 @@ impl App {
     }
 
     /// The API socket of the engine that looks up the digests. A Podman that cannot
-    /// do it fails here, as its own error is only "Not Found" (PV-02); `alt` is
-    /// another way for the hint that needs no lookup
-    fn digest_socket(&self, alt: &str) -> Result<String> {
+    /// do it fails here, as its own error is only "Not Found" (PV-02)
+    fn digest_socket(&self) -> Result<String> {
         if !sys::has("podman") {
             return Err(fail_hint("podman not found", self.tool_fix()));
         }
@@ -472,16 +435,15 @@ impl App {
             let fix = sys::install_fix(&format!("podman {PODMAN_MIN} or later"));
             return Err(fail_hint(
                 format!("podman {v} cannot look up image digests; {PODMAN_MIN} or later is needed"),
-                format!("{fix}{alt}"),
+                fix,
             ));
         }
         api_socket()
     }
 
-    /// RD-01, RD-02: compares IMAGES.lock with the registry for the images of base
-    /// folder `base` (sbx-base/ or a fetched snapshot). Downloads and changes nothing. A failed lookup is in the
-    /// result; a wrong setup is an error
-    pub fn check_images(&mut self, base: &str, alt: &str) -> Result<ImageCheck> {
+    /// RD-01, RD-02: compares IMAGES.lock with the registry for the images of the
+    /// project. Downloads and changes nothing. A failed lookup is in the result; a wrong setup is an error
+    pub fn check_images(&mut self) -> Result<ImageCheck> {
         // the check repairs a malformed lock, so a bad record is no error here
         let lock = ImageLock::read(&self.root)?;
         let mut images = Vec::new();
@@ -505,7 +467,7 @@ impl App {
                         return Err(bad_image_key(name, &v).into());
                     }
                     Some(v) => full_name(&v),
-                    None => self.default_reference(name, base)?,
+                    None => default_image(name),
                 };
             }
             images.push(c);
@@ -524,7 +486,7 @@ impl App {
         if refs.is_empty() {
             return Ok(check);
         }
-        let socket = self.digest_socket(alt)?;
+        let socket = self.digest_socket()?;
         let mut pins = HashMap::new();
         for (name, reference) in refs {
             match image_digest(&socket, &reference, None)? {
@@ -544,8 +506,7 @@ impl App {
             let old = check.lock.records.get(&image_var(c.name));
             c.state = match old {
                 None => State::Unlocked,
-                Some((r, _)) if *r != c.reference => State::Outdated,
-                Some((_, p)) if digest(p) != digest(pin) => State::Rebuilt,
+                Some((r, p)) if *r != c.reference || digest(p) != digest(pin) => State::Outdated,
                 Some(_) => State::UpToDate,
             };
         }
@@ -577,7 +538,7 @@ impl App {
     /// IM-17: compares the image of the shared proxy on this machine with the one
     /// that its tag has in the registry; downloads and changes nothing. The tag
     /// names a major version, so a newer image fits this sbxctr
-    pub fn check_shared_image(&self, alt: &str, limit: Option<Duration>) -> Result<SharedImage> {
+    pub fn check_shared_image(&self, limit: Option<Duration>) -> Result<SharedImage> {
         if let Some(why) = self.unlocked_reason(PROXY) {
             return Ok(SharedImage::Skipped(why));
         }
@@ -589,7 +550,7 @@ impl App {
             let why = format!("not on this machine; '{} up' pulls it", prog());
             return Ok(SharedImage::Skipped(why));
         };
-        let socket = self.digest_socket(alt)?;
+        let socket = self.digest_socket()?;
         Ok(match image_digest(&socket, &reference, limit)? {
             Err(e) => SharedImage::Failed(e),
             Ok(d) if local.contains(&d) => SharedImage::UpToDate,
@@ -614,7 +575,7 @@ impl ImageCheck {
             let changed = self
                 .images
                 .iter_mut()
-                .filter(|c| matches!(c.state, State::Unlocked | State::Rebuilt | State::Outdated));
+                .filter(|c| matches!(c.state, State::Unlocked | State::Outdated));
             let lookups: Vec<_> = changed
                 .map(|c| {
                     let old = lock.records.get(&image_var(c.name)).map(|(_, p)| p);
@@ -642,9 +603,8 @@ impl ImageCheck {
     }
 
     /// LF-01, LF-03: writes IMAGES.lock by a rename, so that no other command
-    /// reads half a file. Any other skipped image gets no record. `done` is what
-    /// the command has already done, for the error
-    pub fn write_lock(&self, root: &str, done: &str) -> Result<()> {
+    /// reads half a file. Any other skipped image gets no record
+    pub fn write_lock(&self, root: &str) -> Result<()> {
         let mut text = String::from("# sbxctr image lock\n");
         for c in &self.images {
             let var = image_var(c.name);
@@ -655,24 +615,20 @@ impl ImageCheck {
             }
         }
         sys::write_atomic(&format!("{root}/{LOCK_FILE}"), &text).map_err(|_| {
-            let mut fix = "check that you can write to sbx-local/".to_string();
-            let mut msg = format!("cannot write {LOCK_FILE}");
-            if !done.is_empty() {
-                msg += &format!("; {done}");
-                fix += &format!(", then run '{} update --images'", prog());
-            }
-            fail_hint(msg, fix)
+            fail_hint(
+                format!("cannot write {LOCK_FILE}"),
+                "check that you can write to sbx-local/",
+            )
         })
     }
 }
 
-/// The check without update, for the bats suite: __check-images [<base> [write_lock]]
+/// The check without update, for the bats suite: __check-images [write_lock]
 #[cfg(feature = "test-hooks")]
 pub fn check_command(app: &mut App, args: &[String]) -> Result<()> {
     app.load_config()?;
     app.load_context()?;
-    let base = args.first().cloned().unwrap_or(app.base_dir());
-    let mut check = app.check_images(&base, "")?;
+    let mut check = app.check_images()?;
     if let Some(e) = &check.error {
         crate::ui::outln(&format!("failed: {e}"));
         return Err(crate::error::Error::Exit(3));
@@ -690,12 +646,12 @@ pub fn check_command(app: &mut App, args: &[String]) -> Result<()> {
         ];
         crate::ui::outln(&fields.join("|"));
     }
-    match args.get(1) {
+    match args.first() {
         Some(a) => {
             if a.contains("LOCK_BAD") {
                 crate::ui::outln(&format!("bad: {}", check.lock.bad.len()));
             }
-            check.write_lock(&app.root, "")
+            check.write_lock(&app.root)
         }
         None => Ok(()),
     }

@@ -65,15 +65,6 @@ impl App {
         Ok(())
     }
 
-    /// CM-08: the base version; reads only, so a broken snapshot shows nothing
-    fn show_base(&mut self) {
-        if let Ok(m) = self.read_manifest() {
-            let commit = m.commit.get(..7).unwrap_or(&m.commit);
-            let text = format!("{} ({}, {commit})", m.version, m.source);
-            self.ui.show(13, "base:", &text, "");
-        }
-    }
-
     pub fn config_show(&mut self, a: &ScopeArgs) -> Result<()> {
         let user = config::user_config_path();
         if a.user {
@@ -95,7 +86,6 @@ impl App {
             if self.find_root_quiet() {
                 let f = self.project_file();
                 self.ui.show(13, "project:", &f, "");
-                self.show_base();
             } else {
                 self.ui.show(13, "project:", "(none)", "");
             }

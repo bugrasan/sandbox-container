@@ -51,7 +51,7 @@ Usage: $p <command> [options]
 
 Project:
   init           create a project folder (--here: use the current folder)
-  update         update the base snapshot and the image lock, after a question
+  update         look for newer images, and use them after a question
   exec           run a command in a container (default: bash in agent)
   keep           copy files of a container to a new folder in sbx-keep/
   doctor         check the tools and settings on this host
@@ -421,7 +421,7 @@ plain_installed() {
 
 @test "OP-07 a value option without a value fails with 'needs a value'" {
   local o
-  for o in --name --dir --repo --code-dir --base-repo --base-ref; do
+  for o in --name --dir --repo --code-dir; do
     run --separate-stderr "$SCRIPT" init "$o"
     assert_usage_error "init: $o needs a value" init || { echo "opt: $o" >&2; return 1; }
   done
@@ -554,7 +554,7 @@ Commands:
   path      print the config file paths
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
-  validate  check the config, base, and mounts
+  validate  check the config and the mounts
   mounts    merge the folders of mnt-home/ into mounts of sbxctr.toml
   ca        show the CA of the proxy, and create a missing one
 
@@ -639,20 +639,16 @@ CONSOLE_OPT='--console <form>|output form: auto, tty, or plain'
 @test "H-08 H-09 H-10 V7-06 V7-07 help of init, update, and exec" {
   check_cmd_help init \
     'init [--here|--dir <p>] [--name <n>] [--repo <url>] [options]' \
-    'Create a project folder with the base snapshot and the repo.' \
+    'Create a project folder with the repo.' \
     '--here|use the current folder as the project folder' \
     '--name <name>|project name; new folder: <code-dir>/<name>' \
     '--dir <path>|new project folder; name: --name, else its basename' \
     '--repo <url>|repo to clone into mnt-workspaces/<repo>' \
     '--code-dir <path>|folder that holds projects; excludes --dir' \
-    '--base-repo <repo>|base repo: <owner>/<name>, Git URL, or path' \
-    '--base-ref <ref>|base branch, tag, or commit (default v8)' \
     '--no-relative-worktrees|skip git worktree.useRelativePaths' \
     '--interactive|ask for missing values and confirm the inputs' "$CONSOLE_OPT"
-  check_cmd_help update 'update [--base] [--images] [--dry-run] [--yes]' \
-    'Show new versions of the base snapshot and the images, then ask and apply.' \
-    '--base|only the base snapshot sbx-base/; needs no registry' \
-    '--images|only sbx-local/IMAGES.lock, for the installed base' \
+  check_cmd_help update 'update [--dry-run] [--yes]' \
+    'Show newer images, then ask and apply.' \
     '-y, --yes|apply the changes without the question' \
     '--dry-run|update: change nothing; gen: print to stdout' "$CONSOLE_OPT"
   check_cmd_help exec 'exec [--service agent|proxy] [--] [<command>...]' \
@@ -766,7 +762,7 @@ EOF
   check_cmd_help 'config keys' 'config keys' \
     'List every key with sections, default, and explanation.' "$CONSOLE_OPT"
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
-    'Check the config files; in a project also the base and mounts.' \
+    'Check the config files; in a project also the mounts.' \
     "$user" "$project" "$CONSOLE_OPT"
   check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
     'Merge the folders of mnt-home/ into mounts of sbxctr.toml.' \
