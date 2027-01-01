@@ -181,6 +181,20 @@ joined() { sed -n 's/,mac=.*//; s/^--network=//p' "$STUB_LOG.ctr/c/$SHARED/args"
   [ "$(joined)" = 'sbxctr.shared.proxy shop.agent:ip=10.89.2.2' ]
 }
 
+@test "IM-14 stop --now of the last agent stops the shared proxy as fast" {
+  "$SCRIPT" up
+  second
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  "$SCRIPT" stop --now
+  # the other agent still uses the proxy
+  log_has 'podman stop --time=3 shop.agent'
+  run ! grep -E "^podman stop .*$SHARED\$" "$STUB_LOG"
+  cd "$DEMO"
+  "$SCRIPT" stop --now
+  assert_order '^podman stop --time=3 demo.agent$' "^podman stop --time=3 $SHARED\$"
+}
+
 @test "ps, exec, and keep find the shared proxy" {
   "$SCRIPT" up
   run -0 "$SCRIPT" ps

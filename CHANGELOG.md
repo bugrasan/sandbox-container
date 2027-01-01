@@ -44,6 +44,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - `git` and `gh` have a token each, so they can have different rights
   - `github-copilot` is for the GitHub Copilot CLI, with a token that can be of another account than that of `git` and `gh`; `openrouter` is for agents that use OpenRouter (AD-114)
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
+- `stop --now` stops as fast as `down --now`, with `down_now_timeout` seconds per container ([issue #34](https://github.com/bugrasan/sandbox-container/issues/34))
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
   - `up` makes it and mounts the key into the proxy and the certificate into the agent; from 30 days left on, `up` and `start` ask for a new one

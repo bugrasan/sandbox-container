@@ -69,7 +69,7 @@ KEY_TABLE=(
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
-  'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for down --now, 1 to 3600'
+  'down_now_timeout|SBXCTR_DOWN_NOW_TIMEOUT|user,project|project|3|seconds per container for stop --now and down --now, 1 to 3600'
   "working_dir|SBXCTR_AGENT_WORKING_DIR|project|agent||the agent's working directory, inside /workspaces (empty: the image default)"
   'mounts|none|project|agent||files and folders of mnt-home/ in the agent: a list of "<source>:/home/vscode/<target>[:<mode>]"'
   'git_author|SBXCTR_GIT_AUTHOR|user,project|agent|none|git identity in the agent: none, host (your global git identity), or app'

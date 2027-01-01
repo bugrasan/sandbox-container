@@ -67,6 +67,15 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +3 | paste -sd'|';
   log_has 'podman --runtime=krun run --rm --network=none .*--userns=keep-id:uid=13,gid=13 --annotation=krun.cpus=1 .* squid -k parse'
 }
 
+@test "IM-14 stop --now ends both virtual machines within 3 s" {
+  both
+  "$SCRIPT" up
+  : >"$STUB_LOG"
+  "$SCRIPT" stop --now
+  assert_order 'stop --time=3 demo.agent$' "stop --time=3 $SHARED\$"
+  run ! running demo.agent
+}
+
 @test "a proxy that does not answer stops up before the agent" {
   both
   STUB_PROBE_RC=124 run -1 --separate-stderr "$SCRIPT" up

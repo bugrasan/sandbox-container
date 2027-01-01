@@ -95,17 +95,17 @@ _sbxctr_pick() {
       _sbxctr_opt --help ;;
     up) _sbxctr_K=words; _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
     doctor|attach) _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+    stop|down) _sbxctr_K=words; _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
     proxy-restart) _sbxctr_K=words; _sbxctr_opt --allow-all-hosts; _sbxctr_opt --console; _sbxctr_opt --help ;;
-    ps|stop|start)
+    ps|start)
       _sbxctr_K=words; _sbxctr_opt --console; _sbxctr_opt --help ;;
     pm|podman)
       _sbxctr_K=words
       case $verb in
         up) _sbxctr_opt --allow-proxy-restart; _sbxctr_opt --allow-proxy-pull; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
+        stop|down) _sbxctr_opt --now; _sbxctr_opt --console; _sbxctr_opt --help ;;
         proxy-restart) _sbxctr_opt --allow-all-hosts; _sbxctr_opt --console; _sbxctr_opt --help ;;
-        ps|stop|start) _sbxctr_opt --console; _sbxctr_opt --help ;;
+        ps|start) _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='up ps stop start down proxy-restart --help'
            else _sbxctr_K=none; fi ;;

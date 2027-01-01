@@ -305,11 +305,11 @@ Statements marked "unverified" or "untested" have not been run.
 
 ## Shutdown time
 
-**Why does `down` take about 16 seconds, and what does `--now` change?**
-- Squid waits for `shutdown_lifetime`; the `squid.conf` of the image sets 15 seconds (Squid's default is 30), so `down` takes about 16 seconds for the proxy, plus the agent
+**Why do `stop` and `down` take about 16 seconds, and what does `--now` change?**
+- Squid waits for `shutdown_lifetime`; the `squid.conf` of the image sets 15 seconds (Squid's default is 30), so `stop` and `down` take about 16 seconds for the proxy, plus the agent
 - The stop timeout of the proxy (45 s, CT-07) must stay above the lifetime, or Podman kills Squid first
 - An own `squid_file` has its own value
-- `down --now` gives each container `down_now_timeout` seconds (default 3), so a graceful end of Squid is not guaranteed
+- `stop --now` and `down --now` give each container `down_now_timeout` seconds (default 3), so a graceful end of Squid is not guaranteed
 
 ## Releases and images
 

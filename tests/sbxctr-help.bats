@@ -528,7 +528,7 @@ Options:
                  up: pull a newer image for the shared proxy
   --allow-all-hosts
                  proxy-restart: open all public hosts until the proxy stops
-  --now          down: stop fast, per-container timeout (default 3 s)
+  --now          stop, down: stop fast, per-container timeout (default 3 s)
   -h, --help     show this help
 
 Exit codes: 0 ok, 1 error, 2 usage
@@ -852,7 +852,7 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help 'pm ps' 'pm ps' 'List the containers.' "$CONSOLE_OPT"
-  check_cmd_help 'pm stop' 'pm stop' 'Stop the containers.' "$CONSOLE_OPT"
+  check_cmd_help 'pm stop' 'pm stop [--now]' 'Stop the containers.' "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help 'pm start' 'pm start' \
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help 'pm down' 'pm down [--now]' 'Remove the containers and their volumes.' \
@@ -867,7 +867,7 @@ NOW_OPT='--now|stop fast; per-container timeout, default 3 s'
     '--allow-proxy-restart|make the shared proxy new although others use it' \
     '--allow-proxy-pull|pull a newer image for the shared proxy' "$CONSOLE_OPT"
   check_cmd_help ps ps 'List the containers.' "$CONSOLE_OPT"
-  check_cmd_help stop stop 'Stop the containers.' "$CONSOLE_OPT"
+  check_cmd_help stop 'stop [--now]' 'Stop the containers.' "$NOW_OPT" "$CONSOLE_OPT"
   check_cmd_help start 'start' \
     'Start stopped containers.' "$CONSOLE_OPT"
   check_cmd_help down 'down [--now]' 'Remove the containers and their volumes.' \

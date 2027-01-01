@@ -73,19 +73,12 @@ impl App {
         }
         match cmd {
             RunCmd::Ps(_) => self.containers_ps(),
-            RunCmd::Stop(_) => self.containers_stop(),
+            RunCmd::Stop(a) => {
+                let timeout = self.now_timeout(a.now)?;
+                self.containers_stop(timeout)
+            }
             RunCmd::Down(a) => {
-                let mut timeout = None;
-                // plain down ignores the setting
-                if a.now {
-                    let v = self.setting("project", "down_now_timeout");
-                    timeout = Some(sys::in_range(&v, 1, 3600).ok_or_else(|| {
-                        fail_hint(
-                            format!("down_now_timeout '{v}' is invalid"),
-                            "use whole seconds from 1 to 3600",
-                        )
-                    })?);
-                }
+                let timeout = self.now_timeout(a.now)?;
                 self.containers_down(timeout)
             }
             RunCmd::Start(_) => {
@@ -143,6 +136,22 @@ impl App {
                 Ok(())
             }
         }
+    }
+
+    /// The seconds per container with --now. Without it, each container has its own stop
+    /// time, and the setting is ignored
+    fn now_timeout(&self, now: bool) -> Result<Option<u64>> {
+        if !now {
+            return Ok(None);
+        }
+        let v = self.setting("project", "down_now_timeout");
+        let seconds = sys::in_range(&v, 1, 3600).ok_or_else(|| {
+            fail_hint(
+                format!("down_now_timeout '{v}' is invalid"),
+                "use whole seconds from 1 to 3600",
+            )
+        })?;
+        Ok(Some(seconds))
     }
 
     /// LY-05: the agent never sees sbx-local/, sbxctr.toml, or the user

@@ -626,12 +626,12 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   - the link `<dir>/sbxctr` of version 10 counts as existing (IM-09); `--force` replaces the link, and its file `<dir>/sbxctr.sh` stays
   - shell startup files (`~/.bashrc`, `~/.zshrc`) are never edited
 - IM-16 `ps` runs `podman ps -a` with the columns of a table; its output passes through unchanged (OUT-09)
-- IM-14 `down --now` (`pm down`, `pm podman down`, `down`, and the aliases of the group)
-  - `--now` is a flag without a value; `down` without it gives each container its own stop timeout (CT-07)
-  - with `--now` each container has the setting `down_now_timeout` in seconds (default `3`)
+- IM-14 `stop --now` and `down --now` (also in `pm`, and the aliases of the group; AD-115)
+  - `--now` is a flag without a value; `stop` and `down` without it give each container its own stop timeout (CT-07)
+  - with `--now` each container, also the shared proxy when the last agent ends, has the setting `down_now_timeout` in seconds (default `3`)
   - `down_now_timeout` is a whole number of seconds from 1 through 3600 (`docs/spec-toml-config.md`, S13.2); the check runs only when `--now` is used, before any change
   - an invalid value dies with exit 1 and the message `down_now_timeout '<value>' is invalid; use whole seconds from 1 to 3600`
-  - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `down` without `--now` ignores an invalid `down_now_timeout`
+  - `--now` rejects a value (`--now=1`) and a second `--now` (OP-07, OP-08); `stop` and `down` without `--now` ignore an invalid `down_now_timeout`
 - IM-15 Proxy health wait of `up` and `start` (issue #37): at most `proxy_timeout` seconds before the agent starts (CT-04, CT-10)
   - `proxy_timeout` is a whole number of seconds from 10 through 600, default `60` (`docs/spec-toml-config.md`); the check runs before any change
   - an invalid value prints `proxy_timeout '<value>' is invalid; use a number of seconds from 10 to 600` and exits 1; other commands ignore it

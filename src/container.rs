@@ -1281,19 +1281,19 @@ impl App {
     }
 
     /// The agent ends first, so that its last requests still reach the proxy
-    pub fn containers_stop(&mut self) -> Result<()> {
+    pub fn containers_stop(&mut self, timeout: Option<u64>) -> Result<()> {
         let found = self.containers(&self.owner())?;
         for role in [AGENT, PROXY] {
             // also one that Podman lists as exited: it can be between two restarts
             if let Some(f) = found.get(role) {
                 let name = self.container(role);
-                self.stop_one(&name, None)?;
+                self.stop_one(&name, timeout)?;
                 if f.running {
                     self.ui.ok(&name, "Stopped", "");
                 }
             }
         }
-        self.release_shared(false, None)
+        self.release_shared(false, timeout)
     }
 
     pub fn containers_down(&mut self, timeout: Option<u64>) -> Result<()> {

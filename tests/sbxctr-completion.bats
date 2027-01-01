@@ -663,11 +663,13 @@ bash_names() {
   done
 }
 
-@test "CO-07 down offers --now once, on pm, podman, and top level" {
+@test "CO-07 stop and down offer --now once, on pm, podman, and top level" {
   gen_completion
   local g
   for g in "" "pm " "podman "; do
+    check_line "${g}stop " --now --console --help
     check_line "${g}down " --now --console --help
+    check_line "${g}stop --now " --console --help
     check_line "${g}down --now " --console --help
     check_line "${g}down --n" --now
   done
@@ -679,7 +681,6 @@ bash_names() {
   check_line "proxy-restart " --allow-all-hosts --console --help
   check_line "start " --console --help
   check_line "ps " --console --help
-  check_line "stop " --console --help
 }
 
 @test "CO-07 V7-15 cf and config offer the same verbs" {

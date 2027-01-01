@@ -70,7 +70,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
 | `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart`: `podman` or `docker` |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
-| `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `down --now`, 1 to 3600 (section 7) |
+| `down_now_timeout` | `project` | user, project | `3` | Seconds per container for `stop --now` and `down --now`, 1 to 3600 (section 7) |
 | `working_dir` | `agent` | project | empty | The agent's working directory, inside `/workspaces`; empty means the image default (section 2, "Working directory") |
 | `mounts` | `agent` | project | empty | List of the entries of `mnt-home/` that the agent gets (section 5) |
 | `git_author` | `agent` | user, project | `none` | Git identity in the agent: `none`, `host`, or `app` (section 2, "Git identity of the agent") |
@@ -672,6 +672,7 @@ It writes nothing.
 | `sbxctr pm up --allow-proxy-pull` | Pull a newer image for the shared proxy without the question, if there is one |
 | `sbxctr pm ps` | List the containers; IMAGE shows at most 36 characters, `podman ps -a` shows all |
 | `sbxctr pm stop` | Stop the agent, then the proxy, unless other projects use it; keep the containers and the networks |
+| `sbxctr pm stop --now` | Like `pm stop`, as fast as `pm down --now` |
 | `sbxctr pm start` | Start the stopped containers again; no mount checks |
 | `sbxctr pm down` | Stop and remove the containers and their networks; the shared proxy goes with the last project |
 | `sbxctr pm down --now` | Like `pm down`, with `down_now_timeout` seconds per container (default 3, not a total limit) instead of the stop times, so a container can be killed before it finishes |

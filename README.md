@@ -198,6 +198,7 @@ sbxctr config mounts         # optional: add the entries of mnt-home/ to [agent]
 sbxctr config validate       # check the config files and the mounts
 sbxctr pm up                 # pulls the published images on first use
 sbxctr pm stop               # stop the containers and keep them
+sbxctr pm stop --now         # same, with a short stop timeout per container (`down_now_timeout`, default 3 s)
 sbxctr pm start              # start them again
 sbxctr pm down               # stop and remove the containers and their networks
 sbxctr pm down --now         # same, with a short per-container stop timeout (`down_now_timeout`, default 3 s)

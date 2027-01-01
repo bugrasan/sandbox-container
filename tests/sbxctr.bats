@@ -626,14 +626,14 @@ calls() {
   done
 }
 
-# --- down --now (IM-14) ---
+# --- stop --now and down --now (IM-14) ---
 
 # The timeouts of the podman stop calls, one per container
 stop_times() {
   sed -n 's/^podman stop \(--time=[0-9]*\)\{0,1\}.*/\1/p' "$STUB_LOG" | paste -sd,
 }
 
-# down with the arguments $@ from a running sandbox; sets TIMES
+# stop or down with the arguments $@ from a running sandbox; sets TIMES
 down_from_up() {
   "$SCRIPT" up >/dev/null
   : >"$STUB_LOG"
@@ -641,15 +641,24 @@ down_from_up() {
   TIMES=$(stop_times)
 }
 
-@test "IM-14 down --now stops each container within 3 s by default" {
+@test "IM-14 stop --now and down --now stop each container within 3 s by default" {
   local c
-  for c in "pm down" "podman down" "down"; do
+  for c in "pm stop" "podman stop" stop "pm down" "podman down" down; do
     # shellcheck disable=SC2086
     down_from_up $c --now
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ "$TIMES" = '--time=3,--time=3' ] || { echo "$c: $TIMES" >&2; return 1; }
     [ -z "$stderr" ]
   done
+}
+
+@test "IM-14 stop --now keeps the containers, which start again" {
+  down_from_up stop --now
+  [ "$status" -eq 0 ]
+  output_has_status 'demo.agent Stopped'
+  output_has_status 'demo.proxy Stopped'
+  log_lacks 'podman rm '
+  run -0 "$SCRIPT" start
 }
 
 @test "IM-14 plain down and stop keep the stop time of the containers, even with a bad down_now_timeout" {
@@ -696,10 +705,13 @@ down_from_up() {
 
 @test "IM-14 an invalid down_now_timeout from a file dies too" {
   write_proj '[project]' 'down_now_timeout = "0"'
-  run --separate-stderr "$SCRIPT" down --now
-  [ "$status" -eq 1 ]
-  [[ "$stderr" == *"down_now_timeout '0' is invalid"$'\n'"hint: use whole seconds from 1 to 3600"* ]]
-  no_change
+  local c
+  for c in stop down; do
+    run --separate-stderr "$SCRIPT" "$c" --now
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"down_now_timeout '0' is invalid"$'\n'"hint: use whole seconds from 1 to 3600"* ]]
+    no_change
+  done
 }
 
 @test "IM-14 --now takes no value and is not repeatable" {
@@ -707,15 +719,17 @@ down_from_up() {
   [ "$status" -eq 2 ]
   run --separate-stderr "$SCRIPT" pm down --now --now
   assert_usage_error "pm down: --now given twice" pm
+  run --separate-stderr "$SCRIPT" pm stop --now --now
+  assert_usage_error "pm stop: --now given twice" pm
   run --separate-stderr "$SCRIPT" down --now extra
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"unexpected argument 'extra'"* ]]
   no_change
 }
 
-@test "IM-14 --now belongs to down only" {
+@test "IM-14 --now belongs to stop and down only" {
   local c
-  for c in stop start ps; do
+  for c in up start ps proxy-restart; do
     run --separate-stderr "$SCRIPT" pm "$c" --now
     [ "$status" -eq 2 ]
     [[ "$stderr" == *"unknown option '--now'"* ]]
