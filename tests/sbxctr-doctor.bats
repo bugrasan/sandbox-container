@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests of `sbxctr.sh doctor` (spec CMD-10, CMD-11, and CM-10 of layout v2):
+# Tests of `sbxctr doctor` (spec CMD-10, CMD-11, and CM-10 of layout v2):
 # output lines and exit codes with stubbed tools and files; doctor needs no
 # project and starts nothing
 # shellcheck disable=SC2030,SC2031,SC2016,SC2154
@@ -245,7 +245,7 @@ dm_entry() {
   [ "$status" -eq 2 ]
   run "$SCRIPT" doctor -h
   [ "$status" -eq 0 ]
-  [[ "$output" == "Usage: sbxctr.sh doctor"* ]]
+  [[ "$output" == "Usage: sbxctr doctor"* ]]
 }
 
 # --- status lines (OUT-01, OUT-04, OUT-08) ---

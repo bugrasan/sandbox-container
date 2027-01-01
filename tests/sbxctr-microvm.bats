@@ -158,22 +158,22 @@ git_words() { args demo.agent | sed '1,/^sbxctr$/d' | tail -n +2 | paste -sd'|';
   both
   "$SCRIPT" up
   run -1 --separate-stderr "$SCRIPT" exec ls </dev/null
-  assert_error_hint 'demo.agent runs in a microVM, which has no exec' "run 'sbxctr.sh attach' to open its one terminal"
+  assert_error_hint 'demo.agent runs in a microVM, which has no exec' "run 'sbxctr attach' to open its one terminal"
   run -1 --separate-stderr "$SCRIPT" exec --service proxy ls </dev/null
   assert_error_hint "$SHARED runs in a microVM, which has no exec" \
-    "see 'podman logs $SHARED', or copy its log with 'sbxctr.sh keep --service proxy /tmp/log'"
+    "see 'podman logs $SHARED', or copy its log with 'sbxctr keep --service proxy /tmp/log'"
   log_lacks 'podman exec'
 }
 
 @test "attach opens the terminal of a running microVM only" {
   run -1 --separate-stderr "$SCRIPT" attach
-  assert_error_hint 'container demo.agent does not run' "run 'sbxctr.sh up'"
+  assert_error_hint 'container demo.agent does not run' "run 'sbxctr up'"
   "$SCRIPT" up
   run -1 --separate-stderr "$SCRIPT" attach
-  assert_error_hint 'demo.agent does not run in a microVM, so it has no terminal of its own' "run 'sbxctr.sh exec' to open a shell"
+  assert_error_hint 'demo.agent does not run in a microVM, so it has no terminal of its own' "run 'sbxctr exec' to open a shell"
   both
   run -0 --separate-stderr "$SCRIPT" up
-  [[ $stderr == *"hint: run 'sbxctr.sh attach' to open the terminal of the agent"* ]] || { echo "$stderr" >&2; return 1; }
+  [[ $stderr == *"hint: run 'sbxctr attach' to open the terminal of the agent"* ]] || { echo "$stderr" >&2; return 1; }
   run -1 --separate-stderr "$SCRIPT" attach </dev/null
   assert_error_hint 'attach needs a terminal' 'run it without a pipe or a redirection'
   log_lacks 'podman attach'

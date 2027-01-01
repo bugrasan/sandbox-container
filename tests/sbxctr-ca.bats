@@ -78,7 +78,7 @@ inode_of() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
 
 @test "CF-79 from 30 days left on, the line is a warning; an expired CA is an error" {
   export TZ=UTC
-  local hint="run 'sbxctr.sh config ca --replace'"
+  local hint="run 'sbxctr config ca --replace'"
   "$SCRIPT" config ca
   at 69
   run -0 "$SCRIPT" config ca
@@ -95,27 +95,27 @@ inode_of() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
   at 100
   run -1 --separate-stderr "$SCRIPT" config ca
   [ -z "$output" ]
-  [ "$stderr" = "sbxctr.sh: error: the CA expired on 2027-04-11"$'\n'"hint: $hint" ]
+  [ "$stderr" = "sbxctr: error: the CA expired on 2027-04-11"$'\n'"hint: $hint" ]
   run -0 "$SCRIPT" config ca --replace
   run -0 "$SCRIPT" config ca
   # the clock was ahead when the CA was made
   at 10
   run -1 --separate-stderr "$SCRIPT" config ca
-  [ "$stderr" = "sbxctr.sh: error: the CA is not valid before 2027-04-11"$'\n'"hint: $hint" ]
+  [ "$stderr" = "sbxctr: error: the CA is not valid before 2027-04-11"$'\n'"hint: $hint" ]
 }
 
 @test "CF-77 a folder that others can open and a damaged file are refused until --replace" {
-  local hint="hint: run 'sbxctr.sh config ca --replace'"
+  local hint="hint: run 'sbxctr config ca --replace'"
   "$SCRIPT" config ca
   chmod 710 "$CA"
   run -1 --separate-stderr "$SCRIPT" config ca
-  [ "$stderr" = "sbxctr.sh: error: other users can open $CA, so they can know the key of the CA"$'\n'"$hint" ]
+  [ "$stderr" = "sbxctr: error: other users can open $CA, so they can know the key of the CA"$'\n'"$hint" ]
   "$SCRIPT" config ca --replace
   [ "$(mode_of "$CA")" = 700 ]
 
   : >"$CA/ca-key.pem"
   run -1 --separate-stderr "$SCRIPT" config ca
-  [ "$stderr" = "sbxctr.sh: error: $CA/ca-key.pem is damaged"$'\n'"$hint" ]
+  [ "$stderr" = "sbxctr: error: $CA/ca-key.pem is damaged"$'\n'"$hint" ]
   "$SCRIPT" config ca --replace
   # a lost certificate comes back from the file with the key
   local cert
@@ -128,10 +128,10 @@ inode_of() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
 @test "CF-76 usage errors change nothing" {
   run --separate-stderr "$SCRIPT" config ca --replace --replace
   [ "$status" -eq 2 ]
-  [[ $stderr == "sbxctr.sh: error: config ca: --replace given twice"* ]]
+  [[ $stderr == "sbxctr: error: config ca: --replace given twice"* ]]
   run --separate-stderr "$SCRIPT" config ca --user
   [ "$status" -eq 2 ]
-  [[ $stderr == "sbxctr.sh: error: config ca: unknown option '--user'"* ]]
+  [[ $stderr == "sbxctr: error: config ca: unknown option '--user'"* ]]
   [ ! -e "$CA" ]
 }
 
@@ -143,7 +143,7 @@ in_project() {
   at "$1"
 }
 
-HINT="run 'sbxctr.sh config ca --replace'"
+HINT="run 'sbxctr config ca --replace'"
 
 @test "CF-80 AD-98 up makes the CA; the proxy gets the key, the agent only the certificate" {
   in_project 0
@@ -175,7 +175,7 @@ HINT="run 'sbxctr.sh config ca --replace'"
   for cmd in up start; do
     sbx "$cmd"
     [ "$status" -eq 0 ]
-    stderr_has_line 'sbxctr.sh: warning: the CA expires in 30 days'
+    stderr_has_line 'sbxctr: warning: the CA expires in 30 days'
     stderr_has_line "hint: $HINT"
   done
   [ "$(cat "$CA/ca.pem")" = "$old" ]
@@ -234,11 +234,11 @@ HINT="run 'sbxctr.sh config ca --replace'"
   at 99
   sbx exec true
   [ "$status" -eq 0 ]
-  stderr_has_line 'sbxctr.sh: warning: the CA expires in 1 day'
+  stderr_has_line 'sbxctr: warning: the CA expires in 1 day'
   at 100
   sbx exec true
   [ "$status" -eq 0 ]
-  stderr_has_line 'sbxctr.sh: warning: the CA has expired, so HTTPS fails in the agent'
+  stderr_has_line 'sbxctr: warning: the CA has expired, so HTTPS fails in the agent'
   # it makes none
   rm -r "$CA"
   sbx exec true
@@ -266,13 +266,13 @@ HINT="run 'sbxctr.sh config ca --replace'"
   # the CA is new, so a Podman that fails is only a warning
   STUB_FAIL="restart" sbx config ca --replace
   [ "$status" -eq 0 ]
-  stderr_has_line 'sbxctr.sh: warning: cannot restart demo.proxy: stub: restart failed; until it starts again, it cannot use the new CA'
+  stderr_has_line 'sbxctr: warning: cannot restart demo.proxy: stub: restart failed; until it starts again, it cannot use the new CA'
   STUB_FAIL="ps" sbx config ca --replace
   [ "$status" -eq 0 ]
-  stderr_has_line 'sbxctr.sh: warning: cannot list the running proxies; they still use the old CA'
+  stderr_has_line 'sbxctr: warning: cannot list the running proxies; they still use the old CA'
 
   # after others could open the folder, the files are new ones
   chmod 755 "$CA"
   sbx config ca --replace
-  output_has_line "hint: run 'sbxctr.sh stop' and 'sbxctr.sh start' in each project that runs"
+  output_has_line "hint: run 'sbxctr stop' and 'sbxctr start' in each project that runs"
 }

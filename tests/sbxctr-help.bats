@@ -15,10 +15,7 @@ setup_file() {
 
 setup() {
   setup_fixture
-  # Copy named sbxctr outside any project, as installed in ~/.local/bin
-  mkdir -p "$TMP/bin" "$TMP/outside"
-  cp "$SCRIPT" "$TMP/bin/sbxctr"
-  INSTALLED=$TMP/bin/sbxctr
+  mkdir -p "$TMP/outside"
   cd "$TMP/outside" || return 1
 }
 
@@ -38,7 +35,7 @@ assert_output_is() {
 
 # Runs the installed copy and requires help: exit 0, stdout only
 run_help() {
-  run --separate-stderr "$INSTALLED" "$@"
+  run --separate-stderr "$SCRIPT" "$@"
   [ "$status" -eq 0 ] || { echo "sbxctr $*: status $status: $stderr" >&2; return 1; }
   [ -z "$stderr" ] || { echo "sbxctr $*: stderr: $stderr" >&2; return 1; }
 }
@@ -75,7 +72,7 @@ Credentials (see '$p help cred'):
 
 Other:
   completion     print or install shell completion for bash or zsh
-  install        install sbxctr.sh, the sbxctr link, aliases, and completion
+  install        install sbxctr, its aliases, and completion
   help           show this text, or help for a group or command
 
 Options:
@@ -95,15 +92,15 @@ EOF
   [ "$output" = "sbxctr version 8" ]
   run_help -h
   [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
-  run --separate-stderr "$INSTALLED" bogus
+  run --separate-stderr "$SCRIPT" bogus
   assert_usage_error "unknown command 'bogus'" "" sbxctr
 }
 
-@test "PR-02 the project copy reports sbxctr.sh" {
+@test "PR-02 the project copy reports sbxctr" {
   run --separate-stderr "$SCRIPT" -v
-  [ "$output" = "sbxctr.sh version 8" ]
+  [ "$output" = "sbxctr version 8" ]
   run --separate-stderr "$SCRIPT" -h
-  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr.sh <command> [options]" ]
+  [ "$(sed -n 1p <<<"$output")" = "Usage: sbxctr <command> [options]" ]
   run --separate-stderr "$SCRIPT" bogus
   assert_usage_error "unknown command 'bogus'"
 }
@@ -119,10 +116,10 @@ EOF
     "run 'sbx init --here' in the project folder, or create a project with 'init'"
 }
 
-@test "V7-20 RUN is PROG, also for a copy named sbxctr.sh" {
+@test "V7-20 RUN is PROG, also for a copy named sbxctr" {
   run --separate-stderr "$SCRIPT" config show --project
-  [[ "$stderr" == *"run 'sbxctr.sh init --here' in the project folder"* ]]
-  run --separate-stderr "$INSTALLED" config show --project
+  [[ "$stderr" == *"run 'sbxctr init --here' in the project folder"* ]]
+  run --separate-stderr "$SCRIPT" config show --project
   [[ "$stderr" == *"run 'sbxctr init --here' in the project folder"* ]]
 }
 
@@ -141,10 +138,10 @@ EOF
   done
 }
 
-@test "V7-02 with PROG sbxctr.sh the short help names sbxctr.sh" {
+@test "V7-02 with PROG sbxctr the short help names sbxctr" {
   run --separate-stderr "$SCRIPT" -h
   [ "$status" -eq 0 ]
-  short_help sbxctr.sh | assert_output_is
+  short_help sbxctr | assert_output_is
 }
 
 @test "H-12 pm and dk are command rows with their aliases" {
@@ -218,7 +215,7 @@ EOF
     SBXCTR_RUNTIME=lxc run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ] || { echo "$c: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
-    [[ "$output" == "Usage: sbxctr.sh $c"* ]]
+    [[ "$output" == "Usage: sbxctr $c"* ]]
   done
   no_change
 }
@@ -228,8 +225,8 @@ EOF
 @test "ER-01 an unknown option prints exactly the error line and the hint line" {
   run --separate-stderr "$SCRIPT" config gen --bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: error: config gen: unknown option '--bogus'
-hint: see 'sbxctr.sh help config'" ]
+  [ "$stderr" = "sbxctr: error: config gen: unknown option '--bogus'
+hint: see 'sbxctr help config'" ]
   [ -z "$output" ]
 }
 
@@ -299,7 +296,7 @@ hint: see 'sbxctr.sh help config'" ]
 # Pins the copy installed as sbxctr to a plain version, so the tests do not
 # depend on the repository version
 plain_installed() {
-  set_version 5 "$INSTALLED"
+  set_version 5 "$SCRIPT"
 }
 
 @test "OP-02 -x, clustered shorts, and -v after a command are unknown options" {
@@ -316,13 +313,13 @@ plain_installed() {
 
 @test "OP-03 long options accept '--opt value' and '--opt=value'" {
   plain_installed
-  run "$INSTALLED" install --install-dir "$TMP/a"
+  run "$SCRIPT" install --install-dir "$TMP/a"
   [ "$status" -eq 0 ]
   [ -x "$TMP/a/sbxctr" ]
-  run "$INSTALLED" install "--install-dir=$TMP/b"
+  run "$SCRIPT" install "--install-dir=$TMP/b"
   [ "$status" -eq 0 ]
   [ -x "$TMP/b/sbxctr" ]
-  run "$INSTALLED" install "--install-dir=$TMP/c" --force
+  run "$SCRIPT" install "--install-dir=$TMP/c" --force
   [ "$status" -eq 0 ]
 }
 
@@ -350,31 +347,31 @@ plain_installed() {
 }
 
 @test "OP-05 options and operands may mix; operands are counted after parsing" {
-  set_version 5 "$INSTALLED"
-  run "$INSTALLED" completion --write bash
+  set_version 5 "$SCRIPT"
+  run "$SCRIPT" completion --write bash
   [ "$status" -eq 0 ]
-  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr.sh" ]
-  run "$INSTALLED" completion bash --write --force
+  [ -f "$XDG_DATA_HOME/bash-completion/completions/sbxctr" ]
+  run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
-  run --separate-stderr "$INSTALLED" completion bash --write zsh
+  run --separate-stderr "$SCRIPT" completion bash --write zsh
   assert_usage_error "completion: unexpected argument 'zsh'" completion sbxctr
 }
 
 @test "OP-05 POSIXLY_CORRECT and GETOPT_COMPATIBLE do not change option parsing" {
-  set_version 5 "$INSTALLED"
-  POSIXLY_CORRECT=1 run "$INSTALLED" completion bash --write --force
+  set_version 5 "$SCRIPT"
+  POSIXLY_CORRECT=1 run "$SCRIPT" completion bash --write --force
   [ "$status" -eq 0 ]
-  GETOPT_COMPATIBLE=1 run "$INSTALLED" completion bash --force --write
+  GETOPT_COMPATIBLE=1 run "$SCRIPT" completion bash --force --write
   [ "$status" -eq 0 ]
 }
 
 @test "OP-05 options end at --, so the rest is an operand" {
-  run --separate-stderr "$INSTALLED" completion -- bash
+  run --separate-stderr "$SCRIPT" completion -- bash
   [ "$status" -eq 0 ]
   [ -n "$output" ]
-  run --separate-stderr "$INSTALLED" completion -- --write
+  run --separate-stderr "$SCRIPT" completion -- --write
   assert_usage_error "completion: unknown shell '--write'" completion sbxctr 'use bash or zsh'
-  run --separate-stderr "$INSTALLED" config show -- -h
+  run --separate-stderr "$SCRIPT" config show -- -h
   assert_usage_error "config show: unexpected argument '-h'" config sbxctr
 }
 
@@ -385,7 +382,7 @@ plain_installed() {
     "pm up --allow-proxy-pull -h" "pm up --bogus --help" "config gen --user --dry-run --diff -h" \
     "config show --user --project --help" "completion bash --write -h" \
     "update --help extra" "pm ps extra -h"; do
-    run --separate-stderr "$INSTALLED" $args
+    run --separate-stderr "$SCRIPT" $args
     [ "$status" -eq 0 ] || { echo "args: $args: status $status: $stderr" >&2; return 1; }
     [ -z "$stderr" ]
     [[ "$output" == "Usage: sbxctr "* ]] || { echo "args: $args: $output" >&2; return 1; }
@@ -708,7 +705,7 @@ EOF
     assert_output_is <<'EOF'
 Usage: sbxctr install [--install-dir <dir>] [--aliases <list>] [options]
 
-Install sbxctr.sh, the sbxctr and alias links, and shell completion.
+Install sbxctr, its aliases, and shell completion.
 
 Options:
   --install-dir <dir>       target folder (default: install_dir key)
@@ -738,13 +735,13 @@ EOF
   output_has_line "$(printf '  %-26s%s' --force 'overwrite an existing target; keep a backup')"
 }
 
-@test "H-13 with PROG sbxctr.sh the completion and install usage lines have 75 columns" {
+@test "H-13 with PROG sbxctr the completion and install usage lines have 72 columns" {
   local c line
   for c in completion install; do
     run --separate-stderr "$SCRIPT" "$c" -h
     [ "$status" -eq 0 ]
     line=$(sed -n 1p <<<"$output")
-    [ "${#line}" -eq 75 ] || { echo "$line: ${#line}" >&2; return 1; }
+    [ "${#line}" -eq 72 ] || { echo "$line: ${#line}" >&2; return 1; }
   done
 }
 
@@ -827,7 +824,7 @@ EOF
   for c in exec help; do
     run --separate-stderr "$SCRIPT" $c --console plain
     [ "$status" -eq 2 ]
-    [[ $stderr == "sbxctr.sh: error: $c: unknown option '--console'"* ]]
+    [[ $stderr == "sbxctr: error: $c: unknown option '--console'"* ]]
   done
 }
 
@@ -835,13 +832,13 @@ EOF
   export SBXCTR_CONSOLE=loud
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]
-  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
+  [ "$stderr" = "sbxctr: warning: SBXCTR_CONSOLE is 'loud'; using auto
 hint: set SBXCTR_CONSOLE to auto, tty, or plain
-sbxctr.sh: error: unknown command 'bogus'
-hint: see 'sbxctr.sh help'" ]
+sbxctr: error: unknown command 'bogus'
+hint: see 'sbxctr help'" ]
   run --separate-stderr "$SCRIPT" config keys
   [ "$status" -eq 0 ]
-  [ "$stderr" = "sbxctr.sh: warning: SBXCTR_CONSOLE is 'loud'; using auto
+  [ "$stderr" = "sbxctr: warning: SBXCTR_CONSOLE is 'loud'; using auto
 hint: set SBXCTR_CONSOLE to auto, tty, or plain" ]
 }
 
@@ -919,8 +916,8 @@ while IFS= read -r call; do
   n=$((n + 1))
   [ "$st" -eq 0 ] || echo "call '$call': exit status $st"
   [ ! -s "$ERRF" ] || echo "call '$call': stderr: $(cat "$ERRF")"
-  [[ $stdout == "Usage: sbxctr.sh "* ]] ||
-    echo "call '$call': stdout does not start with 'Usage: sbxctr.sh ': $stdout"
+  [[ $stdout == "Usage: sbxctr "* ]] ||
+    echo "call '$call': stdout does not start with 'Usage: sbxctr ': $stdout"
   while IFS= read -r line; do
     # The two path lines of the config group help depend on $HOME and XDG
     [[ $line == "  user "* || $line == "  project "* ]] && continue
@@ -978,7 +975,7 @@ CHILD
   assert_usage_error "help: unknown topic 'bogus'" ""
   run --separate-stderr "$SCRIPT" help pm bogus
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "sbxctr.sh: error: help: unknown topic '"*"'"$'\n'"hint: see 'sbxctr.sh help'" ]]
+  [[ "$stderr" == "sbxctr: error: help: unknown topic '"*"'"$'\n'"hint: see 'sbxctr help'" ]]
   run --separate-stderr "$SCRIPT" help uc
   assert_usage_error "help: unknown topic 'uc'" ""
   run --separate-stderr "$SCRIPT" help mark
