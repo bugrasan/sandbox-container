@@ -396,10 +396,17 @@ impl App {
         }
     }
 
-    /// The folder with the enabled files of the shared proxy, whatever the project says
-    pub fn user_enabled(&self) -> String {
-        file_value(&self.user, "proxy.credentials.folder")
-            .unwrap_or_else(|| find_key("proxy.credentials", "folder").default_value())
+    /// The place of the shared proxy, whatever the project says
+    pub fn user_place(&self) -> Place {
+        let key = |k: &str| {
+            file_value(&self.user, &format!("proxy.credentials.{k}"))
+                .unwrap_or_else(|| find_key("proxy.credentials", k).default_value())
+        };
+        Place {
+            enabled: key("folder"),
+            age_file: key("age_file"),
+            identity: None,
+        }
     }
 
     /// Checks age and the paths of its files; not whether the age file is there

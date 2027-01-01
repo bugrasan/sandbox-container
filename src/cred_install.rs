@@ -9,12 +9,12 @@ use crate::base::{self, Files};
 use crate::cli::{CredInstallArgs, CredNamesArgs};
 use crate::config::user_config_path;
 use crate::cred::{document, effect, unknown, write_private};
-use crate::credentials::{Place, reserved};
+use crate::credentials::{Place, lines, parse, reserved};
 use crate::definitions::{self, Definition, File, is_name};
 use crate::error::{IoContext, Result, fail_hint, usage, usage_hint};
 use crate::proxy::agent_can_write;
 use crate::sys;
-use crate::ui::{Kind, errln, printable, wrap};
+use crate::ui::{Kind, errln, wrap};
 
 /// The folders of the repository: the files of the project, and those of the community
 const MAIN: &str = "credentials";
@@ -103,6 +103,19 @@ fn paths(name: &str) -> (String, String) {
     (file, script)
 }
 
+/// Prints a text that the user must judge. A line can look different from what it says
+/// with characters that have no width, or that turn it around, so all but ASCII is
+/// shown by its number
+fn review(text: &str) {
+    let shown = |c: char| match c {
+        '\n' | '\t' | ' '..='~' => c.to_string(),
+        c => c.escape_unicode().to_string(),
+    };
+    for l in text.chars().map(shown).collect::<String>().lines() {
+        errln(&format!("    {l}"));
+    }
+}
+
 impl Offer {
     fn state(&self) -> State {
         let (file, script) = paths(&self.name);
@@ -122,34 +135,40 @@ impl Offer {
     /// What the user must know before the question: a new file as a whole, as it can also
     /// set variables of programs in the agent, or what changes in an old one
     fn show(&self, state: &State) {
-        let indent = |text: &str| {
-            for l in printable(text).lines() {
-                errln(&format!("    {l}"));
-            }
-        };
         let old = std::fs::read_to_string(paths(&self.name).0).unwrap_or_default();
         if *state == State::New {
-            indent(&self.text);
+            review(&self.text);
         } else if old != self.text {
             errln("  The changes of the file, which also replace your own:");
             let diff = TextDiff::from_lines(&old, &self.text);
-            indent(&diff.unified_diff().context_radius(1).to_string());
+            review(&diff.unified_diff().context_radius(1).to_string());
         }
         let Some(script) = &self.script else {
+            if self.had_script() {
+                errln("  Its old script is removed.");
+            }
             return;
         };
         errln("  This script runs in the agent after each start:");
         match std::str::from_utf8(script) {
-            Ok(text) => indent(text),
-            Err(_) => indent(&format!("a program of {} bytes, not a text", script.len())),
+            Ok(text) => review(text),
+            Err(_) => review(&format!("a program of {} bytes, not a text", script.len())),
         }
+    }
+
+    /// Whether the file on this computer has a script, and not only a neighbour of this
+    /// name
+    fn had_script(&self) -> bool {
+        let old = std::fs::read_to_string(paths(&self.name).0).unwrap_or_default();
+        let old = definitions::parse(&self.name, "", &old, || Ok(Vec::new()));
+        old.is_ok_and(|f| f.login().is_some_and(|d| d.script.is_some()))
     }
 
     fn write(&self) -> Result<()> {
         let (file, script) = paths(&self.name);
         match &self.script {
             Some(s) => write_private(&script, s)?,
-            None if sys::is_file(&script) => {
+            None if self.had_script() && sys::is_file(&script) => {
                 std::fs::remove_file(&script).or_fail(format!("cannot remove {script}"))?
             }
             None => {}
@@ -207,10 +226,16 @@ impl App {
                 all.push(offer);
             }
         }
-        for folder in [&definitions::available(), &place.enabled] {
-            if agent_can_write(&self.root, folder) {
+        let mut written = vec![definitions::available(), place.enabled.clone()];
+        for o in &all {
+            // also where a link leads
+            let (file, script) = paths(&o.name);
+            written.extend([file, script]);
+        }
+        for path in &written {
+            if agent_can_write(&self.root, path) {
                 return Err(fail_hint(
-                    format!("{folder} is writable by the agent"),
+                    format!("{path} is writable by the agent"),
                     "move it out of mnt-workspaces/ and mnt-home/",
                 ));
             }
@@ -373,9 +398,11 @@ impl App {
         }
         let text = self.age_text(place)?;
         let mut doc = document(place, &text)?;
+        let stored = parse(&place.age_file, &text)?;
         let mut new = Vec::new();
         for d in logins {
-            if doc.contains_key(&d.name) {
+            // a new version can need a user that the old one did not have
+            if lines(std::slice::from_ref(*d), &stored, &place.age_file).is_ok() {
                 let details = format!(
                     "the stored secret; '{} cred set {}' changes it",
                     prog(),
@@ -415,8 +442,12 @@ impl App {
             }
         }
         // a project with its own proxy leaves the files that the shared one uses
-        let shared = self.user_enabled();
-        let kept = |n: &str| shared != place.enabled && definitions::has(&shared, n);
+        let shared = self.user_place();
+        let kept =
+            |n: &str| shared.enabled != place.enabled && definitions::has(&shared.enabled, n);
+        if shared.age_file == place.age_file {
+            secret.retain(|n| !kept(n));
+        }
         if !a.yes {
             if !sys::stdin_is_tty() {
                 return Err(fail_hint(

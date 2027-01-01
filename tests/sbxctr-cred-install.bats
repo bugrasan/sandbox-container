@@ -156,6 +156,38 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   cmp "$TMP/dotfiles/claude" "$FILES/credentials/claude"
   [ -L "$AVAILABLE/claude.toml" ]
   "$SCRIPT" up
+  # a link that leads to a folder of the agent, which could lead on to any file
+  mv "$TMP/dotfiles" "$DEMO/mnt-home/dotfiles"
+  ln -sf "$DEMO/mnt-home/dotfiles/claude.toml" "$AVAILABLE/claude.toml"
+  rm "$DEMO/mnt-home/dotfiles/claude"
+  echo mine >"$TMP/precious"
+  ln -s "$TMP/precious" "$DEMO/mnt-home/dotfiles/claude"
+  run -1 --separate-stderr "$SCRIPT" cred install --yes claude
+  [[ $stderr == *"error: $AVAILABLE/claude.toml is writable by the agent"* ]]
+  [ "$(cat "$TMP/precious")" = mine ]
+}
+
+@test "TK-22 a new version removes only a script of its own, and asks for a login that it needs" {
+  printf 'format = 1\n[inject]\nhosts = ["a.org"]\nheader = "Authorization"\nformat = "Bearer {secret}"\n' >"$FILES/credentials/x.toml"
+  cp "$FILES/credentials/x.toml" "$FILES/credentials/y.toml"
+  sed -i.bak -e 's/a.org/b.org/' -e '1a provision = true' "$FILES/credentials/y.toml"
+  rm "$FILES"/credentials/*.bak
+  echo '#!/bin/sh' >"$FILES/credentials/y"
+  publish
+  "$SCRIPT" cred install --yes x y <<<$'one\ntwo'
+  echo mine >"$AVAILABLE/x"
+  # x needs a user now, and y no script
+  sed -i.bak 's/Bearer {secret}/Basic {basic}/' "$FILES/credentials/x.toml"
+  sed -i.bak '/^provision/d' "$FILES/credentials/y.toml"
+  rm "$FILES"/credentials/*.bak "$FILES/credentials/y"
+  publish
+  run -0 --separate-stderr "$SCRIPT" cred install --yes x y <<<$'me\nthree'
+  [[ $stderr == *'Its old script is removed.'* ]]
+  output_has_line "y Kept the stored secret; 'sbxctr.sh cred set y' changes it"
+  [ "$(cat "$AVAILABLE/x")" = mine ]
+  [ ! -e "$AVAILABLE/y" ]
+  "$SCRIPT" up
+  grep -qx "a.org Authorization: Basic $(printf me:three | base64)" "$VOLUME/files/credentials"
 }
 
 @test "TK-24 cred remove in a project with its own proxy leaves a file of the shared one" {
@@ -168,13 +200,19 @@ none() { [ -z "$(ls "$AVAILABLE" "$ENABLED" 2>/dev/null | grep -v ':$')" ] && [ 
   [ -e "$AVAILABLE/claude" ]
   [ ! -e "$ENABLED/claude.toml" ]
   [ ! -e "$AGE" ]
+  # and its secret, when both use the same age file
+  local shared=$XDG_CONFIG_HOME/sbxctr/credentials.age
+  write_proj '[proxy]' 'mode = "dedicated"' '[proxy.credentials]' "age_file = \"$shared\""
+  "$SCRIPT" cred install --yes claude <<<one
+  "$SCRIPT" cred remove --yes claude
+  grep -q 'secret = "one"' "$shared"
 }
 
 @test "TK-22 a script cannot hide text on the terminal" {
   printf '#!/bin/sh\n# \033[2K\033[1Ahidden \u202ereversed\necho x\n' >"$FILES/credentials/claude"
   publish
   run --separate-stderr "$SCRIPT" cred install --yes claude <<<s
-  [[ $stderr == *'# ?[2K?[1Ahidden ?reversed'* && $stderr != *$'\033[2K'* ]]
+  [[ $stderr == *'# \u{1b}[2K\u{1b}[1Ahidden \u{202e}reversed'* && $stderr != *$'\033[2K'* ]]
 }
 
 @test "TK-23 a file of the community never gets the secret of one of the project" {

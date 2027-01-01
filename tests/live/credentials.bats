@@ -457,7 +457,7 @@ PY
   [[ $(podman exec "$P.proxy" cat /run/credentials/credentials) == *'Authorization: Bearer tok-new'* ]]
   # one question, and the passphrase for the rest of the file, which is empty here
   run -0 python3 -I "$BATS_TEST_TMPDIR/term.py" "$SBXCTR" cred remove claude npm-no-cred
-  [ -z "$(ls sbx-local/credentials "$XDG_CONFIG_HOME/sbxctr/credentials.available")" ]
+  [ -z "$(ls sbx-local/credentials)$(ls "$XDG_CONFIG_HOME/sbxctr/credentials.available")" ]
   [ ! -e sbx-local/credentials.age ]
   [ "$(podman inspect -f '{{.State.Status}}' "$P.proxy")" = running ]
   run ! podman exec "$P.proxy" test -s /run/credentials/credentials
