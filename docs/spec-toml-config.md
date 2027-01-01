@@ -295,6 +295,7 @@ Project body; it holds only the keys whose file scope includes the project file:
   - a value of a wrong type, a key outside of `[proxy]`, or an entry that is no host name, ends `up`, because the agent would have other hosts than you want
   - a relative path starts at the folder of its config file; a file that an agent can write, also of another project or through a symlink, is refused
 - `mode` in `[proxy]` (AD-103): with `shared`, any other key of `[proxy]` and any key of `[proxy.credentials]` in the project file or in the environment is an error (`docs/spec-layout-v2.md`, SP-02)
+- `repo` and `branch` of `[proxy.credentials]` (AD-108) are only in the user file, as the files of `cred install` are for all projects; the shared proxy does not depend on them
 - `folder`, `age_file`, and `age_identity` of `[proxy.credentials]` (AD-102), a section inside of `[proxy]`: TK-01 to TK-16 of `docs/spec-cli.md`; a value of a wrong type, or a key in another section, ends `up`
 - Values and their checks: `docs/spec-layout-v2.md` (SY-01, SY-02, WS-02, WS-04, ST-01, BI-07, HN-02)
 - S10 for version 8: `readonly VERSION=8`; the project-copy check is removed
@@ -349,6 +350,8 @@ Project body; it holds only the keys whose file scope includes the project file:
 | `folder` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.enabled` | folder with the enabled credential files (AD-102) |
 | `age_file` | proxy.credentials | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials |
 | `age_identity` | proxy.credentials | user, project | empty | file with the `age` key (empty: a passphrase) |
+| `repo` | proxy.credentials | user | `bugrasan/sandbox-container` | Git repository of `cred install`, in the forms of `base_repo` (AD-108) |
+| `branch` | proxy.credentials | user | `main` | branch, tag, or full commit hash of `repo` |
 | `enabled` | broker | user, project | `off` | GitHub token broker: on or off |
 | `gh_apps_client_id` | broker | user, project | empty | client ID of the GitHub App |
 | `gh_apps_installation_id` | broker | user, project | empty | installation ID of the GitHub App |

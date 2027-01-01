@@ -164,6 +164,16 @@ pub enum CredCmd {
     )]
     Unset(CredArgs),
     #[command(
+        about = "Install credential files from a Git repository, and enable them; without a name, list them.",
+        override_usage = "[--contrib | --all] [--yes] [<credential>...]"
+    )]
+    Install(CredInstallArgs),
+    #[command(
+        about = "Disable credential files, and remove them with their secrets.",
+        override_usage = "[--yes] <credential>..."
+    )]
+    Remove(CredNamesArgs),
+    #[command(
         about = "Enable credential files; the next up applies them.",
         override_usage = "[--yes] <credential>..."
     )]
@@ -440,6 +450,19 @@ pub struct CredListArgs {
 }
 
 #[derive(Args)]
+pub struct CredInstallArgs {
+    #[arg(long, help = "the files of the community, from credentials-contrib/")]
+    pub contrib: bool,
+    #[arg(long, help = "list the files of both folders")]
+    pub all: bool,
+    #[arg(long, short = 'y', help = "go on without the question")]
+    pub yes: bool,
+    #[command(flatten)]
+    pub con: Console,
+    pub args: Vec<String>,
+}
+
+#[derive(Args)]
 pub struct CredNamesArgs {
     #[arg(long, short = 'y', help = "go on without the question")]
     pub yes: bool,
@@ -487,6 +510,7 @@ fn exclusive(display: &str) -> &'static [(&'static str, &'static str)] {
         "init" => &[("here", "dir"), ("here", "code-dir"), ("code-dir", "dir")],
         "update" => &[("rebuild", "dry-run"), ("yes", "dry-run")],
         "install" => &[("completion", "no-completion")],
+        "cred install" => &[("contrib", "all")],
         "config show" | "config path" | "config validate" => &[("user", "project")],
         "config gen" => &[
             ("user", "project"),

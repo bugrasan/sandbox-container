@@ -214,7 +214,7 @@ fn repo_git_dirs(repo: &str) -> Vec<String> {
 /// The AD-75 problem of base URL `url`, if any: a local repo that the agent of
 /// project `root` or of another project can write, by its path or by a folder that
 /// Git reads for it
-pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
+pub fn writable_problem(url: &str, root: &str, name: &str) -> Option<Message> {
     if !url.starts_with('/') {
         return None;
     }
@@ -229,20 +229,20 @@ pub fn writable_problem(url: &str, root: &str) -> Option<Message> {
             .any(|d| mounts.iter().any(|m| overlaps(d, m)) || agent_folder(d).is_some());
     writable.then(|| {
         (
-            format!("base_repo {url} is writable by the agent"),
+            format!("{name} {url} is writable by the agent"),
             "use a checkout outside mnt-workspaces/ and mnt-home/".into(),
         )
     })
 }
 
-/// Checks base_repo and base_ref for project `root`
-pub fn check_source(root: &str, repo: &str, reference: &str) -> Result<Source> {
-    let problem = repo_problem(repo, "base_repo").or_else(|| ref_problem(reference, "base_ref"));
+/// Checks a repo and its ref, which come from the keys `keys`, for project `root`
+pub fn check_source(root: &str, repo: &str, reference: &str, keys: [&str; 2]) -> Result<Source> {
+    let problem = repo_problem(repo, keys[0]).or_else(|| ref_problem(reference, keys[1]));
     if let Some(p) = problem {
         return Err(p.into());
     }
     let url = base_url(repo);
-    match writable_problem(&url, root) {
+    match writable_problem(&url, root, keys[0]) {
         Some(p) => Err(p.into()),
         None => Ok(Source {
             url,
@@ -279,6 +279,7 @@ impl App {
             &self.root,
             &self.setting("project", "base_repo"),
             &self.setting("project", "base_ref"),
+            ["base_repo", "base_ref"],
         )
     }
 
@@ -362,23 +363,23 @@ pub fn git_tail(text: &str) -> String {
 }
 
 struct Fetch<'a> {
-    root: &'a str,
     src: &'a Source,
+    /// What to do when the source is wrong
+    hint: String,
+}
+
+/// HN-05
+fn base_hint(root: &str) -> String {
+    format!(
+        "check base_repo and base_ref in {root}/sbxctr.toml (or --base-repo and --base-ref of init), then run '{} update'\n  \
+         # a local checkout works as well:\n  \
+         # base_repo = \"/path/to/sandbox-container\"\n  \
+         # base_ref = \"<branch>\"",
+        prog()
+    )
 }
 
 impl Fetch<'_> {
-    /// HN-05
-    fn hint(&self) -> String {
-        format!(
-            "check base_repo and base_ref in {}/sbxctr.toml (or --base-repo and --base-ref of init), then run '{} update'\n  \
-             # a local checkout works as well:\n  \
-             # base_repo = \"/path/to/sandbox-container\"\n  \
-             # base_ref = \"<branch>\"",
-            self.root,
-            prog()
-        )
-    }
-
     /// SY-05: the error of a failed Git command with its output `git_err`
     fn failed(&self, git_err: &str) -> Error {
         let line = git_err
@@ -391,7 +392,7 @@ impl Fetch<'_> {
                 "cannot fetch {} from {}: {line}",
                 self.src.reference, self.src.url
             ),
-            hint: Some(self.hint()),
+            hint: Some(self.hint.clone()),
             detail: git_tail(git_err),
         }
     }
@@ -431,7 +432,7 @@ impl Fetch<'_> {
         .ok_or_else(|| {
             fail_hint(
                 format!("ref '{name}' not found in {}", self.src.url),
-                self.hint(),
+                self.hint.clone(),
             )
         })?;
         // an annotated tag is listed twice; <tag>^{} names its commit
@@ -495,6 +496,37 @@ impl Fetch<'_> {
         Ok(())
     }
 
+    /// The path and the object of each regular file that ls-tree lists; symlinks and
+    /// submodules are left out
+    fn blobs(&self, repo: &Path, args: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut ls = git_in(repo);
+        ls.arg("ls-tree").args(args);
+        let out = self.run(ls)?;
+        let blob = |entry: &str| {
+            let (meta, path) = entry.split_once('\t')?;
+            let meta: Vec<&str> = meta.split(' ').collect();
+            match meta[..] {
+                [mode, "blob", oid] if mode.starts_with("100") => Some((path.into(), oid.into())),
+                _ => None,
+            }
+        };
+        Ok(out.split_terminator('\0').filter_map(blob).collect())
+    }
+
+    /// Writes an object to the file `target`
+    fn save(&self, repo: &Path, path: &str, oid: &str, target: &Path) -> Result<()> {
+        let failed = || fail(format!("cannot copy {path} from {}", self.src.url));
+        let file = fs::File::create(target).map_err(|_| failed())?;
+        let mut cat = git_in(repo);
+        cat.args(["cat-file", "blob", oid])
+            .stdout(file)
+            .stderr(Stdio::null());
+        match sys::run(cat)? {
+            0 => Ok(()),
+            _ => Err(failed()),
+        }
+    }
+
     /// SY-03 step 3, LY-02: copies the regular files directly in sbx-base/ and
     /// those of the tree images/; symlinks, submodules, and names that MANIFEST
     /// cannot hold are skipped
@@ -505,41 +537,22 @@ impl Fetch<'_> {
             &["-r", "-z", commit, "--", "images/"],
         ];
         for args in trees {
-            let mut ls = git_in(repo);
-            ls.arg("ls-tree").args(args);
-            for entry in self.run(ls)?.split_terminator('\0') {
-                let Some((meta, path)) = entry.split_once('\t') else {
-                    continue;
-                };
-                let mut meta = meta.split(' ');
-                let (mode, kind, oid) = (
-                    meta.next().unwrap_or(""),
-                    meta.next().unwrap_or(""),
-                    meta.next().unwrap_or(""),
-                );
-                let dest = path.strip_prefix("sbx-base/").unwrap_or(path);
+            for (path, oid) in self.blobs(repo, args)? {
+                let dest = path.strip_prefix("sbx-base/").unwrap_or(&path);
                 let wanted = match dest == path {
                     true => image_path(dest),
                     false => plain_name(dest),
                 };
-                if kind != "blob" || !mode.starts_with("100") || !wanted {
+                if !wanted {
                     continue;
                 }
                 let target = dir.join(dest);
-                let failed = || fail(format!("cannot copy {path} from {}", self.src.url));
                 target
                     .parent()
                     .map(fs::create_dir_all)
                     .transpose()
-                    .map_err(|_| failed())?;
-                let file = fs::File::create(&target).map_err(|_| failed())?;
-                let mut cat = git_in(repo);
-                cat.args(["cat-file", "blob", oid])
-                    .stdout(file)
-                    .stderr(Stdio::null());
-                if sys::run(cat)? != 0 {
-                    return Err(failed());
-                }
+                    .map_err(|_| fail(format!("cannot copy {path} from {}", self.src.url)))?;
+                self.save(repo, &path, &oid, &target)?;
                 files.insert(dest.to_string(), sys::sha256(&target.to_string_lossy())?);
             }
         }
@@ -553,7 +566,10 @@ pub fn fetch(root: &str, src: &Source) -> Result<Snapshot> {
     if !sys::has("git") {
         return Err(fail("git not found"));
     }
-    let f = Fetch { root, src };
+    let f = Fetch {
+        src,
+        hint: base_hint(root),
+    };
     let work = TempFolder::new(root, ".sbx-fetch.")?;
     let new = TempFolder::new(root, ".sbx-base.new.")?;
     let repo = work.0.join("repo");
@@ -567,7 +583,7 @@ pub fn fetch(root: &str, src: &Source) -> Result<Snapshot> {
                 "base snapshot check failed: no base files in {} at {}",
                 src.url, src.reference
             ),
-            f.hint(),
+            f.hint,
         ));
     }
     let manifest = Manifest {
@@ -584,6 +600,32 @@ pub fn fetch(root: &str, src: &Source) -> Result<Snapshot> {
         manifest,
         files: new,
     })
+}
+
+/// The files directly in the folder `folder` of `src`, by name; none without the folder
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// Reads the files of some folders; `hint` is for a source that is wrong
+pub fn read_folders(src: &Source, hint: String, folders: &[&str]) -> Result<Vec<Files>> {
+    if !sys::has("git") {
+        return Err(fail("git not found"));
+    }
+    let f = Fetch { src, hint };
+    let work = TempFolder::new(&std::env::temp_dir().to_string_lossy(), ".sbx-fetch.")?;
+    let (repo, one) = (work.0.join("repo"), work.0.join("file"));
+    let (commit, _, full_ref) = f.resolve()?;
+    f.commit(&repo, &commit, &full_ref)?;
+    let read = |folder: &&str| {
+        let folder = format!("{folder}/");
+        let mut files = Files::new();
+        for (path, oid) in f.blobs(&repo, &["-z", &commit, "--", &folder])? {
+            f.save(&repo, &path, &oid, &one)?;
+            let data = fs::read(&one).or_fail(format!("cannot read {path}"))?;
+            files.insert(path[folder.len()..].into(), data);
+        }
+        Ok(files)
+    };
+    folders.iter().map(read).collect()
 }
 
 /// LY-06: files 0444, folders 0555
@@ -683,9 +725,9 @@ mod tests {
         .unwrap();
         fs::create_dir_all(format!("{root}/free")).unwrap();
         let p = format!("{root}/p");
-        assert!(writable_problem(&ws, &p).is_some());
-        assert!(writable_problem(&format!("{root}/w"), &p).is_some());
-        assert!(writable_problem(&root, &p).is_some());
-        assert!(writable_problem(&format!("{root}/free"), &p).is_none());
+        assert!(writable_problem(&ws, &p, "base_repo").is_some());
+        assert!(writable_problem(&format!("{root}/w"), &p, "base_repo").is_some());
+        assert!(writable_problem(&root, &p, "base_repo").is_some());
+        assert!(writable_problem(&format!("{root}/free"), &p, "base_repo").is_none());
     }
 }

@@ -11,6 +11,9 @@ Files, next to {user_config}:
 
 Commands:
   list       list the credential files, and which are enabled
+  install    install files from a Git repository, and enable them; without a
+             name, list them
+  remove     disable files, and remove them with their secrets
   set        store the secret of a credential
   unset      remove the secret of a credential
   enable     enable credential files, which opens their hosts
@@ -19,9 +22,11 @@ Commands:
 
 Options:
   --check      list: decrypt the age file, and show what is stored
-  -y, --yes    enable, disable: go on without the question
+  --contrib    install: the files of the community, which nobody here checks
+  --all        install: list the files of both folders
+  -y, --yes    install, remove, enable, disable: go on without the question
   -h, --help   show this help
 
-After set, unset, or enable, run '{prog} up' to apply the change.
+After install, set, unset, or enable, run '{prog} up' to apply the change.
 Exit codes: 0 ok, 1 error, 2 usage
 Run '{prog} cred <command> -h' for the options of one command.

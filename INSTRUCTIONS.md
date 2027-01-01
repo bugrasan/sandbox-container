@@ -20,7 +20,7 @@ Every command that needs a project finds it from the current folder: the first f
 ## Open the first hosts
 
 **By default the agent reaches no host at all.** Two things open one:
-- an enabled credential file, such as `claude`, `github-git`, or `npm-no-cred`: `sbxctr cred enable <name>` (section 8)
+- an enabled credential file, such as `claude`, `github-git`, or `npm-no-cred`: `sbxctr cred install <name>` (section 8)
 - the list `allowed_hosts` in `[proxy]` of the user file; for one project, use `sbxctr.toml` with `mode = "dedicated"` (section 9)
 
 Then run `sbxctr up`.
@@ -88,6 +88,8 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `folder` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.enabled` | Folder with the enabled credential files; `sbx-local/credentials/` for a project with its own proxy (section 8) |
 | `age_file` | `proxy.credentials` | user, project | `~/.config/sbxctr/credentials.age` | `age` file with the credentials; `sbx-local/credentials.age` for a project with its own proxy (section 8) |
 | `age_identity` | `proxy.credentials` | user, project | empty | File with your `age` key; empty means a passphrase (section 8) |
+| `repo` | `proxy.credentials` | user | `bugrasan/sandbox-container` | Git repository of `cred install`, in the forms of `base_repo` (section 8) |
+| `branch` | `proxy.credentials` | user | `main` | Branch, tag, or full commit hash of `repo` |
 
 File scope:
 - A `[user]` key reads from the user file only
@@ -1112,13 +1114,23 @@ A credential file opens hosts for the agent, most of them with a login.
 The agent never gets the secret: it sees a dummy at most, and the proxy puts the real login into each request.
 The proxy also removes every login that the agent sends itself, for all hosts.
 
-Copy the files of the repository once; none of them has an effect before you enable it:
+`sbxctr cred install` fetches them from the folder `credentials/` of this repository with `git`.
+Until version 11 is on the branch `main`, name the branch first, in `~/.config/sbxctr/config.toml`:
+
+```toml
+[proxy.credentials]
+branch = "feat/rust-port"
+```
 
 ```bash
-git clone --depth 1 --branch feat/rust-port https://github.com/bugrasan/sandbox-container.git /tmp/sbx
-mkdir -p ~/.config/sbxctr/credentials.available
-cp /tmp/sbx/credentials-config/* ~/.config/sbxctr/credentials.available/
+sbxctr cred install                          # list the files
+sbxctr cred install npm-no-cred claude       # show both, ask, and install and enable them
+sbxctr up
 ```
+
+The command shows the hosts of each file and the text of its script, and asks once.
+Then it asks for the secrets of those with a login, which `age` encrypts.
+Run it again to get a new version of a file: it shows the changes, replaces your own ones too, and keeps the secret.
 
 | File | For | Opens | Secret |
 |---|---|---|---|
@@ -1131,36 +1143,41 @@ cp /tmp/sbx/credentials-config/* ~/.config/sbxctr/credentials.available/
 | `npm-no-cred` | packages of npm | `registry.npmjs.org` | none |
 | `vscode-no-cred` | extensions of VS Code | `marketplace.visualstudio.com` and three more | none |
 
-A file without a login needs only two commands, and no `age`:
+A file without a login needs no `age`.
+
+#### Files of the community
+
+The folder `credentials-contrib/` holds files of other people, who look after them themselves.
+**Nobody of this project checks what they do:** look at the hosts and at the script that `install` shows.
 
 ```bash
-sbxctr cred enable npm-no-cred
-sbxctr up
+sbxctr cred install --contrib                # list them
+sbxctr cred install --contrib <name>
+sbxctr cred install --all                    # list the files of both folders
 ```
+
+On your computer, such a file is named `<name>-contrib`, and has a secret of its own.
+So it never gets the secret of a file from `credentials/` with the same name.
+
+To use another repository, for example one of your company, set `repo` next to `branch`.
 
 ### Use your Claude subscription in the agent
 
-You need `age` on the host ([installation](https://github.com/FiloSottile/age#installation)), a Claude subscription, and the credential files (see above).
+You need `age` on the host ([installation](https://github.com/FiloSottile/age#installation)) and a Claude subscription.
 
-1. Enable the file:
-
-   ```bash
-   sbxctr cred enable claude
-   ```
-
-2. On the host, never in the agent, create a token. It is valid for one year:
+1. On the host, never in the agent, create a token. It is valid for one year:
 
    ```bash
    claude setup-token
    ```
 
-3. Store it in the encrypted file `~/.config/sbxctr/credentials.age`. `sbxctr` asks for the token without showing it, then `age` asks twice for a new passphrase:
+2. Install the credential file. `sbxctr` asks for the token without showing it, then `age` asks twice for a new passphrase, and encrypts the token in `~/.config/sbxctr/credentials.age`:
 
    ```bash
-   sbxctr cred set claude
+   sbxctr cred install claude
    ```
 
-4. Start the sandbox. `age` asks for the passphrase first, then `sbxctr` starts the proxy and sends it the credential:
+3. Start the sandbox. `age` asks for the passphrase first, then `sbxctr` starts the proxy and sends it the credential:
 
    ```bash
    sbxctr up
@@ -1171,13 +1188,13 @@ You need `age` on the host ([installation](https://github.com/FiloSottile/age#in
 |---|---|
 | `up` again, also in another project, or a restart of the proxy | No question: the shared proxy still has the credential |
 | After the last agent has stopped, after a reboot, and with `proxy-restart` | `age` asks again: the credential is only in memory |
-| The token expires, or you want another one | Repeat steps 2 and 3, then run `sbxctr up`; nothing restarts |
+| The token expires, or you want another one | Repeat step 1, then run `sbxctr cred set claude` and `sbxctr up`; nothing restarts |
 | The proxy has no credential | `claude` shows `The proxy of the sandbox has no credential for api.anthropic.com`; run `sbxctr up` |
 
 - **Do not log in inside the agent** (`/login`): the proxy removes that login, and its token would be in a file that the agent can read
 - The agent cannot read the credential, but it can use it for everything that it allows
 
-With an API key instead of a subscription, take `claude-api-key` in all steps, and the key of the [Claude Console](https://platform.claude.com/settings/keys) in step 3.
+With an API key instead of a subscription, take the file `claude-api-key`, and the key of the [Claude Console](https://platform.claude.com/settings/keys) in place of the token.
 Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 `/status` in `claude` shows which one is in use.
 
@@ -1195,12 +1212,10 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
    - Leave `Workflows` out if you can: with it, `git` can push changes below `.github/workflows/`, which then run with the rights of the repository
    - The agent can do with a token all that it allows. Protect your main branch on GitHub, so that a push cannot change it without a review
 
-2. Enable and store both. `cred set github-git` also asks for the user; press Enter for the default:
+2. Install the files. `sbxctr` asks for both tokens, and for the user of `github-git`; press Enter for the default:
 
    ```bash
-   sbxctr cred enable github-git github-api github-no-cred
-   sbxctr cred set github-git
-   sbxctr cred set github-api
+   sbxctr cred install github-git github-api github-no-cred
    sbxctr up
    ```
 
@@ -1216,13 +1231,15 @@ Only one of the two can be enabled: run `sbxctr cred disable claude` first.
 - `gh auth token` prints only the dummy `sbxctr-dummy`; `gh auth login` in the agent has no effect
 - Fine-grained tokens have no permission for checks, so `gh pr checks`, and `gh pr view` of some private repositories, fail with `Resource not accessible by personal access token`; `gh run list` works with `Actions: read`
 - `gh run download` and `gh run view --log` load from changing hosts below `.blob.core.windows.net`. No file opens them: that domain has the storage of everybody at Azure, so the agent could send data there
-- With an expired token, GitHub refuses public repositories too: create a new one, and repeat step 2 with `cred set`
+- With an expired token, GitHub refuses public repositories too: create a new one, and run `sbxctr cred set github-git` and `sbxctr up`
 
 ### Manage credentials (`cred`)
 
 | Command | Effect |
 |---|---|
 | `sbxctr cred list` | Show all credential files, whether they are enabled, and their hosts; `--check` decrypts the age file and also shows what is stored |
+| `sbxctr cred install [--contrib] <credential>...` | Fetch files from the repository, show them, ask, store their secrets, and enable them; without a name, list them |
+| `sbxctr cred remove <credential>...` | Ask, take the logins out of the running proxy at once, and delete the secrets and the files. `age` asks for the passphrase, as it encrypts the rest again. The files are for all projects: another one with its own proxy that uses them stops at its next `up`, until you run `cred disable` there |
 | `sbxctr cred set <credential>` | Ask for the secret, and for the user where the login needs one, and store both encrypted |
 | `sbxctr cred unset <credential>` | Remove them from the age file |
 | `sbxctr cred enable <credential>...` | Show the hosts that the files open, ask, and add a link for each; the next `up` applies it, and asks first when that interrupts other projects (section 7) |
@@ -1251,7 +1268,7 @@ age_identity = "~/.config/sbxctr/key.txt"
 - With `age_identity`, `cred set` encrypts for your `age` key instead of a passphrase; it asks for an old passphrase once. A key of a YubiKey needs `age-plugin-yubikey`
 - To edit the age file by hand, keep the plain text in memory: `age -d ~/.config/sbxctr/credentials.age >"$XDG_RUNTIME_DIR/c"`, edit it, `age -p -o ~/.config/sbxctr/credentials.age "$XDG_RUNTIME_DIR/c"`, and remove it. Each credential is a section such as `[claude]` with `secret = "..."`, and `user = "..."` where it needs one
 - An enabled credential without a secret stops `up`
-- `enable` and `disable` take `--yes` to go on without the question, for scripts. Without a terminal and `--yes`, `enable` changes nothing, and `disable` removes the links but leaves the running proxy as it is, with a warning
+- `install`, `remove`, `enable`, and `disable` take `--yes` to go on without the question, for scripts. Without a terminal and `--yes`, they change nothing; only `disable` removes the links, but leaves the running proxy as it is, with a warning
 - A variable of a disabled credential, such as `GH_TOKEN`, stays in the agent until the next `up`; it is only a dummy
 
 ### Credential files

@@ -95,6 +95,8 @@ KEY_TABLE=(
   "folder|SBXCTR_CREDENTIALS_FOLDER|user,project|proxy.credentials|~/.config/sbxctr/credentials.enabled|folder with the enabled credential files; 'cred enable' puts links there"
   "age_file|SBXCTR_CREDENTIALS_AGE_FILE|user,project|proxy.credentials|~/.config/sbxctr/credentials.age|age file with the credentials; 'cred set' writes it"
   'age_identity|SBXCTR_CREDENTIALS_AGE_IDENTITY|user,project|proxy.credentials||file with your age key for age_file (empty: a passphrase)'
+  "repo|SBXCTR_CREDENTIALS_REPO|user|proxy.credentials|bugrasan/sandbox-container|Git repo with the files of 'cred install', in the forms of base_repo"
+  'branch|SBXCTR_CREDENTIALS_BRANCH|user|proxy.credentials|main|branch, tag, or full commit hash of repo'
 )
 
 # ROWS: all keys with their defaults as config show prints them, in table

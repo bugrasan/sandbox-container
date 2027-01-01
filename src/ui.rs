@@ -91,7 +91,7 @@ pub struct Ui {
 
 /// Text without control characters, except those of its layout: the agent names
 /// files and repos, and a terminal would act on their escape sequences
-fn printable(s: &str) -> String {
+pub fn printable(s: &str) -> String {
     let bad = |c: char| c.is_control() && c != '\n' && c != '\t';
     s.replace(bad, "?")
 }
