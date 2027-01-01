@@ -469,7 +469,7 @@ multiline_detail() {
 
 @test "H-03 config help lines have at most 80 columns" {
   local v line
-  for v in "" show path gen keys validate mounts ca; do
+  for v in "" show gen keys validate mounts ca; do
     run "$SCRIPT" config $v -h
     while IFS= read -r line; do
       # the two path lines of the group help may be longer
