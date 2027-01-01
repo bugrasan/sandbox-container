@@ -32,13 +32,15 @@ setup() {
   unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   # the folder without symlinks (macOS links /var)
   T=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
+  # the tests run at the same time
+  NAME=${ID}x$BATS_TEST_NUMBER
 }
 
 teardown() {
   # shown only when the test failed
-  podman logs "$ID.proxy" 2>&1 | tail -n 20 || true
-  podman rm -f -t 0 "$ID.agent" "$ID.proxy" >/dev/null 2>&1 || true
-  podman network rm "$ID.agent" "$ID.proxy" >/dev/null 2>&1 || true
+  podman logs "$NAME.proxy" 2>&1 | tail -n 20 || true
+  podman rm -f -t 0 "$NAME.agent" "$NAME.proxy" >/dev/null 2>&1 || true
+  podman network rm "$NAME.agent" "$NAME.proxy" >/dev/null 2>&1 || true
 }
 
 # A new project with a repo, which runs
@@ -46,9 +48,9 @@ start() {
   git init -q "$T/repo"
   git -C "$T/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   # init also locks the images, which this test does not use: only that may fail
-  "$SBXCTR" init --name "$ID" --repo "$T/repo" --code-dir "$T/code" </dev/null >"$T/init.log" 2>&1 ||
+  "$SBXCTR" init --name "$NAME" --repo "$T/repo" --code-dir "$T/code" </dev/null >"$T/init.log" 2>&1 ||
     grep -q '^sbx-local/IMAGES.lock Error' "$T/init.log" || { cat "$T/init.log" >&2; return 1; }
-  cd "$T/code/$ID" || return
+  cd "$T/code/$NAME" || return
   # no host is open by default (AD-104), and AT-01 needs this one
   sed -i.bak -e "/^\[agent\]/a image = \"$AGENT_IMAGE\"" \
     -e "/^\[proxy\]/a mode = \"dedicated\"\\nimage = \"$PROXY_IMAGE\"\\nallowed_hosts = [\"api.github.com\"]" \
@@ -60,7 +62,7 @@ start() {
 
 @test "a new project with a repo starts and passes the acceptance tests" {
   start
-  run env SBXI_NAME="$ID" SBXI_ROOT="$PWD" SBXI_PROXY="$ID.proxy" \
+  run env SBXI_NAME="$NAME" SBXI_ROOT="$PWD" SBXI_PROXY="$NAME.proxy" \
     SBXI_MOUNT_TARGETS=/home/vscode/.claude SBX_WORKING_DIR=/workspaces/repo \
     bash "$SRC/tests/live/acceptance.sh"
   echo "$output"
@@ -74,5 +76,5 @@ start() {
   "$SBXCTR" keep .note
   [ "$(cat sbx-keep/agent.*/home/vscode/.note)" = kept ]
   "$SBXCTR" down --now
-  [ -z "$(podman ps -aq --filter "label=sbxctr.project=$ID")" ]
+  [ -z "$(podman ps -aq --filter "label=sbxctr.project=$NAME")" ]
 }
