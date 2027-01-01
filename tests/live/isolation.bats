@@ -1,10 +1,11 @@
 #!/usr/bin/env bats
-# Tests of agent and proxy in gVisor (AD-106), in each pair with a normal container,
-# with a real Podman and real containers; they need the internet and runsc. Not part
-# of `bats tests`; run: bats tests/live/isolation.bats
+# Tests of agent and proxy in gVisor (AD-106) and in a microVM (AD-107), in each pair
+# of them with a normal container, with a real Podman; they need the internet, runsc,
+# and krun with KVM. Not part of `bats tests`; run: bats tests/live/isolation.bats
 # Each test has a config folder and a shared proxy of its own (SBX_TEST_SHARED,
 # only in a build with test-hooks), so yours stays as it is.
-# Without runsc the tests are exempt; only the amd64 cell of gh-test has it.
+# Without runsc or krun, their tests are exempt. Of the cells of gh-test, only amd64
+# has runsc, and none has krun.
 # SBX_LIVE_PROXY: proxy image to use, default a build of images/proxy/Dockerfile. The
 # agent image is the published one: Podman copies each new one for the IDs of the user
 # shellcheck disable=SC2016
@@ -14,14 +15,20 @@ bats_require_minimum_version 1.5.0
 URL=https://registry.npmjs.org/-/ping
 AGENT_IMAGE=ghcr.io/bugrasan/sbx-agent:2
 
+# exempt <isolation>...: why the tests with them cannot run here
 exempt() {
-  command -v runsc >/dev/null && return 1
-  # there it is installed, so a skip would hide a fault
-  [ -z "${GITHUB_ACTIONS-}" ] || [ "$(uname -m)" != x86_64 ]
+  if [[ " $* " == *' gvisor '* ]] && ! command -v runsc >/dev/null; then
+    # there it is installed, so a skip would hide a fault
+    [ -z "${GITHUB_ACTIONS-}" ] || [ "$(uname -m)" != x86_64 ] || return 0
+    echo 'exempt: runsc is not installed here'
+  fi
+  if [[ " $* " == *' microvm '* ]] && ! { command -v krun >/dev/null && [ -w /dev/kvm ] && [ -x /usr/bin/passt ]; }; then
+    echo 'exempt: krun, /dev/kvm, or passt is missing here'
+  fi
 }
 
 setup_file() {
-  ! exempt || return 0
+  [ -z "$(exempt gvisor)" ] || [ -z "$(exempt microvm)" ] || return 0
   unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   SRC=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
   export SRC SBXCTR=${SBXCTR_BIN:-$SRC/target/bats/sbxctr} ID=sbxiso$$
@@ -54,7 +61,7 @@ teardown_file() {
 }
 
 setup() {
-  ! exempt || skip 'exempt: runsc is not installed here'
+  [ -n "${ID-}" ] || skip 'exempt: neither runsc nor krun is installed here'
   unset SBX_PROXY_IMAGE SBX_AGENT_IMAGE
   T=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
   # Podman reads its own settings there, too
@@ -63,7 +70,7 @@ setup() {
   export XDG_CONFIG_HOME=$T/xdg SBX_TEST_SHARED=$ID.$BATS_TEST_NUMBER
   SHARED=$SBX_TEST_SHARED.proxy
   A=${ID}x${BATS_TEST_NUMBER}a B=${ID}x${BATS_TEST_NUMBER}b
-  LISTENER=''
+  LISTENER='' CALLS=0
   project "$A"
   project "$B"
 }
@@ -75,18 +82,21 @@ teardown() {
   podman ps -a --filter "name=$ID" --format '{{.Names}} {{.State}} {{.Networks}}' || true
   podman logs "$SHARED" 2>&1 | tail -n 20 || true
   podman rm -f -t 0 "$A.agent" "$B.agent" "$SHARED" "$SHARED.new" >/dev/null 2>&1 || true
-  podman volume rm "$SHARED.credentials" >/dev/null 2>&1 || true
+  podman volume rm "$SHARED.credentials" "$SHARED.credentials-vm" >/dev/null 2>&1 || true
   podman network rm "$A.agent" "$B.agent" "$SHARED" >/dev/null 2>&1 || true
   chmod -R u+rwx "$BATS_TEST_TMPDIR" || true
 }
 
 # settings <isolation of the agent> <of the proxy>, with one credential for $URL
 settings() {
-  local dir=$T/xdg/sbxctr
-  SECRET=dummy$RANDOM$RANDOM
+  local dir=$T/xdg/sbxctr why
+  why=$(exempt "$@")
+  [ -z "$why" ] || skip "$why"
+  AGENT=$1
+  SECRET=dummy$RANDOM$RANDOM$RANDOM
   mkdir -p "$dir/credentials.available"
   age-keygen -o "$dir/key.txt" 2>/dev/null
-  printf '[agent]\nimage = "%s"\nisolation = "%s"\n[proxy]\nimage = "%s"\nisolation = "%s"\nsquid_file = "%s"\n[proxy.credentials]\nage_identity = "%s"\n' \
+  printf '[agent]\nimage = "%s"\nisolation = "%s"\nvm_memory = "1024"\n[proxy]\nimage = "%s"\nisolation = "%s"\nsquid_file = "%s"\n[proxy.credentials]\nage_identity = "%s"\n' \
     "$AGENT_IMAGE" "$1" "$PROXY_IMAGE" "$2" "$BATS_FILE_TMPDIR/squid.conf" "$dir/key.txt" >"$dir/config.toml"
   printf 'format = 1\n[env]\nX_TOKEN = "nothing"\n[inject]\nhosts = ["registry.npmjs.org"]\nheader = "X-Api-Key"\nformat = "{secret}"\n' \
     >"$dir/credentials.available/x.toml"
@@ -104,19 +114,43 @@ sbx() { (cd "$T/$1" && shift && "$SBXCTR" "$@"); }
 
 address() { podman inspect --format "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
 
-# The status that the agent of project $1 gets for URL $2
-get() { podman exec "$1.agent" curl -sk -o /dev/null -w '%{http_code}' --max-time 20 "${@:2}"; }
+# in_agent <project> <script> [<word>]...: runs a Bash script in the agent and prints
+# its output. In a microVM, it is typed into the terminal and answers through a file
+in_agent() {
+  local p=$1 script=$2 dir n i
+  shift 2
+  [ "$AGENT" = microvm ] || { podman exec "$p.agent" bash -c "$script" - "$@"; return; }
+  dir=$T/$p/mnt-workspaces n=.t$((CALLS += 1))$BASHPID
+  { printf 'set --'; printf ' %q' "$@"; printf '\n%s\n' "$script"; } >"$dir/$n"
+  printf 'bash /workspaces/%s >/workspaces/%s.out 2>/dev/null; echo $? >/workspaces/%s.end\n' "$n" "$n" "$n" |
+    timeout 3 podman attach --sig-proxy=false "$p.agent" >/dev/null 2>&1 || true
+  for ((i = 0; i < 300; i++)); do [ ! -s "$dir/$n.end" ] || break; sleep 0.1; done
+  cat "$dir/$n.out"
+  return "$(cat "$dir/$n.end")"
+}
 
-# reach <container> <address>/<port>...: open or closed for each, all at the same time
+# The status that the agent of project $1 gets for URL $2
+get() { in_agent "$1" 'curl -sk -o /dev/null -w "%{http_code}" --max-time 20 "$1"' "$2"; }
+
+# reach <project> <address>/<port>...: open or closed for each, all at the same time
 reach() {
-  podman exec "$1" bash -c '
+  in_agent "$1" '
     for to in "$@"; do
       { timeout 4 bash -c ": <\"/dev/tcp/$to\"" 2>/dev/null && echo "$to open" || echo "$to closed"; } &
     done | cat >/tmp/reach
-    for to in "$@"; do sed -n "s|^$to ||p" /tmp/reach; done' - "${@:2}" | paste -sd' '
+    for to in "$@"; do sed -n "s|^$to ||p" /tmp/reach; done' "${@:2}" | paste -sd' '
 }
 
-kernel() { podman exec "$1" cat /proc/sys/kernel/osrelease; }
+# has_isolation <container> <isolation>: from the host, as a microVM has no exec
+has_isolation() {
+  local proc
+  proc=/proc/$(podman inspect --format '{{.State.Pid}}' "$1")
+  case $2 in
+    container) [ "$(podman exec "$1" uname -r)" = "$(uname -r)" ] ;;
+    gvisor) [[ $(podman exec "$1" uname -r) == *gvisor* && $(readlink "$proc/exe") == *gvisor* ]] ;;
+    microvm) find "$proc/fd" -lname 'anon_inode:kvm-vm' | grep -q . ;;
+  esac || { echo "$1 is not in $2" >&2; return 1; }
+}
 
 # A program of the host that takes connections on every address; it serves nothing
 listen() {
@@ -132,37 +166,36 @@ while True: s.accept()[0].close()' >"$T/port" 3>&- 4>&- &
 # closed_walls <isolation of the agent> <of the proxy>: what the agent reaches and
 # what it sees, next to a second agent on the same proxy
 closed_walls() {
-  local c a_proxy b_proxy b_agent out
+  local c a_proxy b_proxy b_agent out volume
   settings "$1" "$2"
   sbx "$A" up
   sbx "$B" up --allow-proxy-restart
-  for c in "$A.agent:$1" "$B.agent:$1" "$SHARED:$2"; do
-    [[ ${c#*:} = container || $(kernel "${c%:*}") == *gvisor* ]] || { echo "$c: $(kernel "${c%:*}")" >&2; return 1; }
-    [[ ${c#*:} = gvisor || $(kernel "${c%:*}") == "$(uname -r)" ]] || { echo "$c: $(kernel "${c%:*}")" >&2; return 1; }
-  done
+  for c in "$A.agent $1" "$B.agent $1" "$SHARED $2"; do has_isolation "${c% *}" "${c#* }"; done
   # both agents, also the one that was there before the other
   [ "$(get "$A" "$URL") $(get "$B" "$URL") $(get "$A" https://example.com/)" = '200 200 403' ]
 
   a_proxy=$(address "$SHARED" "$A.agent") b_proxy=$(address "$SHARED" "$B.agent")
   b_agent=$(address "$B.agent" "$B.agent") out=$(address "$SHARED" "$SHARED")
-  podman exec -d "$B.agent" node -e 'require("net").createServer(s => s.end()).listen(7000, "0.0.0.0")'
+  in_agent "$B" 'setsid node -e "require(\"net\").createServer(s => s.end()).listen(7000, \"0.0.0.0\")" </dev/null >/dev/null 2>&1 &'
   listen
   sleep 1
-  # the first two prove that the addresses answer to somebody
+  # the first ones prove that the addresses answer to somebody
   local -a got=(
     "$(podman run --rm --network "$SHARED" "$AGENT_IMAGE" timeout 4 bash -c ': <"/dev/tcp/169.254.1.2/$1"' - "$PORT" && echo open)"
-    "$(reach "$B.agent" "$b_proxy/3128" 127.0.0.1/7000)"
+    "$(reach "$B" "$b_proxy/3128" 127.0.0.1/7000)"
     # the own proxy; host, internet, other agent, and the other addresses of the proxy
-    "$(reach "$A.agent" "$a_proxy/3128" "169.254.1.2/$PORT" 1.1.1.1/443 "$b_agent/7000" "$b_proxy/3128" "$out/3128")"
+    "$(reach "$A" "$a_proxy/3128" "169.254.1.2/$PORT" 1.1.1.1/443 "$b_agent/7000" "$b_proxy/3128" "$out/3128")"
   )
   [ "${got[*]}" = 'open open open open closed closed closed closed closed' ] || { echo "${got[*]}" >&2; return 1; }
-  run ! podman exec "$A.agent" timeout 4 getent hosts example.com
+  run ! in_agent "$A" 'timeout 4 getent hosts example.com'
 
   # the proxy has the credential, and the agent only the dummy
-  [ "$(podman exec "$SHARED" cat /run/credentials/credentials)" = "registry.npmjs.org X-Api-Key: $SECRET"$'\nend' ]
-  [ "$(sbx "$A" exec sh -c 'echo "$X_TOKEN"' </dev/null)" = nothing ]
-  run ! podman exec "$A.agent" sh -c 'env; cat /proc/1/environ; ls /run/credentials; grep -rs "$1" /etc /run /tmp /workspaces' sh "$SECRET" 2>/dev/null
-  [[ $output != *"$SECRET"* ]]
+  volume=$SHARED.credentials
+  [ "$2" != microvm ] || volume+=-vm
+  [ "$(podman volume export "$volume" | tar -xO --wildcards '*credentials')" = "registry.npmjs.org X-Api-Key: $SECRET"$'\nend' ]
+  [ "$(in_agent "$A" 'echo "$X_TOKEN"')" = nothing ]
+  # in two parts, so that the search does not find itself
+  run ! in_agent "$A" '{ env; cat /proc/1/environ; ls /run/credentials; cat $(find /etc /run /tmp -type f -size -100k); } 2>/dev/null | grep -aF "$1$2"' "${SECRET:0:7}" "${SECRET:7}"
 }
 
 @test "AD-106 an agent in gVisor with a proxy in a container is closed in" {
@@ -180,7 +213,7 @@ closed_walls() {
 @test "AD-106 in gVisor, stop is quick and clean, files stay, and keep copies them" {
   settings gvisor gvisor
   sbx "$A" up
-  sbx "$A" exec sh -c 'echo kept >/home/vscode/f' </dev/null
+  in_agent "$A" 'echo kept >/home/vscode/f'
   run -1 sbx "$A" keep f
   [[ $output == *'while it runs, as it is in gVisor'* ]]
   local start=$SECONDS
@@ -209,5 +242,98 @@ closed_walls() {
   sbx "$A" up
   run sbx "$A" test
   # the runners share the limit of api.github.com, so its answer does not count here
+  run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
+}
+
+# --- the microVM ---
+
+@test "AD-107 an agent in a microVM with a proxy in a container is closed in" {
+  closed_walls microvm container
+}
+
+@test "AD-107 an agent in a container with a proxy in a microVM is closed in" {
+  closed_walls container microvm
+}
+
+@test "AD-107 agent and proxy in a microVM are closed in" {
+  closed_walls microvm microvm
+}
+
+@test "AD-107 an agent in gVisor with a proxy in a microVM is closed in" {
+  closed_walls gvisor microvm
+}
+
+@test "AD-107 an agent in a microVM with a proxy in gVisor is closed in" {
+  closed_walls microvm gvisor
+}
+
+# terminal <project> <line>: types a line after attach, leaves with Ctrl-P Ctrl-Q, and
+# prints what was on the screen
+terminal() {
+  (cd "$T/$1" && python3 -I - "$SBXCTR" "$2" 3>&- <<'PY'
+import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], [sys.argv[1], "attach"])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 133, 0, 0))
+def read(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            try:
+                sys.stdout.write(os.read(fd, 65536).decode(errors="replace"))
+            except OSError:
+                return
+read(2)
+os.write(fd, sys.argv[2].encode() + b"\r")
+read(2)
+# one key after the other, as Podman reads them
+for key in b"\x10", b"\x11":
+    os.write(fd, key)
+    read(0.3)
+end = time.time() + 5
+while time.time() < end:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        sys.exit(os.waitstatus_to_exitcode(status))
+    time.sleep(0.1)
+os.kill(pid, 9)
+sys.exit("attach did not end")
+PY
+  )
+}
+
+@test "AD-107 the terminal of a microVM can be left and opened again, and stop is quick" {
+  settings microvm microvm
+  sed -i '/^vm_memory/a git_author = "app"\ngit_app_name = "Me"\ngit_app_email = "me@example.org"' "$T/xdg/sbxctr/config.toml"
+  sbx "$A" up
+  run -0 terminal "$A" 'V=kept; stty size; git config --global user.name'
+  [[ $output == *'40 133'* && $output == *Me* ]] || { echo "$output" >&2; return 1; }
+  run -0 terminal "$A" 'echo "still $V"; echo kept >~/f'
+  [[ $output == *'still kept'* ]] || { echo "$output" >&2; return 1; }
+  # a server on a random port, as test runners use it
+  [ "$(in_agent "$A" 'node -e "const s=require(\"net\").createServer(c=>c.end(\"hi\")).listen(0,\"127.0.0.1\",()=>require(\"net\").connect(s.address().port,\"127.0.0.1\").on(\"data\",d=>{console.log(String(d));process.exit()}))"')" = hi ]
+  sbx "$A" keep f
+  [ "$(cat "$T/$A"/sbx-keep/agent.*/home/vscode/f)" = kept ]
+  # the log of Squid is only in its file
+  [ "$(get "$A" "$URL")" = 200 ]
+  sbx "$A" keep --service proxy /tmp/log
+  grep -q 'GET https://registry.npmjs.org/' "$T/$A"/sbx-keep/proxy.*/tmp/log/access.log
+  local start=$SECONDS
+  sbx "$A" stop
+  [ $((SECONDS - start)) -le 8 ]
+  [ "$(podman inspect --format '{{.State.ExitCode}}' "$SHARED")" = 0 ]
+  sbx "$A" start
+  [ "$(in_agent "$A" 'cat ~/f') $(get "$A" "$URL")" = 'kept 200' ]
+  sbx "$A" down
+  [ -z "$(podman ps -aq --filter "name=$A")" ]
+}
+
+@test "AD-107 the acceptance test passes with a proxy in a microVM" {
+  settings container microvm
+  sed -i '/^squid_file/a allowed_hosts = ["api.github.com", "github.com"]' "$T/xdg/sbxctr/config.toml"
+  sbx "$A" up
+  run sbx "$A" test
+  [[ $output == *'PASS AT-16-denied'*'SKIP AT-22'* ]] || { echo "$output" >&2; return 1; }
   run ! grep '^FAIL' <<<"$(grep -v '^FAIL AT-\(01\|16-request\)' <<<"$output")"
 }
