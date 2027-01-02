@@ -52,7 +52,7 @@ jobs:
         run: |
           # A tagged build such as 10.0.0-dev fails
           version=$("dist/sbxctr-$TARGET" --version)
-          if [[ $version != "sbxctr-$TARGET version $TAG, build $(git rev-parse --short=10 HEAD)" ]]; then
+          if [[ $version != "sbxctr version $TAG, build $(git rev-parse --short=10 HEAD)" ]]; then
             echo "::error::tag '$TAG' and its commit are not those of the binary ('$version')"
             exit 1
           fi

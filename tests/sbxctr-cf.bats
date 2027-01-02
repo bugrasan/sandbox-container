@@ -66,6 +66,7 @@ KEY_TABLE=(
   "install_dir|SBXCTR_INSTALL_DIR|user|user|~/.local/bin|folder that 'install' copies sbxctr to"
   'aliases|SBXCTR_ALIASES|user|user||extra command names for install and completion, comma-separated'
   'hints|SBXCTR_HINTS|user|user|on|print a hint line after each error and warning: on or off'
+  'hint_alias|SBXCTR_HINT_ALIAS|user|user|on|hints and help name an alias that sbxctr was called with: on or off'
   'name|none|project|project|none, required|project name, used for the containers'
   'runtime|SBXCTR_RUNTIME|user,project|project|podman|container runtime for top-level commands: podman or docker'
   'relative_worktrees|SBXCTR_RELATIVE_WORKTREES|user,project|project|on|up sets worktree.useRelativePaths in mnt-workspaces/ repos: on or off'
@@ -904,7 +905,7 @@ hint: put the value in double quotes" ]
   run "$SCRIPT" config gen --user
   run "$SCRIPT" config gen --project --force
   local k
-  for k in code_dir aliases install_dir hints; do
+  for k in code_dir aliases install_dir hints hint_alias; do
     grep -q "^#$k = " "$USER_CFG"
     file_lacks "$PROJ_CFG" "#$k = "
   done

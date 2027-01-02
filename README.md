@@ -160,7 +160,7 @@ mounts = [
 ```
 
 The section of a key says its scope:
-- `[user]` holds `code_dir`, `install_dir`, `aliases`, and `hints`; only the user file may hold it
+- `[user]` holds `code_dir`, `install_dir`, `aliases`, `hints`, and `hint_alias`; only the user file may hold it
 - `[project]`, `[agent]`, and `[proxy]` hold defaults in the user file and overrides in `sbxctr.toml`
 - Only `sbxctr.toml` may hold `[project] name`, `[agent] working_dir`, and `[agent] mounts`
 - `[agent] working_dir` is the agent's working directory; without it, the agent starts in the image default `/home/vscode`

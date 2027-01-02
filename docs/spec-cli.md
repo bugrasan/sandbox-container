@@ -16,8 +16,9 @@ Every rule has an ID (for example `H-03`) so tests can cite it; IDs that are mis
 
 ## PR – program name
 
-- PR-02 `PROG` is `basename "$0"`, evaluated once at start
-  - usage lines, help text, the message prefix `<PROG>: `, `-v` output, and `see` hints use `PROG`
+- PR-02 `PROG` is `basename "$0"`, or `sbxctr` with `hint_alias = "off"` (HN-09 of `docs/spec-layout-v2.md`), evaluated once
+  - usage lines, help text, and hints use `PROG`
+  - errors, warnings, and `-v` always name `sbxctr`: in `<PROG>: error:`, `<PROG>: warning:`, and `<PROG> version` of this spec, `PROG` is `sbxctr` (AD-116)
   - `RUN`, in the texts of hints, is `PROG` too
 
 ## OP – option parsing
@@ -582,7 +583,7 @@ The logins of the user for the proxy (AD-102). No message, argument, variable, o
   1. `<dir>/sbxctr`: a copy of the running program, mode 755 (AD-111)
   2. `<dir>/<alias>` for each alias in list order: a symlink with the relative value `sbxctr`
   3. for each shell of IM-07, in order: the targets of CO-10, with the alias list of IM-06
-  - called through an alias, the installed copy reports the alias as `PROG` (PR-02)
+  - called through an alias, the hints and help of the installed copy name the alias (PR-02)
 - IM-09 Install helper, shared by `install` and `completion --write`
   - it checks every target of the run before it writes any; the first failed check dies, exit 1, and nothing is written
   - checks, in this order:

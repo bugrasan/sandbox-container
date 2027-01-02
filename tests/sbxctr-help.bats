@@ -105,15 +105,69 @@ EOF
   assert_usage_error "unknown command 'bogus'"
 }
 
-@test "PR-02 PROG is basename of \$0, so a symlink name is the program name" {
-  ln -s "$SCRIPT" "$TMP/bin/sbx"
-  run --separate-stderr "$TMP/bin/sbx" -v
-  [ "$output" = "sbx version 8" ]
-  run --separate-stderr "$TMP/bin/sbx" bogus
-  assert_usage_error "unknown command 'bogus'" "" sbx
-  run --separate-stderr "$TMP/bin/sbx" config show --project
-  assert_runtime_error "no project root found: no sbxctr.toml in $TMP/outside or above" sbx \
-    "run 'sbx init --here' in the project folder, or create a project with 'init'"
+# Calls sbxctr through the link sc: errors, warnings, and the version name sbxctr,
+# and hints and help name $1
+check_alias() {
+  ln -sf "$SCRIPT" "$TMP/bin/sc"
+  run --separate-stderr "$TMP/bin/sc" -v
+  [ "$output" = "sbxctr version 8" ] || { echo "$output" >&2; return 1; }
+  run --separate-stderr "$TMP/bin/sc" bogus
+  assert_usage_error "unknown command 'bogus'" "" "$1" || return 1
+  run --separate-stderr "$TMP/bin/sc" config show --project
+  assert_runtime_error "no project root found: no sbxctr.toml in $TMP/outside or above" sbxctr \
+    "run '$1 init --here' in the project folder, or create a project with 'init'" || return 1
+  run --separate-stderr "$TMP/bin/sc" -h
+  [ "${lines[0]}" = "Usage: $1 <command> [options]" ] || { echo "$output" >&2; return 1; }
+  run --separate-stderr "$TMP/bin/sc" help config show
+  [[ ${lines[0]} == "Usage: $1 config show "* ]] || { echo "$output" >&2; return 1; }
+}
+
+@test "PR-02 HN-09 through an alias, only hints and help name the alias" {
+  check_alias sc
+  write_conf '[user]' 'hint_alias = "on"'
+  check_alias sc
+}
+
+@test "PR-02 HN-09 hint_alias = off: hints and help name sbxctr too" {
+  write_conf '[user]' 'hint_alias = "off"'
+  check_alias sbxctr
+  SBXCTR_HINT_ALIAS=on check_alias sc
+  write_conf '[user]' 'hint_alias = "on"'
+  SBXCTR_HINT_ALIAS=off check_alias sbxctr
+}
+
+@test "PR-02 HN-09 a warning of the config file names sbxctr, and its hint the alias" {
+  ln -s "$SCRIPT" "$TMP/bin/sc"
+  local value name
+  for value in on off; do
+    [ "$value" = on ] && name=sc || name=sbxctr
+    write_conf '[user]' 'nope = "1"' "hint_alias = \"$value\""
+    run --separate-stderr "$TMP/bin/sc" config show --user
+    [ "$status" -eq 0 ]
+    [[ $stderr == "sbxctr: warning: $CONF:2: "*$'\n'"hint: see '$name config keys' for the valid keys"* ]] ||
+      { echo "$stderr" >&2; return 1; }
+  done
+}
+
+@test "HN-09 an invalid hint_alias warns once and counts as on" {
+  ln -s "$SCRIPT" "$TMP/bin/sc"
+  local value
+  for value in '"maybe"' false; do
+    write_conf '[user]' "hint_alias = $value"
+    run --separate-stderr "$TMP/bin/sc" bogus
+    [ "$status" -eq 2 ]
+    [ "$stderr" = "sbxctr: warning: hint_alias '${value//\"/}' is invalid; using on
+hint: set hint_alias in [user] of $CONF, or SBXCTR_HINT_ALIAS, to on or off
+sbxctr: error: unknown command 'bogus'
+hint: see 'sc help'" ] || { echo "$stderr" >&2; return 1; }
+  done
+}
+
+@test "HN-09 a config file that is not valid TOML: the hint names the alias" {
+  ln -s "$SCRIPT" "$TMP/bin/sc"
+  write_conf '[user]' 'hint_alias = "off"' 'x ='
+  run --separate-stderr "$TMP/bin/sc" bogus
+  assert_usage_error "unknown command 'bogus'" "" sc
 }
 
 @test "V7-20 RUN is PROG, also for a copy named sbxctr" {

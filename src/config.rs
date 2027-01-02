@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use toml_edit::{Document, Item, TableLike, Value};
 use toml_writer::{ToTomlValue, TomlStringBuilder};
@@ -110,6 +111,13 @@ pub const KEYS: &[Key] = {
             "user",
             "on",
             "print a hint line after each error and warning: on or off",
+        ),
+        key(
+            "hint_alias",
+            User,
+            "user",
+            "on",
+            "hints and help name an alias that sbxctr was called with: on or off",
         ),
         key(
             "name",
@@ -367,6 +375,29 @@ pub fn find_key(section: &str, name: &str) -> &'static Key {
 pub fn user_config_path() -> String {
     let dir = env("XDG_CONFIG_HOME").unwrap_or_else(|| format!("{}/.config", home()));
     format!("{dir}/sbxctr/config.toml")
+}
+
+/// None without a home folder, as there is no user file to read or to name then
+pub fn user_config() -> Option<String> {
+    (env("XDG_CONFIG_HOME").is_some() || env("HOME").is_some()).then(user_config_path)
+}
+
+/// HN-09: the value of hint_alias, which can be invalid. Read once, at the first
+/// use of prog(), and not with parse(), as its own texts use prog()
+pub fn hint_alias() -> &'static str {
+    static VALUE: OnceLock<String> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        let of_file = || {
+            let file = user_config().filter(|f| sys::is_file(f))?;
+            let text = sys::read(&file).ok()?;
+            let doc = Document::parse(text.as_str()).ok()?;
+            let value = value(doc.get("user")?.get("hint_alias")?, false).ok()?;
+            Some(value).filter(|v| !v.is_empty())
+        };
+        env("SBXCTR_HINT_ALIAS")
+            .or_else(of_file)
+            .unwrap_or("on".into())
+    })
 }
 
 /// The value of [user] hints of the user file, read quietly

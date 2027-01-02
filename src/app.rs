@@ -9,16 +9,19 @@ use crate::pm::Runtime;
 use crate::sys::{self, re, within};
 use crate::ui::{Kind, Message, Ui};
 
+/// The name in errors, warnings, and the version, whatever the call was (PR-02)
+pub const NAME: &str = "sbxctr";
+
 static PROG: OnceLock<String> = OnceLock::new();
 
-/// The name the program was called with; hints use it, as a project holds no
-/// copy (V7-20)
+/// The name for texts that the user can paste as a command, such as hints and
+/// help: that of the call (V7-20), or NAME with hint_alias = "off" (HN-09)
 pub fn prog() -> &'static str {
     PROG.get_or_init(|| {
         let arg0 = std::env::args_os().next().unwrap_or_default();
         let name = sys::basename(&arg0.to_string_lossy()).to_string();
-        if name.is_empty() {
-            "sbxctr".into()
+        if name.is_empty() || config::hint_alias() == "off" {
+            NAME.into()
         } else {
             name
         }

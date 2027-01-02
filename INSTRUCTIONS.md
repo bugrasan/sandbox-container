@@ -67,6 +67,7 @@ An unknown key prints a warning and is skipped; keys removed in version 7 count 
 | `install_dir` | `user` | user | `~/.local/bin` | Folder that `install` copies `sbxctr` to |
 | `aliases` | `user` | user | empty | Extra command names for `install` and `completion`, comma-separated |
 | `hints` | `user` | user | `on` | Print a `hint:` line after each error and warning: `on` or `off` (see "Hints") |
+| `hint_alias` | `user` | user | `on` | Hints and help name an alias that `sbxctr` was called with: `on` or `off` (see "Hints") |
 | `name` | `project` | project | none, required | Project name, used for the containers (section 2, "Project name") |
 | `runtime` | `project` | user, project | `podman` | Runtime of the top-level commands `up`, `ps`, `stop`, `start`, `down`, and `proxy-restart`: `podman` or `docker` |
 | `relative_worktrees` | `project` | user, project | `on` | `up` sets `worktree.useRelativePaths` in the repos of `mnt-workspaces/`: `on` or `off` (section 2, "Relative worktrees") |
@@ -243,6 +244,7 @@ A hint with more than one step continues on lines indented by two spaces: comman
 An error without a specific next step gets the hint `run 'sbxctr config validate' to check the project, or 'sbxctr help <command>' for the command`.
 The hint of most usage errors (exit code 2) is `see 'sbxctr help ...'`.
 `hints = "off"` in `[user]` of the user file, or `SBXCTR_HINTS=off`, drops every hint line on stdout and stderr; the other lines and the exit code stay.
+When you call `sbxctr` through an alias or a link, hints, next steps, and help name it, so you can paste their commands; `hint_alias = "off"` in `[user]`, or `SBXCTR_HINT_ALIAS=off`, makes them say `sbxctr`.
 Error lines are red, warnings are orange, and hints are cyan when their stream is a terminal and `NO_COLOR` is unset.
 
 ## 2. Create a project folder (`init`)
@@ -974,7 +976,7 @@ add this line to ~/.zshrc before compinit:
 - It creates missing folders, writes each target through a temporary entry and `mv -f`, and keeps no backup with `--force`
 - It warns `<dir> is not on PATH` when `<dir>` is not a `PATH` entry; add it to `PATH` yourself
 - It never removes or edits other files: a dropped alias keeps its old link, the file `sbxctr.sh` of version 10 stays (`README.md`, "Projects of version 10"), and `~/.bashrc` and `~/.zshrc` are never edited
-- An alias reports its own name in messages and in `-v`: through `sc` it is `sc`
+- Called through an alias such as `sc`, hints and help name `sc`; errors, warnings, and `-v` always name `sbxctr` (section 1, "Hints")
 - To test the tagged-build check of `install`, use a test build with another version (`docs/dev-faq.md`, "How do I test `install` and `completion --write` with a plain or a tagged version?")
 
 Every copy of `sbxctr` finds its project from the current folder, never from its own location:

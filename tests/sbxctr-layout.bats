@@ -1059,6 +1059,8 @@ EOF
 #aliases = ""
 # print a hint line after each error and warning: on or off
 #hints = "on"
+# hints and help name an alias that sbxctr was called with: on or off
+#hint_alias = "on"
 
 EOF2
   assert_file_is "$TMP/user" <"$TMP/want"

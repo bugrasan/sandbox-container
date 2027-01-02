@@ -44,6 +44,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - `git` and `gh` have a token each, so they can have different rights
   - `github-copilot` is for the GitHub Copilot CLI, with a token that can be of another account than that of `git` and `gh`; `openrouter` is for agents that use OpenRouter (AD-114)
   - `[proxy.credentials]` in the config can name another folder, another age file, and your `age` key
+- `hint_alias = "off"` in `[user]` makes hints and help say `sbxctr`, also when you call it through an alias ([issue #14](https://github.com/bugrasan/sandbox-container/issues/14), AD-116)
 - `stop --now` stops as fast as `down --now`, with `down_now_timeout` seconds per container ([issue #34](https://github.com/bugrasan/sandbox-container/issues/34))
 - `up` checks with `podman inspect` that a new container has the settings of the sandbox, before it starts
 - `config ca` makes and shows the CA with which the proxy of the coming isolation design decrypts HTTPS, in `~/.config/sbxctr/ca/`; it is valid for 100 days, and `config ca --replace` makes a new one (AD-98)
@@ -71,6 +72,7 @@ Version 11.0.0 is in work: **the token broker is gone, the proxy adds your crede
   - Aliases that are not in your list any more still point to the old file
 - `git` in the agent cannot hold up `up` any more: after 60 seconds, `up` warns with the name of the command and goes on, as for the scripts of credential files ([issue #117](https://github.com/bugrasan/sandbox-container/issues/117)); a warning about a failed `git` in the agent names the reason
 - `doctor` no longer checks Bash and the GNU tools, which only `sbxctr test` needed
+- Errors, warnings, and `-v` always name `sbxctr`, also through an alias or a link; hints and help still name the alias (AD-116)
 - Config files can hold a list of strings, for the key `mounts`
 - Config files can use everything that TOML allows, for example `agent.image = "..."`, inline tables, and strings of several lines; a file that is not valid TOML now stops the command with its line, instead of a warning (AD-101)
 - Proxy image 2.1.0 has the package `squid-openssl` instead of `squid`, which accepted forged server certificates when it checked them itself; the default of `[proxy] image` names `sbx-proxy:2` (AD-95)

@@ -39,11 +39,11 @@ Statements marked "unverified" or "untested" have not been run.
 **Which commands read the config files?**
 - Every command that needs a setting: `init`, `pm`, `config`, `exec`, `update`, `install`, the top-level commands, and the completion commands; `config keys` and `config gen --user` do not need a project
 - v4 read the user file only in `init` and the completion commands; AD-15 changed that
-- The user file holds `[user]` (`code_dir`, `install_dir`, `aliases`, `hints`) and defaults for the other sections, such as `runtime` and `image`; it never sets the project name or the paths
+- The user file holds `[user]` (`code_dir`, `install_dir`, `aliases`, `hints`, `hint_alias`) and defaults for the other sections, such as `runtime` and `image`; it never sets the project name or the paths
 - `sbxctr config gen --user` writes a file with every section and key commented out; `config keys` lists each key with its files, sections, and default; `config show` shows the effective values and their origin
 
 **Why does `sbxctr` warn that `[user]` or a key belongs elsewhere?**
-- `[user]` holds `code_dir`, `install_dir`, `aliases`, and `hints`; only `config.toml` may hold it (AD-74)
+- `[user]` holds `code_dir`, `install_dir`, `aliases`, `hints`, and `hint_alias`; only `config.toml` may hold it (AD-74)
 - These keys describe your machine, and `init`, `install`, and `completion` run before or outside a project, so a value in `sbxctr.toml` would never apply
 - `[user]` in `sbxctr.toml` prints `<file>:<n>: [user] is allowed in the user file only` once, and its keys are skipped
 - A key under the wrong section prints `<file>:<n>: '<key>' is not a key of [<this section>]`, with the right section in the hint, and is skipped, for example `runtime` under `[agent]`
