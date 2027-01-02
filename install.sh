@@ -89,11 +89,20 @@ check() {
 }
 
 # The tag of the newest release, with dev versions. The feed has no request limit,
-# unlike the API
+# unlike the API, but it also lists tags without a release, so look for the files
 newest() {
   fetch "$REPO/releases.atom" "$1/feed" || fail 'cannot read the list of the releases' 'name one with --release <tag>'
-  tag=$(grep -o 'releases/tag/[^"]*' "$1/feed" | head -n 1)
-  echo "${tag#releases/tag/}"
+  # shellcheck disable=SC2013 # a tag has no blanks
+  for tag in $(grep -o 'releases/tag/[^"]*' "$1/feed" | sed 's|.*/||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$'); do
+    rc=0
+    fetch "$REPO/releases/download/$tag/SHA256SUMS" "$1/SHA256SUMS" || rc=$?
+    case $rc in
+      0) echo "$tag"; return ;;
+      44) ;;
+      *) fail "cannot download the checksums of $tag" 'nothing was installed; try again' ;;
+    esac
+  done
+  fail 'the list of the releases has none with files' 'name one with --release <tag>'
 }
 
 main() {
@@ -127,7 +136,6 @@ main() {
   trap 'rm -rf "$dir"' EXIT
   trap 'exit 1' HUP INT TERM
   [ "$dev" = no ] || tag=$(newest "$dir")
-  [ "$dev" = no ] || [ -n "$tag" ] || fail 'the list of the releases is empty'
 
   from=$REPO/releases/latest/download
   [ -z "$tag" ] || from=$REPO/releases/download/$tag

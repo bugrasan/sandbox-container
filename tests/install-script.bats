@@ -55,6 +55,13 @@ serve() {
   [ "$output" = 'ran|install|--aliases|sb|--force|' ]
   run -0 --separate-stderr sh "$SCRIPT" --force --release 2.0.0-dev.3
   [ "$output" = 'ran|install|--force|' ]
+  # the feed also lists tags without a release
+  printf '<link href="https://github.com/x/releases/tag/%s"/>\n' backup%2Fx v6 2.0.0-dev.4 2.0.0-dev.3 1.0.0 >"$WEB/releases.atom"
+  run -0 --separate-stderr sh "$SCRIPT" --dev
+  [[ $output == 'ran|install|--force|' && $stderr == *'Downloading 2.0.0-dev.3'* ]]
+  : >"$WEB/releases_download_2.0.0-dev.4_SHA256SUMS.down"
+  run -1 sh "$SCRIPT" --dev
+  [[ $output == *'cannot download the checksums of 2.0.0-dev.4'* && $output != *'ran|'* ]]
   # a release after the dev version is the newest
   printf '<link href="https://github.com/x/releases/tag/3.0.0"/>\n' >"$WEB/releases.atom"
   serve download_3.0.0 sbxctr-x86_64-unknown-linux-musl
