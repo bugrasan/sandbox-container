@@ -2,7 +2,7 @@
 
 use similar::TextDiff;
 
-use crate::app::{App, Report, file_value, prog, suggest_name};
+use crate::app::{App, NAME, Report, file_value, suggest_name};
 use crate::cli::{GenArgs, ScopeArgs};
 use crate::config::{self, KEYS, Scope, Values};
 use crate::error::{IoContext, Result, fail_hint, usage};
@@ -223,5 +223,5 @@ pub fn version_line() -> String {
         .filter(|_| version == env!("CARGO_PKG_VERSION"))
         .map(|b| format!(", build {b}"))
         .unwrap_or_default();
-    format!("{} version {version}{build}", prog())
+    format!("{NAME} version {version}{build}")
 }

@@ -433,6 +433,9 @@ The minimum version of Podman:
   - hint for sections: `move the keys you need to a section listed by '<PROG> config keys', then remove the unknown sections` (one: `the unknown section`)
   - hint for keys: `see '<PROG> config keys' for the valid keys, or remove the unknown keys` (one: `the unknown key`)
   - `config validate` shows the same as an error status line, with the subject `<file>:<n>` or `<file>`
+- HN-09 The key `[user] hint_alias` takes `on` (default) or `off`; user file only; env `SBXCTR_HINT_ALIAS` (AD-116)
+  - with `on`, hints, next steps, and help name the alias or link that `sbxctr` was called with; with `off`, they name `sbxctr`
+  - an invalid value is handled as in HN-02; a user file that cannot be read counts as `on`
 
 ## Not in scope
 

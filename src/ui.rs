@@ -3,7 +3,7 @@
 
 use std::io::{IsTerminal, Write};
 
-use crate::app::prog;
+use crate::app::{NAME, prog};
 use crate::config;
 use crate::error::{Error, usage_hint};
 use crate::sys::{self, env, re};
@@ -337,30 +337,35 @@ impl Ui {
     // --- errors, warnings, and hints ---
 
     /// HN-02: env SBXCTR_HINTS, then [user] hints of the user file, read
-    /// quietly when it is not loaded yet. An invalid value warns once
+    /// quietly when it is not loaded yet. An invalid value warns once, and so does
+    /// one of hint_alias (HN-09)
     pub fn hints_on(&mut self) -> bool {
         if let Some(h) = self.hints {
             return h;
         }
-        // without a home folder there is no user file to read or to name
-        let file = (env("XDG_CONFIG_HOME").is_some() || env("HOME").is_some())
-            .then(config::user_config_path);
+        let file = config::user_config();
         let value = env("SBXCTR_HINTS")
             .or_else(|| self.conf_hints.clone().filter(|v| !v.is_empty()))
             .or_else(|| config::hints_of(file.as_deref()?))
             .unwrap_or("on".into());
         self.hints = Some(value != "off");
-        if value != "on" && value != "off" {
-            let var = "SBXCTR_HINTS";
-            let fix = match file {
-                Some(f) => format!("hints in [user] of {f}, or {var},"),
-                None => var.into(),
+        for (key, value) in [
+            ("hints", value.as_str()),
+            ("hint_alias", config::hint_alias()),
+        ] {
+            if value == "on" || value == "off" {
+                continue;
+            }
+            let var = format!("SBXCTR_{}", key.to_uppercase());
+            let fix = match &file {
+                Some(f) => format!("{key} in [user] of {f}, or {var},"),
+                None => var,
             };
             // also while other warnings are held, as this one comes first
             let mode = std::mem::replace(&mut self.warn_mode, WarnMode::Now);
             self.check_warn(
                 "settings",
-                format!("hints '{value}' is invalid; using on"),
+                format!("{key} '{value}' is invalid; using on"),
                 format!("set {fix} to on or off"),
             );
             self.warn_mode = mode;
@@ -403,7 +408,7 @@ impl Ui {
                 self.print_hint(last);
             }
             last = hint;
-            self.put_err(sgr, &format!("{}: {kind}: {msg}", prog()));
+            self.put_err(sgr, &format!("{NAME}: {kind}: {msg}"));
         }
         self.print_hint(last);
     }

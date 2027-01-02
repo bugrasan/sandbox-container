@@ -1151,14 +1151,14 @@ tag_version() {
   no_prog_prefix
 }
 
-@test "IM-08 install: through an alias, the installed copy reports the alias as PROG" {
+@test "IM-08 install: through an alias, the installed copy reports the version of sbxctr" {
   plain_version
   run "$SCRIPT" install --install-dir "$TMP/ibin" --aliases=sc --no-completion
   [ "$status" -eq 0 ]
   run "$TMP/ibin/sbxctr" -v
   [ "$output" = "sbxctr version 5" ]
   run "$TMP/ibin/sc" -v
-  [ "$output" = "sc version 5" ]
+  [ "$output" = "sbxctr version 5" ]
 }
 
 @test "IM-08 install: one symlink per alias, in list order, after sbxctr" {

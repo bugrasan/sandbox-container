@@ -968,7 +968,7 @@ stderr_has_line() {
 # $3 is PROG (default sbxctr)
 assert_usage_error() {
   local prog=${3:-sbxctr} want
-  want="$prog: error: $1"$'\n'"hint: ${4:-see '$prog help${2:+ $2}'}"
+  want="sbxctr: error: $1"$'\n'"hint: ${4:-see '$prog help${2:+ $2}'}"
   [ "$status" -eq 2 ] || { echo "status $status, stderr: $stderr" >&2; return 1; }
   [ "$stderr" = "$want" ] || {
     printf 'stderr differs\nwant: %s\ngot:  %s\n' "$want" "$stderr" >&2

@@ -1775,3 +1775,11 @@ Consequences:
 - The time limit is for each other command, so an agent that holds up all of them, and the scripts, delays `up` by some minutes
 - The limit ends `podman exec` on the host; the process in the agent can go on
 - A script that needs a path takes it from the first line of `config show --user` or `config show --project`
+
+## AD-116 – errors, warnings, and the version name `sbxctr`; hints name the alias
+
+Context: through an alias or a link, all output had its name, so an error did not say which program it came from ([#14](https://github.com/bugrasan/sandbox-container/issues/14)).
+
+Decision: errors, warnings, and the version always name `sbxctr`. Hints, next steps, and help name what the user called, so that their commands can be pasted; `[user] hint_alias = "off"` makes them say `sbxctr`.
+
+Consequences: a release file run as `./sbxctr-<target>` also prints `sbxctr version ...`, and `release.yaml` compares that.
