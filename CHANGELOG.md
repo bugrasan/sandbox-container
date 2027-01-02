@@ -14,6 +14,7 @@ Changes for version 9: one option for the output form, a maximum width, a hint f
 
 ### Added
 
+- `install.sh` downloads a release, checks it with `SHA256SUMS`, and installs it; `--dev` and `--release <tag>` choose another one than the latest, and all other options go to `sbxctr install`
 - Option `--console auto|tty|plain` and env `SBXCTR_CONSOLE` for every command except `help`, `dk`, `exec`, and `diff` (AD-82); `auto` picks `tty` on a terminal, unless `TERM` is `dumb`, else `plain`
 - Every warning, and every warning and error line of `config validate`, `doctor`, and other commands, has a `hint:` line directly below it (AD-83)
 - `init` locks the published images to their digests in `sbx-local/IMAGES.lock` (AD-85)

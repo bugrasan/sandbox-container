@@ -9,9 +9,7 @@ Without it, `sbxctr.sh` stops with `util-linux getopt not found`.
 Install the command `sbxctr` once from the latest release (details in section 7, "Install a copy and run it from any folder"):
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
-./sbxctr.sh install
+curl -fsSL https://raw.githubusercontent.com/bugrasan/sandbox-container/main/install.sh | sh
 ```
 
 Run `sbxctr help` for all commands, and `sbxctr help <group>` or `sbxctr <group> -h` for one group.
@@ -1050,12 +1048,11 @@ No `pm` command has the name of a group, so a name never means two things.
 
 ### Install a copy and run it from any folder
 
-Each release carries `sbxctr.sh` as its only asset; the base files come from Git (section 2, "Base source").
-Download it, and run `install` to put the script, the command links, and shell completion in place, so `sbxctr` runs from any folder:
+`install.sh` downloads and checks a release, and runs its `install` (`README.md`, "Run").
+The releases `v7` and `v8` carry `sbxctr.sh` as their only asset, those from 10.0.0 on a program per platform; the base files come from Git (section 2, "Base source").
+With the script of this repository, `install` puts the script, the command links, and shell completion in place, so `sbxctr` runs from any folder:
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
 ./sbxctr.sh install                                  # ~/.local/bin/sbxctr.sh, the link ~/.local/bin/sbxctr, and completion for $SHELL
 ./sbxctr.sh install --install-dir ~/bin              # the same in ~/bin
 ./sbxctr.sh install --aliases sc,sbx                 # also the links sc and sbx, and completion for them
@@ -1064,7 +1061,7 @@ chmod +x sbxctr.sh
 ./sbxctr.sh install --force                          # replace existing targets; also allows a tagged build
 ```
 
-To update `sbxctr`, download the asset of the new release and run `./sbxctr.sh install --force`.
+To update `sbxctr`, run `install.sh` with `--force`.
 Then run `sbxctr update` in each project, so its base files match the new version.
 A checkout of this repository works the same way: run `./sbxctr.sh install` in it.
 

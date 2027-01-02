@@ -94,12 +94,23 @@ Rootless Podman, after the one-time setup in `INSTRUCTIONS.md`.
 Install `sbxctr` from the latest release, then create the project folder:
 
 ```bash
-curl -fsSLO https://github.com/bugrasan/sandbox-container/releases/latest/download/sbxctr.sh
-chmod +x sbxctr.sh
-./sbxctr.sh install
+curl -fsSL https://raw.githubusercontent.com/bugrasan/sandbox-container/main/install.sh | sh
 sbxctr init --repo <git URL or path>
 cd ~/code/<name>
 ```
+
+`install.sh` downloads the program for your computer (Linux on x86-64 or arm64, macOS on Apple silicon), checks it with `SHA256SUMS`, and runs `sbxctr install`:
+
+```bash
+S=https://raw.githubusercontent.com/bugrasan/sandbox-container/main/install.sh
+curl -fsSL $S | sh -s -- --dev                          # the newest release, also a dev version
+curl -fsSL $S | sh -s -- --release 10.0.0               # a certain release
+curl -fsSL $S | sh -s -- --aliases sb --no-completion   # with options of 'sbxctr install'
+```
+
+- `--force` replaces an installed version; a dev version always gets it
+- `v7` and `v8` are a Bash script without `SHA256SUMS`; they are installed with a warning. Older releases have no file to download
+- The version from 10.0.0 on is a Rust program from the branch `feat/rust-port`, whose `README.md` describes it; this branch has the Bash script
 
 - `init` asks nothing; add `--interactive` for prompts and a confirmation
 - `init` clones the repo into `mnt-workspaces/<repo>/`, writes `sbxctr.toml`, and fetches `sbx-base/` with Git from `[project] base_repo` at `base_ref`
