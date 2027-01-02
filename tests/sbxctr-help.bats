@@ -663,7 +663,7 @@ Commands:
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
   validate  check the config, base, shadows, mounts, and broker settings
-  mounts    generate or merge sbx-local/compose.mounts.yaml
+  mounts    choose entries for sbx-local/compose.mounts.yaml
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -671,7 +671,9 @@ Options:
   --dry-run    gen: print the template to stdout; write nothing
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
-  --update     mounts: merge new mount folders into the file (default)
+  --update     mounts: merge the file; ask before adding candidates (default)
+  --add-all    mounts: add every mnt-home/ entry without prompts
+  --remove-all mounts: remove all mount entries; keep source files
   -h, --help   show this help
 
 Read commands (show, path, validate) default to both scopes.
@@ -874,9 +876,11 @@ EOF
   check_cmd_help 'config validate' 'config validate [--user|--project]' \
     'Check the config files; in a project also base, shadows, and mounts.' \
     "$user" "$project" "$CONSOLE_OPT"
-  check_cmd_help 'config mounts' 'config mounts [--update|--force] [--diff]' \
-    'Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.' \
-    '--update|merge new mount folders into the file (default)' \
+  check_cmd_help 'config mounts' 'config mounts [options]' \
+    'Choose mnt-home/ entries for sbx-local/compose.mounts.yaml.' \
+    '--update|merge; ask before adding candidates (default)' \
+    '--add-all|add all candidates without prompts' \
+    '--remove-all|remove mounts; keep mnt-home/ files' \
     '--force|overwrite an existing target; keep a backup' \
     '--diff|print a diff; write nothing' "$CONSOLE_OPT"
 }

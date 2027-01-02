@@ -83,6 +83,7 @@ opt_line() {
   [ "$(grep -E '^\[' "$PROJ/sbxctr.toml" | tr '\n' ' ')" = "[project] [agent] [proxy] [broker] " ]
   file_has_line "$PROJ/sbxctr.toml" '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)'
   file_has_line "$PROJ/sbxctr.toml" "# The folder that holds this file is the project root; the key name in [project] is the project name"
+  file_has_line "$PROJ/sbxctr.toml" '# Home mounts are configured separately in sbx-local/compose.mounts.yaml, not here'
   file_has_line "$PROJ/sbxctr.toml" 'name = "demo"'
   file_has_line "$PROJ/sbxctr.toml" '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   file_has_line "$PROJ/sbxctr.toml" '#runtime = "podman"'
@@ -228,7 +229,7 @@ opt_line() {
   want="
 Next steps:
   cd $PROJ
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
   [ "$(tail -n 6 <<<"$output")" = "$want" ]
@@ -555,7 +556,7 @@ Next steps:
   # optional: set the working directory of the agent container in sbxctr.toml:
   #   [agent]
   #   working_dir = \"/workspaces/nope\"
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
   [ "$(tail -n 11 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }
@@ -1214,7 +1215,7 @@ sbx-local/IMAGES.lock Checking the registry for the images of sbx-base/
 sbx-local/IMAGES.lock Created
 
 Next steps:
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
   [ "$output" = "$want" ] || { diff -u <(echo "$want") <(echo "$output") >&2; return 1; }
@@ -1483,7 +1484,7 @@ Next steps:
   # optional: set the working directory of the agent container in sbxctr.toml:
   #   [agent]
   #   working_dir = \"/workspaces/<repo>\"
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr.sh config mounts
   sbxctr.sh up"
   [ "$(tail -n 10 <<<"$output")" = "$want" ] || { echo "$output" >&2; return 1; }

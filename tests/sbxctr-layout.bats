@@ -269,7 +269,7 @@ log_git() {
   output_has_line "Next steps:"
   # OUT-06: the current folder is the project folder, so no cd line
   n=${#lines[@]}
-  [ "${lines[n - 3]}" = "  # put home mount sources in mnt-home/, then:" ]
+  [ "${lines[n - 3]}" = "  # create the files/folders you want to share in mnt-home/, then:" ]
   [ "${lines[n - 2]}" = "  $RUN_HINT config mounts" ]
   [ "${lines[n - 1]}" = "  $RUN_HINT up" ]
   lacks_line_re '^  cd '
@@ -1814,7 +1814,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
 
 @test "SH-07 WS-06 config mounts shadows compose.mounts.yaml and enables a mnt-home source" {
   mkdir -p "$DEMO/mnt-home/.claude"
-  sbx config mounts
+  sbx config mounts --add-all
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.claude:/home/vscode/.claude"'
   cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
@@ -1827,7 +1827,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
 @test "WS-06 config mounts adds an entry for a new mnt-home folder" {
   make_shadow compose.mounts.yaml
   mkdir -p "$DEMO/mnt-home/.foo"
-  sbx config mounts --update
+  sbx config mounts --update --add-all
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   file_has_line "$MOUNTS_FILE" '      - "../mnt-home/.foo:/home/vscode/.foo"'
   # OUT-10 V7-13: a status line on stdout, no longer on stderr
@@ -1839,7 +1839,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   mkdir -p "$DEMO/mnt-home/.x"
   write_mounts_file .x
   printf '# mine\n' >>"$MOUNTS_FILE"
-  sbx config mounts --force
+  sbx config mounts --force --add-all
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   local bak
   bak=$(backup_of "$MOUNTS_FILE")
@@ -1853,7 +1853,7 @@ docker-compose exec -T agent git -C /workspaces/.github config worktree.useRelat
   mkdir -p "$DEMO/mnt-home/.x"
   write_mounts_file .x
   change_base compose.mounts.yaml '# newer base'
-  sbx config mounts --force
+  sbx config mounts --force --add-all
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   cmp "$LOCAL/.ancestor/compose.mounts.yaml" "$BASE/compose.mounts.yaml"
   [ "$(shadow_records)" = "compose.mounts.yaml	$(manifest_value source)	$FIX_COMMIT	$(sha_of "$BASE/compose.mounts.yaml")" ]
@@ -2113,7 +2113,7 @@ EOF
   [ "$status" -eq 0 ]
   output_has_line "Manage the TOML config files and the local files of the project."
   output_has_line "  validate  check the config, base, shadows, mounts, and broker settings"
-  output_has_line "  mounts    generate or merge sbx-local/compose.mounts.yaml"
+  output_has_line "  mounts    choose entries for sbx-local/compose.mounts.yaml"
   output_has_line "  --diff       gen, mounts: print a diff; write nothing"
   output_has_line "  --force      gen, mounts: overwrite; keep a backup"
   [[ $output != *policy* ]]
@@ -2134,7 +2134,7 @@ update^update [--base] [--images] [--dry-run] [--yes]^Show new versions of the b
 shadow^shadow [--ack] <file>^Copy a base file to sbx-local/ to edit it, or accept a changed base.
 diff^diff <file>^Show a 3-way merge of the shadow, its ancestor, and the base file.
 config validate^config validate [--user|--project]^Check the config files; in a project also base, shadows, and mounts.
-config mounts^config mounts [--update|--force] [--diff]^Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.
+config mounts^config mounts [options]^Choose mnt-home/ entries for sbx-local/compose.mounts.yaml.
 pm build^pm build [--pull]^Build the local images.
 pm up^pm up [--build] [--unsafe] [options]^Start the sandbox.
 pm proxy-restart^pm proxy-restart^Check squid.conf with squid and restart the proxy.
