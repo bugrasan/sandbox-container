@@ -5,7 +5,7 @@ name: release
 # the base from Git (SY-03)
 on:
   push:
-    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+    tags: ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+"]
 
 permissions: {}
 
@@ -36,8 +36,8 @@ jobs:
       - name: Check the tag
         run: |
           # AD-94: a release tag is the semantic version, without a v
-          if [[ ! $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::tag '$TAG' is not <major>.<minor>.<patch>"
+          if [[ ! $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]]; then
+            echo "::error::tag '$TAG' is not <major>.<minor>.<patch>, with or without -dev.<n>"
             exit 1
           fi
 
@@ -87,4 +87,7 @@ jobs:
         run: |
           cd dist
           sha256sum sbxctr-* >SHA256SUMS
-          gh release create "$TAG" --verify-tag --generate-notes sbxctr-* SHA256SUMS
+          kind=()
+          # a dev version is never the latest release
+          [[ $TAG != *-dev.* ]] || kind=(--prerelease --latest=false)
+          gh release create "$TAG" --verify-tag --generate-notes "${kind[@]}" sbxctr-* SHA256SUMS
