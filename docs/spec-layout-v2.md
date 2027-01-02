@@ -385,8 +385,8 @@ The minimum version of Podman:
 
 ## RL – releases and images in CI
 
-- RL-01 `release.yaml` runs on a pushed tag `<major>.<minor>.<patch>`, without a `v`; it fails unless each built binary prints that version and the commit of the tag (AD-91, AD-94)
-- RL-03 It creates the GitHub release `<tag>` with one binary `sbxctr-<target>` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, and their checksums in `SHA256SUMS`
+- RL-01 `release.yaml` runs on a pushed tag `<major>.<minor>.<patch>`, without a `v`, or `<major>.<minor>.<patch>-dev.<n>` for a dev version; it fails unless each built binary prints that version and the commit of the tag (AD-91, AD-94)
+- RL-03 It creates the GitHub release `<tag>` with one binary `sbxctr-<target>` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin`, and their checksums in `SHA256SUMS`; that of a dev version is a pre-release and never the latest one. `install` takes its binary only with `--force` (VE-05)
 - RL-04 `images.yaml` builds `agent` and `proxy` from the repo root with `-f images/<image>/Dockerfile` (O17), for `linux/amd64` and `linux/arm64` (O34)
 - RL-05 The files of an image: `images/<image>/**` (O17)
 - RL-06 Triggers (O15, O36, D22):

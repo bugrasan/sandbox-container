@@ -1,7 +1,7 @@
 [package]
 name = "sbxctr"
 # The release tag is this version; a pre-release part marks a tagged build (V7-18)
-version = "11.0.0-dev"
+version = "11.0.0-dev.1"
 edition = "2024"
 rust-version = "1.101"
 description = "Sandbox control: run an AI agent in a rootless container sandbox"
