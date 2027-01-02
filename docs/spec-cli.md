@@ -1042,7 +1042,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
         # optional: set the working directory of the agent container in sbxctr.toml:
         #   [agent]
         #   working_dir = "/workspaces/<repo>"
-        # put home mount sources in mnt-home/, then:
+        # create the files/folders you want to share in mnt-home/, then:
         sbxctr config mounts
         sbxctr up
       ```
@@ -1056,6 +1056,7 @@ The layout, file formats, and messages of the new behavior are in `docs/spec-lay
 - V7-17 Changes IM-02: `pm build` and `build` build the services with a `build` key (BI-04 of `docs/spec-layout-v2.md`; `--pull` pulls newer base images); `pm up --build` runs BI-05; `pm up --unsafe` (IV-04); `pm test` runs the effective `acceptance.sh` (CM-07); `pm proxy-restart` checks the effective `squid.conf` and recreates only the proxy
 - V7-18 Replaces VE-01, VE-03, VE-04, and VE-05: `readonly VERSION=<n>`, or `<n>-dev` between two releases; `-v` prints `<PROG> version <VERSION>`; the project-copy check is removed (CM-01); `install` and `completion --write` accept `7` without `--force`
 - V7-19 `shadow` and `diff` take exactly one operand: none is `<cmd>: file required`, a second one `<cmd>: unexpected argument '<word>'`, exit 2
+- V7-20 Replaces `config mounts` selection behavior: interactive by default, prompt once per top-level entry in `mnt-home/`; `a` adds/enables its mount, `K` preserves its current mount setting, and `r` removes its recognized mount entry without deleting the source. `--add-all` and `--remove-all` select every candidate or remove every recognized mount entry without prompting and exclude each other; a non-terminal run with candidates needs one of these flags. `--diff` previews add-all unless a bulk flag is given. The project TOML template says mounts live in `sbx-local/compose.mounts.yaml`.
 - V7-20 Replaces the `RUN` rule of PR-02: `RUN` is `PROG` in every case, because a project holds no `./sbxctr.sh` copy (CM-01); hints read `<PROG> <command>`
 - V7-21 Config sections of version 8 (T10, `docs/spec-toml-config.md`, S13, AD-74):
   - `config show` prints each key as `<section>.<key>` in the KEY column (for example `project.base_ref`, `agent.working_dir`), and the SCOPE column as today

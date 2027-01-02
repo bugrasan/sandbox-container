@@ -67,6 +67,8 @@ readonly VOLUMES_RE='^([[:space:]]*)volumes:[[:space:]]*(\[\])?[[:space:]]*(#.*)
 
 CANDIDATES=() ENTRY_SRC=() ENTRY_TGT=() ENTRY_MODE=() LOOSE_TGT=()
 PROBLEMS=() RESULT=()
+MOUNT_ADD_ALL=0 MOUNT_REMOVE_ALL=0
+declare -A MOUNT_SELECTION=()
 INIT_FAILED=0
 
 # --- console form, width, and color (OUT-04, OUT-11 to OUT-14, AD-82) ---
@@ -304,7 +306,7 @@ Commands:
   gen       write a commented config template
   keys      list every key with sections, default, and explanation
   validate  check the config, base, shadows, mounts, and broker settings
-  mounts    generate or merge sbx-local/compose.mounts.yaml
+  mounts    choose entries for sbx-local/compose.mounts.yaml
 
 Options:
   --user       use the user file (show, path, gen, validate)
@@ -312,7 +314,9 @@ Options:
   --dry-run    gen: print the template to stdout; write nothing
   --diff       gen, mounts: print a diff; write nothing
   --force      gen, mounts: overwrite; keep a backup
-  --update     mounts: merge new mount folders into the file (default)
+  --update     mounts: merge the file; ask before adding candidates (default)
+  --add-all    mounts: add every mnt-home/ entry without prompts
+  --remove-all mounts: remove all mount entries; keep source files
   -h, --help   show this help
 
 Read commands (show, path, validate) default to both scopes.
@@ -421,9 +425,11 @@ Exit 1 if a required check fails.'
       CI_DESC='Check the config files; in a project also base, shadows, and mounts.'
       CI_OPTS=("$user" "$project" "$con") ;;
     'config mounts')
-      CI_USAGE='config mounts [--update|--force] [--diff]'
-      CI_DESC='Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
-      CI_OPTS=('--update|merge new mount folders into the file (default)'
+      CI_USAGE='config mounts [options]'
+      CI_DESC='Choose mnt-home/ entries for sbx-local/compose.mounts.yaml.'
+      CI_OPTS=('--update|merge; ask before adding candidates (default)'
+        '--add-all|add all candidates without prompts'
+        '--remove-all|remove mounts; keep mnt-home/ files'
         "--force|$force" "$diff" "$con") ;;
     build | 'pm build')
       CI_USAGE="$1 [--pull]"
@@ -2468,7 +2474,54 @@ is_covered() {
   return 1
 }
 
-# Sets RESULT from file $1; $2=update disables gone sources
+# Sets RESULT from file $1; $2=update disables gone or removed sources
+mount_remove_requested() {
+  local src=$1 name
+  ((MOUNT_REMOVE_ALL)) && return 0
+  for name in "${!MOUNT_SELECTION[@]}"; do
+    [[ ${MOUNT_SELECTION[$name]} == remove ]] || continue
+    [[ $src == "$name" || $src == "$name"/* ]] && return 0
+  done
+  return 1
+}
+
+# Uses the candidate actions, or requires an explicit bulk choice when stdin
+# is not a terminal; `keep` preserves the current mount state
+select_mount_candidates() {
+  local name answer
+  MOUNT_SELECTION=() MOUNT_ADD_ALL=0 MOUNT_REMOVE_ALL=0
+  if opt_set --add-all; then
+    MOUNT_ADD_ALL=1
+    return
+  elif opt_set --remove-all; then
+    MOUNT_REMOVE_ALL=1
+    return
+  elif ((ST_MUTE)); then
+    MOUNT_ADD_ALL=1
+    return
+  fi
+  ((${#CANDIDATES[@]})) || return 0
+  [ -t 0 ] ||
+    die 'mount selection needs a terminal' \
+      "run '$RUN config mounts --add-all' or '$RUN config mounts --remove-all'"
+  printf 'K keeps the current setting; r removes only the mount entry, not its source.\n' >&2
+  for name in "${CANDIDATES[@]}"; do
+    while :; do
+      printf 'mnt-home/%s [a]dd/[K]eep/[r]emove? ' "$name" >&2
+      IFS= read -r answer ||
+        die 'mount selection cancelled' \
+          "rerun '$RUN config mounts --add-all' or '$RUN config mounts --remove-all'"
+      case ${answer,,} in
+        a | add) MOUNT_SELECTION[$name]=add; break ;;
+        '' | k | keep) MOUNT_SELECTION[$name]=keep; break ;;
+        r | remove) MOUNT_SELECTION[$name]=remove; break ;;
+        *) printf 'Choose a, K, or r.\n' >&2 ;;
+      esac
+    done
+  done
+}
+
+# Sets RESULT from file $1; $2=update disables gone or removed sources
 merge_mounts() {
   local file=$1 mode=$2 line src name anchor=-1 volumes=-1 indent='' ind rest rc
   local -a lines covered=()
@@ -2480,7 +2533,8 @@ merge_mounts() {
       src=${BASH_REMATCH[1]}
       ind=${line%%[![:space:]]*}
       [ -n "$indent" ] || indent=$ind
-      if [ "$mode" = update ] && [ ! -e "$MOUNTS_DIR/$src" ]; then
+      if [ "$mode" = update ] &&
+        { [ ! -e "$MOUNTS_DIR/$src" ] || mount_remove_requested "$src"; }; then
         line="$ind# ${line#"$ind"}"
         st_line ok "$src" Disabled
         commented[$src]=${#RESULT[@]}
@@ -2507,8 +2561,8 @@ merge_mounts() {
   [ -n "$indent" ] || indent=$VOL_INDENT
   ((anchor >= 0)) || anchor=$volumes
 
-  list_candidates
   for name in "${CANDIDATES[@]}"; do
+    ((MOUNT_ADD_ALL)) || [[ ${MOUNT_SELECTION[$name]-} == add ]] || continue
     is_covered "$name" "${covered[@]}" && continue
     if [ -n "${commented[$name]+x}" ]; then
       enable_line "${commented[$name]}" "$name"
@@ -2574,7 +2628,7 @@ show_diff() {
 cf_mounts() {
   local force=0 update=0 diff=0 f=compose.mounts.yaml
   parse_opts 'config mounts' config "$@"
-  excl '--update --force'
+  excl '--update --force' '--add-all --remove-all'
   # the sources are known only after the merge, so tty lines wait (st_hold)
   st_hold
   ! opt_set --force || force=1
@@ -2585,6 +2639,8 @@ cf_mounts() {
   load_config
   load_context
   read_shadows
+  list_candidates
+  select_mount_candidates
   if ((update)); then
     # SH-07: no record, or a record without its local file: shadow it (again),
     # so the record and the ancestor match the current base file
@@ -2607,7 +2663,10 @@ cf_mounts() {
   ((update)) || set_ancestor "$f"
   printf '%s\n' "${RESULT[@]}" >"$MOUNTS_YAML"
   check_mounts_file "$MOUNTS_YAML"
-  st_line ok "$f" Written "${#ENTRY_SRC[@]} mounts"
+  local hint=''
+  ((${#CANDIDATES[@]})) ||
+    hint="create files or folders in mnt-home/, then rerun '$RUN config mounts'"
+  st_line ok "$f" Written "${#ENTRY_SRC[@]} mounts" "$hint"
   st_end
 }
 
@@ -4711,6 +4770,7 @@ user_template() {
 project_template() {
   echo "# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)"
   echo "# The folder that holds this file is the project root; the key name in [project] is the project name"
+  echo "# Home mounts are configured separately in sbx-local/compose.mounts.yaml, not here"
   echo "# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default"
   [ -z "$1" ] || GEN_VALUES[project.name]=$(toml_string "$1")
   conf_body project
@@ -5046,7 +5106,9 @@ init_next_steps() {
       '# optional: set the working directory of the agent container in sbxctr.toml:' \
       '#   [agent]' "#   working_dir = \"/workspaces/$dir\""
   fi
-  printf '  %s\n' '# put home mount sources in mnt-home/, then:' "$RUN config mounts" "$RUN up"
+  printf '  %s\n' \
+    '# create the files/folders you want to share in mnt-home/, then:' \
+    "$RUN config mounts" "$RUN up"
 }
 
 init_main() {
@@ -5381,6 +5443,7 @@ _sbxctr_pick() {
         keys) _sbxctr_opt --console; _sbxctr_opt --help ;;
         mounts)
           _sbxctr_opt --update --force; _sbxctr_opt --force --update
+          _sbxctr_opt --add-all --remove-all; _sbxctr_opt --remove-all --add-all
           _sbxctr_opt --diff; _sbxctr_opt --console; _sbxctr_opt --help ;;
         *) if (( n == 2 )); then
              _sbxctr_R='show path gen keys validate mounts --help'

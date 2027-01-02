@@ -785,13 +785,15 @@ bash_names() {
   check_line "cf policy --"
 }
 
-@test "CO-07 config mounts: --update and --force hide each other" {
+@test "CO-07 config mounts: update/force and add-all/remove-all hide their opposites" {
   gen_completion
-  check_line "config mounts " --update --force --diff --console --help
-  check_line "config mounts --update " --diff --console --help
-  check_line "config mounts --force " --diff --console --help
-  check_line "config mounts --diff " --update --force --console --help
-  check_line "cf mounts --update --diff " --console --help
+  check_line "config mounts " --update --force --add-all --remove-all --diff --console --help
+  check_line "config mounts --update " --add-all --remove-all --diff --console --help
+  check_line "config mounts --force " --add-all --remove-all --diff --console --help
+  check_line "config mounts --add-all " --update --force --diff --console --help
+  check_line "config mounts --remove-all " --update --force --diff --console --help
+  check_line "config mounts --diff " --update --force --add-all --remove-all --console --help
+  check_line "cf mounts --update --diff " --add-all --remove-all --console --help
   check_line "config mounts --console " auto tty plain
 }
 

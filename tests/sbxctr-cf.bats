@@ -181,6 +181,7 @@ expected_gen() {
     printf '%s\n' \
       '# sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)' \
       "# The folder that holds this file is the project root; the key name in [project] is the project name" \
+      '# Home mounts are configured separately in sbx-local/compose.mounts.yaml, not here' \
       '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default'
   fi
   local sec secs=(project agent proxy broker)
@@ -328,7 +329,7 @@ expected_gen() {
     'gen|config gen --user|--project [--dry-run|--diff|--force]|Write a commented config template.'
     'keys|config keys|List every key with sections, default, and explanation.'
     'validate|config validate [--user|--project]|Check the config files; in a project also base, shadows, and mounts.'
-    'mounts|config mounts [--update|--force] [--diff]|Generate or merge sbx-local/compose.mounts.yaml from mnt-home/.'
+    'mounts|config mounts [options]|Choose mnt-home/ entries for sbx-local/compose.mounts.yaml.'
   )
   for row in "${rows[@]}"; do
     # the usage text of gen holds '|', so split off verb and description
@@ -360,7 +361,9 @@ expected_gen() {
   output_has_line "$(opt_line '--user' 'use the user file')"
   output_has_line "$(opt_line '--project' 'use the project file')"
   run "$SCRIPT" config mounts -h
-  output_has_line "$(opt_line '--update' 'merge new mount folders into the file (default)')"
+  output_has_line "$(opt_line '--update' 'merge; ask before adding candidates (default)')"
+  output_has_line "$(opt_line '--add-all' 'add all candidates without prompts')"
+  output_has_line "$(opt_line '--remove-all' 'remove mounts; keep mnt-home/ files')"
   output_has_line "$(opt_line '--diff' 'print a diff; write nothing')"
   output_has_line "$(opt_line '--force' 'overwrite an existing target; keep a backup')"
 }
@@ -397,7 +400,7 @@ expected_gen() {
 
 @test "OUT-01 OUT-10 config mounts --console tty: Shadowed and Written lines line up" {
   mkdir "$DEMO/mnt-home/.claude"
-  run --separate-stderr "$SCRIPT" config mounts --console tty
+  run --separate-stderr "$SCRIPT" config mounts --add-all --console tty
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   grep -Eq '^ ✔ compose\.mounts\.yaml +Shadowed +sbx-local/compose\.mounts\.yaml$' <<<"$(tty_lines)" ||
     { echo "$output" >&2; return 1; }
@@ -930,7 +933,7 @@ hint: put the value in double quotes" ]
   run "$SCRIPT" config gen --project --force
   [ "$status" -eq 0 ]
   expected_gen project | assert_file_is "$PROJ_CFG"
-  [ "$(sed -n 3p "$PROJ_CFG")" = '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default' ]
+  [ "$(sed -n 4p "$PROJ_CFG")" = '# Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default' ]
   file_lacks "$PROJ_CFG" '[user]'
 }
 
@@ -1634,11 +1637,76 @@ hint: run 'sbxctr.sh update --base'" ]
   [[ "$stderr" == *"sbxctr.sh: warning: $PROJ_CFG:2: value must be quoted"* ]]
 }
 
-# --- CF-70 to CF-75: config mounts (default --update) ---
+# --- CF-70 to CF-75: config mounts ---
+
+@test "CF-76 mounts without a terminal require an explicit bulk choice" {
+  mkdir "$DEMO/mnt-home/.claude"
+  run --separate-stderr "$SCRIPT" config mounts
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ "$stderr" = \
+    "sbxctr.sh: error: mount selection needs a terminal"$'\n'"hint: run 'sbxctr.sh config mounts --add-all' or 'sbxctr.sh config mounts --remove-all'" ]
+  [ ! -e "$MOUNTS_FILE" ]
+  [ -z "$(shadow_records)" ]
+}
+
+@test "CF-76 mounts with no sources explains how to add them" {
+  run --separate-stderr "$SCRIPT" config mounts
+  [ "$status" -eq 0 ]
+  output_has_line "compose.mounts.yaml Written 0 mounts"
+  output_has_line "hint: create files or folders in mnt-home/, then rerun 'sbxctr.sh config mounts'"
+}
+
+@test "CF-76 generated project TOML points to the mounts file" {
+  run "$SCRIPT" config gen --project --dry-run
+  [ "$status" -eq 0 ]
+  output_has_line '# Home mounts are configured separately in sbx-local/compose.mounts.yaml, not here'
+}
+
+@test "CF-76 mounts prompts for each candidate and keeps removed sources on disk" {
+  mkdir "$DEMO/mnt-home/.add" "$DEMO/mnt-home/.keep" "$DEMO/mnt-home/.remove"
+  shadow_mounts
+  write_mounts_file .keep .remove
+  run --separate-stderr run_in_tty_input $'a\n\nr\n' "'$SCRIPT' config mounts --console plain"
+  output=${output//$'\r'/}
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  [[ "$output" == *"mnt-home/.add [a]dd/[K]eep/[r]emove?"* ]]
+  [[ "$output" == *".add Added"* ]]
+  [[ "$output" == *".remove Disabled"* ]]
+  file_has_line "$MOUNTS_FILE" "$(entry .add)"
+  file_has_line "$MOUNTS_FILE" "$(entry .keep)"
+  file_has_line "$MOUNTS_FILE" "$(commented_entry .remove)"
+  [ -d "$DEMO/mnt-home/.remove" ]
+}
+
+@test "CF-76 mounts --add-all adds candidates without prompting" {
+  mkdir "$DEMO/mnt-home/.claude"
+  run --separate-stderr "$SCRIPT" config mounts --add-all
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  file_has_line "$MOUNTS_FILE" "$(entry .claude)"
+  [[ "$output" != *"mnt-home/.claude ["* ]]
+}
+
+@test "CF-76 mounts --remove-all disables entries but leaves source files" {
+  mkdir "$DEMO/mnt-home/.claude"
+  shadow_mounts
+  write_mounts_file .claude
+  run --separate-stderr "$SCRIPT" config mounts --remove-all
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
+  output_has_line ".claude Disabled"
+  file_has_line "$MOUNTS_FILE" "$(commented_entry .claude)"
+  [ -d "$DEMO/mnt-home/.claude" ]
+}
+
+@test "CF-76 mounts --add-all and --remove-all exclude each other" {
+  run --separate-stderr "$SCRIPT" config mounts --add-all --remove-all
+  usage_err_is "config mounts: --add-all and --remove-all exclude each other" config
+  [ ! -e "$MOUNTS_FILE" ]
+}
 
 @test "CF-73 SH-07 mounts --force: uncomments a base line and appends new entries in order" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.foo" "$DEMO/mnt-home/.bar"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   {
     uncommented "$BASE/compose.mounts.yaml" .claude
@@ -1651,7 +1719,7 @@ hint: run 'sbxctr.sh update --base'" ]
 
 @test "CF-73 OUT-10 mounts --force prints the Written line with the mount count" {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.copilot"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   output_has_line "compose.mounts.yaml Written 2 mounts"
   [[ $output != *"sbxctr.sh: wrote"* ]]
@@ -1659,7 +1727,7 @@ hint: run 'sbxctr.sh update --base'" ]
 
 @test "CF-73 mounts --force: a matching line needs the same source, not a prefix" {
   echo '{}' >"$DEMO/mnt-home/.claude.json"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   uncommented "$BASE/compose.mounts.yaml" .claude.json |
     assert_file_is "$MOUNTS_FILE"
@@ -1667,14 +1735,14 @@ hint: run 'sbxctr.sh update --base'" ]
 }
 
 @test "CF-73 V7-13 mounts --force: without candidates writes the base file" {
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   cmp "$BASE/compose.mounts.yaml" "$MOUNTS_FILE"
 }
 
-@test "CF-70 mounts without a flag merges like --update" {
+@test "CF-70 mounts --add-all merges every candidate like --update without prompting" {
   update_fixture
-  run "$SCRIPT" config mounts
+  run "$SCRIPT" config mounts --add-all
   [ "$status" -eq 0 ]
   output_has_line ".gone Disabled"
   output_has_line ".copilot Added"
@@ -1688,12 +1756,12 @@ hint: run 'sbxctr.sh update --base'" ]
   } | assert_file_is "$MOUNTS_FILE"
 }
 
-@test "CF-70 mounts without a flag leaves an up-to-date file as it is" {
+@test "CF-70 mounts --add-all leaves an up-to-date file as it is" {
   mkdir "$DEMO/mnt-home/.claude"
   write_mounts_file .claude
   local before
   before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" config mounts
+  run "$SCRIPT" config mounts --add-all
   [ "$status" -eq 0 ]
   [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *" Disabled"* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
@@ -1701,7 +1769,7 @@ hint: run 'sbxctr.sh update --base'" ]
 
 @test "CF-72 V7-13 SH-07 mounts --update without the file shadows it first, then merges" {
   mkdir "$DEMO/mnt-home/.claude"
-  run --separate-stderr "$SCRIPT" config mounts --update
+  run --separate-stderr "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; return 1; }
   assert_status_order "compose.mounts.yaml Shadowed sbx-local/compose.mounts.yaml" \
     "compose.mounts.yaml Written 1 mounts"
@@ -1721,7 +1789,7 @@ hint: run 'sbxctr.sh update --base'" ]
   cp "$MOUNTS_FILE" "$TMP/old.yaml"
   stub_date 20260101T000000Z
   touch "$MOUNTS_FILE.bak-20260101T000000Z"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   output_has_line "sbx-local/compose.mounts.yaml.bak-20260101T000000Z-1 Saved backup of sbx-local/compose.mounts.yaml"
   [ ! -s "$MOUNTS_FILE.bak-20260101T000000Z" ]
@@ -1757,7 +1825,7 @@ hint: run 'sbxctr.sh update --base'" ]
 @test "CF-73 mounts --force: skips a symlink and a name with ':' with a warning" {
   mkdir "$DEMO/mnt-home/.claude" "$TMP/elsewhere" "$DEMO/mnt-home/a:b"
   ln -s "$TMP/elsewhere" "$DEMO/mnt-home/link"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   [[ "$output" == *warning*link* ]]
   [[ "$output" == *warning*a:b* ]]
@@ -1783,7 +1851,7 @@ nested_enabled() {
 
 @test "CF-73 mounts --force: enables the deeper template lines .config/gh and .cache/uv" {
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache/uv"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   output_has_line ".config/gh Enabled"
   output_has_line ".cache/uv Enabled"
@@ -1799,7 +1867,7 @@ nested_enabled() {
 
 @test "CF-73 mounts --force: a folder without the template's deeper path is skipped" {
   mkdir -p "$DEMO/mnt-home/.cache/pip"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
   [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *enabled:* && "$output" != *" Enabled"* ]]
@@ -1809,14 +1877,14 @@ nested_enabled() {
 @test "CF-73 mounts --force over an existing file: enables the deeper lines" {
   shadow_mounts
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache/uv"
-  run "$SCRIPT" config mounts --force
+  run "$SCRIPT" config mounts --force --add-all
   [ "$status" -eq 0 ]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
 }
 
 @test "CF-70 mounts --update: enables the deeper lines, skips .cache without uv" {
   mkdir -p "$DEMO/mnt-home/.config/gh" "$DEMO/mnt-home/.cache"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".config/gh Enabled"
   [[ "$output" == *"warning: skipping .cache: the base file lists only deeper paths (.cache/uv)"* ]]
@@ -1824,11 +1892,11 @@ nested_enabled() {
   uncommented "$BASE/compose.mounts.yaml" .config/gh |
     assert_file_is "$MOUNTS_FILE"
   mkdir "$DEMO/mnt-home/.cache/uv"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".cache/uv Enabled"
   nested_enabled | assert_file_is "$MOUNTS_FILE"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   [[ "$output" != *enabled:* && "$output" != *" Enabled"* && "$output" != *added:* && "$output" != *" Added"* ]]
   nested_enabled | assert_file_is "$MOUNTS_FILE"
@@ -1851,7 +1919,7 @@ update_fixture() {
 
 @test "CF-70 mounts --update: disables a gone source and adds a new one" {
   update_fixture
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".gone Disabled"
   output_has_line ".copilot Added"
@@ -1869,11 +1937,11 @@ update_fixture() {
 
 @test "CF-70 mounts --update: re-enables a disabled entry when its source is back" {
   update_fixture
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   file_has_line "$MOUNTS_FILE" "$(commented_entry .gone)"
   mkdir "$DEMO/mnt-home/.gone"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".gone Enabled"
   [[ "$output" != *"added:"* && "$output" != *" Added"* ]]
@@ -1889,7 +1957,7 @@ update_fixture() {
 
 @test "CF-70 mounts --update: enables template lines and appends after them" {
   mkdir "$DEMO/mnt-home/.copilot" "$DEMO/mnt-home/.foo"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".copilot Enabled"
   output_has_line ".foo Added"
@@ -1907,7 +1975,7 @@ update_fixture() {
     '      - "../mnt-home/.claude:/home/vscode/.claude:ro,z"' >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   [[ "$output" != *added:* && "$output" != *" Added"* && "$output" != *disabled:* && "$output" != *" Disabled"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
@@ -1917,7 +1985,7 @@ update_fixture() {
   shadow_mounts
   printf 'services:\n  agent:\n    volumes:\n%s\n' \
     '    - "../mnt-home/.x:/home/vscode/.x:ro"  # keep' >"$MOUNTS_FILE"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".x Disabled"
   printf 'services:\n  agent:\n    volumes:\n%s\n' \
@@ -1930,7 +1998,7 @@ update_fixture() {
   mkdir "$DEMO/mnt-home/.claude" "$DEMO/mnt-home/.foo"
   printf 'services:\n  agent:\n    volumes:\n%s\n' \
     '        # - "../mnt-home/.claude:/home/vscode/.claude"' >"$MOUNTS_FILE"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   printf 'services:\n  agent:\n    volumes:\n%s\n%s\n' \
     '        - "../mnt-home/.claude:/home/vscode/.claude"' \
@@ -1947,7 +2015,7 @@ update_fixture() {
     >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   # O69: commands other than config validate keep the stderr warning
   grep -Eq '^sbxctr\.sh: warning: [^ ]*compose\.mounts\.yaml:[0-9]+: line not checked: ' <<<"$output" ||
@@ -1962,7 +2030,7 @@ update_fixture() {
   mkdir "$DEMO/mnt-home/.claude"
   printf 'services:\n  agent:\n    volumes: []\n' \
     >"$MOUNTS_FILE"
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 0 ]
   output_has_line ".claude Added"
   {
@@ -1980,7 +2048,7 @@ update_fixture() {
   printf 'services:\n  agent:\n' >"$MOUNTS_FILE"
   local before
   before=$(checksum "$MOUNTS_FILE")
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 1 ]
   [[ "$output" == *"volumes:"* ]]
   [ "$(checksum "$MOUNTS_FILE")" = "$before" ]
@@ -1989,7 +2057,7 @@ update_fixture() {
 @test "CF-70 mounts --update: validates the result and exits 1 on errors" {
   mkdir -p "$DEMO/mnt-home/.cache/uv"
   write_mounts_file .cache .cache/uv
-  run "$SCRIPT" config mounts --update
+  run "$SCRIPT" config mounts --update --add-all
   [ "$status" -eq 1 ]
   [[ "$output" == *"sbxctr.sh: error:"*nested* ]]
   file_has_line "$MOUNTS_FILE" "$(entry .cache/uv)"

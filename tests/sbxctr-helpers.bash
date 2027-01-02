@@ -1386,6 +1386,15 @@ run_in_tty() {
   fi
 }
 
+# Runs command $2 on a pseudo terminal with input $1, for interactive tests
+run_in_tty_input() {
+  if script --version 2>&1 | grep -q util-linux; then
+    printf '%s' "$1" | script -qefc "$2" /dev/null
+  else
+    printf '%s' "$1" | script -q /dev/null bash -c "$2"
+  fi
+}
+
 # Like run_in_tty, for command $2 on a terminal that is $1 columns wide (OUT-11)
 run_in_cols() { run_in_tty "stty cols $1; $2"; }
 

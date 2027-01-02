@@ -189,11 +189,12 @@ User file header (two lines):
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > project sbxctr.toml > this file > default
 ```
 
-Project file header (three lines):
+Project file header (four lines):
 
 ```toml
 # sbxctr project root marker and project config; parsed, never sourced; TOML subset (see INSTRUCTIONS.md)
 # The folder that holds this file is the project root; the key name in [project] is the project name
+# Home mounts are configured separately in sbx-local/compose.mounts.yaml, not here
 # Precedence: command-line option > environment variable SBXCTR_<KEY> > this file > user config.toml > default
 ```
 

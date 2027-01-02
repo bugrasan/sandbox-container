@@ -354,7 +354,7 @@ Project name:   demo
 
 Next steps:
   cd /home/u/code/demo
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr config mounts
   sbxctr up
 ```
@@ -417,7 +417,7 @@ Next steps:
   # optional: set the working directory of the agent container in sbxctr.toml:
   #   [agent]
   #   working_dir = "/workspaces/<repo>"
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr config mounts
   sbxctr up
 ```
@@ -689,6 +689,7 @@ Other files in `~/` of the container survive `stop` and `start`, but not `down`;
 `mnt-home/` starts empty; create or copy each entry you need, for example `mnt-home/.claude/` and `mnt-home/.claude.json`.
 Only entries listed in the effective `compose.mounts.yaml` are mounted.
 `sbx-base/compose.mounts.yaml` lists common entries as comments; `config mounts` shadows it to `sbx-local/compose.mounts.yaml` and enables the lines whose source exists.
+The generated `sbxctr.toml` has no `mounts` key; mount entries live in `sbx-local/compose.mounts.yaml`.
 Some lines mount only a deeper path, for example `.config/gh` and `.cache/uv`, so the rest of `~/.config` and `~/.cache` stays in the container.
 
 `compose.mounts.yaml` is a compose override file.
@@ -709,12 +710,15 @@ It skips symlinks and names with `:`, `"`, `\`, or a line break, with a warning.
 
 | Command | Effect |
 |---|---|
-| `sbxctr config mounts` | Same as `--update` |
-| `sbxctr config mounts --update` | Keep your lines, comments, and order; disable entries whose source is gone; enable or add new candidates; without `sbx-local/compose.mounts.yaml`, run `shadow compose.mounts.yaml` first |
-| `sbxctr config mounts --force` | Write the file again from `sbx-base/compose.mounts.yaml` plus all candidates; save the old one as `sbx-local/compose.mounts.yaml.bak-<UTC time>` |
-| `sbxctr config mounts --diff` | Show the change as a diff; write nothing; combine with `--force` or `--update` |
+| `sbxctr config mounts` | Ask what to do with each top-level source in `mnt-home/`; `a` adds it, `K` keeps its current mount setting, `r` removes its mount entry. `r` never deletes the source. |
+| `sbxctr config mounts --update` | Same interactive merge; keep your lines, comments, and order; disable entries whose source is gone; creates the shadow when missing |
+| `sbxctr config mounts --add-all` | Add or enable every source in `mnt-home/` without prompting |
+| `sbxctr config mounts --remove-all` | Remove all recognized mount entries without deleting sources in `mnt-home/` |
+| `sbxctr config mounts --force` | Write the file again from `sbx-base/compose.mounts.yaml` plus selected candidates; save the old one as `sbx-local/compose.mounts.yaml.bak-<UTC time>` |
+| `sbxctr config mounts --diff` | Show the change as a diff; write nothing; by default previews selecting all candidates |
 
-For each candidate, `--force` and `--update` uncomment a commented entry line with the same source, else they append a new line.
+`--add-all` and `--remove-all` exclude each other. When candidates exist, a non-terminal run must choose one; `--diff` previews the add-all result unless one of the bulk options is supplied. Combine `--diff` with `--force`, `--update`, `--add-all`, or `--remove-all` to preview that result.
+For each selected candidate, `--force` and `--update` uncomment a commented entry line with the same source, else they append a new line.
 If the commented lines list only deeper paths of a candidate, for example `.config/gh` for `.config`, they enable each such line whose source exists and add no line for the candidate.
 If none of these sources exists, they warn `skipping <candidate>` and add nothing; create one of them in `mnt-home/` or add a line by hand.
 `--update` works line by line and prints a status line per changed entry:

@@ -12,7 +12,7 @@ Service containers, agent sockets, CFG-01-devc, and CFG-01-gha are later steps (
 | `sbx-base/compose.yaml` | Compose project: `socket` (one-shot, image `docker.io/library/debian:trixie-slim`, only `chown`), `proxy` and `agent` (published images `ghcr.io/bugrasan/sbx-proxy:1` and `ghcr.io/bugrasan/sbx-agent:1`); containers are named `<name>.socket`, `<name>.proxy`, and `<name>.agent` |
 | `sbx-base/compose.podman.yaml` | Override for rootless Podman: maps UID 1000 to the host user |
 | `sbx-base/compose.broker.yaml` | Override for the token broker (`[broker] enabled = "on"`): adds the `broker` service (`<name>.broker`, no network, image `ghcr.io/bugrasan/sbx-broker:1`), its socket volumes, the agent's read-only mount of the token socket, and the health checks of the broker and (in this file only) the proxy; untested on a container engine |
-| `sbx-base/compose.mounts.yaml` | Home mounts of the agent, as commented examples; `config mounts` writes the project's shadow `sbx-local/compose.mounts.yaml` |
+| `sbx-base/compose.mounts.yaml` | Home mount examples; `config mounts` asks which `mnt-home/` entries to enable and writes `sbx-local/compose.mounts.yaml` |
 | `sbx-base/squid.conf` | Egress allowlist (CFG-00-squid), with a comment above every directive, the `github` group, the broker listener on port 3129, `shutdown_lifetime 15 seconds`, and commented examples to open up the proxy |
 | `sbx-base/acceptance.sh` | AT-01 to AT-06, AT-09, AT-10, AT-16, AT-20, and AT-L1 to AT-L6 against a running project; AT-B01 to AT-B08 with the broker on; `sbxctr test` runs it |
 | `images/agent/` | `Dockerfile` and `VERSION` of `sbx-agent`: `ghcr.io/bugrasan/devcontainer-base-ai/base:latest` (build argument `BASE_IMAGE`) plus `socat`, `dnsutils`, `iproute2`, `xxd`, and `gh-token-client` (with a `gh` shim and a system Git credential helper for the broker); `sudo` removed |
@@ -145,7 +145,7 @@ Project name:   demo
 
 Next steps:
   cd /home/u/code/demo
-  # put home mount sources in mnt-home/, then:
+  # create the files/folders you want to share in mnt-home/, then:
   sbxctr config mounts
   sbxctr up
 ```
@@ -222,8 +222,8 @@ Edit the egress allowlist:
 Start and stop:
 
 ```bash
-sbxctr config mounts         # optional: enable or add the entries of mnt-home/ in sbx-local/compose.mounts.yaml;
-                             # for .config and .cache it enables only the base lines .config/gh and .cache/uv
+sbxctr config mounts         # choose which entries of mnt-home/ to mount; K keeps, r removes only the mount
+                             # edit sbx-local/compose.mounts.yaml to change targets or modes
 sbxctr config validate       # check the config files, the base snapshot, the shadows, the mounts, and the broker settings
 sbxctr pm up                 # pulls the published images on first use
 sbxctr pm test               # acceptance tests

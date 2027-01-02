@@ -1,5 +1,7 @@
 # Base file of the sbxctr project layout; 'sbxctr config mounts' writes the project's copy sbx-local/compose.mounts.yaml
 # Home mounts of the agent container: one line per mount, "../mnt-home/<source>:/home/vscode/<target>[:<mode>]"
+# Create only the sources you want to share in mnt-home/; config mounts asks before adding each one
+# It writes sbx-local/compose.mounts.yaml, where you can edit the target and mode
 # Paths are relative to the folder of compose.yaml (sbx-base/ or sbx-local/); ../mnt-home is the project's mnt-home/ folder
 # Create the source in mnt-home/ first; a missing source fails 'sbxctr config validate' and 'sbxctr up'
 # Mounting ~/.local or ~/.config hides files of the image (herdr and hc live in ~/.local/bin); mount deeper paths
